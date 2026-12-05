@@ -957,11 +957,11 @@ static void node_hear(Node* n, u8 kind, Addr from, Reader r) {
 }
 
 // What a node does every second: says its best block, says hello to the
-// peers given by hand that it does not know or hear, and, while fewer than
-// SEEK peers speak, asks one of them for a name, each in its turn: so a
-// peer lost is replaced. It tries the blocks held, and builds the block
-// again if a Tx joined the pool since, or else gives the miners the new
-// time.
+// peers that it does not know or hear (so a link that fell silent comes
+// back), and, while fewer than SEEK peers speak, asks one of them for a
+// name, each in its turn: so a peer lost is replaced. It tries the blocks
+// held, and builds the block again if a Tx joined the pool since, or else
+// gives the miners the new time.
 static void node_tick(Node* n) {
   Chain* c = &n->chain;
   if (c->best != NOWHERE) {
@@ -971,7 +971,7 @@ static void node_tick(Node* n) {
   for (u32 i = 0; i < n->net.size; i++) {
     Peer* p = &n->net.peers[i];
     live += peer_speaks(p);
-    if (p->fixed && (!p->known || time_ms() - p->seen > QUIET / 3)) {
+    if (!p->known || time_ms() - p->seen > QUIET / 3) {
       node_hello(n, p->addr, p->token, 1);
     }
   }

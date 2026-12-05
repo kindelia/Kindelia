@@ -45,7 +45,7 @@
 // too, and no other is answered; all else is heard of a peer alone. A
 // hello names in `who` a peer of its sender that speaks (0: none), so that
 // a node finds peers. There are 64 peers at the most: one that speaks is
-// never put out, and one quiet for 30 s is not spoken to.
+// never put out, and one quiet for 30 s is told nothing but a hello.
 
 // Types
 // -----
@@ -120,7 +120,7 @@ typedef struct {
 #define PACKET 1024
 #define CHUNK  (PACKET - 7)
 
-// A peer that said nothing for this long (ms) is not spoken to.
+// A peer that said nothing for this long (ms) is told nothing but a hello.
 #define QUIET 30000
 
 // Net
