@@ -556,7 +556,7 @@ def Node.run.pump.one(
       IO.pure(Socket & node.Node, (sock, n))
     case (sock, Some{(+from, packet)}):
       nets = node.Node.get.net(n)
-      r = net.Net.recv(nets, node.Node.get.now(n), from, packet)
+      r = net.Net.recv(nets, from, packet)
       rest(sock, Node.run.hear(n, from, r))
 
 # Takes the packets that wait on the socket, `left` at the most, and the

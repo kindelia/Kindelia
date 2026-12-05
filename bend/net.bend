@@ -12,11 +12,11 @@
 # matters is asked again (a node says its best block every second).
 #
 # A question ('n', 'g') has one answer, one message ('d', 'a'), and a peer
-# is asked one at a time: its answer is put together in a part of its own,
-# so nothing that comes can put it out. The others, of a peer alone, share
-# 16 parts, where a new message puts out the least lately seen: a told
-# block that is put out is fetched by the next question. A message of one
-# packet takes no part.
+# is asked one at a time. A message of more packets takes one of its
+# peer's own 8 parts, that peer's least lately seen put out: no peer's
+# packets put out another's, and they land in any order. A told block
+# that is put out is fetched by the next question. A message of one
+# packet takes no part; only a peer's take one.
 #
 #   'h' hello   start 8 | level 8 | mine 8 | yours 8 | ask 8
 #   'p' tip     hash 32                    my best block
@@ -72,7 +72,6 @@ type Addr is Data:
 # A message whose packets are still coming.
 type Part is Data:
   Part{
-    from: Addr,
     name: U32,
     count: U32,
     have: U32,
@@ -84,8 +83,9 @@ type Part is Data:
 # A peer: where it is, when it last spoke (ms), whether it was given by
 # hand (such a peer is never forgotten), whether it proved its address,
 # its token for this node, whether it was asked for a name that it did
-# not give yet, when it was last asked for its line (ms), the
-# part of its answer, and its walk (Node): the hashes of the heads
+# not give yet, when it was last asked for its line (ms), the parts of
+# its messages (for one more, the least lately seen goes: no peer's
+# packets put out another's), and its walk (Node): the hashes of the heads
 # that it showed, in their order after the block of the tree at `base`
 # (NOWHERE: before the first block), how many of the first of them the
 # tree has, how many blocks its line has up to the last, that one's time,
@@ -102,7 +102,7 @@ type Peer is Data:
     token: word.U64,
     sought: Bool,
     asked: word.U64,
-    part: Part,
+    parts: List<&2, Part>,
     line: word.Tab<hash.Hash>,
     size: U32,
     took: U32,
@@ -121,17 +121,18 @@ type Peer is Data:
 type Sent is Data:
   Sent{addr: Addr, data: bytes.Bytes}
 
-# The peers are those that are told. `owed` is the bytes of blocks that
-# a place, or after the places the addresses of one share of the IPs, may
-# still be sent, as of `paid` (ms): each a table of 128 counts, a place's
-# by its number, a share's by 64 and its own.
+# The peers are those that are told. `seen` counts the packets put in
+# parts. `owed` is the bytes of blocks that a place, or after the places
+# the addresses of one share of the IPs, may still be sent, as of `paid`
+# (ms): each a table of 128 counts, a place's by its number, a share's
+# by 64 and its own.
 type Net is Data:
   Net{
     sent: List<&2, Sent>,
     name: U32,
     secret: hash.Hash,
     peers: List<&2, Peer>,
-    parts: List<&2, Part>,
+    seen: word.U64,
     owed: word.Tab<word.U64>,
     paid: word.Tab<word.U64>
   }
@@ -238,18 +239,16 @@ def Addr.host(addr: Addr) -> String:
       String.join([a, b, c, d], ".")
 
 def Part.zero() -> Part:
-  from = {Addr{0, 0} : Addr}
-  Part{from, 0, 0, 0, 0n, word.U64.zero(), bytes.BNil{}}
+  Part{0, 0, 0, 0n, word.U64.zero(), bytes.BNil{}}
 
 # A Net of the secret of the tokens, with no peer and no message.
 def Net.init(secret: hash.Hash) -> Net:
-  parts = List.replicate(Part, 16n, Part.zero())
-  Net{Nil{}, 0, secret, Nil{}, parts, word.Tip{}, word.Tip{}}
+  Net{Nil{}, 0, secret, Nil{}, word.U64.zero(), word.Tip{}, word.Tip{}}
 
 # This node's token for an address.
 def Net.token(net: Net, addr: Addr) -> word.U64:
   match net addr:
-    case Net{sent, name, secret, peers, parts, owed, paid} Addr{host, +port}:
+    case Net{sent, name, secret, peers, seen, owed, paid} Addr{host, +port}:
       host = bytes.Bytes.from_vec(4n, word.U32.bytes(host))
       high = word.Byte.from_u32((port >> 8n : U32))
       low = word.Byte.from_u32(port)
@@ -292,13 +291,13 @@ def Net.place.go(peers: List<&2, Peer>, +addr: Addr, +i: U32) ->
 # peer among the 64 (`p - net->peers`).
 def Net.place(net: Net, addr: Addr) -> Maybe<&2, U32>:
   match net:
-    case Net{sent, name, secret, peers, parts, owed, paid}:
+    case Net{sent, name, secret, peers, seen, owed, paid}:
       Net.place.go(peers, addr, 0)
 
 # The peer at addr, or None.
 def Net.find(net: Net, addr: Addr) -> Maybe<&2, Peer>:
   match net:
-    case Net{sent, name, secret, peers, parts, owed, paid}:
+    case Net{sent, name, secret, peers, seen, owed, paid}:
       Net.find.go(peers, addr)
 
 def Net.put.go(peers: List<&2, Peer>, +peer: Peer) -> List<&2, Peer>:
@@ -313,28 +312,28 @@ def Net.put.go(peers: List<&2, Peer>, +peer: Peer) -> List<&2, Peer>:
 # with none.
 def Net.flush(net: Net) -> Net & List<&2, Sent>:
   match net:
-    case Net{sent, name, secret, peers, parts, owed, paid}:
+    case Net{sent, name, secret, peers, seen, owed, paid}:
       (
-        Net{Nil{}, name, secret, peers, parts, owed, paid},
+        Net{Nil{}, name, secret, peers, seen, owed, paid},
         List.reverse(&2, Sent, sent)
       )
 
 # The Net with this peer where the one of its address was.
 def Net.put(net: Net, peer: Peer) -> Net:
   match net:
-    case Net{sent, name, secret, peers, parts, owed, paid}:
-      Net{sent, name, secret, Net.put.go(peers, peer), parts, owed, paid}
+    case Net{sent, name, secret, peers, seen, owed, paid}:
+      Net{sent, name, secret, Net.put.go(peers, peer), seen, owed, paid}
 
 # A peer that just spoke.
 def Peer.spoke(p: Peer, now: word.U64, hand: Bool) -> Peer:
   match p:
     case Peer{
-      addr, seen, fixed, known, token, sought, asked, part, line, size, took,
+      addr, seen, fixed, known, token, sought, asked, parts, line, size, took,
       base, high, time, work, open, marks, full, mark, goal
     }:
       Peer{
-        addr, now, fixed || hand, known, token, sought, asked, part, line, size,
-        took, base, high, time, work, open, marks, full, mark, goal
+        addr, now, fixed || hand, known, token, sought, asked, parts, line,
+        size, took, base, high, time, work, open, marks, full, mark, goal
       }
 
 # A new peer, who just spoke.
@@ -348,7 +347,7 @@ def Peer.new(addr: Addr, now: word.U64, fixed: Bool) -> Peer:
     word.U64.zero(),
     False{},
     word.U64.zero(),
-    Part.zero(),
+    List.replicate(Part, 8n, Part.zero()),
     word.Tip{},
     0,
     0,
@@ -416,8 +415,8 @@ def Net.peer.end(net: Net, new: Peer, peers: Maybe<&2, List<&2, Peer>>) ->
   match net peers:
     case net None{}:
       (net, None{})
-    case Net{sent, name, secret, _, parts, owed, paid} Some{peers}:
-      (Net{sent, name, secret, peers, parts, owed, paid}, Some{new})
+    case Net{sent, name, secret, _, seen, owed, paid} Some{peers}:
+      (Net{sent, name, secret, peers, seen, owed, paid}, Some{new})
 
 def Net.peer.go(
   +net: Net, +now: word.U64, addr: Addr, fixed: Bool, found: Maybe<&2, Peer>
@@ -426,7 +425,7 @@ def Net.peer.go(
     case net Some{p}:
       +p = Peer.spoke(p, now, fixed)
       (Net.put(net, p), Some{p})
-    case Net{sent, name, secret, +peers, parts, owed, paid} None{}:
+    case Net{sent, name, secret, +peers, seen, owed, paid} None{}:
       +new = Peer.new(addr, now, fixed)
       Net.peer.end(net, new, Net.peer.new(peers, now, new, 64n))
 
@@ -472,12 +471,12 @@ def Net.send.go(
 # Sends a message to addr, in as many packets as it takes.
 def Net.send(net: Net, addr: Addr, kind: Char, +data: bytes.Bytes) -> Net:
   match net:
-    case Net{sent, +name, secret, peers, parts, owed, paid}:
+    case Net{sent, +name, secret, peers, seen, owed, paid}:
       size = Nat.add(bytes.Bytes.size(data), Nat.sub(CHUNK(), 1n))
       +count = Nat.max(Nat.div(size, CHUNK()), 1n)
       many = U32.from_nat(count)
       sent = Net.send.go(count, addr, kind, name, 0, many, data, sent)
-      Net{sent, (name + 1 : U32), secret, peers, parts, owed, paid}
+      Net{sent, (name + 1 : U32), secret, peers, seen, owed, paid}
 
 # Whether a peer is spoken to: it proved its address, and spoke of late.
 def Peer.live(p: Peer, now: word.U64) -> Bool:
@@ -499,20 +498,21 @@ def Peer.calls(p: Peer, now: word.U64) -> Bool:
       late = word.U64.is_lt(third, word.U64.sub(now, s))
       f && (Bool.not(k) || late)
 
-def Peer.part(p: Peer) -> Part:
+def Peer.parts(p: Peer) -> List<&2, Part>:
   match p:
-    case Peer{_, _, _, _, _, _, _, part, _, _, _, _, _, _, _, _, _, _, _, _}:
-      part
+    case Peer{_, _, _, _, _, _, _, parts, _, _, _, _, _, _, _, _, _, _, _, _}:
+      parts
 
-# p with this part of its answer.
-def Peer.hold(p: Peer, part: Part) -> Peer:
+# p with this part at a place of its parts.
+def Peer.hold(p: Peer, at: Nat, part: Part) -> Peer:
   match p:
     case Peer{
-      addr, seen, fixed, known, token, sought, asked, _, line, size, took, base,
-      high, time, work, open, marks, full, mark, goal
+      addr, seen, fixed, known, token, sought, asked, parts, line, size, took,
+      base, high, time, work, open, marks, full, mark, goal
     }:
+      parts = List.set(&2, Part, parts, at, part)
       Peer{
-        addr, seen, fixed, known, token, sought, asked, part, line, size, took,
+        addr, seen, fixed, known, token, sought, asked, parts, line, size, took,
         base, high, time, work, open, marks, full, mark, goal
       }
 
@@ -520,12 +520,12 @@ def Peer.hold(p: Peer, part: Part) -> Peer:
 def Peer.proved(p: Peer) -> Peer:
   match p:
     case Peer{
-      addr, seen, fixed, _, token, sought, asked, part, line, size, took, base,
-      high, time, work, open, marks, full, mark, goal
+      addr, seen, fixed, _, token, sought, asked, parts, line, size, took,
+      base, high, time, work, open, marks, full, mark, goal
     }:
       Peer{
-        addr, seen, fixed, True{}, token, sought, asked, part, line, size, took,
-        base, high, time, work, open, marks, full, mark, goal
+        addr, seen, fixed, True{}, token, sought, asked, parts, line, size,
+        took, base, high, time, work, open, marks, full, mark, goal
       }
 
 def Peer.token(p: Peer) -> word.U64:
@@ -586,7 +586,7 @@ def Net.tell(
   +net: Net, now: word.U64, not: Maybe<&2, Addr>, kind: Char, data: bytes.Bytes
 ) -> Net:
   match net:
-    case Net{sent, name, secret, peers, parts, owed, paid}:
+    case Net{sent, name, secret, peers, seen, owed, paid}:
       Net.tell.go(peers, net, now, not, kind, data)
 
 # The byte i of b: 0 if it has none.
@@ -620,28 +620,27 @@ def Bytes.copy(at: Nat, b: bytes.Bytes, +data: bytes.Bytes) -> bytes.Bytes:
     case 1n+at bytes.BCon{h, t}:
       bytes.BCon{h, Bytes.copy(at, t, data)}
 
-# Whether a part still waits for packets of the message `name` of `from`.
-def Part.same(p: Part, name: U32, from: Addr) -> Bool:
+# Whether a part still waits for packets of the message `name`.
+def Part.same(p: Part, name: U32) -> Bool:
   match p:
-    case Part{f, n, count, have, last, seen, data}:
-      U32.is_ne(count, 0) && U32.is_eq(n, name) && Addr.same(f, from)
+    case Part{n, count, have, last, seen, data}:
+      U32.is_ne(count, 0) && U32.is_eq(n, name)
 
-def Part.find.go(parts: List<&2, Part>, +name: U32, +from: Addr, +i: Nat) ->
-  Maybe<&2, Nat>:
+def Part.find.go(parts: List<&2, Part>, +name: U32, +i: Nat) -> Maybe<&2, Nat>:
   match parts:
     case Nil{}:
       None{}
     case p <> parts:
       word.Bool.if(
         Maybe<&2, Nat>,
-        Part.same(p, name, from),
+        Part.same(p, name),
         u => Some{i},
-        u => Part.find.go(parts, name, from, 1n+i)
+        u => Part.find.go(parts, name, 1n+i)
       )
 
 def Part.seen(p: Part) -> word.U64:
   match p:
-    case Part{from, name, count, have, last, seen, data}:
+    case Part{name, count, have, last, seen, data}:
       seen
 
 # The place of the part last written longest ago, the first of them: `at`
@@ -665,42 +664,41 @@ def Part.find.end(+parts: List<&2, Part>, found: Maybe<&2, Nat>) -> Nat:
       most = {word.U64{4294967295, 4294967295} : word.U64}
       Part.old(parts, 0n, 0n, most)
 
-# The place of the part of the message `name` of `from`, or else of the
-# part to give up for it.
-def Part.find(+parts: List<&2, Part>, name: U32, from: Addr) -> Nat:
-  Part.find.end(parts, Part.find.go(parts, name, from, 0n))
+# The place of the part of the message `name`, or else of the part to
+# give up for it.
+def Part.find(+parts: List<&2, Part>, name: U32) -> Nat:
+  Part.find.end(parts, Part.find.go(parts, name, 0n))
 
 def Part.take.end(p: Part, count: U32, whole: Bool) ->
   Part & Maybe<&1, bytes.Bytes>:
   match p whole:
     case p False{}:
       (p, None{})
-    case Part{from, name, _, have, +last, seen, +data} True{}:
+    case Part{name, _, have, +last, _, +data} True{}:
       size = Nat.mul(Nat.sub(U32.to_nat(count), 1n), CHUNK())
       whole = Bytes.fill(Nat.add(size, last), data)
-      (Part{from, name, 0, have, last, seen, data}, Some{whole})
+      (Part{name, 0, have, last, word.U64.zero(), data}, Some{whole})
 
 def Part.take.go(
-  p: Part, now: word.U64, +index: U32, +count: U32, +body: bytes.Bytes
+  p: Part, seen: word.U64, +index: U32, +count: U32, +body: bytes.Bytes
 ) -> Part & Maybe<&1, bytes.Bytes>:
   match p:
-    case Part{from, name, +c, have, last, seen, data}:
+    case Part{name, +c, have, last, _, data}:
       +have = (have .|. (1 << U32.to_nat(index) : U32) : U32)
       data = Bytes.copy(Nat.mul(U32.to_nat(index), CHUNK()), data, body)
       ends = U32.is_eq(index, (count - 1 : U32))
       last = Bool.pick(Nat, ends, bytes.Bytes.size(body), last)
       full = ((1 << U32.to_nat(count) : U32) - 1 : U32)
       whole = U32.is_eq(c, count) && U32.is_eq(have, full)
-      p = {Part{from, name, c, have, last, now, data} : Part}
+      p = {Part{name, c, have, last, seen, data} : Part}
       Part.take.end(p, count, whole)
 
-# Takes a packet into a part: the part after it, and the message, if the
-# packet made it whole. A part that is not of the packet's message
-# (`same`) becomes its.
+# Takes a packet into a part, the packet `seen` of those put in parts:
+# the part after it, and the message, if the packet made it whole. A part
+# that is not of the packet's message (`same`) becomes its.
 def Part.take(
   p: Part,
-  now: word.U64,
-  from: Addr,
+  seen: word.U64,
   name: U32,
   index: U32,
   +count: U32,
@@ -709,76 +707,49 @@ def Part.take(
 ) -> Part & Maybe<&1, bytes.Bytes>:
   match p same:
     case p True{}:
-      Part.take.go(p, now, index, count, body)
-    case Part{_, _, _, _, last, seen, data} False{}:
-      p = {Part{from, name, count, 0, last, seen, data} : Part}
-      Part.take.go(p, now, index, count, body)
-
-# The Net with this part at a place of its parts.
-def Net.part(net: Net, at: Nat, part: Part) -> Net:
-  match net:
-    case Net{sent, name, secret, peers, parts, owed, paid}:
-      Net{
-        sent, name, secret, peers, List.set(&2, Part, parts, at, part), owed,
-        paid
-      }
+      Part.take.go(p, seen, index, count, body)
+    case Part{_, _, _, last, was, data} False{}:
+      p = {Part{name, count, 0, last, was, data} : Part}
+      Part.take.go(p, seen, index, count, body)
 
 def Net.recv.end(
-  net: Net, at: Nat, kind: Char, took: Part & Maybe<&1, bytes.Bytes>
+  net: Net, p: Peer, at: Nat, kind: Char, took: Part & Maybe<&1, bytes.Bytes>
 ) -> Net & Maybe<&1, Char & bytes.Bytes>:
   match took:
     case (part, None{}):
-      (Net.part(net, at, part), None{})
+      (Net.put(net, Peer.hold(p, at, part)), None{})
     case (part, Some{data}):
-      (Net.part(net, at, part), Some{(kind, data)})
-
-def Net.recv.own(
-  net: Net, p: Peer, kind: Char, took: Part & Maybe<&1, bytes.Bytes>
-) -> Net & Maybe<&1, Char & bytes.Bytes>:
-  match took:
-    case (part, None{}):
-      (Net.put(net, Peer.hold(p, part)), None{})
-    case (part, Some{data}):
-      (Net.put(net, Peer.hold(p, part)), Some{(kind, data)})
+      (Net.put(net, Peer.hold(p, at, part)), Some{(kind, data)})
 
 # A packet of a message of more than one, of a peer that proved its
-# address: it goes to the peer's own part if the message is an answer
-# ('d', 'a': `own`), else to one of the 16.
+# address: it goes to the peer's part of that message, or else to its part
+# least lately seen, and is one more packet put in parts.
 def Net.recv.part(
   net: Net,
-  now: word.U64,
-  +from: Addr,
   +name: U32,
   index: U32,
   count: U32,
   kind: Char,
   body: bytes.Bytes,
-  +p: Peer,
-  own: Bool
+  +p: Peer
 ) -> Net & Maybe<&1, Char & bytes.Bytes>:
-  match net own:
-    case net True{}:
-      +part = Peer.part(p)
-      same = Part.same(part, name, from)
-      took = Part.take(part, now, from, name, index, count, body, same)
-      Net.recv.own(net, p, kind, took)
-    case Net{sent, n, secret, peers, +parts, owed, paid} False{}:
-      +at = Part.find(parts, name, from)
+  match net:
+    case Net{sent, n, secret, peers, seen, owed, paid}:
+      +parts = Peer.parts(p)
+      +at = Part.find(parts, name)
       part = List.get(&2, Part, parts, at)
       +part = Maybe.default(&2, Part, part, Part.zero())
-      same = Part.same(part, name, from)
-      took = Part.take(part, now, from, name, index, count, body, same)
-      Net.recv.end(
-        Net{sent, n, secret, peers, parts, owed, paid}, at, kind, took
-      )
+      same = Part.same(part, name)
+      +seen = word.U64.add(seen, word.U64{1, 0})
+      took = Part.take(part, seen, name, index, count, body, same)
+      net = {Net{sent, n, secret, peers, seen, owed, paid} : Net}
+      Net.recv.end(net, p, at, kind, took)
 
 # A packet that is well made. One that is a message alone is that message,
 # and takes no part; one of more is taken only from a peer that proved its
 # address.
 def Net.recv.one(
   +net: Net,
-  now: word.U64,
-  +from: Addr,
   name: U32,
   index: U32,
   count: U32,
@@ -793,20 +764,16 @@ def Net.recv.one(
     case False{} None{}:
       (net, None{})
     case False{} Some{+p}:
-      own = U32.is_eq(kind, 100) || U32.is_eq(kind, 97)
       word.Bool.if(
         Net & Maybe<&1, Char & bytes.Bytes>,
         Peer.known(p),
-        u => Net.recv.part(
-          net, now, from, name, index, count, Chr{kind}, body, p, own
-        ),
+        u => Net.recv.part(net, name, index, count, Chr{kind}, body, p),
         u => (net, None{})
       )
 
 def Net.recv.go(
   +net: Net,
-  now: word.U64,
-  +from: Addr,
+  from: Addr,
   +packet: bytes.Bytes,
   name: U32,
   index: U32,
@@ -819,8 +786,6 @@ def Net.recv.go(
     case True{}:
       Net.recv.one(
         net,
-        now,
-        from,
         name,
         index,
         count,
@@ -832,7 +797,7 @@ def Net.recv.go(
 
 # Takes one packet, which came from `from`. Returns the message that it
 # made whole: its kind and its bytes; None if it made none.
-def Net.recv(net: Net, now: word.U64, from: Addr, packet: bytes.Bytes) ->
+def Net.recv(net: Net, from: Addr, packet: bytes.Bytes) ->
   Net & Maybe<&1, Char & bytes.Bytes>:
   +packet = bytes.Bytes.take(PACKET(), packet)
   name = bytes.Bytes.vec(4n, bytes.Bytes.drop(1n, packet))
@@ -844,7 +809,7 @@ def Net.recv(net: Net, now: word.U64, from: Addr, packet: bytes.Bytes) ->
   full = last || bytes.Bytes.has(PACKET(), packet)
   ok = whole && some && U32.is_lt(index, count) && full
   name = word.U32.from_bytes(name)
-  Net.recv.go(net, now, from, packet, name, index, count, ok)
+  Net.recv.go(net, from, packet, name, index, count, ok)
 
 # The socket
 # ----------

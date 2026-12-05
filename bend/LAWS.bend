@@ -917,7 +917,7 @@ def Laws.feed(
       made
     case net.Sent{to, data} <> packets:
       Laws.feed.one(
-        net.Net.recv(n, now, from, data),
+        net.Net.recv(n, from, data),
         n => made => Laws.feed(packets, n, now, from, made)
       )
 

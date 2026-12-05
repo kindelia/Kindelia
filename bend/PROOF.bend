@@ -16481,52 +16481,38 @@ def Addr.same_self(from: net.Addr) -> {
 # One who takes the packets
 # -------------------------
 
-# Whether a message of a kind, a byte, is an answer ('d', 'a'): a peer's
-# own part puts it together.
-def Net.own(+k: U32) -> Bool:
-  U32.is_eq(k, 100) || U32.is_eq(k, 97)
-
 # The peer at `from` that proved its address, as Net.meet makes it at
-# `now`, with a part of its own.
+# `now`, with a part, the first of its 8.
 def Net.guest(from: net.Addr, now: word.U64, part: net.Part) -> net.Peer:
-  net.Peer.hold(net.Peer.proved(net.Peer.new(from, now, False{})), part)
+  net.Peer.hold(net.Peer.proved(net.Peer.new(from, now, False{})), 0n, part)
 
-# The Net of a secret that knows that peer alone and holds one part of a
-# message of it: the peer's own (own), or the first of its 16.
+# The Net of a secret that knows that peer alone, after `seen` packets
+# put in parts.
 def Net.holds(
-  +own: Bool, secret: hash.Hash, from: net.Addr, now: word.U64, +p: net.Part
+  secret: hash.Hash, from: net.Addr, now: word.U64, seen: word.U64, p: net.Part
 ) -> net.Net:
-  +rest = List.replicate(net.Part, 15n, net.Part.zero())
-  mine = Bool.pick(net.Part, own, p, net.Part.zero())
-  none = {net.Part.zero() <> rest : List<&2, net.Part>}
-  parts = Bool.pick(List<&2, net.Part>, own, none, p <> rest)
   net.Net{
-    Nil{}, 0, secret, [Net.guest(from, now, mine)], parts, word.Tip{},
-    word.Tip{}
+    Nil{}, 0, secret, [Net.guest(from, now, p)], seen, word.Tip{}, word.Tip{}
   }
 
-# What such a Net, which held the part q, makes of what its part took.
+# What such a Net, which held the part q, makes of what its part took of
+# the packet `seen`.
 def Net.wrap(
-  own: Bool,
   secret: hash.Hash,
   +from: net.Addr,
   +now: word.U64,
+  seen: word.U64,
   +q: net.Part,
   kind: Char,
   took: net.Part & Maybe<&1, bytes.Bytes>
 ) -> net.Net & Maybe<&1, Char & bytes.Bytes>:
-  match own:
-    case True{}:
-      net.Net.recv.own(
-        Net.holds(True{}, secret, from, now, q),
-        Net.guest(from, now, q),
-        kind,
-        took
-      )
-    case False{}:
-      net.Net.recv.end(
-        Net.holds(False{}, secret, from, now, q), 0n, kind, took
-      )
+  net.Net.recv.end(
+    Net.holds(secret, from, now, seen, q),
+    Net.guest(from, now, q),
+    0n,
+    kind,
+    took
+  )
 
 # The bytes of the packet i of `count` of a message of the name 0.
 def Net.packet(kind: Char, i: U32, count: U32, part: bytes.Bytes) ->
@@ -16539,9 +16525,8 @@ def Net.packet(kind: Char, i: U32, count: U32, part: bytes.Bytes) ->
   bytes.BCon{kind, bytes.Bytes.push(name, part)}
 
 # Net.recv, of a packet of 1,024 bytes at the most.
-def Net.recv.in(
-  net: net.Net, now: word.U64, from: net.Addr, +packet: bytes.Bytes
-) -> net.Net & Maybe<&1, Char & bytes.Bytes>:
+def Net.recv.in(net: net.Net, from: net.Addr, +packet: bytes.Bytes) ->
+  net.Net & Maybe<&1, Char & bytes.Bytes>:
   name = bytes.Bytes.vec(4n, bytes.Bytes.drop(1n, packet))
   +index = net.Bytes.at(packet, 5n)
   +count = net.Bytes.at(packet, 6n)
@@ -16551,13 +16536,12 @@ def Net.recv.in(
   full = last || bytes.Bytes.has(net.PACKET(), packet)
   ok = whole && some && U32.is_lt(index, count) && full
   name = word.U32.from_bytes(name)
-  net.Net.recv.go(net, now, from, packet, name, index, count, ok)
+  net.Net.recv.go(net, from, packet, name, index, count, ok)
 
 # Net.recv takes a packet whose numbers are fine: one of the name 0,
 # whose bytes after the first seven are 1,017 at the most.
 def Net.recv_opens(
   -n: net.Net,
-  -now: word.U64,
   -from: net.Addr,
   -kind: Char,
   -i: U32,
@@ -16572,7 +16556,6 @@ def Net.recv_opens(
 ) -> {
   net.Net.recv.go(
     n,
-    now,
     from,
     Net.packet(kind, i, count, ch),
     0,
@@ -16580,86 +16563,77 @@ def Net.recv_opens(
     U32.low(count),
     True{}
   )
-  == net.Net.recv(n, now, from, Net.packet(kind, i, count, ch))
+  == net.Net.recv(n, from, Net.packet(kind, i, count, ch))
   : net.Net & Maybe<&1, Char & bytes.Bytes>
 }:
   -T = net.Net & Maybe<&1, Char & bytes.Bytes>
   -p = Net.packet(kind, i, count, ch)
   -x = U32.low(i)
   -c = U32.low(count)
-  -go = net.Net.recv.go(n, now, from, p, 0, x, c, True{})
-  %t : {go == Net.recv.in(n, now, from, Net.packet(kind, i, count, _)) : T}
-  %ok : {go == net.Net.recv.go(n, now, from, p, 0, x, c, _) : T}
+  -go = net.Net.recv.go(n, from, p, 0, x, c, True{})
+  %t : {go == Net.recv.in(n, from, Net.packet(kind, i, count, _)) : T}
+  %ok : {go == net.Net.recv.go(n, from, p, 0, x, c, _) : T}
   {==}
 
-# Net.recv.part, of a message that is no answer, once the place of the
-# packet's part is known.
+# Net.recv.part, once the place of the packet's part is known.
 def Net.recv.at(
   net: net.Net,
-  now: word.U64,
-  +from: net.Addr,
   +name: U32,
   index: U32,
   count: U32,
   kind: Char,
   body: bytes.Bytes,
+  +p: net.Peer,
   +at: Nat
 ) -> net.Net & Maybe<&1, Char & bytes.Bytes>:
   match net:
-    case net.Net{sent, n, secret, peers, +parts, owed, paid}:
-      part = List.get(&2, net.Part, parts, at)
+    case net.Net{sent, n, secret, peers, seen, owed, paid}:
+      part = List.get(&2, net.Part, net.Peer.parts(p), at)
       +part = Maybe.default(&2, net.Part, part, net.Part.zero())
-      same = net.Part.same(part, name, from)
-      took = net.Part.take(part, now, from, name, index, count, body, same)
-      net.Net.recv.end(
-        net.Net{sent, n, secret, peers, parts, owed, paid}, at, kind, took
-      )
+      same = net.Part.same(part, name)
+      +seen = word.U64.add(seen, word.U64{1, 0})
+      took = net.Part.take(part, seen, name, index, count, body, same)
+      net = {net.Net{sent, n, secret, peers, seen, owed, paid} : net.Net}
+      net.Net.recv.end(net, p, at, kind, took)
 
-# A part that waits for packets of the message 0 of `from` is that
-# message's.
+# A part that waits for packets of the message 0 is that message's.
 def Part.same_self(
-  from: net.Addr,
   -count: U32,
   -have: U32,
   -last: Nat,
-  -seen: word.U64,
+  -was: word.U64,
   -acc: bytes.Bytes,
   nz: {True{} == U32.is_ne(count, 0) : Bool}
 ) -> {
-  True{}
-  == net.Part.same(net.Part{from, 0, count, have, last, seen, acc}, 0, from)
-  : Bool
+  True{} == net.Part.same(net.Part{0, count, have, last, was, acc}, 0) : Bool
 }:
-  -s = net.Addr.same(from, from)
-  %nz : {True{} == Bool.and(Bool.and(_, True{}), s) : Bool}
-  Addr.same_self(from)
+  %nz : {True{} == Bool.and(_, True{}) : Bool}
+  {==}
 
-# The place of such a part, the first of a Net's, is found: 0.
+# The place of such a part, the first of a peer's, is found: 0.
 def Part.find_first(
-  from: net.Addr,
   -count: U32,
   -have: U32,
   -last: Nat,
-  -seen: word.U64,
+  -was: word.U64,
   -acc: bytes.Bytes,
   nz: {True{} == U32.is_ne(count, 0) : Bool}
 ) -> {
   0n
   == net.Part.find(
-    net.Part{from, 0, count, have, last, seen, acc}
-    <> List.replicate(net.Part, 15n, net.Part.zero()),
-    0,
-    from
+    net.Part{0, count, have, last, was, acc}
+    <> List.replicate(net.Part, 7n, net.Part.zero()),
+    0
   )
   : Nat
 }:
   -M = Maybe<&2, Nat>
-  -p = {net.Part{from, 0, count, have, last, seen, acc} : net.Part}
-  -rest = List.replicate(net.Part, 15n, net.Part.zero())
-  %Part.same_self(from, count, have, last, seen, acc, nz) : {
+  -p = {net.Part{0, count, have, last, was, acc} : net.Part}
+  -rest = List.replicate(net.Part, 7n, net.Part.zero())
+  %Part.same_self(count, have, last, was, acc, nz) : {
     0n
     == net.Part.find.end(p <> rest, word.Bool.if(
-      M, _, u => Some{0n}, u => net.Part.find.go(rest, 0, from, 1n)
+      M, _, u => Some{0n}, u => net.Part.find.go(rest, 0, 1n)
     ))
     : Nat
   }
@@ -16668,88 +16642,78 @@ def Part.find_first(
 # The Net that holds what its part became, and no message, is what such
 # a Net makes of a part that is not whole yet.
 def Net.wrap_none(
-  own: Bool,
   -yours: hash.Hash,
   from: net.Addr,
   -now: word.U64,
+  -seen: word.U64,
   -q: net.Part,
   -kind: Char,
   -part: net.Part
 ) -> {
-  (Net.holds(own, yours, from, now, part), None{})
-  == Net.wrap(own, yours, from, now, q, kind, (part, None{}))
+  (Net.holds(yours, from, now, seen, part), None{})
+  == Net.wrap(yours, from, now, seen, q, kind, (part, None{}))
   : net.Net & Maybe<&1, Char & bytes.Bytes>
 }:
-  match own:
-    case True{}:
-      -T = net.Net & Maybe<&1, Char & bytes.Bytes>
-      -M = Maybe<&1, Char & bytes.Bytes>
-      -rest = List.replicate(net.Part, 16n, net.Part.zero())
-      -new = Net.guest(from, now, part)
-      -old = Net.guest(from, now, q)
-      -made = {None{} : M}
-      -G = {(Net.holds(True{}, yours, from, now, part), made) : T}
-      %Addr.same_self(from) : {
-        G
-        == (
-          net.Net{
-            Nil{}, 0, yours, [Bool.pick(net.Peer, _, new, old)], rest,
-            word.Tip{}, word.Tip{}
-          },
-          made
-        )
-        : T
-      }
-      {==}
-    case False{}:
-      {==}
+  -T = net.Net & Maybe<&1, Char & bytes.Bytes>
+  -M = Maybe<&1, Char & bytes.Bytes>
+  -new = Net.guest(from, now, part)
+  -old = Net.guest(from, now, q)
+  -made = {None{} : M}
+  -G = {(Net.holds(yours, from, now, seen, part), made) : T}
+  %Addr.same_self(from) : {
+    G
+    == (
+      net.Net{
+        Nil{}, 0, yours, [Bool.pick(net.Peer, _, new, old)], seen, word.Tip{},
+        word.Tip{}
+      },
+      made
+    )
+    : T
+  }
+  {==}
 
 # And with the message, of a part that is whole.
 def Net.wrap_some(
-  own: Bool,
   -yours: hash.Hash,
   from: net.Addr,
   -now: word.U64,
+  -seen: word.U64,
   -q: net.Part,
   -kind: Char,
   -part: net.Part,
   -data: bytes.Bytes
 ) -> {
-  (Net.holds(own, yours, from, now, part), Some{(kind, data)})
-  == Net.wrap(own, yours, from, now, q, kind, (part, Some{data}))
+  (Net.holds(yours, from, now, seen, part), Some{(kind, data)})
+  == Net.wrap(yours, from, now, seen, q, kind, (part, Some{data}))
   : net.Net & Maybe<&1, Char & bytes.Bytes>
 }:
-  match own:
-    case True{}:
-      -T = net.Net & Maybe<&1, Char & bytes.Bytes>
-      -M = Maybe<&1, Char & bytes.Bytes>
-      -rest = List.replicate(net.Part, 16n, net.Part.zero())
-      -new = Net.guest(from, now, part)
-      -old = Net.guest(from, now, q)
-      -made = {Some{(kind, data)} : M}
-      -G = {(Net.holds(True{}, yours, from, now, part), made) : T}
-      %Addr.same_self(from) : {
-        G
-        == (
-          net.Net{
-            Nil{}, 0, yours, [Bool.pick(net.Peer, _, new, old)], rest,
-            word.Tip{}, word.Tip{}
-          },
-          made
-        )
-        : T
-      }
-      {==}
-    case False{}:
-      {==}
+  -T = net.Net & Maybe<&1, Char & bytes.Bytes>
+  -M = Maybe<&1, Char & bytes.Bytes>
+  -new = Net.guest(from, now, part)
+  -old = Net.guest(from, now, q)
+  -made = {Some{(kind, data)} : M}
+  -G = {(Net.holds(yours, from, now, seen, part), made) : T}
+  %Addr.same_self(from) : {
+    G
+    == (
+      net.Net{
+        Nil{}, 0, yours, [Bool.pick(net.Peer, _, new, old)], seen, word.Tip{},
+        word.Tip{}
+      },
+      made
+    )
+    : T
+  }
+  {==}
 
 # Such a Net gives a packet of a message of more than one packet, of its
 # peer, to Net.recv.part.
 def Net.recv_known(
-  -own: Bool,
   -yours: hash.Hash,
   from: net.Addr,
   -now: word.U64,
+  -seen: word.U64,
   -p: net.Part,
   -packet: bytes.Bytes,
   -index: U32,
@@ -16757,42 +16721,30 @@ def Net.recv_known(
   n1: {False{} == U32.is_eq(count, 1) : Bool}
 ) -> {
   net.Net.recv.part(
-    Net.holds(own, yours, from, now, p),
-    now,
-    from,
+    Net.holds(yours, from, now, seen, p),
     0,
     index,
     count,
     Chr{net.Bytes.at(packet, 0n)},
     bytes.Bytes.drop(7n, packet),
-    Net.guest(from, now, Bool.pick(net.Part, own, p, net.Part.zero())),
-    Net.own(net.Bytes.at(packet, 0n))
+    Net.guest(from, now, p)
   )
   == net.Net.recv.go(
-    Net.holds(own, yours, from, now, p),
-    now,
-    from,
-    packet,
-    0,
-    index,
-    count,
-    True{}
+    Net.holds(yours, from, now, seen, p), from, packet, 0, index, count, True{}
   )
   : net.Net & Maybe<&1, Char & bytes.Bytes>
 }:
   -T = net.Net & Maybe<&1, Char & bytes.Bytes>
   -M = Maybe<&2, net.Peer>
-  -h = Net.holds(own, yours, from, now, p)
-  -g = Net.guest(from, now, Bool.pick(net.Part, own, p, net.Part.zero()))
+  -h = Net.holds(yours, from, now, seen, p)
+  -g = Net.guest(from, now, p)
   -kb = net.Bytes.at(packet, 0n)
   -body = bytes.Bytes.drop(7n, packet)
-  -part = net.Net.recv.part(
-    h, now, from, 0, index, count, Chr{kb}, body, g, Net.own(kb)
-  )
+  -part = net.Net.recv.part(h, 0, index, count, Chr{kb}, body, g)
   %n1 : {
     part
     == net.Net.recv.one(
-      h, now, from, 0, index, count, kb, body, _, net.Net.find(h, from)
+      h, 0, index, count, kb, body, _, net.Net.find(h, from)
     )
     : T
   }
@@ -16800,8 +16752,6 @@ def Net.recv_known(
     part
     == net.Net.recv.one(
       h,
-      now,
-      from,
       0,
       index,
       count,
@@ -16814,15 +16764,15 @@ def Net.recv_known(
   }
   {==}
 
-# That Net.recv.go gives a packet of a message of more than one, at a
-# net n that holds the part q of it, to the part p, and wraps what
-# Part.take.go makes of it.
+# That Net.recv.go gives a packet of a message of more than one, the
+# packet `seen` of those put in parts, at a net n that holds the part q
+# of it, to the part p, and wraps what Part.take.go makes of it.
 def Net.Takes(
-  own: Bool,
   n: net.Net,
   yours: hash.Hash,
   now: word.U64,
   from: net.Addr,
+  seen: word.U64,
   q: net.Part,
   p: net.Part,
   packet: bytes.Bytes,
@@ -16831,119 +16781,78 @@ def Net.Takes(
 ) -> Data:
   {
     Net.wrap(
-      own,
       yours,
       from,
       now,
+      seen,
       q,
       Chr{net.Bytes.at(packet, 0n)},
-      net.Part.take.go(p, now, index, count, bytes.Bytes.drop(7n, packet))
+      net.Part.take.go(p, seen, index, count, bytes.Bytes.drop(7n, packet))
     )
-    == net.Net.recv.go(n, now, from, packet, 0, index, count, True{})
+    == net.Net.recv.go(n, from, packet, 0, index, count, True{})
     : net.Net & Maybe<&1, Char & bytes.Bytes>
   }
 
-# Such a Net gives a packet of the message 0 of `from`, of more than one
-# packet, to the part that it holds for it.
+# Such a Net gives a packet of the message 0, of more than one packet,
+# to the part that it holds for it: one more packet put in parts.
 def Net.recv_finds(
-  own: Bool,
   -yours: hash.Hash,
   -now: word.U64,
-  +from: net.Addr,
+  from: net.Addr,
+  -seen: word.U64,
   -packet: bytes.Bytes,
   -index: U32,
   -count: U32,
   -have: U32,
   -last: Nat,
-  -seen: word.U64,
+  -was: word.U64,
   -acc: bytes.Bytes,
   +nz: {True{} == U32.is_ne(count, 0) : Bool},
   n1: {False{} == U32.is_eq(count, 1) : Bool}
-) -> (
-  {own == Net.own(net.Bytes.at(packet, 0n)) : Bool} ->
-  Net.Takes(
-    own,
-    Net.holds(
-      own, yours, from, now, net.Part{from, 0, count, have, last, seen, acc}
-    ),
-    yours,
-    now,
-    from,
-    net.Part{from, 0, count, have, last, seen, acc},
-    net.Part{from, 0, count, have, last, seen, acc},
-    packet,
-    index,
-    count
-  )
+) -> Net.Takes(
+  Net.holds(yours, from, now, seen, net.Part{0, count, have, last, was, acc}),
+  yours,
+  now,
+  from,
+  word.U64.add(seen, word.U64{1, 0}),
+  net.Part{0, count, have, last, was, acc},
+  net.Part{0, count, have, last, was, acc},
+  packet,
+  index,
+  count
 ):
-  match own:
-    case True{}:
-      -T = net.Net & Maybe<&1, Char & bytes.Bytes>
-      -p = {net.Part{from, 0, count, have, last, seen, acc} : net.Part}
-      -h = Net.holds(True{}, yours, from, now, p)
-      -g = Net.guest(from, now, p)
-      -k = {Chr{net.Bytes.at(packet, 0n)} : Char}
-      -body = bytes.Bytes.drop(7n, packet)
-      -W = Net.wrap(
-        True{}, yours, from, now, p, k, net.Part.take.go(
-          p, now, index, count, body
-        )
+  -T = net.Net & Maybe<&1, Char & bytes.Bytes>
+  -p = {net.Part{0, count, have, last, was, acc} : net.Part}
+  -next = word.U64.add(seen, word.U64{1, 0})
+  -h = Net.holds(yours, from, now, seen, p)
+  -g = Net.guest(from, now, p)
+  -k = {Chr{net.Bytes.at(packet, 0n)} : Char}
+  -body = bytes.Bytes.drop(7n, packet)
+  -W = Net.wrap(
+    yours, from, now, next, p, k, net.Part.take.go(p, next, index, count, body)
+  )
+  %Net.recv_known(yours, from, now, seen, p, packet, index, count, n1) : {
+    W == _ : T
+  }
+  %Part.find_first(count, have, last, was, acc, nz) : {
+    W == Net.recv.at(h, 0, index, count, k, body, g, _) : T
+  }
+  %Part.same_self(count, have, last, was, acc, nz) : {
+    W
+    == net.Net.recv.end(
+      Net.holds(yours, from, now, next, p), g, 0n, k, net.Part.take(
+        p, next, 0, index, count, body, _
       )
-      ow =>
-        %Net.recv_known(
-          True{}, yours, from, now, p, packet, index, count, n1
-        ) : {W == _ : T}
-        %ow : {
-          W
-          == net.Net.recv.part(h, now, from, 0, index, count, k, body, g, _)
-          : T
-        }
-        %Part.same_self(from, count, have, last, seen, acc, nz) : {
-          W
-          == net.Net.recv.own(h, g, k, net.Part.take(
-            p, now, from, 0, index, count, body, _
-          ))
-          : T
-        }
-        {==}
-    case False{}:
-      -T = net.Net & Maybe<&1, Char & bytes.Bytes>
-      -p = {net.Part{from, 0, count, have, last, seen, acc} : net.Part}
-      -h = Net.holds(False{}, yours, from, now, p)
-      -g = Net.guest(from, now, net.Part.zero())
-      -k = {Chr{net.Bytes.at(packet, 0n)} : Char}
-      -body = bytes.Bytes.drop(7n, packet)
-      -W = Net.wrap(
-        False{}, yours, from, now, p, k, net.Part.take.go(
-          p, now, index, count, body
-        )
-      )
-      ow =>
-        %Net.recv_known(
-          False{}, yours, from, now, p, packet, index, count, n1
-        ) : {W == _ : T}
-        %ow : {
-          W
-          == net.Net.recv.part(h, now, from, 0, index, count, k, body, g, _)
-          : T
-        }
-        %Part.find_first(from, count, have, last, seen, acc, nz) : {
-          W == Net.recv.at(h, now, from, 0, index, count, k, body, _) : T
-        }
-        %Part.same_self(from, count, have, last, seen, acc, nz) : {
-          W
-          == net.Net.recv.end(h, 0n, k, net.Part.take(
-            p, now, from, 0, index, count, body, _
-          ))
-          : T
-        }
-        {==}
+    )
+    : T
+  }
+  {==}
 
 # Part.take.go, by whether the packet is the last and whether it makes
 # the message whole.
 def Part.take.by(
   p: net.Part,
-  now: word.U64,
+  seen: word.U64,
   index: U32,
   count: U32,
   +body: bytes.Bytes,
@@ -16951,27 +16860,21 @@ def Part.take.by(
   whole: Bool
 ) -> net.Part & Maybe<&1, bytes.Bytes>:
   match p:
-    case net.Part{from, name, c, have, last, seen, data}:
+    case net.Part{name, c, have, last, _, data}:
       +at = U32.to_nat(index)
       have = (have .|. (1 << at : U32) : U32)
       data = net.Bytes.copy(Nat.mul(at, net.CHUNK()), data, body)
       last = Bool.pick(Nat, ends, bytes.Bytes.size(body), last)
-      p = {net.Part{from, name, c, have, last, now, data} : net.Part}
+      p = {net.Part{name, c, have, last, seen, data} : net.Part}
       net.Part.take.end(p, count, whole)
 
 # What Part.take.end makes of a whole part of the message 0, whose bytes
 # before the last packet's are n.
-def Part.took(
-  from: net.Addr,
-  have: U32,
-  +body: bytes.Bytes,
-  now: word.U64,
-  n: Nat,
-  +data: bytes.Bytes
-) -> net.Part & Maybe<&1, bytes.Bytes>:
+def Part.took(have: U32, +body: bytes.Bytes, n: Nat, +data: bytes.Bytes) ->
+  net.Part & Maybe<&1, bytes.Bytes>:
   size = bytes.Bytes.size(body)
   whole = net.Bytes.fill(Nat.add(n, bytes.Bytes.size(body)), data)
-  ({net.Part{from, 0, 0, have, size, now, data} : net.Part}, Some{whole})
+  ({net.Part{0, 0, have, size, word.U64.zero(), data} : net.Part}, Some{whole})
 
 # That a part has the bytes of the packets before the packet i.
 def Net.Had(acc: bytes.Bytes, i: U32) -> Data:
@@ -16980,13 +16883,12 @@ def Net.Had(acc: bytes.Bytes, i: U32) -> Data:
 # A packet that is not the last, taken by a part that has the bytes of
 # those before it: its bytes come after them.
 def Part.take_mid(
-  -from: net.Addr,
-  -now: word.U64,
+  -seen: word.U64,
   -i: U32,
   -count: U32,
   -have: U32,
   -last: Nat,
-  -seen: word.U64,
+  -was: word.U64,
   acc: bytes.Bytes,
   +body: bytes.Bytes,
   inv: Net.Had(acc, i),
@@ -16996,12 +16898,11 @@ def Part.take_mid(
   (
     {
       net.Part{
-        from,
         0,
         U32.low(count),
         Walk.have(i, have),
         last,
-        now,
+        seen,
         bytes.Bytes.push(acc, body)
       }
       : net.Part
@@ -17009,8 +16910,8 @@ def Part.take_mid(
     None{}
   )
   == net.Part.take.go(
-    net.Part{from, 0, U32.low(count), have, last, seen, acc},
-    now,
+    net.Part{0, U32.low(count), have, last, was, acc},
+    seen,
     U32.low(i),
     U32.low(count),
     body
@@ -17021,17 +16922,17 @@ def Part.take_mid(
   -x = U32.low(i)
   -c = U32.low(count)
   -h = Walk.have(i, have)
-  -p = {net.Part{from, 0, c, have, last, seen, acc} : net.Part}
+  -p = {net.Part{0, c, have, last, was, acc} : net.Part}
   -all = bytes.Bytes.push(acc, body)
-  -q = {net.Part{from, 0, c, h, last, now, all} : net.Part}
+  -q = {net.Part{0, c, h, last, seen, all} : net.Part}
   -G = {(q, None{}) : T}
-  %nw : {G == Part.take.by(p, now, x, c, body, Walk.ends(i, count), _) : T}
-  %ne : {G == Part.take.by(p, now, x, c, body, _, False{}) : T}
+  %nw : {G == Part.take.by(p, seen, x, c, body, Walk.ends(i, count), _) : T}
+  %ne : {G == Part.take.by(p, seen, x, c, body, _, False{}) : T}
   %inv : {
     G
     == (
       {
-        net.Part{from, 0, c, h, last, now, net.Bytes.copy(_, acc, body)}
+        net.Part{0, c, h, last, seen, net.Bytes.copy(_, acc, body)}
         : net.Part
       },
       None{}
@@ -17039,20 +16940,20 @@ def Part.take_mid(
     : T
   }
   %Bytes.copy_end(acc, body) : {
-    G == ({net.Part{from, 0, c, h, last, now, _} : net.Part}, None{}) : T
+    G == ({net.Part{0, c, h, last, seen, _} : net.Part}, None{}) : T
   }
   {==}
 
 # The last packet, taken by a part that has the bytes of those before
-# it, makes the message whole: those bytes, then its own.
+# it, makes the message whole: those bytes, then its own. The part waits
+# for no message, and was seen at no packet.
 def Part.take_end(
-  -from: net.Addr,
-  -now: word.U64,
+  -seen: word.U64,
   -i: U32,
   -count: U32,
   -have: U32,
   -last: Nat,
-  -seen: word.U64,
+  -was: word.U64,
   +acc: bytes.Bytes,
   +body: bytes.Bytes,
   inv: Net.Had(acc, i),
@@ -17065,12 +16966,11 @@ def Part.take_end(
   (
     {
       net.Part{
-        from,
         0,
         0,
         Walk.have(i, have),
         bytes.Bytes.size(body),
-        now,
+        word.U64.zero(),
         bytes.Bytes.push(acc, body)
       }
       : net.Part
@@ -17078,8 +16978,8 @@ def Part.take_end(
     Some{bytes.Bytes.push(acc, body)}
   )
   == net.Part.take.go(
-    net.Part{from, 0, U32.low(count), have, last, seen, acc},
-    now,
+    net.Part{0, U32.low(count), have, last, was, acc},
+    seen,
     U32.low(i),
     U32.low(count),
     body
@@ -17090,26 +16990,22 @@ def Part.take_end(
   -x = U32.low(i)
   -c = U32.low(count)
   -h = Walk.have(i, have)
-  -p = {net.Part{from, 0, c, have, last, seen, acc} : net.Part}
+  -p = {net.Part{0, c, have, last, was, acc} : net.Part}
   -all = bytes.Bytes.push(acc, body)
   -n = bytes.Bytes.size(body)
-  -q = {net.Part{from, 0, 0, h, n, now, all} : net.Part}
+  -q = {net.Part{0, 0, h, n, word.U64.zero(), all} : net.Part}
   -G = {(q, Some{all}) : T}
   -at = Nat.mul(U32.to_nat(x), 1017n)
-  %w : {G == Part.take.by(p, now, x, c, body, Walk.ends(i, count), _) : T}
-  %e : {G == Part.take.by(p, now, x, c, body, _, True{}) : T}
+  %w : {G == Part.take.by(p, seen, x, c, body, Walk.ends(i, count), _) : T}
+  %e : {G == Part.take.by(p, seen, x, c, body, _, True{}) : T}
   %m : {
     G
-    == Part.took(
-      from, h, body, now, Nat.mul(_, 1017n), net.Bytes.copy(at, acc, body)
-    )
+    == Part.took(h, body, Nat.mul(_, 1017n), net.Bytes.copy(at, acc, body))
     : T
   }
-  %inv : {
-    G == Part.took(from, h, body, now, _, net.Bytes.copy(_, acc, body)) : T
-  }
+  %inv : {G == Part.took(h, body, _, net.Bytes.copy(_, acc, body)) : T}
   %Bytes.copy_end(acc, body) : {
-    G == Part.took(from, h, body, now, bytes.Bytes.size(acc), _) : T
+    G == Part.took(h, body, bytes.Bytes.size(acc), _) : T
   }
   %Bytes.fill_push(acc, body) : {G == (q, Some{_}) : T}
   {==}
@@ -17128,32 +17024,32 @@ def Net.fine_any(
     case False{}:
       no
 
-# What Net.recv makes of a packet that is not the last: a Net that
-# holds, in its part, the packet's bytes after those before, and no
-# message.
+# What Net.recv makes of a packet that is not the last, the packet `seen`
+# of those put in parts: a Net that holds, in its part, the packet's
+# bytes after those before, and no message.
 def Net.recv_mid(
-  +own: Bool,
   -n: net.Net,
   -yours: hash.Hash,
   -now: word.U64,
   from: net.Addr,
+  -seen: word.U64,
   -kind: Char,
   -i: U32,
   -count: U32,
   -have: U32,
   -last: Nat,
-  -seen: word.U64,
+  -was: word.U64,
   +acc: bytes.Bytes,
   +d: bytes.Bytes,
   -q: net.Part,
   hgo: Net.Takes(
-    own,
     n,
     yours,
     now,
     from,
+    seen,
     q,
-    net.Part{from, 0, U32.low(count), have, last, seen, acc},
+    net.Part{0, U32.low(count), have, last, was, acc},
     Net.packet(kind, i, count, bytes.Bytes.take(1017n, d)),
     U32.low(i),
     U32.low(count)
@@ -17165,19 +17061,18 @@ def Net.recv_mid(
   nw: {False{} == Walk.whole(i, have, count) : Bool}
 ) -> {
   (
-    Net.holds(own, yours, from, now, net.Part{
-      from,
+    Net.holds(yours, from, now, seen, net.Part{
       0,
       U32.low(count),
       Walk.have(i, have),
       last,
-      now,
+      seen,
       bytes.Bytes.push(acc, bytes.Bytes.take(1017n, d))
     }),
     None{}
   )
   == net.Net.recv(
-    n, now, from, Net.packet(kind, i, count, bytes.Bytes.take(1017n, d))
+    n, from, Net.packet(kind, i, count, bytes.Bytes.take(1017n, d))
   )
   : net.Net & Maybe<&1, Char & bytes.Bytes>
 }:
@@ -17188,11 +17083,10 @@ def Net.recv_mid(
   -ch = bytes.Bytes.take(1017n, d)
   -k = {Chr{U32.low(Char.to_u32(kind))} : Char}
   -all = bytes.Bytes.push(acc, ch)
-  -p = {net.Part{from, 0, c, Walk.have(i, have), last, now, all} : net.Part}
-  -G = {(Net.holds(own, yours, from, now, p), None{}) : T}
+  -p = {net.Part{0, c, Walk.have(i, have), last, seen, all} : net.Part}
+  -G = {(Net.holds(yours, from, now, seen, p), None{}) : T}
   %Net.recv_opens(
     n,
-    now,
     from,
     kind,
     i,
@@ -17206,46 +17100,45 @@ def Net.recv_mid(
   ) : {G == _ : T}
   %hgo : {G == _ : T}
   %Part.take_mid(
-    from,
-    now,
+    seen,
     i,
     count,
     have,
     last,
-    seen,
+    was,
     acc,
     bytes.Bytes.take(1017n, d),
     inv,
     ne,
     nw
-  ) : {G == Net.wrap(own, yours, from, now, q, k, _) : T}
-  Net.wrap_none(own, yours, from, now, q, k, p)
+  ) : {G == Net.wrap(yours, from, now, seen, q, k, _) : T}
+  Net.wrap_none(yours, from, now, seen, q, k, p)
 
 # What Net.recv makes of the last packet: the message, the bytes of the
 # packets before and then its own.
 def Net.recv_end(
-  +own: Bool,
   -n: net.Net,
   -yours: hash.Hash,
   -now: word.U64,
   from: net.Addr,
+  -seen: word.U64,
   -kind: Char,
   -i: U32,
   -count: U32,
   -have: U32,
   -last: Nat,
-  -seen: word.U64,
+  -was: word.U64,
   +acc: bytes.Bytes,
   +ch: bytes.Bytes,
   -q: net.Part,
   hgo: Net.Takes(
-    own,
     n,
     yours,
     now,
     from,
+    seen,
     q,
-    net.Part{from, 0, U32.low(count), have, last, seen, acc},
+    net.Part{0, U32.low(count), have, last, was, acc},
     Net.packet(kind, i, count, ch),
     U32.low(i),
     U32.low(count)
@@ -17261,18 +17154,17 @@ def Net.recv_end(
   }
 ) -> {
   (
-    Net.holds(own, yours, from, now, net.Part{
-      from,
+    Net.holds(yours, from, now, seen, net.Part{
       0,
       0,
       Walk.have(i, have),
       bytes.Bytes.size(ch),
-      now,
+      word.U64.zero(),
       bytes.Bytes.push(acc, ch)
     }),
     Some{({Chr{U32.low(Char.to_u32(kind))} : Char}, bytes.Bytes.push(acc, ch))}
   )
-  == net.Net.recv(n, now, from, Net.packet(kind, i, count, ch))
+  == net.Net.recv(n, from, Net.packet(kind, i, count, ch))
   : net.Net & Maybe<&1, Char & bytes.Bytes>
 }:
   -T = net.Net & Maybe<&1, Char & bytes.Bytes>
@@ -17281,13 +17173,14 @@ def Net.recv_end(
   -k = {Chr{U32.low(Char.to_u32(kind))} : Char}
   -all = bytes.Bytes.push(acc, ch)
   -p = {
-    net.Part{from, 0, 0, Walk.have(i, have), bytes.Bytes.size(ch), now, all}
+    net.Part{
+      0, 0, Walk.have(i, have), bytes.Bytes.size(ch), word.U64.zero(), all
+    }
     : net.Part
   }
-  -G = {(Net.holds(own, yours, from, now, p), Some{(k, all)}) : T}
+  -G = {(Net.holds(yours, from, now, seen, p), Some{(k, all)}) : T}
   %Net.recv_opens(
     n,
-    now,
     from,
     kind,
     i,
@@ -17297,10 +17190,10 @@ def Net.recv_end(
     Net.fine_any(bytes.Bytes.has(1017n, ch), x, c, no, yes)
   ) : {G == _ : T}
   %hgo : {G == _ : T}
-  %Part.take_end(
-    from, now, i, count, have, last, seen, acc, ch, inv, e, w, m
-  ) : {G == Net.wrap(own, yours, from, now, q, k, _) : T}
-  Net.wrap_some(own, yours, from, now, q, k, p, all)
+  %Part.take_end(seen, i, count, have, last, was, acc, ch, inv, e, w, m) : {
+    G == Net.wrap(yours, from, now, seen, q, k, _) : T
+  }
+  Net.wrap_some(yours, from, now, seen, q, k, p, all)
 
 # The message
 # -----------
@@ -17347,9 +17240,10 @@ def Net.inv_next(
   %inv : {a == Nat.add(1017n, _) : Nat}
   Bytes.size_chunk(acc, d, h)
 
-# One that holds the bytes of the packets before i, given the packet i
-# and the l after it, the first first, makes the message whole: those
-# bytes, then the bytes d that the packets were cut from.
+# One that holds the bytes of the packets before i, given the packet i,
+# the packet `seen` of those put in parts, and the l after it, the first
+# first, makes the message whole: those bytes, then the bytes d that the
+# packets were cut from.
 def Net.feeds(
   l: Nat,
   -n: net.Net,
@@ -17358,22 +17252,23 @@ def Net.feeds(
   +from: net.Addr,
   +kind: Char,
   -now: word.U64,
+  -seen: word.U64,
   +i: U32,
   +count: U32,
   +have: U32,
   -last: Nat,
-  -seen: word.U64,
+  -was: word.U64,
   +acc: bytes.Bytes,
   +d: bytes.Bytes,
   -q: net.Part,
   hgo: Net.Takes(
-    Net.own(U32.low(Char.to_u32(kind))),
     n,
     yours,
     now,
     from,
+    seen,
     q,
-    net.Part{from, 0, U32.low(count), have, last, seen, acc},
+    net.Part{0, U32.low(count), have, last, was, acc},
     Net.packet(kind, i, count, bytes.Bytes.take(1017n, d)),
     U32.low(i),
     U32.low(count)
@@ -17392,7 +17287,6 @@ def Net.feeds(
   match l:
     case 0n:
       -M = Maybe<&1, Char & bytes.Bytes>
-      +own = Net.own(U32.low(Char.to_u32(kind)))
       -k = {Chr{U32.low(Char.to_u32(kind))} : Char}
       -ch = bytes.Bytes.take(1017n, d)
       -p = Net.packet(kind, i, count, ch)
@@ -17411,17 +17305,17 @@ def Net.feeds(
           Some{(k, bytes.Bytes.push(acc, _))} == feed : M
         }
         %Net.recv_end(
-          own,
           n,
           yours,
           now,
           from,
+          seen,
           kind,
           i,
           count,
           have,
           last,
-          seen,
+          was,
           acc,
           bytes.Bytes.take(1017n, d),
           q,
@@ -17445,7 +17339,6 @@ def Net.feeds(
     case 1n+p:
       -B = Bool
       -M = Maybe<&1, Char & bytes.Bytes>
-      +own = Net.own(U32.low(Char.to_u32(kind)))
       -k = {Chr{U32.low(Char.to_u32(kind))} : Char}
       -ch = bytes.Bytes.take(1017n, d)
       -rest = bytes.Bytes.drop(1017n, d)
@@ -17453,7 +17346,7 @@ def Net.feeds(
       -c = U32.low(count)
       -h = Walk.have(i, have)
       -all = bytes.Bytes.push(acc, ch)
-      -part = {net.Part{from, 0, c, h, last, now, all} : net.Part}
+      -part = {net.Part{0, c, h, last, seen, all} : net.Part}
       -feed = laws.Laws.feed(
         Net.cut(2n+p, to, kind, 0, i, count, d, Nil{}), n, now, from, None{}
       )
@@ -17471,17 +17364,17 @@ def Net.feeds(
                   Some{(k, _)} == feed : M
                 }
                 %Net.recv_mid(
-                  own,
                   n,
                   yours,
                   now,
                   from,
+                  seen,
                   kind,
                   i,
                   count,
                   have,
                   last,
-                  seen,
+                  was,
                   acc,
                   d,
                   q,
@@ -17500,25 +17393,26 @@ def Net.feeds(
                 }
                 Net.feeds(
                   p,
-                  Net.holds(own, yours, from, now, part),
+                  Net.holds(yours, from, now, seen, part),
                   yours,
                   to,
                   from,
                   kind,
                   now,
+                  word.U64.add(seen, word.U64{1, 0}),
                   (i + 1 : U32),
                   count,
                   Walk.have(i, have),
                   last,
-                  now,
+                  seen,
                   bytes.Bytes.push(acc, bytes.Bytes.take(1017n, d)),
                   bytes.Bytes.drop(1017n, d),
                   part,
                   Net.recv_finds(
-                    own,
                     yours,
                     now,
                     from,
+                    seen,
                     Net.packet(
                       kind, next, count, bytes.Bytes.take(1017n, rest)
                     ),
@@ -17526,11 +17420,11 @@ def Net.feeds(
                     c,
                     h,
                     last,
-                    now,
+                    seen,
                     all,
                     nz,
                     n1
-                  )({==}),
+                  ),
                   em,
                   w,
                   Net.inv_next(i, acc, d, Bytes.has_less(1017n, d, j), s, inw),
@@ -17552,25 +17446,17 @@ def Nat.max_one(q: Nat) -> {
     case 1n+p:
       {==}
 
-# The parts of a Net.
-def Net.parts(n: net.Net) -> List<&2, net.Part>:
-  match n:
-    case net.Net{sent, name, secret, peers, parts, owed, paid}:
-      parts
-
 # None of k parts that took nothing waits for a message.
-def Part.find_none(k: Nat, -from: net.Addr, -i: Nat) -> {
+def Part.find_none(k: Nat, -i: Nat) -> {
   None{}
-  == net.Part.find.go(
-    List.replicate(net.Part, k, net.Part.zero()), 0, from, i
-  )
+  == net.Part.find.go(List.replicate(net.Part, k, net.Part.zero()), 0, i)
   : Maybe<&2, Nat>
 }:
   match k:
     case 0n:
       {==}
     case 1n+p:
-      Part.find_none(p, from, 1n+i)
+      Part.find_none(p, 1n+i)
 
 # None of k parts that took nothing was written before a part that was
 # written at 0.
@@ -17606,189 +17492,86 @@ def Part.old_first(k: Nat) -> {
 def Part.find_old(
   -parts: List<&2, net.Part>,
   -name: U32,
-  -from: net.Addr,
-  e: {None{} == net.Part.find.go(parts, name, from, 0n) : Maybe<&2, Nat>},
+  e: {None{} == net.Part.find.go(parts, name, 0n) : Maybe<&2, Nat>},
   f: {
     0n == net.Part.old(parts, 0n, 0n, word.U64{4294967295, 4294967295}) : Nat
   }
-) -> {0n == net.Part.find(parts, name, from) : Nat}:
+) -> {0n == net.Part.find(parts, name) : Nat}:
   %e : {0n == net.Part.find.end(parts, _) : Nat}
   f
 
-# The place of a message among 16 parts that took nothing is the first.
-def Part.find_zero(-from: net.Addr) -> {
-  0n
-  == net.Part.find(
-    List.replicate(net.Part, 1n+15n, net.Part.zero()), 0, from
-  )
+# The place of a message among 8 parts that took nothing is the first.
+def Part.find_zero() -> {
+  0n == net.Part.find(List.replicate(net.Part, 1n+7n, net.Part.zero()), 0)
   : Nat
 }:
   Part.find_old(
-    List.replicate(net.Part, 1n+15n, net.Part.zero()),
+    List.replicate(net.Part, 1n+7n, net.Part.zero()),
     0,
-    from,
-    Part.find_none(1n+15n, from, 0n),
-    Part.old_first(15n)
+    Part.find_none(1n+7n, 0n),
+    Part.old_first(7n)
   )
 
-# And so among parts that are those.
-def Part.find_given(
-  -parts: List<&2, net.Part>,
-  -from: net.Addr,
-  p: {
-    List.replicate(net.Part, 1n+15n, net.Part.zero()) == parts
-    : List<&2, net.Part>
-  }
-) -> {0n == net.Part.find(parts, 0, from) : Nat}:
-  %p : {0n == net.Part.find(_, 0, from) : Nat}
-  Part.find_zero(from)
-
-# A Net whose 16 parts took nothing gives a packet of the message 0, no
-# answer, to its first part.
-def Net.part_zero(
-  n: net.Net,
-  -now: word.U64,
-  -from: net.Addr,
-  -index: U32,
-  -count: U32,
-  -kind: Char,
-  -body: bytes.Bytes,
-  -g: net.Peer,
-  p: {
-    List.replicate(net.Part, 1n+15n, net.Part.zero()) == Net.parts(n)
-    : List<&2, net.Part>
-  }
-) -> {
-  Net.recv.at(n, now, from, 0, index, count, kind, body, 0n)
-  == net.Net.recv.part(n, now, from, 0, index, count, kind, body, g, False{})
-  : net.Net & Maybe<&1, Char & bytes.Bytes>
-}:
-  match n:
-    case net.Net{sent, m, secret, peers, parts, owed, paid}:
-      -T = net.Net & Maybe<&1, Char & bytes.Bytes>
-      -N = {net.Net{sent, m, secret, peers, parts, owed, paid} : net.Net}
-      -at = Net.recv.at(N, now, from, 0, index, count, kind, body, 0n)
-      %Part.find_given(parts, from, p) : {
-        at == Net.recv.at(N, now, from, 0, index, count, kind, body, _) : T
-      }
-      {==}
-
 # The Net that Net.meet makes of one that took nothing: it knows the peer
-# `from`, and neither that peer's part nor its 16 took a packet.
+# `from`, none of whose 8 parts took a packet.
 def Net.met(yours: hash.Hash, now: word.U64, from: net.Addr) -> net.Net:
-  rest = List.replicate(net.Part, 16n, net.Part.zero())
-  net.Net{
-    Nil{}, 0, yours, [Net.guest(from, now, net.Part.zero())], rest,
-    word.Tip{}, word.Tip{}
-  }
+  Net.holds(yours, from, now, word.U64.zero(), net.Part.zero())
 
 def Net.meet_is(-yours: hash.Hash, -now: word.U64, from: net.Addr) -> {
   Net.met(yours, now, from) == net.Net.meet(net.Net.init(yours), now, from)
   : net.Net
 }:
-  -rest = List.replicate(net.Part, 16n, net.Part.zero())
   -new = net.Peer.new(from, now, False{})
   -g = Net.guest(from, now, net.Part.zero())
   %Addr.same_self(from) : {
     Net.met(yours, now, from)
     == net.Net{
-      Nil{}, 0, yours, [Bool.pick(net.Peer, _, g, new)], rest, word.Tip{},
-      word.Tip{}
+      Nil{}, 0, yours, [Bool.pick(net.Peer, _, g, new)], word.U64.zero(),
+      word.Tip{}, word.Tip{}
     }
     : net.Net
   }
   {==}
 
-# That Net gives the first packet of a message of more than one to a
-# part, which becomes the message's.
+# That Net gives the first packet of a message of more than one, the
+# first put in parts, to its peer's first part, which becomes the
+# message's.
 def Net.recv_first(
-  own: Bool,
-  yours: hash.Hash,
-  now: word.U64,
-  +from: net.Addr,
+  -yours: hash.Hash,
+  -now: word.U64,
+  from: net.Addr,
   -packet: bytes.Bytes,
   -index: U32,
   -count: U32,
   n1: {False{} == U32.is_eq(count, 1) : Bool}
-) -> (
-  {own == Net.own(net.Bytes.at(packet, 0n)) : Bool} ->
-  Net.Takes(
-    own,
-    Net.met(yours, now, from),
-    yours,
-    now,
-    from,
-    net.Part.zero(),
-    net.Part{from, 0, count, 0, 0n, word.U64.zero(), bytes.BNil{}},
-    packet,
-    index,
-    count
-  )
+) -> Net.Takes(
+  Net.met(yours, now, from),
+  yours,
+  now,
+  from,
+  word.U64.add(word.U64.zero(), word.U64{1, 0}),
+  net.Part.zero(),
+  net.Part{0, count, 0, 0n, word.U64.zero(), bytes.BNil{}},
+  packet,
+  index,
+  count
 ):
-  match own:
-    case True{}:
-      -T = net.Net & Maybe<&1, Char & bytes.Bytes>
-      -z = net.Part.zero()
-      -p = {
-        net.Part{from, 0, count, 0, 0n, word.U64.zero(), bytes.BNil{}}
-        : net.Part
-      }
-      -h = Net.holds(True{}, yours, from, now, z)
-      -g = Net.guest(from, now, z)
-      -k = {Chr{net.Bytes.at(packet, 0n)} : Char}
-      -body = bytes.Bytes.drop(7n, packet)
-      -W = Net.wrap(
-        True{}, yours, from, now, z, k, net.Part.take.go(
-          p, now, index, count, body
-        )
-      )
-      ow =>
-        %Net.recv_known(
-          True{}, yours, from, now, z, packet, index, count, n1
-        ) : {W == _ : T}
-        %ow : {
-          W
-          == net.Net.recv.part(h, now, from, 0, index, count, k, body, g, _)
-          : T
-        }
-        {==}
-    case False{}:
-      -T = net.Net & Maybe<&1, Char & bytes.Bytes>
-      -z = net.Part.zero()
-      -p = {
-        net.Part{from, 0, count, 0, 0n, word.U64.zero(), bytes.BNil{}}
-        : net.Part
-      }
-      -h = Net.holds(False{}, yours, from, now, z)
-      -g = Net.guest(from, now, z)
-      -k = {Chr{net.Bytes.at(packet, 0n)} : Char}
-      -body = bytes.Bytes.drop(7n, packet)
-      -W = Net.wrap(
-        False{}, yours, from, now, z, k, net.Part.take.go(
-          p, now, index, count, body
-        )
-      )
-      ow =>
-        %Net.recv_known(
-          False{}, yours, from, now, z, packet, index, count, n1
-        ) : {W == _ : T}
-        %ow : {
-          W
-          == net.Net.recv.part(h, now, from, 0, index, count, k, body, g, _)
-          : T
-        }
-        %Net.part_zero(
-          Net.holds(False{}, yours, from, now, net.Part.zero()),
-          now,
-          from,
-          index,
-          count,
-          k,
-          body,
-          g,
-          {==}
-        ) : {W == _ : T}
-        {==}
+  -T = net.Net & Maybe<&1, Char & bytes.Bytes>
+  -z = net.Part.zero()
+  -p = {net.Part{0, count, 0, 0n, word.U64.zero(), bytes.BNil{}} : net.Part}
+  -seen = word.U64.add(word.U64.zero(), word.U64{1, 0})
+  -h = Net.met(yours, now, from)
+  -g = Net.guest(from, now, z)
+  -k = {Chr{net.Bytes.at(packet, 0n)} : Char}
+  -body = bytes.Bytes.drop(7n, packet)
+  -W = Net.wrap(
+    yours, from, now, seen, z, k, net.Part.take.go(p, seen, index, count, body)
+  )
+  %Net.recv_known(
+    yours, from, now, word.U64.zero(), z, packet, index, count, n1
+  ) : {W == _ : T}
+  %Part.find_zero() : {W == Net.recv.at(h, 0, index, count, k, body, g, _) : T}
+  {==}
 
 # More than one packet, 32 at the most, are not one.
 def Net.more_one(p: Nat, le: {True{} == Nat.is_le(2n+p, 32n) : Bool}) -> {
@@ -17865,7 +17648,6 @@ def Net.more_one(p: Nat, le: {True{} == Nat.is_le(2n+p, 32n) : Bool}) -> {
 # once: the Net is as it was.
 def Net.recv_alone(
   -n: net.Net,
-  -now: word.U64,
   -from: net.Addr,
   -kind: Char,
   -i: U32,
@@ -17877,7 +17659,7 @@ def Net.recv_alone(
   one: {True{} == U32.is_eq(U32.low(count), 1) : Bool}
 ) -> {
   (n, Some{({Chr{U32.low(Char.to_u32(kind))} : Char}, ch)})
-  == net.Net.recv(n, now, from, Net.packet(kind, i, count, ch))
+  == net.Net.recv(n, from, Net.packet(kind, i, count, ch))
   : net.Net & Maybe<&1, Char & bytes.Bytes>
 }:
   -T = net.Net & Maybe<&1, Char & bytes.Bytes>
@@ -17888,7 +17670,6 @@ def Net.recv_alone(
   -G = {(n, Some{(k, ch)}) : T}
   %Net.recv_opens(
     n,
-    now,
     from,
     kind,
     i,
@@ -17901,8 +17682,6 @@ def Net.recv_alone(
     G
     == net.Net.recv.one(
       n,
-      now,
-      from,
       0,
       x,
       c,
@@ -18015,7 +17794,6 @@ def Net.whole_one(
     wh => m =>
       %Net.recv_alone(
         hears,
-        now,
         from,
         kind,
         0,
@@ -18054,7 +17832,6 @@ def Net.whole_more(
   -hears = net.Net.meet(net.Net.init(yours), now, from)
   -count = U32.from_nat(2n+p)
   -cut = Net.cut(2n+p, to, kind, 0, 0, count, data, Nil{})
-  +own = Net.own(U32.low(Char.to_u32(kind)))
   %Net.sends(mine, to, kind, data) : {
     Some{(k, data)} == laws.Laws.feed(_, hears, now, from, None{}) : M
   }
@@ -18080,6 +17857,7 @@ def Net.whole_more(
     from,
     kind,
     now,
+    word.U64.add(word.U64.zero(), word.U64{1, 0}),
     0,
     U32.from_nat(2n+p),
     0,
@@ -18089,7 +17867,6 @@ def Net.whole_more(
     data,
     net.Part.zero(),
     Net.recv_first(
-      own,
       yours,
       now,
       from,
@@ -18099,7 +17876,7 @@ def Net.whole_more(
       U32.low(0),
       U32.low(U32.from_nat(2n+p)),
       Net.more_one(p, le)
-    )({==}),
+    ),
     em,
     Walk.at(1n+p, le),
     {==},
