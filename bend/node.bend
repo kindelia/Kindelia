@@ -1228,39 +1228,38 @@ def Pool.same(pool: List<&2, Pend>, +name: hash.Hash, +at: Nat) ->
         u => Pool.same(pool, name, 1n+at)
       )
 
-def Pend.read.not() -> Result<&2, &2, String, Pend> & Maybe<&2, Nat>:
+def Pend.read.not() -> Result<&2, &2, String, tx.Tx> & Maybe<&2, Nat>:
   (Fail{"not a transaction"}, None{})
 
-def Pend.read.end(+t: tx.Tx, digest: hash.Hash, same: Maybe<&2, Nat>) ->
-  Result<&2, &2, String, Pend> & Maybe<&2, Nat>:
+def Pend.read.end(t: tx.Tx, same: Maybe<&2, Nat>) ->
+  Result<&2, &2, String, tx.Tx> & Maybe<&2, Nat>:
   match same:
     case Some{place}:
       (Fail{"already in the pool"}, Some{place})
     case None{}:
-      key = sign.Sign.open(Tx.sign(t), digest)
-      (Done{Pend{t, key, 0, 0, word.U64.zero()}}, None{})
+      (Done{t}, None{})
 
-def Pend.read.new(+n: Node, +t: tx.Tx, digest: hash.Hash, sums: Bool) ->
-  Result<&2, &2, String, Pend> & Maybe<&2, Nat>:
+def Pend.read.new(n: Node, +t: tx.Tx, sums: Bool) ->
+  Result<&2, &2, String, tx.Tx> & Maybe<&2, Nat>:
   match sums:
     case False{}:
       Pend.read.not()
     case True{}:
       same = Pool.same(Node.get.pool(n), tx.Tx.hash(t), 0n)
-      Pend.read.end(t, digest, same)
+      Pend.read.end(t, same)
 
 def Pend.read.sum(+n: Node, +t: tx.Tx, cheap: Bool) ->
-  Result<&2, &2, String, Pend> & Maybe<&2, Nat>:
+  Result<&2, &2, String, tx.Tx> & Maybe<&2, Nat>:
   match cheap:
     case False{}:
       Pend.read.not()
     case True{}:
-      +digest = tx.Tx.digest(Node.get.home(n), t)
+      digest = tx.Tx.digest(Node.get.home(n), t)
       sums = Nat.is_eq(sign.Hash.sum(digest), sign.SIGN_SUM())
-      Pend.read.new(n, t, digest, sums)
+      Pend.read.new(n, t, sums)
 
 def Pend.read.tx(n: Node, small: Bool, r: Maybe<&2, tx.Tx> & bytes.Reader) ->
-  Result<&2, &2, String, Pend> & Maybe<&2, Nat>:
+  Result<&2, &2, String, tx.Tx> & Maybe<&2, Nat>:
   match r:
     case (None{}, r):
       Pend.read.not()
@@ -1272,11 +1271,10 @@ def Pend.read.tx(n: Node, small: Bool, r: Maybe<&2, tx.Tx> & bytes.Reader) ->
       holds = word.U64.is_le(word.U64.from_nat(tx.Tx.bytes(t)), size)
       Pend.read.sum(n, t, small && done && light && short && holds)
 
-# Reads a Tx's bytes: the Tx, as one of the pool; or why it is none, and
-# the place of its equal in the pool. The cheap checks come first: the
-# signature's is the last.
+# Reads a Tx's bytes: the Tx, without opening its signature; or why it is
+# none, and the place of its equal in the pool.
 def Pend.read(n: Node, +data: bytes.Bytes) ->
-  Result<&2, &2, String, Pend> & Maybe<&2, Nat>:
+  Result<&2, &2, String, tx.Tx> & Maybe<&2, Nat>:
   size = word.U64.from_nat(bytes.Bytes.size(data))
   small = word.U64.is_le(size, block.BLOCK_SIZE())
   Pend.read.tx(n, small, tx.Tx.read()(bytes.Left{data}))
@@ -1919,13 +1917,59 @@ def Node.tx.read(
       size = List.length(&2, Pend, Node.get.pool(n))
       Node.tx.takes(n, data, from, w, Pool.takes(n, w, size))
 
+def Pend.open.poor(why: Maybe<&2, String>) -> Bool:
+  match why:
+    case None{}:
+      False{}
+    case Some{why}:
+      String.eq(why, Pool.poor())
+
+def Pend.open.key(n: Node, +t: tx.Tx) ->
+  Result<&2, &2, String, Pend> & Maybe<&2, Nat>:
+  digest = tx.Tx.digest(Node.get.home(n), t)
+  key = sign.Sign.open(Tx.sign(t), digest)
+  (Done{Pend{t, key, 0, 0, word.U64.zero()}}, None{})
+
+def Pend.open.room(
+  +n: Node, t: tx.Tx, probe: Pend, size: Nat, full: Bool
+) -> Result<&2, &2, String, Pend> & Maybe<&2, Nat>:
+  match full:
+    case False{}:
+      Pend.open.key(n, t)
+    case True{}:
+      word.Bool.if(
+        Result<&2, &2, String, Pend> & Maybe<&2, Nat>,
+        Nat.is_lt(Pool.least(n, probe), size),
+        u => Pend.open.key(n, t),
+        u => (Fail{"the pool is full, and pays more"}, None{})
+      )
+
+# Opens a parsed Tx's signature only once its account can pay and the pool
+# has room for it.
+def Pend.open(
+  +n: Node,
+  read: Result<&2, &2, String, tx.Tx> & Maybe<&2, Nat>
+) -> Result<&2, &2, String, Pend> & Maybe<&2, Nat>:
+  match read:
+    case (Fail{why}, same):
+      (Fail{why}, same)
+    case (Done{+t}, _):
+      +size = List.length(&2, Pend, Node.get.pool(n))
+      +probe = {Pend{t, chain.Hash.none(), 0, 0, word.U64.zero()} : Pend}
+      word.Bool.if(
+        Result<&2, &2, String, Pend> & Maybe<&2, Nat>,
+        Pend.open.poor(Pool.takes(n, probe, size)),
+        u => (Fail{Pool.poor()}, None{}),
+        u => Pend.open.room(n, t, probe, size, Nat.is_eq(size, POOL_SIZE()))
+      )
+
 # Takes a Tx's bytes, from a peer or a wallet (from None): True if it
 # joined the pool, or waits in it and a wallet gives it again, in a second
 # when it was not told: then it is told to the peers, and waits for the
 # next block that is built; False if not. The node's `why` says which.
 def Node.tx(+n: Node, +data: bytes.Bytes, from: Maybe<&2, net.Addr>) ->
   Node & Bool:
-  Node.tx.read(n, data, from, Pend.read(n, data))
+  Node.tx.read(n, data, from, Pend.open(n, Pend.read(n, data)))
 
 # Acts, the last first, after these packets, the first first.
 def Acts.sent(sent: List<&2, net.Sent>, acts: List<&2, Act>) -> List<&2, Act>:

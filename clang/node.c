@@ -328,18 +328,17 @@ static u32 wait_more(const Wait* a, const Wait* b) {
        > (u128)b->tx.fees * wait_share(a->tx.work, a->tx.size);
 }
 
-// Whether the Tx w can land after the best block and the first `size` Txs
-// of the pool: its account has the coin for their fees and its own, and
-// its key is the account's after them. If not, n->why says.
-static u32 pool_takes(Node* n, const Wait* w, u32 size) {
+// Whether w's account has the coin for the first `size` Txs of the pool
+// and its own; *key is the account's key after them. If not, n->why says.
+static u32 pool_pays(Node* n, const Wait* w, u32 size, Hash* key) {
   Entry from = state_get(chain_root(&n->chain), w->tx.from);
-  Hash  key  = from.key;
   u64   coin = from.coin;
   u32   ok   = from.kind == USER;
+  *key       = from.key;
   for (u32 i = 0; ok && i < size; i++) {
     Wait* before = &n->pool[i];
     if (hash_same(before->tx.from, w->tx.from)) {
-      key   = before->tx.next;
+      *key  = before->tx.next;
       ok    = coin >= before->tx.fees;
       coin -= ok ? before->tx.fees : 0;
     }
@@ -348,7 +347,11 @@ static u32 pool_takes(Node* n, const Wait* w, u32 size) {
     snprintf(n->why, sizeof n->why, "the account cannot pay the fee");
     return 0;
   }
-  if (!hash_same(key, w->key)) {
+  return 1;
+}
+
+static u32 pool_signed(Node* n, Hash key, Hash mine) {
+  if (!hash_same(key, mine)) {
     snprintf(n->why, sizeof n->why, "the signature is not of the account's "
              "key, after the transactions of it that wait");
     return 0;
@@ -356,9 +359,17 @@ static u32 pool_takes(Node* n, const Wait* w, u32 size) {
   return 1;
 }
 
+// Whether the Tx w can land after the best block and the first `size` Txs
+// of the pool: its account has the coin for their fees and its own, and
+// its key is the account's after them. If not, n->why says.
+static u32 pool_takes(Node* n, const Wait* w, u32 size) {
+  Hash key;
+  return pool_pays(n, w, size, &key) && pool_signed(n, key, w->key);
+}
+
 // Reads a Tx's bytes: 1, and the Tx over a copy of them in *w; or 0, and
-// n->why says (*same: its equal in the pool). The cheap checks come first:
-// the signature's is the last.
+// n->why says (*same: its equal in the pool). The signature is not opened
+// here: node_tx opens it only once the account can pay and the pool has room.
 static u32 wait_read(Node* n, const u8* data, u64 size, Wait* w,
                      Wait** same) {
   *w = (Wait){.data = malloc(size + 1), .size = size};
@@ -380,7 +391,6 @@ static u32 wait_read(Node* n, const u8* data, u64 size, Wait* w,
     free(w->data);
     return 0;
   }
-  w->key = tx_key(&w->tx);
   return 1;
 }
 
@@ -560,18 +570,24 @@ static u32 node_tx(Node* n, const u8* data, u64 size, Addr* from) {
     }
     same->told = time_now();
   } else {
-    u32 ok = pool_takes(n, &w, n->pool_size);
+    Hash key;
+    u32  least = n->pool_size;
+    u32  ok    = pool_pays(n, &w, n->pool_size, &key);
     if (ok && n->pool_size == POOL_SIZE) {
-      u32 least = pool_least(n, &w);
-      ok = least < n->pool_size;
-      if (ok) {
-        pool_drop(n, least);
-      }
+      least = pool_least(n, &w);
+      ok    = least < n->pool_size;
       snprintf(n->why, sizeof n->why, "the pool is full, and pays more");
+    }
+    if (ok) {
+      w.key = tx_key(&w.tx);
+      ok    = pool_signed(n, key, w.key);
     }
     if (!ok) {
       free(w.data);
       return 0;
+    }
+    if (least < n->pool_size) {
+      pool_drop(n, least);
     }
     w.told = time_now();
     pool_put(n, w, n->pool_size);
