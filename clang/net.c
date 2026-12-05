@@ -57,6 +57,7 @@ typedef struct {
   u32  name;
   u32  count;
   u32  have;
+  u8   kind;
   u64  last;
   u64  seen;
   u8   data[32 * 1017];
@@ -295,7 +296,11 @@ static u32 net_recv(Net* net, u8* kind, Addr* from, Reader* r) {
   if (!part->count || part->name != name) {
     part->name  = name;
     part->count = count;
+    part->kind  = *kind;
     part->have  = 0;
+    part->last  = 0;
+  } else if (part->count != count || part->kind != *kind) {
+    return 0;
   }
   part->seen  = ++net->seen;
   part->have |= (u32)1 << index;
@@ -303,7 +308,7 @@ static u32 net_recv(Net* net, u8* kind, Addr* from, Reader* r) {
   if (index == count - 1) {
     part->last = (u64)n - 7;
   }
-  if (part->count != count || part->have != (u32)(((u64)1 << count) - 1)) {
+  if (part->have != (u32)(((u64)1 << count) - 1)) {
     return 0;
   }
   *r = (Reader){part->data, (u64)(count - 1) * CHUNK + part->last, 0};

@@ -950,6 +950,26 @@ law net_whole:
   -fits: Type = {Nat.is_le(bytes.Bytes.size(data), most) == True{} : Bool}
   (fits -> {made == Some{(k, data)} : Made})
 
+# A packet whose count or kind disagrees with an open part of that name is
+# dropped, leaving the Net unchanged and delivering no message.
+law net_mismatch:
+  for +n: net.Net
+  for +p: net.Peer
+  for +name: U32
+  for +index: U32
+  for +count: U32
+  for +kind: Char
+  for +body: bytes.Bytes
+  -parts: List<&2, net.Part> = net.Peer.parts(p)
+  -at: Nat = net.Part.find(parts, name)
+  -part: net.Part = Maybe.default(
+    &2, net.Part, List.get(&2, net.Part, parts, at), net.Part.zero()
+  )
+  -same: Type = {net.Part.same(part, name) == True{} : Bool}
+  -bad: Type = {net.Part.fits(part, count, kind) == False{} : Bool}
+  -R: Type = net.Net & Maybe<&1, Char & bytes.Bytes>
+  (same -> bad -> {net.Net.recv.part(n, name, index, count, kind, body, p) == (n, None{}) : R})
+
 # Node
 # ----
 #
