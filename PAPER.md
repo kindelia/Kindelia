@@ -116,9 +116,8 @@ mathematical proofs live together:
   the code that runs.
 - **Protocol:** Consensus is designed to be specified by formal laws in Bend
   and proved across mirrored clients in Bend and Lean, alongside reference
-  clients in C, TypeScript, Go, and other languages. (The C client is built and
-  tested; the laws, proofs, and Bend-to-NanoBend pipeline are not built yet:
-  see Section 5.)
+  clients in C, TypeScript, Go, and other languages. The laws of the Bend
+  model and their proofs can be checked as described in Section 5.
 
 ### 1.5 Speed and Its Tradeoffs
 
@@ -480,9 +479,20 @@ No mainnet is live. A reference C client (9,355 lines) runs local and multi-node
 test networks on macOS and Linux, including node, miner, wallet, and block
 explorer. Remaining work before launch:
 
-- **Formal verification:** The protocol laws, Bend and Lean proofs, and the
-  Bend-to-NanoBend compilation pipeline are not built yet; the C client is
-  tested, not proved.
+- **Formal verification.** [LAWS.bend](bend/LAWS.bend) states the laws of
+  the Bend model. [PROOF.bend](bend/PROOF.bend) supplies their proofs.
+  To check them from the Kindelia repository root, use Bun 1.4.5, set
+  `BEND_SRC` to a checkout of [Bend at 4537704](https://github.com/bendlang/bend/tree/453770473aacaae7334e189034713dcfd82f4562),
+  and export `BENDTT` as the path to the kernel executable built from that
+  checkout's `bend2/bendtt.lean` with Lean 4.34.0.
+
+  ```sh
+  bun "$BEND_SRC/bend2/main.ts" bend/PROOF.bend --verdict
+  ```
+
+  A successful kernel check prints `ALL PROOFS CHECK`. Proving the C
+  implementation against the model and building the Bend-to-NanoBend
+  compilation pipeline remain future work.
 - **Metering:** The stack a run can use per unit of work is measured (under 16
   bytes), not proved.
 - **Linear loading:** Loading code is measured linear in input size, not
