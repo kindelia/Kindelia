@@ -1617,33 +1617,51 @@ def Wallet.room(+a: Args, hex: String) -> IO(word.U64):
     kind : String <- Wallet.said(entry, "kind")
     return Wallet.room.of(a, kind)
 
-# The units of the digits after a number's dot: the first is worth
-# `place`, each next a tenth of the one before.
+# The units of the digits after a number's dot, each worth a tenth of
+# the one before, while `place` is over a unit: the units, and the text
+# after those digits.
 def Wallet.units.go(text: String, +units: word.U64, +place: word.U64) ->
-  word.U64:
+  word.U64 & String:
   match text:
     case SNil{}:
-      units
-    case SCon{+c, t}:
+      (units, SNil{})
+    case SCon{+c, +t}:
+      +next = word.U64.div(place, word.U64{10, 0})
       d = word.U64.from_u32((Char.to_u32(c) - 48 : U32))
-      more = word.U64.add(units, word.U64.mul(d, place))
+      more = word.U64.add(units, word.U64.mul(d, next))
+      on = Char.is_digit(c) && word.U64.is_lt(word.U64{1, 0}, place)
       word.Bool.if(
-        word.U64,
-        Char.is_digit(c),
-        u => Wallet.units.go(t, more, word.U64.div(place, word.U64{10, 0})),
-        u => units
+        word.U64 & String,
+        on,
+        u => Wallet.units.go(t, more, next),
+        u => (units, SCon{c, t})
       )
 
-def Wallet.units.end(r: word.U64 & String) -> word.U64:
+def Wallet.units.end(+ki: String, +whole: word.U64, r: word.U64 & String) ->
+  Result<&2, &2, String, word.U64>:
   match r:
-    case (whole, dot):
-      units = word.U64.mul(whole, block.KI())
-      place = word.U64.div(block.KI(), word.U64{10, 0})
-      Wallet.units.go(String.skip(dot, 46), units, place)
+    case (units, rest):
+      most = word.U64.div(word.U64.not(word.U64.zero()), block.KI())
+      digit = Char.is_digit(Chr{word.String.at(ki, 0n)})
+      ok = digit && word.U64.is_lt(whole, most) && String.is_empty(rest)
+      why = String.append("not a number of Ki: ", ki)
+      Bool.pick(Result<&2, &2, String, word.U64>, ok, Done{units}, Fail{why})
 
-# A number of Ki, as "12" or "0.5", in units.
-def Wallet.units(ki: String) -> word.U64:
-  Wallet.units.end(word.U64.read(ki, 10))
+def Wallet.units.dot(+ki: String, r: word.U64 & String) ->
+  Result<&2, &2, String, word.U64>:
+  match r:
+    case (+whole, +dot):
+      +point = U32.is_eq(word.String.at(dot, 0n), 46)
+      skip = point && Char.is_digit(Chr{word.String.at(dot, 1n)})
+      dot = Bool.pick(String, skip, String.drop(dot, 1n), dot)
+      units = word.U64.mul(whole, block.KI())
+      Wallet.units.end(ki, whole, Wallet.units.go(dot, units, block.KI()))
+
+# A number of Ki, as "12" or "0.5", in units. Fails unless the text is
+# all of one, with 6 decimals at most, under 2^64 units: a payment is
+# signed once, so a text that reads as another number must not be sent.
+def Wallet.units(+ki: String) -> Result<&2, &2, String, word.U64>:
+  Wallet.units.dot(ki, word.U64.read(ki, 10))
 
 def Wallet.addr.go(hex: String, addr: Maybe<&2, hash.Hash>) ->
   Result<&2, &2, String, String>:
@@ -1832,9 +1850,9 @@ def Main.call.room(+a: Args, send: Bool) -> IO(word.U64):
 # kindelia send TO KI, kindelia call ADDR KI [NUMBER]..: a send is a
 # call with no number.
 def Main.call(+a: Args, send: Bool) -> IO(U32):
-  coin = Wallet.units(Args.at(a, 1n))
   do IO<U32>:
     addr : String <- Wallet.must(String, Wallet.addr(Args.at(a, 0n)))
+    coin : word.U64 <- Wallet.must(word.U64, Wallet.units(Args.at(a, 1n)))
     actn : String = Actn.send(addr, coin, Wallet.data(a, 2n))
     cells : word.U64 <- Main.call.room(a, send)
     Wallet.send(Args.ask(a, cells, Args.work(a)), Wallet.body(actn))

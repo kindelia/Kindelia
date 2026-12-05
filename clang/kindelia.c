@@ -506,13 +506,21 @@ static u64 wallet_room(Args* a, const char* hex) {
        : a->cells;
 }
 
-// A number of Ki, as "12" or "0.5", in units.
+// A number of Ki, as "12" or "0.5", in units. Dies unless the word is all
+// of one, with 6 decimals at most, under 2^64 units: a payment is signed
+// once, so a word that reads as another number must not be sent.
 static u64 wallet_units(const char* ki) {
   char* dot;
-  u64   units = strtoull(ki, &dot, 10) * KI;
-  u64   place = KI / 10;
-  for (dot += *dot == '.'; isdigit((u8)*dot); dot++, place /= 10) {
+  u64   whole = strtoull(ki, &dot, 10);
+  u64   units = whole * KI;
+  u64   place = KI;
+  dot += *dot == '.' && isdigit((u8)dot[1]);
+  for (; place > 1 && isdigit((u8)*dot); dot++) {
+    place /= 10;
     units += (u64)(*dot - '0') * place;
+  }
+  if (!isdigit((u8)*ki) || whole >= UINT64_MAX / KI || *dot) {
+    die("not a number of Ki: %s", ki);
   }
   return units;
 }
