@@ -201,6 +201,8 @@ static u32 peer_head(Chain* c, Peer* p, const u8* head) {
 // steps over those that it has), and the walk is worth more than the best
 // block; or, of a line with marks, its goal is, and the walk ends at its
 // mark. Once the tree has such a walk whole, the next starts after it.
+// The proof is over once the best block is worth its goal: its marks are
+// forgotten.
 static u32 peer_wants(Chain* c, Peer* p) {
   while (p->took < p->size && chain_find(c, p->line[p->took]) != NOWHERE) {
     p->took++;
@@ -212,6 +214,7 @@ static u32 peer_wants(Chain* c, Peer* p) {
   u32  ends = p->size && hash_same(p->line[p->size - 1], mark);
   if (p->goal <= chain_work(c)) {
     p->goal = 0;
+    p->full = 0;
   } else if (ends && p->took == p->size) {
     p->mark++;
     p->goal = p->mark < p->full ? p->goal : 0;
