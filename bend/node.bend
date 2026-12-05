@@ -2443,16 +2443,27 @@ def Node.held.took(
       )
 
 # Tries the block held at a place again: the node, and whether it joined.
+# One whose parent is not known is left unread: the chain would leave it.
 def Node.held.one(+n: Node, +i: Nat, h: Maybe<&2, Held>) -> Node & Bool:
   match h:
     case None{}:
       (n, False{})
     case Some{Held{+data, hash}}:
-      best = chain.Chain.tip(Node.get.chain(n))
+      +c = Node.get.chain(n)
+      +prev = chain.Head.at(data, 0n)
+      lone = U32.is_eq(chain.Chain.find(c, prev), chain.NOWHERE())
+      lone = lone && Bool.not(chain.Hash.zero(prev))
+      best = chain.Chain.tip(c)
       none = {None{} : Maybe<&2, Held>}
       held = List.set(&2, Maybe<&2, Held>, Node.get.held(n), i, none)
-      r = Node.add(Node.set.held(n, held), data)
-      Node.held.took(r, i, data, hash, best)
+      word.Bool.if(
+        Node & Bool,
+        lone,
+        u => (n, False{}),
+        u => Node.held.took(
+          Node.add(Node.set.held(n, held), data), i, data, hash, best
+        )
+      )
 
 def Node.held.next(
   r: Node & Bool, again: Bool, rest: Node -> Bool -> Node & Bool
