@@ -911,8 +911,10 @@ What the client does not do yet, and what is not decided.
     fills one keeps honest Txs or peers out.
 11. **The wallet's file** only grows. Why: disk, twice a Tx's bytes a
     line, 2.3 KB a payment.
-12. **No proofs.** Why: a rule wrong at the start is wrong for ever. The
-    laws in Bend, and `bend/`, are being written.
+12. **Agreement between model and implementation.** A rule wrong at the
+    start is wrong for ever. [PROOF.bend](bend/PROOF.bend) proves the stated
+    laws of the Bend model. A proof that the C client implements that model
+    remains open. See [PAPER.md, Section 5](PAPER.md#5-status).
 13. **Parallel sync** is not built. Why: a new node replays the chain on
     one core. A body may send to computed addresses, so a run's targets
     are not known before it.
