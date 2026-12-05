@@ -232,11 +232,19 @@ static int node_run(Args* a) {
     if (!hash_read(mine, &n.mine)) {
       die("--mine takes an address: 64 hex digits");
     }
-    n.mining = 1;
-    for (u64 i = 0; i < opt_numb("--threads"); i++) {
+    u64 want = opt_numb("--threads");
+    u64 live = 0;
+    for (u64 i = 0; i < want; i++) {
       pthread_t miner;
-      pthread_create(&miner, NULL, job_mine, &n.job);
+      if (!pthread_create(&miner, NULL, job_mine, &n.job)) {
+        live++;
+      }
     }
+    if (live < want) {
+      fprintf(stderr, "kindelia: started %llu of %llu mining threads\n",
+              live, want);
+    }
+    n.mining = live > 0;
   }
   signal(SIGPIPE, SIG_IGN);
   printf("network %llu:%u, %llu blocks, UDP %llu, explorer http://%s:%llu/\n",
