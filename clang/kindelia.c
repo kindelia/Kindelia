@@ -35,7 +35,7 @@
 // -----
 
 // An option: its name, and its value, the one given or else this one.
-// One that is OFF takes no value: given, it is ON.
+// One whose value is OFF or ON takes no value: given, it is ON.
 typedef struct {
   const char* name;
   const char* value;
@@ -143,7 +143,7 @@ static Args args_read(int argc, char** argv) {
       a.word[a.size++] = argv[i];
     } else if (!o->name) {
       die("unknown option %s", argv[i]);
-    } else if (o->value == OFF) {
+    } else if (o->value == OFF || o->value == ON) {
       o->value = ON;
     } else {
       o->value = ++i < argc ? argv[i] : "";
