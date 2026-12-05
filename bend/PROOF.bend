@@ -2503,11 +2503,11 @@ def laws.hash_read(h, rest):
       match i j:
         case word.U64{U32{+a}, U32{+b}} word.U64{U32{+c}, U32{+d}}:
           match k l:
-            case word.U64{U32{+e}, U32{+f}} word.U64{U32{+g}, U32{+h}}:
+            case word.U64{U32{+e}, U32{+f}} word.U64{U32{+g}, U32{+v}}:
               +i = {word.U64{U32{a}, U32{b}} : word.U64}
               +j = {word.U64{U32{c}, U32{d}} : word.U64}
               +k = {word.U64{U32{e}, U32{f}} : word.U64}
-              +l = {word.U64{U32{g}, U32{h}} : word.U64}
+              +l = {word.U64{U32{g}, U32{v}} : word.U64}
               -m = word.U64.from_bytes(word.U64.bytes(i))
               -n = word.U64.from_bytes(word.U64.bytes(j))
               -o = word.U64.from_bytes(word.U64.bytes(k))
@@ -14884,7 +14884,7 @@ def Hash.drop_pushed(h: hash.Hash, -rest: bytes.Bytes, -m: Nat) -> {
       match i j:
         case word.U64{U32{a}, U32{b}} word.U64{U32{c}, U32{d}}:
           match k l:
-            case word.U64{U32{e}, U32{f}} word.U64{U32{g}, U32{h}}:
+            case word.U64{U32{e}, U32{f}} word.U64{U32{g}, U32{v}}:
               {==}
 
 # The keys of Txs written after bytes are those bytes, then the keys' own.
@@ -19375,7 +19375,7 @@ def Pool.bare_from(
       {==}
     case Some{state.User{+key, +coin}}:
       Pool.bare_go(at, all, key, coin, t, k, u, l, s)
-    case Some{state.Cont{c, m, s}}:
+    case Some{state.Cont{c, m, v}}:
       {==}
     case Some{state.Busy{}}:
       {==}
