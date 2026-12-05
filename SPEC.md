@@ -79,7 +79,7 @@ M4 core [U].
 ## 3. Bytes
 
 - A `U64` is 8 bytes, the low byte first [T]. A `Hash` is 32 bytes.
-- `a | b` below joins bytes. `H(x)` is SHA3-256 of the bytes `x`.
+- `a | b` below joins bytes.
 - To a program a Hash is four U64: its bytes 8 by 8, each low byte first.
 - As a number (proof of work) a Hash is its 32 bytes, the low byte first.
 - Bit `i` of a Hash is bit `i mod 8` of byte `i / 8`, from the low bit.
@@ -99,9 +99,8 @@ about 2^196 hashes [U].
     sign    = link 0 | .. | link 31         link i = H^d[i](part i)
     opens to  H(H^(255 - d[0])(link 0) | .. | H^(255 - d[31])(link 31))
 
-`d[i]` is byte `i` of the digest. A signature is 1,024 bytes; it is good
-when the digest's bytes sum to 4,080 and it opens to the account's key.
-Signing and checking cost 4,080 hashes each.
+`d[i]` is byte `i` of the digest. A signature is 1,024 bytes. Signing and
+checking cost 4,080 hashes each.
 
 A secret signs once. Two signatures by one key leave a forgery at about
 2^49 hashes (median of 200 computed pairs; range 2^37 to 2^66).
@@ -369,8 +368,7 @@ Inst, its address. A contract that sends is not set by the sending [M].
     name   = H(bytes)
 
 An empty-bodied Tx is 1,128 bytes. The digest covers the network's two
-numbers, so a Tx signed for one network is no Tx on another [M]: else it
-is valid wherever its account has the same key and coin.
+numbers, so a Tx signed for one network is no Tx on another [M].
 
 A Tx is **valid** after a state when [T, A3]:
 
@@ -378,8 +376,13 @@ A Tx is **valid** after a state when [T, A3]:
 2. `size >= ` the Tx's bytes;
 3. the digest's bytes sum to 4,080, and `sign` opens to the account's key.
 
-Then, always: `coin -= fees`, `key := next`. A key signs once, so there is
-no nonce and no replay: the key a Tx was signed for is gone [T].
+Then, always: `coin -= fees`, `key := next`. There is no nonce [T]: a Tx
+is valid wherever its account has the key it was signed for and coin for
+the fee. So no Tx lands twice only while no key is an account's key
+twice: the wallet's duty, as "a secret signs once" is; the client checks
+nothing on `next`. With `next` the current key, a Tx sent once lands in
+every block while the coin pays its fee; back at an old key, every Tx
+that key signed can land again.
 
 Then the body runs (section 8): what loads is `body` up to its first zero
 byte (section 6), though every byte of it is the Tx's. If it **fails**, all
@@ -692,7 +695,7 @@ cells are forgotten, and each of the last 256 blocks holds its root (gap
 given back, 2^28 work of pairs cost 1.6 s of page faults on Linux x86-64
 (0.3 s now).
 
-**HTTP** (port 8420, this machine only unless `--open`) serves the explorer's
+**HTTP** (this machine only unless `--open`) serves the explorer's
 page, JSON (`/info /blocks /block/X /tx/HASH /txs /entry/ADDR /book /pool`),
 `POST /tx` (a Tx in hex) and `POST /check` (does this file load, and under
 which numbers; whether a Tx can carry it is the wallet's to say, which has the
@@ -741,7 +744,7 @@ of gap 4: no other was tried. The tests are not in the repository.
 
 - **1 s blocks** [T]: first inclusion is fast. Price: about 15% of blocks
   fork in the model, so an attacker needs 46%, not 50%.
-- **16 KiB** [T]: 517 GB a year; 32 KiB raised forks from 17% to 22%.
+- **16 KiB** [T]: 32 KiB raised forks from 17% to 22%.
 - **Two meters** [T]: work bounds time, size bounds space; no rate between a
   byte and a unit of work is frozen.
 - **A block carries its Txs whole** [T]: with hashes only, a node that lacks
@@ -750,8 +753,7 @@ of gap 4: no other was tried. The tests are not in the repository.
   (free spam); a reorg deeper than the wait steals the account; a second
   path in frozen code. It can be a wallet contract.
 - **Signature with no checksum chains** [T]: 2 chains fewer (1,088
-  bytes with them), and checking is exactly 4,080 hashes whatever the
-  digest.
+  bytes with them).
 - **Inst takes `argm`, and `init` is a function** [T]: a constant init adds
   a definition per configured contract; a first Send that configures can
   be sent by somebody else.

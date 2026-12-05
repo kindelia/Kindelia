@@ -276,9 +276,9 @@ Execution proceeds in two steps:
    of step 2 while keeping step 1.
 
 Because step 1 always commits on a valid signature, a broken body never traps a
-one-time key. No account nonces are needed: rotating `key` prevents replay, and
-a stuck transaction can be replaced by chaining a higher-fee transaction signed
-with `next`.
+one-time key. No account nonces are needed: rotating `key` prevents replay while
+the wallet never gives an account the same key twice, and a stuck transaction
+can be replaced by chaining a higher-fee transaction signed with `next`.
 
 ### 3.4 Execution and IO
 
