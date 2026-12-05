@@ -160,12 +160,14 @@ static Args args_read(int argc, char** argv) {
 // ----
 
 // The network of a directory: the one its `net` file names, or the one
-// asked for, or else a new test network that starts now.
+// asked for, or else a new test network that starts now. The file is
+// made only once that name has a ':': a bad one is not kept.
 static void node_network(void) {
   const char* dir = opt_text("--dir");
   const char* net = opt_text("--net");
   char  path[1024];
   char  text[64] = "";
+  u32   have = 0;
   snprintf(path, sizeof path, "%s/net", dir);
   FILE* f = fopen(path, "r");
   if (f) {
@@ -173,19 +175,23 @@ static void node_network(void) {
       text[0] = 0;
     }
     fclose(f);
+    have = 1;
+  } else if (net) {
+    snprintf(text, sizeof text, "%s", net);
   } else {
     snprintf(text, sizeof text, "%llu:%u", time_now(), TEST_LEVEL);
-    snprintf(text, sizeof text, "%s", net ? net : text);
+  }
+  char* colon = strchr(text, ':');
+  if (!colon || (net && strncmp(net, text, strlen(net)))) {
+    die("%s is of the network %s", dir, text);
+  }
+  if (!have) {
     f = fopen(path, "w");
     if (!f) {
       die("cannot write %s", path);
     }
     fprintf(f, "%s\n", text);
     fclose(f);
-  }
-  char* colon = strchr(text, ':');
-  if (!colon || (net && strncmp(net, text, strlen(net)))) {
-    die("%s is of the network %s", dir, text);
   }
   START = strtoull(text, NULL, 10);
   LEVEL = (u32)strtoull(colon + 1, NULL, 10);
