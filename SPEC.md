@@ -839,11 +839,11 @@ Runs were timed before births (gap 23).
   signature and the 16 KiB block.
 - A signature made, or opened: 1.8 ms each (before it is made, about
   1,000 salts are tried: not timed).
-- Replay of a year of full blocks, computed from the Dec 3 engine: about
-  29 core-days of runs, and no signature.
 - A key: 8,160 hashes, 3.6 ms. A file's load: 340 us of fixed time.
-- Lines: go-ethereum + Prysm 533,173; `clang/` 8,659. 62 times fewer.
-- Not measured: the orphan rate and the propagation numbers are a model.
+- The testnet (64 nodes, one per Mac, links delayed by a map of cities,
+  1 block/s; 7,476 blocks, Dec 5): a block is at the median node 40 ms
+  after its miner, at the 9th decile 75 ms; 3.9% of blocks are off the
+  best chain.
 
 ## 13. Gaps and open questions
 
@@ -864,8 +864,7 @@ What the client does not do yet, and what is not decided.
    2.1 GB touched, the same bytes on both processors.
 3. **Loader.** Why: a load slower than its bytes pay is an attack.
    Linear by measure, not proved. A file is refused for what it says,
-   never for a machine's limit: a load that runs out of its own stack or
-   of memory ends the process, with no verdict (gap 26).
+   never for a machine's limit (gap 26).
 4. **Engine.** Why: two nodes whose engines differ on one run split the
    chain. The node runs NanoBend compiled, in one pass, to arm64 or
    x86-64 code [T: the compiler alone]. Checked, not proved, under Apple
@@ -874,9 +873,10 @@ What the client does not do yet, and what is not decided.
    compiler's bug can split nodes.
 5. **State on disk.** Why: a node whose state outgrows its memory ends.
    One mapped file is agreed [T], not built. The state lives in memory
-   (the stored cells have 2^30 - 2^18, 16 GB; past it the process ends, no
-   verdict). The tree is on disk [M]: a year of empty blocks starts in
-   118 s in 10 MB; in memory, 111 s in 5.4 GB, over the testnet's 4.
+   (at most 2^30 - 2^18 stored cells of 28 bytes, 30 GB; 16 GB hold 571
+   million; past it the process ends, no verdict). The tree is on disk
+   [M]: a year of empty blocks starts in 118 s in 10 MB; in memory,
+   111 s in 5.4 GB, over the testnet's 4.
 6. **Prices are first values.** Why: a price too low is a slow block,
    and one too high a fee for nothing. They come from two machines (an
    M4, a Ryzen 9 7900X).
@@ -992,7 +992,8 @@ What the client does not do yet, and what is not decided.
     month (computed).
 26. **One Tx can end a node.** OPEN. Why: an attack on every node. The
     machine code of the files that a Tx names has 2^31 - 2^27 bytes of
-    memory, and a load that passes it ends the process, with no verdict.
+    memory, and a load that passes it, or its own stack, ends the
+    process, with no verdict.
     A Tx naming 226 copies of a file of 15,164 bytes did on x86-64. The
     cure [M], built: no call is inlined, for good, so a byte of file
     makes at most 156 bytes of code on arm64 and 111 on x86-64 (counted

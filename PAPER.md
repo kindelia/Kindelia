@@ -19,7 +19,7 @@ all five flaws, designed so version 1 is its final version. It starts from an
 empty ledger with no premine, no developer reward, and no upgrade mechanism.
 Every cryptographic step uses a single primitive, SHA3-256, making accounts
 quantum-resistant from block zero. A complete full node in C fits in < 10k
-lines, roughly 62x smaller than Ethereum's. Smart contracts run in NanoBend,
+lines, roughly 57x smaller than Ethereum's. Smart contracts run in NanoBend,
 the linear core of Bend, so they can be written and formally verified in the
 same language that executes on-chain. Blocks arrive every second with 2^28
 computation steps (roughly 160x Ethereum's raw arithmetic throughput), trading
@@ -80,14 +80,14 @@ requires both an execution client and a consensus client, spanning over half a
 million lines of code:
 
     Ethereum full node (go-ethereum + Prysm)    533,173 lines
-    Kindelia full node (C reference client)       8,659 lines
+    Kindelia full node (C reference client)       9,355 lines
 
 Almost no user can audit half a million lines, so in practice everyone trusts
 the few teams that maintain them. Complexity also hides consensus bugs and puts
 machine-checked verification out of reach.
 
 Kindelia's reference C client (virtual machine, miner, networking, wallet, and
-HTTP server) is roughly 62x smaller, small enough for one engineer to read
+HTTP server) is roughly 57x smaller, small enough for one engineer to read
 whole. It stays that small by leaving out everything a shared computer does not
 strictly need: Merkle state roots, light clients, receipts, event logs, storage
 slots, nonces, transaction types, fee markets, and human-readable names.
@@ -476,7 +476,7 @@ converged on one chain and confirmed all 80 submitted payments using roughly
 
 ## 5. Status
 
-No mainnet is live. A reference C client (8,659 lines) runs local and multi-node
+No mainnet is live. A reference C client (9,355 lines) runs local and multi-node
 test networks on macOS and Linux, including node, miner, wallet, and block
 explorer. Remaining work before launch:
 
