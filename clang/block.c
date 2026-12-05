@@ -5,9 +5,43 @@
 // work that was done to place them there. Its bytes, its head, its hash,
 // its difficulty, when it is valid and what it pays: SPEC.md, section 9.
 //
-// Here alone: `prev` is the hash of the block before, and `nonc` any
-// number, the miner's tries. A Diff holds a difficulty as mant = 2^10 + r
-// and expo = LEVEL + q - 10: the difficulty is mant * 2^expo.
+//   Block = (prev, time, nonc, mine, txns)
+//
+//   prev   the hash of the block before (the first block's is 32 zeros)
+//   time   its time, in seconds since 1970: its parent's at the least
+//   nonc   any number: the miner's tries
+//   mine   the address that gets the reward and the fees
+//   txns   the transactions
+//
+// Bytes: prev 32 | time 8 | nonc 8 | mine 32 | how many Txs 8 | the Txs.
+//
+// A block's head is the block with the hash of its Txs in their place:
+//
+//   Head = (prev, time, nonc, mine, pack)    pack = H(how many | Txs)
+//
+// Bytes: prev 32 | time 8 | nonc 8 | mine 32 | pack 32.
+//
+//   hash = H(H(prev | time | mine | pack) | nonc)
+//
+// so a miner hashes the transactions once, and 40 bytes per try. A block
+// is worth its difficulty (2^127 at the most, in a line's sum), and proves
+// it: hash * difficulty < 2^256, the hash read as a number, its first byte
+// lowest. The head alone proves it: what a line of blocks is worth is
+// known from 112 bytes a block, before any of its Txs is asked for.
+//
+// Block number `height` (the first is 0) is due `height` seconds after the
+// network started. A block's difficulty comes from the block before it,
+// never from itself: with x = height - (prev.time - START), how far ahead
+// of its hour the chain is (the first block's prev.time is START), the
+// difficulty doubles for every 2^10 blocks ahead, and is linear between
+// two doublings:
+//
+//   q          = floor(x / 2^10)
+//   r          = x mod 2^10
+//   difficulty = max(1, floor(D0 * (2^10 + r) * 2^q / 2^10))
+//
+// Here D0 = 2^LEVEL, and a Diff holds mant = 2^10 + r and
+// expo = LEVEL + q - 10: the difficulty is mant * 2^expo.
 
 // Types
 // -----

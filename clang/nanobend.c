@@ -11,8 +11,140 @@
 // keep.c inside, its command left out), taken as a library: a Book that
 // grows file by file, and a body (see Library, near the end).
 //
-// The language, its law, its numbers and what a run counts are in SPEC.md
-// (section 6). Here is what the compiled one does with them.
+// Each definition kept takes the Book's next number, and a later file,
+// whose names are its own, names it by "@" and that number, where a name
+// can stand: a type of another file is equal to itself only, and a
+// function of another file is called by its number, never inlined. One
+// file at a time is the body: loaded, run and replaced, it takes no
+// number. An error is a verdict (fail jumps to TRAP), and a load that
+// fails leaves the Book as it was, which can also go back to a mark
+// (book_undo); a value may outlive the runs (val_keep), and no run writes
+// its cells, so a run that fails is taken back by forgetting the cells it
+// was given (heap_back); and a value may come from outside the program,
+// so every pair taken apart is tested for being the only reference to a
+// fresh cell (path_open).
+//
+// Language
+// ========
+//
+// File ::= (Alias | Def)*
+//   Alias ::= Name "=" Type ";"           a type's name
+//   Def   ::= Name ":" Type ("→" Type)?   a function's type, or a constant's,
+//             "=" Fun ";"                 and its code
+//
+// Type ::=
+//   Bot ::= "⊥"                  the empty type
+//   Top ::= "⊤"                  the unit type
+//   And ::= Type "&" Type        pairs; binds tighter than "|"
+//   Sum ::= Type "|" Type        sums; both are right associative
+//   Fix ::= "μ" Name "." Type    a fixed point, equal to its unrolling
+//   Ref ::= Name | "(" Type ")"
+//
+// Fun ::=
+//   Lam ::= "λ" Name "." Fun     names the next value
+//   Era ::= "λ-" Name "." Fun    names it for no use: it is erased
+//   Dup ::= "λ+" Name "." Fun    names it for any number of uses
+//   Uni ::= "λ$" Fun             the next value is $
+//   Get ::= "λ!" Fun             it is (a, b): a comes next, then b
+//   Mat ::= "λ{" Arm Arm? "}"    it is -a or +a: a comes next, in that arm
+//   Exp                          the body, once no value is left
+//
+// Arm ::= ("-:" | "+:") Fun ";"  the "-:" arm first; the last ";" may go
+//
+// Exp ::=
+//   Var ::= Name                 a variable, or else a constant
+//   One ::= "$"                  : ⊤
+//   Inl ::= "-" x                : A | B, x : A
+//   Inr ::= "+" x                : A | B, x : B
+//   Tup ::= "(" x "," y ")"      : A & B; (x, y, z) is (x, (y, z)), (x) is x
+//   Cal ::= Name "(" Exp ")"     f(x, y) calls f on a pair
+//   Num ::= Dec | "0x" Hex       : U64; a number, in decimal or in hex
+//   Opr ::= "[" x Op y "]"       : U64, x, y : U64; by "==" or "<", : ⊤ | ⊤
+//
+// Op ::= "+" | "-" | "*^" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>"
+//      | "==" | "<"
+//
+// Name ::= 1 or more of [a-zA-Z0-9_], the first not a digit
+// Dec  ::= 1 or more of [0-9]
+// Hex  ::= 1 or more of [0-9a-fA-F]
+//
+// Where the name of a type, a constant or a function can stand, "@" and a
+// Dec stand for the definition of that number in the Book, which keeps
+// those of the files loaded before.
+//
+// "//" starts a comment. A function `f : A → B` is a tree of λs, as in HVM5:
+// its argument is the next value, each λ takes the next value, and what it
+// finds inside comes next, before the values that were left. A constant
+// `c : A` is a body alone, which stands for the constant where it is named:
+// by a name alone, below its definition, so no constant is part of itself.
+// A body's last definition is what its run enters. A value that goes to an
+// arm its λ{} leaves out ends the run: it has no arm.
+//
+// The law
+// -------
+//
+// On each path of a function, from its first λ to a body, the variable of
+// a λx. occurs once in the body, that of a λ-x. never, and that of a λ+x.
+// any number of times; a call's argument is part of the body. So a
+// function with no mark is linear: it copies and erases no value.
+//
+// Numbers
+// -------
+//
+// `U64` is a type's name that every file starts with, as if an alias
+// defined above its first line, which a file's own alias of that name
+// replaces: the numbers from 0 to 2^64 - 1. A number is written in
+// decimal, or in hex after "0x"; one of 2^64 or more is refused. An
+// operation is written in brackets, with its two operands: there is no
+// precedence, and after the first operand comes the operator, so `[a - b]`
+// is no injection. All arithmetic is unsigned, modulo 2^64, and total:
+//
+//   +  -  *    modulo 2^64            &  |  ^    bit by bit
+//   *^         the high 64 bits of the product, which has 128
+//   /  %       0 if y is 0            << >>      0 if y is 64 or more
+//   == <       -$ if it does not hold, +$ if it does
+//
+// A comparison gives a sum: a function branches on a number by taking that
+// sum with a λ{}. A number is a value like any other: named by λx., λ-x. or
+// λ+x., under the law, and an operation uses up both its operands.
+//
+// Evaluation
+// ==========
+//
+//   f(v)        (e the body that f's λs reach on v, naming w ..)
+//   ----
+//   e[x ← w ..]
+//
+// Calls are strict: an argument is a value before its function runs. A run
+// counts its work, the interactions:
+//
+//   1  a λ that takes a value: λx., λ-x., λ+x., λ$, λ!
+//   1  a λ{}; the λ of the arm it goes to counts its own
+//   1  an operation on numbers
+//   1  each pair, each sign and each number written: a pair of a call's
+//      argument too, though the call hands its parts, and a number that is
+//      an operation's operand
+//   1  a call that is not its body's last
+//   0  a call that is its body's last, a `$`, an erasure
+//
+// Every use of a `λ+x.` variable but one counts 1, operand or not: on each
+// path that runs, a variable used k times counts k - 1 (0 for k = 0). A
+// constant's mention is a call: 0 when it is its body's last, 1 when not.
+// Its body is paid at each mention either way. A path's counts are paid
+// together (Path): before its call that is not last, and at its return,
+// its last call or its missing arm.
+//
+// A run with a limit of work (FUEL) that would count past it ends, "out of
+// work". Every cell is made by something that counts, so a run's cells
+// are no more than its work; and each call counts, by itself or by its
+// function's λ: no run goes on without end and counts nothing. A run that
+// touches byte FLOW_MOST of its stack ends, "out of stack": the stack is
+// thought to stay under 16 bytes a count, and 72 a byte of its files; that
+// is measured, not proved.
+//
+// SPEC.md (section 6) says the language, its law, its numbers and what a
+// run counts as the chain's rule. Here is what the compiled one does with
+// them.
 //
 // Each definition is compiled, in one pass, to the processor's own code
 // (Assembler). A call's frame is a window of the stack: word 0 is for the
@@ -22,7 +154,8 @@
 // reaches the frame only when a call may need it there. A pair written
 // takes the next cell; but a call whose argument writes every pair of its
 // function's shape builds none of them: their parts come in slots
-// (head_new). And a body's last call reuses its frame.
+// (head_new). And a body's last call reuses its frame: a loop runs in
+// constant stack, and moves only the slots that change.
 //
 // A value is one word. A number is its 64 bits. Any other's low half is a
 // chain of up to CHAIN injections, the outermost lowest, under a leading 1;
@@ -100,7 +233,8 @@
 // An operation on numbers is one instruction of the processor, on its
 // operands' registers: its result takes the slot of an operand read for
 // the last time, or a new one, and a number written is part of the
-// instruction. A body's operations are counted with its λs.
+// instruction. A body's operations are counted with its λs. A
+// comparison's result is a sum, around $, in a new slot.
 
 #include <ctype.h>
 #include <errno.h>

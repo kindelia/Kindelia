@@ -2,10 +2,50 @@
 // ===
 //
 // How nodes talk: messages over UDP, cut in packets of 1,024 bytes at
-// most, to a few peers. None of this is the chain's rule. The packet, the
-// kinds of message, the parts in which a message is put together, and how
-// an address proves that it is a peer: SPEC.md, section 10 (Packets,
-// Peers).
+// most, to a few peers. None of this is the chain's rule: a node may talk
+// any way it likes. The packet, the kinds of message, the parts in which a
+// message is put together, and how an address proves that it is a peer:
+// SPEC.md, section 10 (Packets, Peers).
+//
+//   packet = kind 1 | name 4 | index 1 | count 1 | up to 1,017 bytes
+//
+// A message of `count` packets, 32 at the most and each but the last
+// full, is whole when all have come; `name` tells one sender's messages
+// apart. A packet lost is a message lost: what matters is asked again (a
+// node says its best block every second).
+//
+// A question ('n', 'g') has one answer, one message ('d', 'a'), and a peer
+// is asked one at a time: again once its answer came, or a second passed.
+// A message of more packets than one, a peer's alone, is put together in
+// one of that peer's own 8 parts, where a new one puts out the least
+// lately seen: no peer's packets put out another's, and they come in any
+// order. A told block that is put out is fetched by the next question. A
+// message of one packet takes no part.
+//
+//   'h' hello   start 8 | level 8 | mine 8 | yours 8 | ask 8 | who 8
+//   'p' tip     hash 32                    my best block
+//   'n' next    yours 8 | hashes           send me the heads of your line
+//                                          after the first of these that
+//                                          it holds
+//   'd' heads   up to 256 heads
+//   'g' get     yours 8 | hashes           send me its blocks after that
+//                                          one, or its heads if that one
+//                                          is not the first
+//   'a' blocks  blocks, each after its size (8)
+//   'b' block   a block's bytes
+//   't' tx      a transaction's bytes
+//
+// A packet says where it came from, and that can be a lie: a node that
+// answered anyone would send its blocks to whoever a liar named. So a peer
+// is an address that proved it reads what is sent to it: each node has a
+// token for each address (a hash of the address under a secret of its
+// own), says it in its hello (`mine`), and takes as a peer the address
+// whose hello says it back (`yours`). A hello that does not is answered
+// with a hello, never with more than it sent. A question says the token
+// too, and no other is answered; all else is heard of a peer alone. A
+// hello names in `who` a peer of its sender that speaks (0: none), so that
+// a node finds peers. There are 64 peers at the most: one that speaks is
+// never put out, and one quiet for 30 s is not spoken to.
 
 // Types
 // -----

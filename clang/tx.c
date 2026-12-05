@@ -4,6 +4,29 @@
 // A transaction: a program that an account pays to run once. Its fields,
 // its bytes, its digest, its name and when it is valid: SPEC.md,
 // section 7.
+//
+//   Tx = (from, next, fees, work, size, salt, body, sign)
+//
+//   from   the account that pays, and whose key the signature opens to
+//   next   the key of that account's next signature: a key signs once
+//   fees   what the miner gets, whatever the body does
+//   work   the most work the body may count
+//   size   the most bytes it may add: its own, and 16 per cell that the
+//          state and the Book grow by
+//   salt   any number: the signer picks one that makes the digest's bytes
+//          sum to 4,080, the only kind of digest that is signed
+//   body   a NanoBend file, whose last definition is the main to run
+//   sign   the signature of the digest: the hash of the network's two
+//          numbers and all the fields before, so a Tx of one network is
+//          none on another
+//
+// Bytes: from 32 | next 32 | fees 8 | work 8 | size 8 | salt 8 | the body's
+// length 8 | body | sign 1,024. A Tx's name is the hash of those bytes.
+//
+// A node opens a signature once (tx_key): the key that it opened to is
+// remembered by the Tx's name, and who has a Tx applied gives that key
+// with it. If it is the account's key, the signature is not opened again;
+// any other key costs an opening, never a verdict (tx_signed).
 
 // Types
 // -----

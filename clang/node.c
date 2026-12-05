@@ -7,6 +7,51 @@
 // blocks are taken, what a peer's walk proves, what is asked (node_ask)
 // and answered (node_serve), and which Txs the pool holds: SPEC.md,
 // section 10 (Sync, Pool).
+//
+// The pool holds only Txs that can land. A key signs once, so the Txs of
+// one account are a chain, each signed by the key that the one before it
+// names; a Tx joins if its key is its account's after the pool's Txs of
+// that account, and if the account can pay their fees and its own. Its
+// signature is opened once, as it is read, and the pool keeps the key
+// (Tx). When the best block changes, each Tx is asked the same again, in
+// the order they came: one that landed, or whose chain broke, can never
+// land, and leaves. The block being built takes units: an account's Txs
+// in no block, up to one of them, bid as one, their fees against the
+// share of a block that their sums ask (the larger of their work's and of
+// their size's). The unit that pays most goes in whole or not at all,
+// while one fits: so a Tx that pays well lands its account's Txs before
+// it. A unit of several, one of which cannot pay, leaves the state as it
+// was; its share is lost to this block's units of several, one block's at
+// most, and that Tx bids alone from then on. A full pool takes a Tx only
+// if it pays more than one that is the last of its chain, which leaves.
+// When blocks leave the best line, their Txs go back to the pool, first in
+// it. A Tx that comes builds no block: the block being built is built by
+// the second's tick, or by a new best block, and only by a node that
+// mines: no other runs a body that no block holds.
+//
+// A node hears its peers alone, but for a hello and a question that says
+// its token (see Net), and spends on a block only what work pays for (see
+// Chain). The heads that a peer shows are that peer's walk: each is
+// checked against the one before it, from a block of the tree on, and only
+// its hash is kept, 2^16 of them at most (a longer line is proved through
+// marks, a walk at a time: peer_head). What a peer sends is of its line: a
+// head or a block that the tree has and the walk does not hold starts the
+// walk anew after it. While a walk is worth more than the best block, its
+// blocks are wanted: one that comes with the walk's next hash is taken,
+// whatever it is worth alone. So what is taken of a line is what its heads
+// proved, and nothing else. A block that is not taken (it lost a race, its
+// parent is not known, its time has not come) is held, 64 at the most, and
+// unless its time has not come its head is given to its sender's walk:
+// when the next block of that line comes, the two are a walk worth more
+// than the best, and both are taken.
+//
+// A node asks a peer that names a best block it does not know, or sends a
+// block that joins nothing it knows or holds: for blocks, or for the heads
+// of a walk not yet worth enough (node_ask), and is answered after the
+// last block that the two lines share (node_serve), by one message; a
+// peer is asked one question at a time (see Net). What a peer's place may
+// be sent this way is bounded: 16 times BLOCK_SIZE bytes a second, 64
+// times at once; and so is, as one, each 64th of the IPs with no place.
 
 // Types
 // -----

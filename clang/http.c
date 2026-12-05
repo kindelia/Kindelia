@@ -2,11 +2,30 @@
 // ====
 //
 // What a node answers over HTTP: the explorer's page, the facts that the
-// page shows (as JSON), and a door for a wallet's transactions. ROUTES
-// says each. The node never waits for a client: a connection is read when
-// it has bytes, its answer is made when its request is whole and written
-// as its socket takes it, and it is closed if it is HTTP_WAIT old and
-// stands still (a browser opens some that it sends nothing on).
+// page shows (as JSON), and a door for a wallet's transactions. ROUTES has
+// each:
+//
+//   GET  /                 the explorer
+//   GET  /info             the network, the best block, the node
+//   GET  /blocks?from=H    the 32 blocks of the best line from height H down
+//   GET  /block/X          a block, by height or by hash, with its Txs
+//   GET  /tx/HASH          a Tx, in the pool or in one of the last blocks
+//   GET  /txs              the last 32 Txs of the best line, the newest first
+//   GET  /entry/ADDR       an account or a contract, after the best block
+//   GET  /book?from=N      32 files of the Book, from the one that holds
+//                          entry N on, and their entries' names
+//   GET  /pool?from=K      32 of the Txs that wait, from the K-th
+//   POST /tx               a Tx's bytes, in hex: joins the pool, or why not
+//   POST /check            a file's text: whether the Book would take it,
+//                          and under which numbers
+//
+// A list is 32 items at the most (HTTP_PAGE), and the state has none: an
+// entry is asked by its address. The last blocks are the best line's last
+// KEEP, which the chain holds read. The node never waits for a client: a
+// connection is read when it has bytes, its answer is made when its
+// request is whole and written as its socket takes it, and it is closed if
+// it is HTTP_WAIT old and stands still (a browser opens some that it sends
+// nothing on).
 
 // Types
 // -----
@@ -310,9 +329,9 @@ static u32 http_post(Node* n, Bytes* b, const char* hex) {
 }
 
 // Loads a file as a Defn would, says the numbers that its definitions
-// would take now and the cells of size that its Defn pays, and forgets it. Whether a Tx can carry the file is the
-// wallet's to say, which has the Tx. A request is under 2^16 bytes (Conn),
-// so is a file loaded here.
+// would take now and the cells of size that its Defn pays, and forgets it.
+// Whether a Tx can carry the file is the wallet's to say, which has the Tx.
+// A request is under 2^16 bytes (Conn), so is a file loaded here.
 static u32 http_check(Node* n, Bytes* b, const char* text) {
   Mark mark = book_mark();
   u32  ok   = vm_keep(text);

@@ -1,9 +1,30 @@
 // Kindelia
 // ========
 //
-// The reference client, in C: one program, built from this file. USAGE
-// says its commands. Each file beside this one is one type and what is
-// done with it; they are read in this order, each after what it needs.
+// The reference client, in C: one program, built from this file.
+//
+//   kindelia node [--dir DIR] [--net START:LEVEL] [--port N] [--http N]
+//                 [--open] [--peer HOST:PORT].. [--mine ADDR] [--threads N]
+//   kindelia key  [FILE]                      a wallet's address on the
+//                                             node's network, made if new
+//   kindelia send TO KI                       pays KI to the address TO
+//   kindelia deploy FILE.nb                   adds a file to the Book, and
+//                                             says its entries' numbers
+//   kindelia make MAIN INIT SALT [NUMBER]..   makes a contract
+//   kindelia call ADDR KI [NUMBER]..          pays and calls a contract
+//                                             (an address is four NUMBERs)
+//   kindelia run FILE.nb                      a transaction with this body
+//   kindelia check FILE.nb                    would the Book take this file?
+//   kindelia get PATH                         asks the node (/info, /book ..)
+//
+// Those that send a Tx (send, deploy, make, call, run) take [--wallet FILE]
+// [--node HOST:PORT] [--fee UNITS] [--work N] [--size BYTES]: without
+// --size, a Tx asks for its own bytes and the cells its kind needs.
+// `deploy` first asks the node whether the Book would take the file, and
+// signs nothing if it would not: a key signs once, and a file that is
+// refused costs its fee. USAGE says the commands to who runs it. Each file
+// beside this one is one type and what is done with it; they are read in
+// this order, each after what it needs.
 
 // Linux's C library declares strcasestr only when asked.
 #define _GNU_SOURCE

@@ -1,10 +1,49 @@
 // Exec
 // ====
 //
-// The run of one transaction's body: its main is called, and the node does
-// each action that it asks (Defn, Inst, Send, Hash) and calls it again
-// with the answer, until its Done. The types, each action's rule and
+// The run of one transaction's body. The types, each action's rule and
 // price, and when a body fails: SPEC.md, section 8.
+//
+//   IO S = Done(stat : S, retr : Data)         -(stat, retr)
+//        | Exec(actn : Actn, stat : S)         +(actn, stat)
+//
+//   main : S & Hash & U64 & U64 & Data → IO S
+//          (stat, from, coin, height, argm)
+//
+// A main is a pure function. To act, it returns Exec: the node does the
+// action and calls the same main again, with the state it left and the
+// action's answer as argm. Done ends it. The body's main starts from the
+// state -$ and is called by its own account; a contract's main starts from
+// its stored state, and what Done leaves is stored.
+//
+//   Defn(code)                    adds a file's definitions to the Book;
+//                                 answers the number of the first. The
+//                                 code is the file's bytes, 8 a number,
+//                                 the low byte first, zeros after its end;
+//                                 it costs a cell of size per 2 numbers,
+//                                 2 per entry, 1 per type written. The
+//                                 body that asks does not see them: it
+//                                 was loaded before
+//   Inst(main, init, salt, argm)  makes a contract of state init(argm), at
+//                                 the address H(maker, salt); answers it.
+//                                 An account there becomes the contract
+//   Send(addr, coin, argm)        moves coin to addr; if a contract is
+//                                 there, runs its main to its Done, and
+//                                 answers what it returned
+//   Hash(data)                    answers SHA3-256 of the numbers' bytes
+//
+// While a contract's main waits for an answer, the contract is BUSY: a
+// Send to it fails, so a contract never runs inside itself. A body that
+// fails (no work, stack or size left, no coin, a missing arm, a bad
+// action) leaves the state as it was before it; its fee stays paid.
+//
+// The Tx's work pays, beside the run's own counts, for what the node does:
+// each call of a main and each action, before it is done; each node of
+// the map that an action's walks met, with the next call; each file that
+// the Tx reaches, once (the Book keeps no code: it is made for the Tx);
+// and, after the body's Done, each new cell of the state that it leaves
+// (val_pay), before its size is asked. A Tx spends the larger of that
+// work and of what its cold reads count (NanoBend's far rule).
 
 // Types
 // -----

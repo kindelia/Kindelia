@@ -3,9 +3,20 @@
 //
 // The node's side of NanoBend (nanobend.c): the Book's first entries, the
 // files it keeps, and the values the node hands to programs and reads from
-// them. Hash, Data and Actn, the Book's entries 0, 1 and 2 before the
-// first block: SPEC.md, sections 5 and 8. A value is made and read by
-// its type.
+// them. Hash, Data and Actn: SPEC.md, sections 5 and 8.
+//
+// To a program, a Hash is four numbers and Data is a list of numbers:
+//
+//   Hash = U64 & U64 & U64 & U64        (a, (b, (c, d)))
+//   Data = μX. ⊤ | U64 & X              -$ is empty, +(n, rest) is n first
+//   Actn = Data                         Defn(code)
+//        | U64 & U64 & U64 & Data       Inst(main, init, salt, argm)
+//        | Hash & U64 & Data            Send(addr, coin, argm)
+//        | Data                         Hash(data)
+//
+// These three types are the Book's entries 0, 1 and 2, before the first
+// block. A number is its 64 bits, and a value is made and read by its
+// type.
 
 // Constants
 // ---------

@@ -2,10 +2,20 @@
 // ====
 //
 // A Winternitz one-time signature over SHA3-256, 8 bits a chain, with no
-// checksum: SPEC.md, section 4.
+// checksum: only a digest whose 32 bytes sum to 4,080 is ever signed, so
+// no digest can be turned into another by hashing forward. SPEC.md,
+// section 4.
 //
-// Here alone, why a secret signs once: two signatures give a forger, for
-// each chain, the lower of two digits.
+//   secret            32 bytes
+//   part i            H(secret | i), i in 0 .. 31
+//   top i             H^255(part i)
+//   key               H(top 0 | .. | top 31)
+//   sign of d         H^d[i](part i), for each byte d[i] of the digest
+//   key that signed   H(H^(255 - d[i])(sign i) ..)
+//
+// Signing and checking hash 4,080 times each along the chains. A secret
+// signs once: two signatures give a forger, for each chain, the lower of
+// two digits.
 
 // Types
 // -----

@@ -2,11 +2,11 @@
 // =====
 //
 // All that the chain holds, as one value in NanoBend's heap: a map from
-// addresses to entries, accounts and contracts. What an entry is, the
-// state's size and the map's shape: SPEC.md, section 5; that it is a
-// kept value (val_keep), which nothing writes: section 10 (Storage).
-//
-// Here alone, the value:
+// addresses to entries. An entry is an account (the key of its next
+// signature, and its coin) or a contract (the Book number of its main, its
+// coin, and its state, a value of the main's own type S). What an entry
+// is, the state's size and the map's shape: SPEC.md, section 5; that it
+// is a kept value (val_keep), which no run writes: section 10 (Storage).
 //
 //   Map  = ⊤ | Leaf | Node           -$, +-(addr, body), ++(bit, zero, one)
 //   Leaf = Hash & Body
@@ -18,7 +18,15 @@
 // These are types of NanoBend (vm.c makes them), which keeps and erases a
 // value by its type. S is not one type: the pair (main, stat) is the one
 // whose second part has the type that its first says, the S of that main.
-// A node's `zero` has the addresses whose bit `bit` is 0.
+//
+// A node parts the addresses under it by one bit: the first at which they
+// are not all the same; `zero` has those where it is 0. So a set of
+// addresses has one map, a map of n entries has n - 1 nodes, and a new
+// entry adds its leaf and one node, wherever its address falls. Setting an
+// entry makes a new path to it, which shares the rest, so an old root,
+// while held, is the old state whole, for the price of the paths changed
+// since. A walk counts the nodes whose side it takes (MET): a body pays
+// for each (exec.c).
 
 // Types
 // -----

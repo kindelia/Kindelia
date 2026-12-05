@@ -1,16 +1,52 @@
 // Chain
 // =====
 //
-// The tree of the blocks known, and the state after the best of them.
+// The tree of the blocks known, and the state after the best of them: the
+// valid block with the most summed difficulty, the first seen if two tie.
 // Which block is the best: SPEC.md, section 9 (fork choice). Which
 // blocks join the tree, the states held and the blocks' file: section 10
 // (Sync, Storage) and section 13 (Deep reorgs).
 //
-// Here alone: the file has the blocks in the order they were taken, each
-// before its Txs' keys, and nothing else: a start cuts it, and says so, at
+// A node spends memory and disk on a block only when work pays for it. So
+// the tree holds whole blocks alone, each after its parent, and a block
+// that comes from the network joins it in two cases: it would be the best
+// block; or it is wanted, the next block of a line that a peer's heads
+// proved to be worth more than the best (Node). No other block is taken:
+// a line of little work costs a node nothing. Bytes that do not read as a
+// block within its limits, or are more than an applied block can have (a
+// Tx's size is its bytes at the least), are no block; a block whose time
+// is over LEAD seconds ahead of the clock is not taken yet.
+//
+// The state stands after one block (`at`), on one line of the tree. Each
+// of the last KEEP blocks of that line holds the state's root as it was
+// after it (a state shares all but what changed since), and the mark of
+// the Book; and so does an older one, thinner with age: the block at a
+// height that 2^j divides, 2^j times as far back (2^8 at most); but only
+// while the blocks after it spent no more work than HOLD cells kept anew
+// cost (the newest 127 never did), or if 2^15 divides its height. A cell
+// is kept anew by a Tx's work alone, or for a fee's entry or a reward's,
+// which count as 520 cells a Tx and a block: so what the states held take
+// beside their own is bounded by memory, not only by a count, whatever
+// the blocks wrote, and no node need measure it. To stand elsewhere, the
+// state goes back to the last block of the new line whose state is held,
+// and the blocks from there are applied again. A block is applied whole
+// or not at all: if one of its Txs is not valid, the state is the one
+// before the block again, and the block is bad, with all that follow it.
+// The last KEEP blocks applied are held read, with why each of their Txs'
+// bodies failed.
+//
+// The blocks are kept in one file, in the order they were taken, each
+// after its length and before its Txs' keys (what each signature opened
+// to, so that it is opened once), and nothing else. The file is mapped,
+// and a block is read where it lies. A start reads the blocks back, which
+// builds the tree and the state again, and cuts the file, saying so, at
 // the first record that the chain does not take again (a node that died
-// while it wrote left one cut short). It asks no clock: a block of the
-// file passed it when written.
+// while it wrote left one cut short), so that the next one is written
+// where it can be read. It asks no clock: a block of the file passed it
+// when written. The tree lies in three tables (its links, their index by
+// hash, and the state's line by height): files with no name, mapped, that
+// grow as blocks are taken and that each start makes anew, so the tree is
+// no memory of the process's.
 
 // Types
 // -----
