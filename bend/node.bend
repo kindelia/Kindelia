@@ -1097,8 +1097,9 @@ def Peer.wants.took(left: Nat, +c: chain.Chain, +p: net.Peer) -> net.Peer:
       )
 
 # Of a line with marks: its goal is no more than the best block (the proof
-# is over), or the walk ends at its mark and the tree has it whole (the
-# next walk starts after it), or it is wanted if it ends at its mark.
+# is over: its marks are forgotten), or the walk ends at its mark and the
+# tree has it whole (the next walk starts after it), or it is wanted if it
+# ends at its mark.
 def Peer.wants.goal(home: tx.Net, +c: chain.Chain, +p: net.Peer) ->
   net.Peer & Bool:
   +size = Peer.get.size(p)
@@ -1114,7 +1115,7 @@ def Peer.wants.goal(home: tx.Net, +c: chain.Chain, +p: net.Peer) ->
   word.Bool.if(
     net.Peer & Bool,
     Bool.not(word.U128.is_lt(chain.Chain.work(c), Peer.get.goal(p))),
-    u => (Peer.set.goal(p, chain.U128.none()), False{}),
+    u => (Peer.set.full(Peer.set.goal(p, chain.U128.none()), 0), False{}),
     u => word.Bool.if(
       net.Peer & Bool,
       ends && U32.is_eq(took, size),
