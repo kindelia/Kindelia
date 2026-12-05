@@ -167,16 +167,41 @@ static u32 http_info(Node* n, Bytes* b, const char* name) {
   return 1;
 }
 
-// The K of a list's `?from=K`: `none` if the request has none.
-static u64 http_from(const char* name, u64 none) {
-  return strncmp(name, "?from=", 6) ? none : strtoull(name + 6, NULL, 10);
+// A decimal U64: 1, and its value in *out; 0 if not a whole decimal U64.
+static u32 http_u64(const char* text, u64* out) {
+  if (!isdigit((u8)*text)) {
+    return 0;
+  }
+  u64 n = 0;
+  for (; isdigit((u8)*text); text++) {
+    u64 d = (u64)(*text - '0');
+    if (n > (~(u64)0 - d) / 10) {
+      return 0;
+    }
+    n = n * 10 + d;
+  }
+  *out = n;
+  return *text == 0;
+}
+
+// The K of a list's `?from=K`, or `none` if no query follows the path:
+// 0 if the suffix is neither empty nor a valid `?from=K`.
+static u32 http_from(const char* name, u64 none, u64* out) {
+  if (!*name) {
+    *out = none;
+    return 1;
+  }
+  return !strncmp(name, "?from=", 6) && http_u64(name + 6, out);
 }
 
 static u32 http_blocks(Node* n, Bytes* b, const char* name) {
-  Chain* c    = &n->chain;
-  u64    top  = node_height(n);
-  u64    from = http_from(name, top - 1) + 1;
-  from = from < top ? from : top;
+  Chain* c   = &n->chain;
+  u64    top = node_height(n);
+  u64    from;
+  if (!http_from(name, top, &from)) {
+    return 0;
+  }
+  from = from < top ? from + 1 : top;
   bytes_print(b, "[");
   for (u32 i = 0; i < HTTP_PAGE && from; i++) {
     json_block(b, c, c->line[--from], 0);
@@ -189,11 +214,12 @@ static u32 http_blocks(Node* n, Bytes* b, const char* name) {
 static u32 http_block(Node* n, Bytes* b, const char* name) {
   Chain* c     = &n->chain;
   Hash   hash;
+  u64    height;
   u32    place = NOWHERE;
   if (hash_read(name, &hash)) {
     place = chain_find(c, hash);
-  } else if (isdigit((u8)*name) && strtoull(name, NULL, 10) < node_height(n)) {
-    place = c->line[strtoull(name, NULL, 10)];
+  } else if (http_u64(name, &height) && height < node_height(n)) {
+    place = c->line[height];
   }
   if (place == NOWHERE) {
     return 0;
@@ -254,7 +280,10 @@ static u32 http_entry(Node* n, Bytes* b, const char* name) {
 
 // The files from the one that holds the Book's entry K on.
 static u32 http_book(Node* n, Bytes* b, const char* name) {
-  u64 from = http_from(name, 0);
+  u64 from;
+  if (!http_from(name, 0, &from)) {
+    return 0;
+  }
   u32 i    = 0;
   for (u32 top = FILES_LEN; i < top;) {
     u32 mid = (i + top) / 2;
@@ -278,9 +307,12 @@ static u32 http_book(Node* n, Bytes* b, const char* name) {
 }
 
 static u32 http_pool(Node* n, Bytes* b, const char* name) {
-  u64 from = http_from(name, 0);
+  u64 from;
+  if (!http_from(name, 0, &from)) {
+    return 0;
+  }
   bytes_print(b, "[");
-  for (u64 i = from; i < n->pool_size && i < from + HTTP_PAGE; i++) {
+  for (u64 i = from; i < n->pool_size && i - from < HTTP_PAGE; i++) {
     json_tx(b, &n->pool[i].tx, NULL, -1);
     b->size--;
     bytes_print(b, ",\"used\":%u},", n->pool[i].used);
