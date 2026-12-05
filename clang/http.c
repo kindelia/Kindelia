@@ -170,12 +170,23 @@ static u32 http_page(Node* n, Bytes* b, const char* name) {
   return 1;
 }
 
+// The peers that proved they read what this node sends. A place in the
+// table is an address being followed: one given by hand is, before it
+// answers. It is a peer once its hello says this node's token back.
+static u32 http_peers(Node* n) {
+  u32 known = 0;
+  for (u32 i = 0; i < n->net.size; i++) {
+    known += n->net.peers[i].known;
+  }
+  return known;
+}
+
 static u32 http_info(Node* n, Bytes* b, const char* name) {
   Chain* c = &n->chain;
   bytes_print(b, "{\"start\":%llu,\"level\":%u,\"clock\":%llu,",
               START, LEVEL, time_now());
   bytes_print(b, "\"blocks\":%u,\"book\":%u,\"pool\":%u,\"peers\":%u,",
-              c->size, BOOK_LEN, n->pool_size, n->net.size);
+              c->size, BOOK_LEN, n->pool_size, http_peers(n));
   bytes_print(b, "\"mining\":%u,\"mine\":\"%s\",", n->mining,
               hash_text(n->mine));
   if (c->best != NOWHERE) {
