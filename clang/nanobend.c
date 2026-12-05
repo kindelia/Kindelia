@@ -621,10 +621,6 @@ static struct {
   u32   calls_len;
   u32   calls_pooled;
   u32   calls_max;
-  // The slot of a comparison's sum that the processor still holds as what
-  // its last comparison says (0: none), and the condition that makes it +$.
-  u32   held_slot;
-  u32   held_cond;
   // The machine where the code is written: one, as the code has one end. A
   // λ{}'s second arm starts from what the first started from, and a `$`
   // taken back from what stood before it: each keeps it aside, and nothing
@@ -663,8 +659,6 @@ static struct {
 #define CALLS        L.calls
 #define CALLS_LEN    L.calls_len
 #define CALLS_POOLED L.calls_pooled
-#define HELD_SLOT    L.held_slot
-#define HELD_COND    L.held_cond
 #define NOW          L.now
 #define WHERE        L.where
 
@@ -2211,7 +2205,6 @@ static u32 asm_jcc(u32 cond) {
 }
 
 static u32 asm_old(u32 r) {
-  HELD_SLOT = 0;
   asm_word(0xEB80801F | r << 16 | BP << 5);
   return asm_jcc(GE);
 }
@@ -2267,7 +2260,6 @@ static u32 asm_enter(void) {
 }
 
 static void asm_cmp(u32 a, u32 b, u64 k) {
-  HELD_SLOT = 0;
   if (b == LIT && k < 4096) {
     asm_word(0xF100001F | (u32)k << 10 | a << 5);
     return;
@@ -2284,7 +2276,6 @@ static void asm_sum(u32 d, u32 cond) {
 }
 
 static u32 asm_spend(u32 k) {
-  HELD_SLOT = 0;
   if (k < 4096) {
     asm_word(0xF1000000 | k << 10 | FL << 5 | FL);
   } else {
@@ -2326,7 +2317,6 @@ static void asm_num(u32 n, u32 d, u32 x, u32 y, u64 k) {
       y = A2;
     }
     if (mod || wide) {
-      HELD_SLOT = 0;
       asm_word(0xF100001F | (wide ? 64 : 0) << 10 | y << 5);
     }
     if (mod) {
@@ -2476,11 +2466,9 @@ static u32 asm_raw(u64 bytes, u32 n) {
 }
 
 // The instruction `op` of the registers r, i and b, and then its n bytes
-// `rest`. All but a move and an address change what the last comparison
-// says.
+// `rest`.
 static void asm_op(u32 op, u32 r, u32 i, u32 b, u64 rest, u32 n) {
   u32 esc = op / ESC & 1;
-  HELD_SLOT = (op & 0xF8) == 0x88 ? HELD_SLOT : 0;
   rest = rest << 8 | (op & 0xFF);
   rest = esc ? rest << 8 | 0x0F : rest;
   rest = rest << 8 | 0x40 | !(op & LOW) << 3 | r >> 3 << 2 | i >> 3 << 1 | b >> 3;
@@ -2940,7 +2928,6 @@ static void path_drop(u32 s) {
     NOW.free  |= 1 << i;
     NOW.dirty &= ~(1 << i);
   }
-  HELD_SLOT = HELD_SLOT == s ? 0 : HELD_SLOT;
 }
 
 // The register to make slot s's next value in: its own, or tmp. The caller
@@ -2968,7 +2955,6 @@ static u32 path_reg(u32 s, u32 tmp) {
 // its own register, or else the frame gets it.
 static void path_put(u32 s, u32 r) {
   u32 i = path_find(s);
-  HELD_SLOT = HELD_SLOT == s ? 0 : HELD_SLOT;
   if (i < REGS) {
     asm_mov(SR[i], r);
     NOW.dirty |= 1 << i;
@@ -2989,7 +2975,6 @@ static void path_set(u32 s, u32 r) {
 static void path_move(u32 d, u32 s) {
   u32 r    = path_reg(s, A0);
   u32 i    = path_find(s);
-  u32 held = HELD_SLOT == s;
   path_drop(d);
   if (i < REGS && d < HINTS) {
     path_hold(i, d);
@@ -2998,7 +2983,6 @@ static void path_move(u32 d, u32 s) {
     path_set(d, r);
     path_drop(s);
   }
-  HELD_SLOT = held ? d : HELD_SLOT;
 }
 
 // The path starts a function's code: its first n slots are in the first
@@ -3261,7 +3245,7 @@ static void jump_new(u32 site) {
   JUMPS[JUMPS_LEN++] = (Jump){site, site};
 }
 
-// The innermost such jump lands here, where no comparison is held.
+// The innermost such jump lands here.
 static void jump_land(void) {
   Jump j = JUMPS[--JUMPS_LEN];
   if (j.site == j.cond) {
@@ -3270,7 +3254,6 @@ static void jump_land(void) {
     code_land(j.site, HERE);
   }
   JUMPS_NEAR = JUMPS_NEAR > JUMPS_LEN ? JUMPS_LEN : JUMPS_NEAR;
-  HELD_SLOT  = 0;
 }
 
 // Slot s becomes the pair of itself and slot d (none: 0, a number's box),
@@ -3392,13 +3375,8 @@ static void code_emit(u32 op, u32 a, u32 b, u32 c, u32 d, u32 e) {
   switch (op) {
     case OP_MAT: {
       u32 r = path_reg(a, A0);
-      if (HELD_SLOT == a) {
-        asm_imm(T0, 1);
-        jump_new(asm_jcc(HELD_COND ^ d));
-      } else {
-        asm_shr32(T0, r, 1);
-        jump_new(asm_jbit(r, 0, !d));
-      }
+      asm_shr32(T0, r, 1);
+      jump_new(asm_jbit(r, 0, !d));
       break;
     }
     case OP_GET: {
@@ -3443,7 +3421,6 @@ static void code_emit(u32 op, u32 a, u32 b, u32 c, u32 d, u32 e) {
       }
       asm_call(c, a);
       path_enter(0);
-      HELD_SLOT = 0;
       path_set(b, A0);
       break;
     }
@@ -3509,8 +3486,6 @@ static void code_emit(u32 op, u32 a, u32 b, u32 c, u32 d, u32 e) {
         asm_cmp(x, y, k);
         asm_sum(r, op < OP_LTH ? EQ : LO);
         path_put(a, r);
-        HELD_SLOT = a;
-        HELD_COND = op < OP_LTH ? EQ : LO;
       }
       break;
     }
@@ -3908,7 +3883,6 @@ static void tree_emit(u32 f, u32 t, Path p, u32 plus) {
         if (j && JUMPS_LEN > jumps) {
           jump_land();
         }
-        HELD_SLOT = 0;
         if (!arm[i]) {
           u64 name = (u64)NAMES[f].text;
           code_emit(OP_HLT, (u32)name, name >> 32, 2 * NAMES[f].size + i,
@@ -4024,7 +3998,6 @@ static void fun_emit(u32 x) {
   u32  at[n + 1], of[n + 1], pair[n / 2 + 1];
   Path p    = {0, 0, n + 2, 0, 0};
   u32  code = HERE;
-  HELD_SLOT = 0;
   NOW       = (Regs){.high = 1, .seen = 1};
   path_enter(1);
   head_walk(x, 0, 0, at, of, pair);
