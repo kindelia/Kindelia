@@ -490,10 +490,14 @@ explorer. Remaining work before launch:
 - **Wire encoding:** Code currently travels as text; type-guided bit encoding
   is designed but not yet built.
 - **Execution and storage:** The node keeps state in memory rather than in a
-  single memory-mapped file. A run's stack is 2^33 bytes, more than a
-  block's work opens by measure, so no run ends "out of stack"; but which byte
-  a run reaches is set by the compiler's frames, not by the language: that
-  bound must be proved before launch.
+  single memory-mapped file, so it ends when its state outgrows its memory:
+  at 571 million kept cells (57 million accounts) on 16 GB, 6.5 days of full
+  blocks at the soonest. On a disk (a 28 GB state, 16 GB of memory) the
+  worst block measured took 120 s by reads and 12.5 to 15 min by writes.
+  A run's stack is 2^33 bytes, more than a block's work opens by measure, so
+  no run ends "out of stack"; but which byte a run reaches is set by the
+  compiler's frames, not by the language: that bound must be proved before
+  launch.
 - **Calibration and audit:** Action work prices and mainnet launch constants
   are provisional. No external audit or open-Internet testnet has been run.
 
