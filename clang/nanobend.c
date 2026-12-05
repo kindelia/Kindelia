@@ -205,9 +205,8 @@
 // read moves nothing, and no birth is tested. LEFT is the user's: set to
 // the work that a transaction may spend, and never by the engine, it makes
 // the transaction pay the larger of its work and COLD_WORK a cold read; a
-// cold read that finds less than that LEFT ends the run, out of work. The
-// interpreted NanoBend counts no cold read. A kept cell's read is no cold
-// one: it spends KEPT_WORK.
+// cold read that finds less than that LEFT ends the run, out of work. A
+// kept cell's read is no cold one: it spends KEPT_WORK.
 //
 // The layout makes the test of a fresh cell one comparison. A value's bits
 // 32 to 62 are the number of its cell in the heap plus WINDOW: the kept
@@ -230,11 +229,16 @@
 // each instruction of its function once at most, and counts its λs,
 // however long its body is.)
 //
-// An operation on numbers is one instruction of the processor, on its
-// operands' registers: its result takes the slot of an operand read for
-// the last time, or a new one, and a number written is part of the
-// instruction. A body's operations are counted with its λs. A
-// comparison's result is a sum, around $, in a new slot.
+// An operation on numbers is a few instructions of the processor, on its
+// operands' registers, and no loop. Of two slots' numbers it is one on
+// arm64, but a remainder (4) and a shift (3); on x86-64 moves may come
+// before it, and a division, a remainder, a product's high half and a
+// shift take more. Its result takes the slot of an operand read for the
+// last time, or a new one. A number written is part of the instruction
+// where the processor has that form (asm_num says which); any other is put
+// in a register first. A body's operations are counted with its λs. A
+// comparison is the processor's and then the code of its result: a sum,
+// around $, in a new slot.
 
 #include <ctype.h>
 #include <errno.h>
@@ -500,8 +504,7 @@ enum {
 // Globals
 // =======
 
-// A file is under FILE_MOST bytes, as the interpreted NanoBend's: the one
-// size that both refuse a file by, with the same words.
+// A file is under FILE_MOST bytes: load_open refuses any other.
 #ifndef FILE_MOST
 #define FILE_MOST ((u64)1 << 16)
 #endif
