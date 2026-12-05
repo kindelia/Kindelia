@@ -36,11 +36,13 @@ typedef struct {
 } Link;
 
 // A block applied: its place, whether the state and the Book after it are
-// kept, the work that its line spent up to it, and those.
+// kept, the work that its line spent up to it, the height from which
+// that work still holds its line's states, and those.
 typedef struct {
   u32  place;
   u32  kept;
   u64  spent;
+  u64  since;
   Val  root;
   Mark mark;
 } Step;
@@ -254,6 +256,7 @@ static u32 chain_apply(Chain* c, u32 place) {
   Val    past  = val_hold(c->root);
   u64    fees  = 0;
   u64    spent = l->prev == NOWHERE ? 0 : chain_step(c, l->prev)->spent;
+  u64    since = l->prev == NOWHERE ? 0 : chain_step(c, l->prev)->since;
   block_free(b);
   *b       = chain_block(c, place);
   n->place = place;
@@ -285,21 +288,20 @@ static u32 chain_apply(Chain* c, u32 place) {
   if (s->kept) {
     val_lose(s->root);
   }
-  *s = (Step){place, 1, spent, val_hold(c->root), book_mark()};
+  *s = (Step){place, 1, spent, since, val_hold(c->root), book_mark()};
   for (u32 j = 0; j < 8 && l->height >= (u64)KEEP << j; j++) {
     u64 back = l->height - ((u64)KEEP << j);
     if (back % (2 << j)) {
       chain_lose(c, c->line[back]);
     }
   }
-  u64 old = l->height < (u64)KEEP << 8 ? 0 : l->height + 1 - ((u64)KEEP << 8);
-  for (;; old++) {
-    Step* o = chain_step(c, c->line[old]);
+  for (;; s->since++) {
+    Step* o = chain_step(c, c->line[s->since]);
     if (o && spent - o->spent <= HOLD * KEEP_WORK) {
       break;
     }
-    if (old % (KEEP << 7)) {
-      chain_lose(c, c->line[old]);
+    if (s->since % (KEEP << 7)) {
+      chain_lose(c, c->line[s->since]);
     }
   }
   return 1;

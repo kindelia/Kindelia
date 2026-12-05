@@ -62,9 +62,10 @@ type Kept is Data:
 
 # A block of the tree: where it lies in the file, its time, the hash of
 # its Txs (so that its head is said without hashing them again), its hash,
-# its height, the work that its line spent up to it (once it is applied),
-# the summed difficulty up to it, its parent's place, whether it or one
-# before it is not valid, and the state and the Book after it if kept.
+# its height, the work that its line spent up to it and the height from
+# which that work still holds its line's states (once it is applied), the
+# summed difficulty up to it, its parent's place, whether it or one before
+# it is not valid, and the state and the Book after it if kept.
 type Link is Data:
   Link{
     lies: word.U64,
@@ -73,6 +74,7 @@ type Link is Data:
     hash: hash.Hash,
     height: word.U64,
     spent: word.U64,
+    since: U32,
     work: word.U128,
     prev: U32,
     bad: Bool,
@@ -177,56 +179,83 @@ def U128.none() -> word.U128:
 def Link.none() -> Link:
   +h = Hash.none()
   +z = word.U64.zero()
-  Link{z, z, h, h, z, z, U128.none(), NOWHERE(), False{}, None{}}
+  Link{z, z, h, h, z, z, 0, U128.none(), NOWHERE(), False{}, None{}}
 
 def Link.lies(l: Link) -> word.U64:
   match l:
-    case Link{lies, time, pack, hash, height, spent, work, prev, bad, kept}:
+    case Link{
+      lies, time, pack, hash, height, spent, since, work, prev, bad, kept
+    }:
       lies
 
 def Link.time(l: Link) -> word.U64:
   match l:
-    case Link{lies, time, pack, hash, height, spent, work, prev, bad, kept}:
+    case Link{
+      lies, time, pack, hash, height, spent, since, work, prev, bad, kept
+    }:
       time
 
 def Link.pack(l: Link) -> hash.Hash:
   match l:
-    case Link{lies, time, pack, hash, height, spent, work, prev, bad, kept}:
+    case Link{
+      lies, time, pack, hash, height, spent, since, work, prev, bad, kept
+    }:
       pack
 
 def Link.hash(l: Link) -> hash.Hash:
   match l:
-    case Link{lies, time, pack, hash, height, spent, work, prev, bad, kept}:
+    case Link{
+      lies, time, pack, hash, height, spent, since, work, prev, bad, kept
+    }:
       hash
 
 def Link.height(l: Link) -> U32:
   match l:
-    case Link{lies, time, pack, hash, height, spent, work, prev, bad, kept}:
+    case Link{
+      lies, time, pack, hash, height, spent, since, work, prev, bad, kept
+    }:
       word.U64.lo(height)
 
 def Link.work(l: Link) -> word.U128:
   match l:
-    case Link{lies, time, pack, hash, height, spent, work, prev, bad, kept}:
+    case Link{
+      lies, time, pack, hash, height, spent, since, work, prev, bad, kept
+    }:
       work
 
 def Link.prev(l: Link) -> U32:
   match l:
-    case Link{lies, time, pack, hash, height, spent, work, prev, bad, kept}:
+    case Link{
+      lies, time, pack, hash, height, spent, since, work, prev, bad, kept
+    }:
       prev
 
 def Link.bad(l: Link) -> Bool:
   match l:
-    case Link{lies, time, pack, hash, height, spent, work, prev, bad, kept}:
+    case Link{
+      lies, time, pack, hash, height, spent, since, work, prev, bad, kept
+    }:
       bad
 
 def Link.spent(l: Link) -> word.U64:
   match l:
-    case Link{lies, time, pack, hash, height, spent, work, prev, bad, kept}:
+    case Link{
+      lies, time, pack, hash, height, spent, since, work, prev, bad, kept
+    }:
       spent
+
+def Link.since(l: Link) -> U32:
+  match l:
+    case Link{
+      lies, time, pack, hash, height, spent, since, work, prev, bad, kept
+    }:
+      since
 
 def Link.kept(l: Link) -> Maybe<&2, Kept>:
   match l:
-    case Link{lies, time, pack, hash, height, spent, work, prev, bad, kept}:
+    case Link{
+      lies, time, pack, hash, height, spent, since, work, prev, bad, kept
+    }:
       kept
 
 def Block.mine(b: block.Block) -> hash.Hash:
@@ -261,14 +290,27 @@ def Near.why(n: Near) -> List<&2, String>:
 # l, not valid.
 def Link.spoil(l: Link, more: Bool) -> Link:
   match l:
-    case Link{lies, time, pack, hash, height, spent, work, prev, bad, kept}:
-      Link{lies, time, pack, hash, height, spent, work, prev, bad || more, kept}
+    case Link{
+      lies, time, pack, hash, height, spent, since, work, prev, bad, kept
+    }:
+      Link{
+        lies, time, pack, hash, height, spent, since, work, prev,
+        bad || more, kept
+      }
+
+# l, its work holding its line's states from the height `since`.
+def Link.hold(l: Link, since: U32) -> Link:
+  match l:
+    case Link{lies, time, pack, hash, height, spent, _, work, prev, bad, kept}:
+      Link{
+        lies, time, pack, hash, height, spent, since, work, prev, bad, kept
+      }
 
 # l, with what it keeps.
 def Link.keep(l: Link, kept: Maybe<&2, Kept>) -> Link:
   match l:
-    case Link{lies, time, pack, hash, height, spent, work, prev, bad, _}:
-      Link{lies, time, pack, hash, height, spent, work, prev, bad, kept}
+    case Link{lies, time, pack, hash, height, spent, since, work, prev, bad, _}:
+      Link{lies, time, pack, hash, height, spent, since, work, prev, bad, kept}
 
 # Chain
 # -----
@@ -664,14 +706,19 @@ def Entry.gain(e: Maybe<&2, state.Entry>, addr: hash.Hash, more: word.U64) ->
 
 def Link.high(l: Link) -> word.U64:
   match l:
-    case Link{lies, time, pack, hash, height, spent, work, prev, bad, kept}:
+    case Link{
+      lies, time, pack, hash, height, spent, since, work, prev, bad, kept
+    }:
       height
 
 # l, applied: the work that its line spent up to it, and what it keeps.
 def Link.done(l: Link, kept: Kept, spent: word.U64) -> Link:
   match l:
-    case Link{lies, time, pack, hash, height, _, work, prev, bad, _}:
-      Link{lies, time, pack, hash, height, spent, work, prev, bad, Some{kept}}
+    case Link{lies, time, pack, hash, height, _, since, work, prev, bad, _}:
+      Link{
+        lies, time, pack, hash, height, spent, since, work, prev, bad,
+        Some{kept}
+      }
 
 # Whether the block of the line at the height `old`, `span` (KEEP * 2^j)
 # under a new one, still keeps its state: if 2 * 2^j divides `old`, and j
@@ -704,14 +751,16 @@ def Chain.thin(
       Chain.thin(left, U32.is_ge(h, next), links, line, h, next)
 
 # The links, the states of the line's blocks from the height `old` on
-# held no more, while the blocks after one, up to the block that has
-# `spent`, spent more work than HOLD cells kept anew cost: but for those
-# at the heights that 2^15 divides.
+# held no more, while the blocks after one, up to the block at `top` that
+# has `spent`, spent more work than HOLD cells kept anew cost: but for
+# those at the heights that 2^15 divides. That block holds from where
+# this ends: the next one's `old`, so that no block is walked twice.
 def Chain.hold(
   turns: Nat,
   links: word.Tab<Link>,
   +line: word.Tab<U32>,
   +spent: word.U64,
+  +top: U32,
   +old: U32
 ) -> word.Tab<Link>:
   match turns:
@@ -733,9 +782,15 @@ def Chain.hold(
           Bool.pick(word.Tab<Link>, goes, lost, links),
           line,
           spent,
+          top,
           (old + 1 : U32)
         ),
-        u => links
+        u => word.Tab.set(
+          Link,
+          links,
+          top,
+          Link.hold(word.Tab.get(Link, Link.none(), links, top), old)
+        )
       )
 
 # The chain standing after the block at `place`, of the height h: its
@@ -752,8 +807,8 @@ def Chain.apply.put(
       links = word.Tab.set(Link, links, place, l)
       +line = word.Tab.set(U32, line, h, place)
       links = Chain.thin(9n, U32.is_ge(h, KEEP()), links, line, h, KEEP())
-      old = Bool.pick(U32, U32.is_lt(h, 65536), 0, (h - 65536 : U32))
-      links = Chain.hold(65537n, links, line, Link.spent(l), old)
+      +old = Link.since(l)
+      links = Chain.hold(65537n, links, line, Link.spent(l), place, old)
       near = word.Tab.set(Near, near, (h % KEEP() : U32), n)
       Chain{
         links, size, index, line, best, place, False{}, root, book, origin,
@@ -814,7 +869,9 @@ def Chain.apply(net: tx.Net, +c: Chain, +place: U32) -> Chain & Bool:
     }:
       +l = Chain.link(c, place)
       +b = Chain.block(c, place)
-      spent = Link.spent(Chain.link(c, Link.prev(l)))
+      +parent = Chain.link(c, Link.prev(l))
+      +l = Link.hold(l, Link.since(parent))
+      spent = Link.spent(parent)
       d = {After{book, root, word.U64.zero(), spent, Nil{}} : After}
       d = Txns.apply(Block.txns(b), c, place, 0n, net, Link.high(l), d)
       Chain.apply.go(c, place, l, b, d)
@@ -1173,7 +1230,8 @@ def Chain.add.go(
       zero = word.U64.zero()
       l = {
         Link{
-          Chain.end(c), time, pack, hash, height, zero, work, p, bad, None{}
+          Chain.end(c), time, pack, hash, height, zero, 0, work, p, bad,
+          None{}
         } : Link
       }
       lead = Bool.not(bad) && more
