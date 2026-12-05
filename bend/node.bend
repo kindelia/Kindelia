@@ -858,7 +858,7 @@ def Peer.head.push.put(
   match p:
     case net.Peer{
       addr, seen, fixed, known, token, sought, asked, part, line, +size, took,
-      base, high, time, work, open, marks, full, mark, goal
+      base, high, _, work, open, marks, full, mark, goal
     }:
       net.Peer{
         addr, seen, fixed, known, token, sought, asked, part,

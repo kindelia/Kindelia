@@ -1000,3 +1000,25 @@ law pool_joins:
   -after: node.Node = Pair.fst(node.Node, Bool, took)
   -pool: List<&2, node.Pend> = node.Node.get.pool(after)
   (before -> {Laws.lands(pool, after, 0n) == True{} : Bool})
+
+# A head put on a peer's walk leaves the walk with that head's hash at its
+# end, a head more, a block more, the head's time, and the head's work
+# more. The next head is checked against the walk's height and last time:
+# with another time an honest line's next head would be refused, or a
+# line's work summed wrong, and two honest nodes would follow two lines.
+law walk_grows:
+  for +p: net.Peer
+  for +hash: hash.Hash
+  for +time: word.U64
+  for +more: word.U128
+  -q: net.Peer = node.Peer.head.push.put(p, hash, time, more)
+  -H: Data = word.Tab<hash.Hash>
+  -size: U32 = node.Peer.get.size(p)
+  -line: H = word.Tab.set(hash.Hash, node.Peer.get.line(p), size, hash)
+  -high: word.U64 = word.U64.add(node.Peer.get.high(p), word.U64.from_u32(1))
+  -work: word.U128 = word.U128.add(node.Peer.get.work(p), more)
+  {node.Peer.get.line(q) == line : H} &
+  {node.Peer.get.size(q) == (size + 1 : U32) : U32} &
+  {node.Peer.get.high(q) == high : word.U64} &
+  {node.Peer.get.time(q) == time : word.U64} &
+  {node.Peer.get.work(q) == work : word.U128}

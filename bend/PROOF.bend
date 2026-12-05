@@ -66894,3 +66894,10 @@ def laws.value_typed(texts, book, n, arg, heat, gave, last):
   kept => fits => ends => Book.kept.typed(
     texts, book, n, arg, heat, gave, last, kept, fits, ends
   )
+
+# walk_grows: a head put on a walk. With the peer opened, each of the five
+# is read off the peer that the put builds.
+def laws.walk_grows(p, hash, time, more):
+  match p:
+    case net.Peer{a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, q, r, s, t, v}:
+      ({==}, ({==}, ({==}, ({==}, {==}))))
