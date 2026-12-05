@@ -16575,45 +16575,70 @@ def Net.recv_opens(
   %ok : {go == net.Net.recv.go(n, from, p, 0, x, c, _) : T}
   {==}
 
+# A character equals itself.
+def Char.eq_self(c: Char) -> {True{} == Char.is_eq(c, c) : Bool}:
+  match c:
+    case Chr{x}:
+      U32.eq_self(x)
+
 # Net.recv.part, once the place of the packet's part is known.
 def Net.recv.at(
   net: net.Net,
   +name: U32,
   index: U32,
-  count: U32,
-  kind: Char,
+  +count: U32,
+  +kind: Char,
   body: bytes.Bytes,
   +p: net.Peer,
   +at: Nat
 ) -> net.Net & Maybe<&1, Char & bytes.Bytes>:
-  match net:
-    case net.Net{sent, n, secret, peers, seen, owed, paid}:
-      part = List.get(&2, net.Part, net.Peer.parts(p), at)
-      +part = Maybe.default(&2, net.Part, part, net.Part.zero())
-      same = net.Part.same(part, name)
-      +seen = word.U64.add(seen, word.U64{1, 0})
-      took = net.Part.take(part, seen, name, index, count, body, same)
-      net = {net.Net{sent, n, secret, peers, seen, owed, paid} : net.Net}
-      net.Net.recv.end(net, p, at, kind, took)
+  part = List.get(&2, net.Part, net.Peer.parts(p), at)
+  +part = Maybe.default(&2, net.Part, part, net.Part.zero())
+  +same = net.Part.same(part, name)
+  take = Bool.not(same) || net.Part.fits(part, count, kind)
+  net.Net.recv.part.go(
+    take, net, p, at, part, name, index, count, kind, body, same
+  )
 
 # A part that waits for packets of the message 0 is that message's.
 def Part.same_self(
   -count: U32,
   -have: U32,
+  -kind: Char,
   -last: Nat,
   -was: word.U64,
   -acc: bytes.Bytes,
   nz: {True{} == U32.is_ne(count, 0) : Bool}
 ) -> {
-  True{} == net.Part.same(net.Part{0, count, have, last, was, acc}, 0) : Bool
+  True{} == net.Part.same(net.Part{0, count, have, kind, last, was, acc}, 0)
+  : Bool
 }:
   %nz : {True{} == Bool.and(_, True{}) : Bool}
   {==}
+
+# A part fits a packet of its own count and kind.
+def Part.fits_self(
+  count: U32,
+  -have: U32,
+  kind: Char,
+  -last: Nat,
+  -was: word.U64,
+  -acc: bytes.Bytes
+) -> {
+  True{}
+  == net.Part.fits(
+    net.Part{0, count, have, kind, last, was, acc}, count, kind
+  )
+  : Bool
+}:
+  %U32.eq_self(count) : {True{} == Bool.and(_, Char.is_eq(kind, kind)) : Bool}
+  Char.eq_self(kind)
 
 # The place of such a part, the first of a peer's, is found: 0.
 def Part.find_first(
   -count: U32,
   -have: U32,
+  -kind: Char,
   -last: Nat,
   -was: word.U64,
   -acc: bytes.Bytes,
@@ -16621,16 +16646,16 @@ def Part.find_first(
 ) -> {
   0n
   == net.Part.find(
-    net.Part{0, count, have, last, was, acc}
+    net.Part{0, count, have, kind, last, was, acc}
     <> List.replicate(net.Part, 7n, net.Part.zero()),
     0
   )
   : Nat
 }:
   -M = Maybe<&2, Nat>
-  -p = {net.Part{0, count, have, last, was, acc} : net.Part}
+  -p = {net.Part{0, count, have, kind, last, was, acc} : net.Part}
   -rest = List.replicate(net.Part, 7n, net.Part.zero())
-  %Part.same_self(count, have, last, was, acc, nz) : {
+  %Part.same_self(count, have, kind, last, was, acc, nz) : {
     0n
     == net.Part.find.end(p <> rest, word.Bool.if(
       M, _, u => Some{0n}, u => net.Part.find.go(rest, 0, 1n)
@@ -16800,9 +16825,9 @@ def Net.recv_finds(
   -now: word.U64,
   from: net.Addr,
   -seen: word.U64,
-  -packet: bytes.Bytes,
+  +packet: bytes.Bytes,
   -index: U32,
-  -count: U32,
+  +count: U32,
   -have: U32,
   -last: Nat,
   -was: word.U64,
@@ -16810,23 +16835,25 @@ def Net.recv_finds(
   +nz: {True{} == U32.is_ne(count, 0) : Bool},
   n1: {False{} == U32.is_eq(count, 1) : Bool}
 ) -> Net.Takes(
-  Net.holds(yours, from, now, seen, net.Part{0, count, have, last, was, acc}),
+  Net.holds(yours, from, now, seen, net.Part{
+    0, count, have, Chr{net.Bytes.at(packet, 0n)}, last, was, acc
+  }),
   yours,
   now,
   from,
   word.U64.add(seen, word.U64{1, 0}),
-  net.Part{0, count, have, last, was, acc},
-  net.Part{0, count, have, last, was, acc},
+  net.Part{0, count, have, Chr{net.Bytes.at(packet, 0n)}, last, was, acc},
+  net.Part{0, count, have, Chr{net.Bytes.at(packet, 0n)}, last, was, acc},
   packet,
   index,
   count
 ):
   -T = net.Net & Maybe<&1, Char & bytes.Bytes>
-  -p = {net.Part{0, count, have, last, was, acc} : net.Part}
+  +k = {Chr{net.Bytes.at(packet, 0n)} : Char}
+  -p = {net.Part{0, count, have, k, last, was, acc} : net.Part}
   -next = word.U64.add(seen, word.U64{1, 0})
   -h = Net.holds(yours, from, now, seen, p)
   -g = Net.guest(from, now, p)
-  -k = {Chr{net.Bytes.at(packet, 0n)} : Char}
   -body = bytes.Bytes.drop(7n, packet)
   -W = Net.wrap(
     yours, from, now, next, p, k, net.Part.take.go(p, next, index, count, body)
@@ -16834,16 +16861,28 @@ def Net.recv_finds(
   %Net.recv_known(yours, from, now, seen, p, packet, index, count, n1) : {
     W == _ : T
   }
-  %Part.find_first(count, have, last, was, acc, nz) : {
+  %Part.find_first(count, have, k, last, was, acc, nz) : {
     W == Net.recv.at(h, 0, index, count, k, body, g, _) : T
   }
-  %Part.same_self(count, have, last, was, acc, nz) : {
+  %Part.same_self(count, have, k, last, was, acc, nz) : {
     W
-    == net.Net.recv.end(
-      Net.holds(yours, from, now, next, p), g, 0n, k, net.Part.take(
-        p, next, 0, index, count, body, _
-      )
+    == net.Net.recv.part.go(
+      Bool.not(_) || net.Part.fits(p, count, k),
+      h,
+      g,
+      0n,
+      p,
+      0,
+      index,
+      count,
+      k,
+      body,
+      _
     )
+    : T
+  }
+  %Part.fits_self(count, have, k, last, was, acc) : {
+    W == net.Net.recv.part.go(_, h, g, 0n, p, 0, index, count, k, body, True{})
     : T
   }
   {==}
@@ -16860,21 +16899,25 @@ def Part.take.by(
   whole: Bool
 ) -> net.Part & Maybe<&1, bytes.Bytes>:
   match p:
-    case net.Part{name, c, have, last, _, data}:
+    case net.Part{name, c, have, kind, last, _, data}:
       +at = U32.to_nat(index)
       have = (have .|. (1 << at : U32) : U32)
       data = net.Bytes.copy(Nat.mul(at, net.CHUNK()), data, body)
       last = Bool.pick(Nat, ends, bytes.Bytes.size(body), last)
-      p = {net.Part{name, c, have, last, seen, data} : net.Part}
+      p = {net.Part{name, c, have, kind, last, seen, data} : net.Part}
       net.Part.take.end(p, count, whole)
 
 # What Part.take.end makes of a whole part of the message 0, whose bytes
 # before the last packet's are n.
-def Part.took(have: U32, +body: bytes.Bytes, n: Nat, +data: bytes.Bytes) ->
-  net.Part & Maybe<&1, bytes.Bytes>:
+def Part.took(
+  have: U32, kind: Char, +body: bytes.Bytes, n: Nat, +data: bytes.Bytes
+) -> net.Part & Maybe<&1, bytes.Bytes>:
   size = bytes.Bytes.size(body)
   whole = net.Bytes.fill(Nat.add(n, bytes.Bytes.size(body)), data)
-  ({net.Part{0, 0, have, size, word.U64.zero(), data} : net.Part}, Some{whole})
+  (
+    {net.Part{0, 0, have, kind, size, word.U64.zero(), data} : net.Part},
+    Some{whole}
+  )
 
 # That a part has the bytes of the packets before the packet i.
 def Net.Had(acc: bytes.Bytes, i: U32) -> Data:
@@ -16887,6 +16930,7 @@ def Part.take_mid(
   -i: U32,
   -count: U32,
   -have: U32,
+  -kind: Char,
   -last: Nat,
   -was: word.U64,
   acc: bytes.Bytes,
@@ -16901,6 +16945,7 @@ def Part.take_mid(
         0,
         U32.low(count),
         Walk.have(i, have),
+        kind,
         last,
         seen,
         bytes.Bytes.push(acc, body)
@@ -16910,7 +16955,7 @@ def Part.take_mid(
     None{}
   )
   == net.Part.take.go(
-    net.Part{0, U32.low(count), have, last, was, acc},
+    net.Part{0, U32.low(count), have, kind, last, was, acc},
     seen,
     U32.low(i),
     U32.low(count),
@@ -16922,9 +16967,9 @@ def Part.take_mid(
   -x = U32.low(i)
   -c = U32.low(count)
   -h = Walk.have(i, have)
-  -p = {net.Part{0, c, have, last, was, acc} : net.Part}
+  -p = {net.Part{0, c, have, kind, last, was, acc} : net.Part}
   -all = bytes.Bytes.push(acc, body)
-  -q = {net.Part{0, c, h, last, seen, all} : net.Part}
+  -q = {net.Part{0, c, h, kind, last, seen, all} : net.Part}
   -G = {(q, None{}) : T}
   %nw : {G == Part.take.by(p, seen, x, c, body, Walk.ends(i, count), _) : T}
   %ne : {G == Part.take.by(p, seen, x, c, body, _, False{}) : T}
@@ -16932,7 +16977,7 @@ def Part.take_mid(
     G
     == (
       {
-        net.Part{0, c, h, last, seen, net.Bytes.copy(_, acc, body)}
+        net.Part{0, c, h, kind, last, seen, net.Bytes.copy(_, acc, body)}
         : net.Part
       },
       None{}
@@ -16940,7 +16985,7 @@ def Part.take_mid(
     : T
   }
   %Bytes.copy_end(acc, body) : {
-    G == ({net.Part{0, c, h, last, seen, _} : net.Part}, None{}) : T
+    G == ({net.Part{0, c, h, kind, last, seen, _} : net.Part}, None{}) : T
   }
   {==}
 
@@ -16952,6 +16997,7 @@ def Part.take_end(
   -i: U32,
   -count: U32,
   -have: U32,
+  -kind: Char,
   -last: Nat,
   -was: word.U64,
   +acc: bytes.Bytes,
@@ -16969,6 +17015,7 @@ def Part.take_end(
         0,
         0,
         Walk.have(i, have),
+        kind,
         bytes.Bytes.size(body),
         word.U64.zero(),
         bytes.Bytes.push(acc, body)
@@ -16978,7 +17025,7 @@ def Part.take_end(
     Some{bytes.Bytes.push(acc, body)}
   )
   == net.Part.take.go(
-    net.Part{0, U32.low(count), have, last, was, acc},
+    net.Part{0, U32.low(count), have, kind, last, was, acc},
     seen,
     U32.low(i),
     U32.low(count),
@@ -16990,22 +17037,22 @@ def Part.take_end(
   -x = U32.low(i)
   -c = U32.low(count)
   -h = Walk.have(i, have)
-  -p = {net.Part{0, c, have, last, was, acc} : net.Part}
+  -p = {net.Part{0, c, have, kind, last, was, acc} : net.Part}
   -all = bytes.Bytes.push(acc, body)
   -n = bytes.Bytes.size(body)
-  -q = {net.Part{0, 0, h, n, word.U64.zero(), all} : net.Part}
+  -q = {net.Part{0, 0, h, kind, n, word.U64.zero(), all} : net.Part}
   -G = {(q, Some{all}) : T}
   -at = Nat.mul(U32.to_nat(x), 1017n)
   %w : {G == Part.take.by(p, seen, x, c, body, Walk.ends(i, count), _) : T}
   %e : {G == Part.take.by(p, seen, x, c, body, _, True{}) : T}
   %m : {
     G
-    == Part.took(h, body, Nat.mul(_, 1017n), net.Bytes.copy(at, acc, body))
+    == Part.took(h, kind, body, Nat.mul(_, 1017n), net.Bytes.copy(at, acc, body))
     : T
   }
-  %inv : {G == Part.took(h, body, _, net.Bytes.copy(_, acc, body)) : T}
+  %inv : {G == Part.took(h, kind, body, _, net.Bytes.copy(_, acc, body)) : T}
   %Bytes.copy_end(acc, body) : {
-    G == Part.took(h, body, bytes.Bytes.size(acc), _) : T
+    G == Part.took(h, kind, body, bytes.Bytes.size(acc), _) : T
   }
   %Bytes.fill_push(acc, body) : {G == (q, Some{_}) : T}
   {==}
@@ -17049,7 +17096,9 @@ def Net.recv_mid(
     from,
     seen,
     q,
-    net.Part{0, U32.low(count), have, last, was, acc},
+    net.Part{
+      0, U32.low(count), have, Chr{U32.low(Char.to_u32(kind))}, last, was, acc
+    },
     Net.packet(kind, i, count, bytes.Bytes.take(1017n, d)),
     U32.low(i),
     U32.low(count)
@@ -17065,6 +17114,7 @@ def Net.recv_mid(
       0,
       U32.low(count),
       Walk.have(i, have),
+      Chr{U32.low(Char.to_u32(kind))},
       last,
       seen,
       bytes.Bytes.push(acc, bytes.Bytes.take(1017n, d))
@@ -17083,7 +17133,7 @@ def Net.recv_mid(
   -ch = bytes.Bytes.take(1017n, d)
   -k = {Chr{U32.low(Char.to_u32(kind))} : Char}
   -all = bytes.Bytes.push(acc, ch)
-  -p = {net.Part{0, c, Walk.have(i, have), last, seen, all} : net.Part}
+  -p = {net.Part{0, c, Walk.have(i, have), k, last, seen, all} : net.Part}
   -G = {(Net.holds(yours, from, now, seen, p), None{}) : T}
   %Net.recv_opens(
     n,
@@ -17104,6 +17154,7 @@ def Net.recv_mid(
     i,
     count,
     have,
+    k,
     last,
     was,
     acc,
@@ -17138,7 +17189,9 @@ def Net.recv_end(
     from,
     seen,
     q,
-    net.Part{0, U32.low(count), have, last, was, acc},
+    net.Part{
+      0, U32.low(count), have, Chr{U32.low(Char.to_u32(kind))}, last, was, acc
+    },
     Net.packet(kind, i, count, ch),
     U32.low(i),
     U32.low(count)
@@ -17158,6 +17211,7 @@ def Net.recv_end(
       0,
       0,
       Walk.have(i, have),
+      Chr{U32.low(Char.to_u32(kind))},
       bytes.Bytes.size(ch),
       word.U64.zero(),
       bytes.Bytes.push(acc, ch)
@@ -17174,7 +17228,7 @@ def Net.recv_end(
   -all = bytes.Bytes.push(acc, ch)
   -p = {
     net.Part{
-      0, 0, Walk.have(i, have), bytes.Bytes.size(ch), word.U64.zero(), all
+      0, 0, Walk.have(i, have), k, bytes.Bytes.size(ch), word.U64.zero(), all
     }
     : net.Part
   }
@@ -17190,7 +17244,7 @@ def Net.recv_end(
     Net.fine_any(bytes.Bytes.has(1017n, ch), x, c, no, yes)
   ) : {G == _ : T}
   %hgo : {G == _ : T}
-  %Part.take_end(seen, i, count, have, last, was, acc, ch, inv, e, w, m) : {
+  %Part.take_end(seen, i, count, have, k, last, was, acc, ch, inv, e, w, m) : {
     G == Net.wrap(yours, from, now, seen, q, k, _) : T
   }
   Net.wrap_some(yours, from, now, seen, q, k, p, all)
@@ -17268,7 +17322,9 @@ def Net.feeds(
     from,
     seen,
     q,
-    net.Part{0, U32.low(count), have, last, was, acc},
+    net.Part{
+      0, U32.low(count), have, Chr{U32.low(Char.to_u32(kind))}, last, was, acc
+    },
     Net.packet(kind, i, count, bytes.Bytes.take(1017n, d)),
     U32.low(i),
     U32.low(count)
@@ -17346,7 +17402,7 @@ def Net.feeds(
       -c = U32.low(count)
       -h = Walk.have(i, have)
       -all = bytes.Bytes.push(acc, ch)
-      -part = {net.Part{0, c, h, last, seen, all} : net.Part}
+      -part = {net.Part{0, c, h, k, last, seen, all} : net.Part}
       -feed = laws.Laws.feed(
         Net.cut(2n+p, to, kind, 0, i, count, d, Nil{}), n, now, from, None{}
       )
@@ -17414,10 +17470,13 @@ def Net.feeds(
                     from,
                     seen,
                     Net.packet(
-                      kind, next, count, bytes.Bytes.take(1017n, rest)
+                      kind,
+                      (i + 1 : U32),
+                      count,
+                      bytes.Bytes.take(1017n, bytes.Bytes.drop(1017n, d))
                     ),
                     U32.low(next),
-                    c,
+                    U32.low(count),
                     h,
                     last,
                     seen,
@@ -17551,18 +17610,23 @@ def Net.recv_first(
   from,
   word.U64.add(word.U64.zero(), word.U64{1, 0}),
   net.Part.zero(),
-  net.Part{0, count, 0, 0n, word.U64.zero(), bytes.BNil{}},
+  net.Part{
+    0, count, 0, Chr{net.Bytes.at(packet, 0n)}, 0n, word.U64.zero(),
+    bytes.BNil{}
+  },
   packet,
   index,
   count
 ):
   -T = net.Net & Maybe<&1, Char & bytes.Bytes>
   -z = net.Part.zero()
-  -p = {net.Part{0, count, 0, 0n, word.U64.zero(), bytes.BNil{}} : net.Part}
+  -k = {Chr{net.Bytes.at(packet, 0n)} : Char}
+  -p = {
+    net.Part{0, count, 0, k, 0n, word.U64.zero(), bytes.BNil{}} : net.Part
+  }
   -seen = word.U64.add(word.U64.zero(), word.U64{1, 0})
   -h = Net.met(yours, now, from)
   -g = Net.guest(from, now, z)
-  -k = {Chr{net.Bytes.at(packet, 0n)} : Char}
   -body = bytes.Bytes.drop(7n, packet)
   -W = Net.wrap(
     yours, from, now, seen, z, k, net.Part.take.go(p, seen, index, count, body)
@@ -17946,6 +18010,41 @@ def laws.net_whole(mine, yours, to, from, kind, data, now):
       )
     )
   ))
+
+def laws.net_mismatch(n, p, name, index, count, kind, body):
+  -B = Bool
+  -T = net.Net & Maybe<&1, Char & bytes.Bytes>
+  -parts = net.Peer.parts(p)
+  -at = net.Part.find(parts, name)
+  -part = Maybe.default(
+    &2, net.Part, List.get(&2, net.Part, parts, at), net.Part.zero()
+  )
+  same => bad =>
+    %Equal.sym(B, net.Part.same(part, name), True{}, same) : {
+      net.Net.recv.part.go(
+        Bool.not(_) || net.Part.fits(part, count, kind),
+        n,
+        p,
+        at,
+        part,
+        name,
+        index,
+        count,
+        kind,
+        body,
+        _
+      )
+      == (n, None{})
+      : T
+    }
+    %Equal.sym(B, net.Part.fits(part, count, kind), False{}, bad) : {
+      net.Net.recv.part.go(
+        _, n, p, at, part, name, index, count, kind, body, True{}
+      )
+      == (n, None{})
+      : T
+    }
+    {==}
 
 # Node
 # ====

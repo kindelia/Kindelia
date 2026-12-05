@@ -75,6 +75,7 @@ type Part is Data:
     name: U32,
     count: U32,
     have: U32,
+    kind: Char,
     last: Nat,
     seen: word.U64,
     data: bytes.Bytes
@@ -239,7 +240,7 @@ def Addr.host(addr: Addr) -> String:
       String.join([a, b, c, d], ".")
 
 def Part.zero() -> Part:
-  Part{0, 0, 0, 0n, word.U64.zero(), bytes.BNil{}}
+  Part{0, 0, 0, Chr{0}, 0n, word.U64.zero(), bytes.BNil{}}
 
 # A Net of the secret of the tokens, with no peer and no message.
 def Net.init(secret: hash.Hash) -> Net:
@@ -623,8 +624,14 @@ def Bytes.copy(at: Nat, b: bytes.Bytes, +data: bytes.Bytes) -> bytes.Bytes:
 # Whether a part still waits for packets of the message `name`.
 def Part.same(p: Part, name: U32) -> Bool:
   match p:
-    case Part{n, count, have, last, seen, data}:
+    case Part{n, count, have, kind, last, seen, data}:
       U32.is_ne(count, 0) && U32.is_eq(n, name)
+
+# Whether a part agrees with a packet's `count` and `kind`.
+def Part.fits(p: Part, count: U32, kind: Char) -> Bool:
+  match p:
+    case Part{_, c, _, k, _, _, _}:
+      U32.is_eq(c, count) && Char.is_eq(k, kind)
 
 def Part.find.go(parts: List<&2, Part>, +name: U32, +i: Nat) -> Maybe<&2, Nat>:
   match parts:
@@ -640,7 +647,7 @@ def Part.find.go(parts: List<&2, Part>, +name: U32, +i: Nat) -> Maybe<&2, Nat>:
 
 def Part.seen(p: Part) -> word.U64:
   match p:
-    case Part{name, count, have, last, seen, data}:
+    case Part{name, count, have, kind, last, seen, data}:
       seen
 
 # The place of the part last written longest ago, the first of them: `at`
@@ -674,23 +681,23 @@ def Part.take.end(p: Part, count: U32, whole: Bool) ->
   match p whole:
     case p False{}:
       (p, None{})
-    case Part{name, _, have, +last, _, +data} True{}:
+    case Part{name, _, have, kind, +last, _, +data} True{}:
       size = Nat.mul(Nat.sub(U32.to_nat(count), 1n), CHUNK())
       whole = Bytes.fill(Nat.add(size, last), data)
-      (Part{name, 0, have, last, word.U64.zero(), data}, Some{whole})
+      (Part{name, 0, have, kind, last, word.U64.zero(), data}, Some{whole})
 
 def Part.take.go(
   p: Part, seen: word.U64, +index: U32, +count: U32, +body: bytes.Bytes
 ) -> Part & Maybe<&1, bytes.Bytes>:
   match p:
-    case Part{name, +c, have, last, _, data}:
+    case Part{name, +c, have, kind, last, _, data}:
       +have = (have .|. (1 << U32.to_nat(index) : U32) : U32)
       data = Bytes.copy(Nat.mul(U32.to_nat(index), CHUNK()), data, body)
       ends = U32.is_eq(index, (count - 1 : U32))
       last = Bool.pick(Nat, ends, bytes.Bytes.size(body), last)
       full = ((1 << U32.to_nat(count) : U32) - 1 : U32)
       whole = U32.is_eq(c, count) && U32.is_eq(have, full)
-      p = {Part{name, c, have, last, seen, data} : Part}
+      p = {Part{name, c, have, kind, last, seen, data} : Part}
       Part.take.end(p, count, whole)
 
 # Takes a packet into a part, the packet `seen` of those put in parts:
@@ -702,14 +709,15 @@ def Part.take(
   name: U32,
   index: U32,
   +count: U32,
+  kind: Char,
   body: bytes.Bytes,
   same: Bool
 ) -> Part & Maybe<&1, bytes.Bytes>:
   match p same:
     case p True{}:
       Part.take.go(p, seen, index, count, body)
-    case Part{_, _, _, last, was, data} False{}:
-      p = {Part{name, count, 0, last, was, data} : Part}
+    case Part{_, _, _, _, _, was, data} False{}:
+      p = {Part{name, count, 0, kind, 0n, was, data} : Part}
       Part.take.go(p, seen, index, count, body)
 
 def Net.recv.end(
@@ -721,29 +729,48 @@ def Net.recv.end(
     case (part, Some{data}):
       (Net.put(net, Peer.hold(p, at, part)), Some{(kind, data)})
 
+def Net.recv.part.go(
+  take: Bool,
+  net: Net,
+  p: Peer,
+  at: Nat,
+  part: Part,
+  name: U32,
+  index: U32,
+  count: U32,
+  +kind: Char,
+  body: bytes.Bytes,
+  same: Bool
+) -> Net & Maybe<&1, Char & bytes.Bytes>:
+  match take net:
+    case False{} net:
+      (net, None{})
+    case True{} Net{sent, n, secret, peers, seen, owed, paid}:
+      +seen = word.U64.add(seen, word.U64{1, 0})
+      took = Part.take(part, seen, name, index, count, kind, body, same)
+      net = {Net{sent, n, secret, peers, seen, owed, paid} : Net}
+      Net.recv.end(net, p, at, kind, took)
+
 # A packet of a message of more than one, of a peer that proved its
 # address: it goes to the peer's part of that message, or else to its part
-# least lately seen, and is one more packet put in parts.
+# least lately seen, and is one more packet put in parts. A packet whose
+# count or kind disagrees with an open part of that name is dropped.
 def Net.recv.part(
   net: Net,
   +name: U32,
   index: U32,
-  count: U32,
-  kind: Char,
+  +count: U32,
+  +kind: Char,
   body: bytes.Bytes,
   +p: Peer
 ) -> Net & Maybe<&1, Char & bytes.Bytes>:
-  match net:
-    case Net{sent, n, secret, peers, seen, owed, paid}:
-      +parts = Peer.parts(p)
-      +at = Part.find(parts, name)
-      part = List.get(&2, Part, parts, at)
-      +part = Maybe.default(&2, Part, part, Part.zero())
-      same = Part.same(part, name)
-      +seen = word.U64.add(seen, word.U64{1, 0})
-      took = Part.take(part, seen, name, index, count, body, same)
-      net = {Net{sent, n, secret, peers, seen, owed, paid} : Net}
-      Net.recv.end(net, p, at, kind, took)
+  +parts = Peer.parts(p)
+  +at = Part.find(parts, name)
+  part = List.get(&2, Part, parts, at)
+  +part = Maybe.default(&2, Part, part, Part.zero())
+  +same = Part.same(part, name)
+  take = Bool.not(same) || Part.fits(part, count, kind)
+  Net.recv.part.go(take, net, p, at, part, name, index, count, kind, body, same)
 
 # A packet that is well made. One that is a message alone is that message,
 # and takes no part; one of more is taken only from a peer that proved its
