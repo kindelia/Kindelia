@@ -33,6 +33,7 @@
 #include <netdb.h>
 #include <netinet/in.h>
 #include <pthread.h>
+#include <sys/file.h>
 #include <sys/select.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -458,14 +459,20 @@ static int wallet_send(Args* a, const char* body) {
   Hash  addr   = sign_key(wallet_nth(wallet, 0));
   Hash  key;
   char  path[1100];
-  snprintf(path, sizeof path, "/entry/%s", hash_text(addr));
-  char* entry = wallet_ask(path, NULL);
+  snprintf(path, sizeof path, "%s.%llu.%u.sent", opt_text("--wallet"), START,
+           LEVEL);
+  int lock = open(path, O_RDWR | O_CREAT, 0600);
+  if (lock < 0 || flock(lock, LOCK_EX) < 0) {
+    die("cannot lock %s: wallet is busy or inaccessible", path);
+  }
+  char  epath[128];
+  snprintf(epath, sizeof epath, "/entry/%s", hash_text(addr));
+  char* entry = wallet_ask(epath, NULL);
   if (strcmp(wallet_field(entry, "kind", 0), "account")) {
     die("the account %s has no coin yet", hash_text(addr));
   }
   hash_read(wallet_field(entry, "key", 0), &key);
-  snprintf(path, sizeof path, "%s.%llu.%u.sent", opt_text("--wallet"), START,
-           LEVEL);
+  u64   coin = strtoull(wallet_field(entry, "coin", 0), NULL, 10);
   Bytes old  = bytes_load(path);
   while (old.size && old.data[old.size - 1] != '\n') {
     old.data[--old.size] = 0;
@@ -483,15 +490,36 @@ static int wallet_send(Args* a, const char* body) {
     }
   }
   nth = seen > nth ? seen : nth;
+  u64 pending_fees = 0;
   for (char* line = old.data ? strtok((char*)old.data, "\n") : NULL; line;
        line = strtok(NULL, "\n")) {
     char* hex;
     u64   was = strtoull(line, &hex, 10);
     if (was >= seen && *hex == ' ') {
+      u8   raw[8];
+      char fhex[17];
+      if (strlen(hex + 1) >= 144) {
+        memcpy(fhex, hex + 1 + 128, 16);
+        fhex[16] = 0;
+      }
+      if (strlen(hex + 1) >= 144 && hex_read(fhex, raw, 8)) {
+        Reader r = {raw, 8, 0};
+        u64    old_fee = reader_u64(&r);
+        if (old_fee > coin - pending_fees) {
+          die("earlier transaction %llu needs %llu units in fees, only %llu available",
+              was, old_fee, coin - pending_fees);
+        }
+        pending_fees += old_fee;
+      }
       wallet_ask("/tx", hex + 1);
     }
   }
-  Tx tx = {.from = addr, .fees = opt_numb("--fee"), .work = a->work,
+  u64 fees = opt_numb("--fee");
+  if (fees > coin - pending_fees) {
+    die("not enough coin for fee: need %llu units (%llu pending + %llu new), account has %llu",
+        pending_fees + fees, pending_fees, fees, coin);
+  }
+  Tx tx = {.from = addr, .fees = fees, .work = a->work,
            .size = wallet_size(a, body),
            .body = (const u8*)body, .body_size = strlen(body)};
   tx.next = sign_key(wallet_nth(wallet, nth + 1));
@@ -500,8 +528,13 @@ static int wallet_send(Args* a, const char* body) {
   tx_push(&bytes, &tx);
   char* hex = malloc(2 * bytes.size + 1);
   hex_show(bytes.data, bytes.size, hex);
-  FILE* f = old.data && truncate(path, old.size) ? NULL : fopen(path, "a");
-  if (!f || fprintf(f, "%llu %s\n", nth, hex) < 0 || fclose(f)) {
+  if (ftruncate(lock, (off_t)old.size) < 0 || lseek(lock, 0, SEEK_END) < 0) {
+    die("cannot write %s: nothing was sent", path);
+  }
+  int   dup_fd = dup(lock);
+  FILE* f      = dup_fd >= 0 ? fdopen(dup_fd, "a") : NULL;
+  if (!f || fprintf(f, "%llu %s\n", nth, hex) < 0 || fflush(f) ||
+      fsync(lock) < 0 || fclose(f)) {
     die("cannot write %s: nothing was sent", path);
   }
   char* said = wallet_ask("/tx", hex);
@@ -512,6 +545,7 @@ static int wallet_send(Args* a, const char* body) {
   } else {
     printf("sent %s (%s)\n", wallet_field(said, "hash", 0), why);
   }
+  close(lock);
   return !ok;
 }
 
