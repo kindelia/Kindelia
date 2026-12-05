@@ -4004,6 +4004,7 @@ static u64  FLOW_CAP;
 static u64  CAP;
 static u64  STEP;
 static u64  OPEN[6];
+static int  STATE_FD = -1;
 static void (*OVER)(void);
 
 static void room_fault(int sig, siginfo_t* info, void* context) {
@@ -4066,6 +4067,21 @@ static void rooms(void (*full)(void), u64 flow) {
   SIZE = (u64*)FREE + HEAP_RUN / 4;
   DEEP = (char*)(SIZE + HEAP_RUN / 2);
   FLOW = (Val*)(DEEP + DEEP_SIZE + STACK_SIZE);
+  if (STATE_FD >= 0) {
+    void* kept[4] = {HEAP, cell_refs(0), FREE, SIZE};
+    u64   klen[4] = {HEAP_RUN * 8, HEAP_RUN * 2, HEAP_RUN * 2, HEAP_RUN * 4};
+    off_t koff[4] = {0, (off_t)(HEAP_RUN * 8), (off_t)(HEAP_RUN * 10),
+                     (off_t)(HEAP_RUN * 12)};
+    if (ftruncate(STATE_FD, (off_t)(HEAP_RUN * 16)) < 0) {
+      machine_die("cannot size state file");
+    }
+    for (int i = 0; i < 4; i++) {
+      if (mmap(kept[i], klen[i], PROT_NONE, MAP_SHARED | MAP_FIXED,
+               STATE_FD, koff[i]) == MAP_FAILED) {
+        machine_die("cannot map state file");
+      }
+    }
+  }
   mprotect(DEEP + DEEP_SIZE, STACK_SIZE, PROT_READ | PROT_WRITE);
   sigaction(SIGSEGV, &act, NULL);
   sigaction(SIGBUS, &act, NULL);
@@ -4127,6 +4143,15 @@ static void book_undo(Mark m) {
 // Opens the rooms, and maps the room of code. The types' first room is the
 // body's, for a type a byte of the longest file and two; the type of the
 // numbers comes after it.
+static void book_state(const char* dir) {
+  char path[1024];
+  snprintf(path, sizeof path, "%s/state.XXXXXX", dir);
+  STATE_FD = mkstemp(path);
+  if (STATE_FD < 0 || unlink(path) < 0) {
+    machine_die("cannot make state file");
+  }
+}
+
 static void book_init(void) {
   rooms(run_full, FLOW_MOST);
   TYPES_LEN = FILE_MOST + 3;

@@ -222,7 +222,7 @@ static int node_run(Args* a) {
   int  yes  = 1;
   mkdir(dir, 0755);
   node_network();
-  vm_init();
+  vm_init(dir);
   chain_init(&n.chain, dir);
   net_init(&n.net, port_read(opt_text("--port")));
   for (u32 i = 0; i < a->peers; i++) {
