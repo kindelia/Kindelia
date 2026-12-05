@@ -841,10 +841,6 @@ def Peer.start(home: tx.Net, c: chain.Chain, p: net.Peer, +base: U32) ->
   time = Bool.pick(word.U64, none, Net.start(home), chain.Link.time(l))
   Peer.start.put(p, base, high, time, chain.Link.work(l))
 
-# What the best block is worth.
-def Chain.work(+c: chain.Chain) -> word.U128:
-  chain.Link.work(chain.Chain.link(c, chain.Chain.tip(c)))
-
 # The place of a verdict among the C's: TOOK 0, HAVE 1, LONE 2, WAIT 3,
 # SOON 4, VOID 5.
 def Took.rank(t: chain.Took) -> U32:
@@ -877,7 +873,7 @@ def Peer.head.mark(home: tx.Net, +c: chain.Chain, +p: net.Peer, hash: hash.Hash)
   -> net.Peer:
   +full = Peer.get.full(p)
   +work = Peer.get.work(p)
-  more = word.U128.is_lt(Chain.work(c), work)
+  more = word.U128.is_lt(chain.Chain.work(c), work)
   ends = Bool.not(Peer.aims(p)) && U32.is_ne(full, 0) && more
   marks = word.Tab.set(hash.Hash, Peer.get.marks(p), full, hash)
   q = Peer.set.full(Peer.set.marks(p, marks), (full + 1 : U32))
@@ -1117,7 +1113,7 @@ def Peer.wants.goal(home: tx.Net, +c: chain.Chain, +p: net.Peer) ->
   )
   word.Bool.if(
     net.Peer & Bool,
-    Bool.not(word.U128.is_lt(Chain.work(c), Peer.get.goal(p))),
+    Bool.not(word.U128.is_lt(chain.Chain.work(c), Peer.get.goal(p))),
     u => (Peer.set.goal(p, chain.U128.none()), False{}),
     u => word.Bool.if(
       net.Peer & Bool,
@@ -1137,7 +1133,7 @@ def Peer.wants.goal(home: tx.Net, +c: chain.Chain, +p: net.Peer) ->
 
 def Peer.wants.go(home: tx.Net, +c: chain.Chain, +p: net.Peer) ->
   net.Peer & Bool:
-  more = word.U128.is_lt(Chain.work(c), Peer.get.work(p))
+  more = word.U128.is_lt(chain.Chain.work(c), Peer.get.work(p))
   left = U32.is_lt(Peer.get.took(p), Peer.get.size(p))
   word.Bool.if(
     net.Peer & Bool,

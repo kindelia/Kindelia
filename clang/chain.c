@@ -183,6 +183,11 @@ static void table_grow(FILE* file, u64 row) {
   }
 }
 
+// What the best block is worth: 0 if there is none, less than any block.
+static u128 chain_work(Chain* c) {
+  return c->best == NOWHERE ? 0 : c->links[c->best].work;
+}
+
 static u32 hash_zero(Hash h) {
   static const Hash zero;
   return hash_same(h, zero);
@@ -385,9 +390,8 @@ static void chain_lead(Chain* c) {
   do {
     c->best = NOWHERE;
     for (u32 i = 0; i < c->size; i++) {
-      Link* l    = &c->links[i];
-      u32   more = c->best == NOWHERE || l->work > c->links[c->best].work;
-      if (!l->bad && more) {
+      Link* l = &c->links[i];
+      if (!l->bad && l->work > chain_work(c)) {
         c->best = i;
       }
     }
@@ -448,7 +452,7 @@ static u32 chain_add(Chain* c, const u8* data, u64 size, u32 want) {
   }
   if (took == TOOK) {
     l.work += diff_work(diff);
-    more    = c->best == NOWHERE || l.work > c->links[c->best].work;
+    more    = l.work > chain_work(c);
     took    = want || more ? TOOK : WAIT;
   }
   if (!c->file && c->end + 8 + size + 32 * b.count > c->full) {

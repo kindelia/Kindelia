@@ -175,11 +175,6 @@ static void peer_start(Chain* c, Peer* p, u32 base) {
   p->full = p->goal ? p->full : 0;
 }
 
-// What the best block is worth.
-static u128 chain_work(Chain* c) {
-  return c->best == NOWHERE ? 0 : c->links[c->best].work;
-}
-
 // Takes a head into a peer's walk: TOOK if it is the walk's next, or its
 // first, come again (the blocks of a walk come after its heads). The
 // head of a block of the tree that the walk does not hold starts the walk

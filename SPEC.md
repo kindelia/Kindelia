@@ -663,7 +663,9 @@ starves the rest.
 account has after the pool's earlier Txs of it, fees covered. At most 1,024;
 a full pool gives way to a Tx that pays more for the share of a block it
 asks. A block is filled with the best-paying first. Txs of blocks that
-left the best line go back first. A Tx that comes builds no block: a
+left the best line go back first while it has room: one with none
+lands only when its sender tells it again [M]. A Tx that comes builds no
+block: a
 miner builds its block at the second's tick or at a new best block, and
 no other runs a body that no block holds [M]. A Tx that a peer says waits
 at that peer, 16 blocks' bytes at most; a node takes each peer's first

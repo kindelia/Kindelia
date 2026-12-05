@@ -987,6 +987,10 @@ def Chain.stand(net: tx.Net, +c: Chain, to: U32) -> Chain & Bool:
   turns = U32.to_nat(Chain.size(c))
   Chain.stand.go(net, c, Chain.path(turns, c, to, Nil{}))
 
+# What the best block is worth: 0 if there is none, less than any block.
+def Chain.work(+c: Chain) -> word.U128:
+  Link.work(Chain.link(c, Chain.tip(c)))
+
 # The place, of the k from i on, of the block of most work that is not
 # known not valid, the first if two tie, after the one at `best`.
 def Chain.most(k: Nat, +links: word.Tab<Link>, +i: U32, +best: U32) ->
@@ -1175,15 +1179,9 @@ def Chain.add.end(
     case took:
       (c, took)
 
-# The work of the best block: none is more if there is no block.
-def Chain.add.more(+c: Chain, work: word.U128) -> Bool:
-  match c:
-    case Chain{
-      links, size, index, line, +best, at, ahead, root, book, origin, near,
-      map, end
-    }:
-      top = Link.work(Chain.link(c, best))
-      U32.is_eq(best, NOWHERE()) || word.U128.is_lt(top, work)
+# Whether this work is more than the best block's.
+def Chain.add.more(c: Chain, work: word.U128) -> Bool:
+  word.U128.is_lt(Chain.work(c), work)
 
 # Where the file ends.
 def Chain.end(c: Chain) -> word.U64:
