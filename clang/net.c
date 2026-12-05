@@ -97,6 +97,16 @@ static u32 port_read(const char* text) {
   return (u32)port;
 }
 
+// The port a bound socket was given.
+static u64 sock_port(int sock) {
+  Addr      addr = {0};
+  socklen_t len  = sizeof addr;
+  if (getsockname(sock, (struct sockaddr*)&addr, &len)) {
+    die("cannot read a port");
+  }
+  return ntohs(addr.sin_port);
+}
+
 // Reads "host:port" (an IPv4 address or a name).
 static u32 addr_read(const char* text, Addr* addr) {
   char  host[256];
