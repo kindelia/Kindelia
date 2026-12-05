@@ -3908,7 +3908,7 @@ def laws.reward_sum():
 # NanoBend
 # ========
 #
-# LimeFox's proofs of NanoBend's laws, as he wrote them.
+# The proofs of NanoBend's laws.
 
 # Values
 # ------
@@ -6518,7 +6518,7 @@ def laws.far_free(f, arg, heat, gave, last):
 # State
 # =====
 #
-# LimeFox's proofs of state_read and state_keep, as he wrote them.
+# The proofs of state_read and state_keep.
 
 # Bool
 # ----
@@ -8326,7 +8326,7 @@ def laws.state_keep(sets, addr, body, other):
 # Load
 # ====
 #
-# LimeFox's proofs of load_adds and typed_load, as he wrote them.
+# The proofs of load_adds and typed_load.
 
 # Word
 # ----
@@ -12407,7 +12407,7 @@ def U64.raise(+x: word.U64, +y: word.U64, +h: word.U64, +c: word.U64) -> (
     e
   ))
 
-# LimeFox's proof of Tree.coin_set, as he wrote it.
+# The proof of Tree.coin_set.
 # A Bool turned twice is itself.
 def Bool.not.twice(b: Bool) -> {Bool.not(Bool.not(b)) == b : Bool}:
   match b:

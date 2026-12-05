@@ -3,14 +3,12 @@
 The whole protocol, as the client in `clang/` runs it. A second client
 written from this file alone must agree with ours byte for byte; where this
 file and the C differ, one of them has a bug. `PAPER.md` is the overview.
-History is in git: tag `before-cleanup` holds every older document.
 
 Who chose each rule:
 
 - **[T]** Taelin chose it.
-- **[U]** Unii picked it while building the client, under Taelin's order
-  "decide, write it down, report". It awaits his review.
-- **[M]** The campaign's master picked it (Dec 4). It awaits his review.
+- **[U]** The AI that built the client picked it. He has not reviewed it.
+- **[M]** The same, from Dec 4 on.
 
 A rule with no mark follows from the marked ones.
 
@@ -731,8 +729,7 @@ its Tx's bytes and of the cells that the file adds, no more. Commands:
 README.
 
 **Build.** `clang -O2 -o kindelia clang/kindelia.c`, with the compilers
-of gap 4: no other was tried. The tests left the repository (tag
-`before-cleanup`).
+of gap 4: no other was tried. The tests are not in the repository.
 
 ## 11. Why, for the rules that need it
 
@@ -795,8 +792,8 @@ of gap 4: no other was tried. The tests left the repository (tag
   once, and its children nothing. Kept whole, such junk costs 16 KiB a
   block for ever; as heads, 300 bytes a head (171,329 heads, 51 MB, in
   3 s); as hashes, 32 bytes a head, and as much again for marks.
-- **The difficulty against Bitcoin Cash's aserti3-2d** [T: audit owed, done
-  by Unii]: the same absolute schedule, read from the parent. Our straight
+- **The difficulty against Bitcoin Cash's aserti3-2d** [T: audit owed,
+  done]: the same absolute schedule, read from the parent. Our straight
   line shifts the schedule by at most 88 s, once. Its price, theirs too: a
   network that stops loses one bit of difficulty per 1,024 s (2^32 to 1 in
   9.1 hours), then blocks come fast until the schedule is caught.
@@ -849,8 +846,7 @@ What the client does not do yet, and what is not decided.
 1. **Code on the wire is NanoBend text.** Why: 12 payments a second
    where bits would give 14. The type-guided bits (agreed in principle
    [T], linear to read) are not designed to the bit, nor built. A deploy
-   takes about 2.7 bytes of Tx per byte of file. The draft (review owed
-   [T]) is at tag `before-cleanup`, DESIGN.md, "Code bits".
+   takes about 2.7 bytes of Tx per byte of file.
 2. **Stack.** OPEN. Why: two clients that disagree on whether a Tx
    failed split the chain. Which byte of its stack a run reaches is set
    by the compiler's frames, not by the language: a second client cannot
@@ -996,5 +992,3 @@ What the client does not do yet, and what is not decided.
     makes at most 156 bytes of code on arm64 and 111 on x86-64 (counted
     by hand), under the 458 that fill it at 2^28 work. That Tx is not
     rerun.
-
-Awaiting Taelin's review: every [U] and [M] above.
