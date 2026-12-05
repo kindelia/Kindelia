@@ -664,7 +664,10 @@ a full pool gives way to a Tx that pays more for the share of a block it
 asks. A block is filled with the best-paying first. Txs of blocks that
 left the best line go back first. A Tx that comes builds no block: a
 miner builds its block at the second's tick or at a new best block, and
-no other runs a body that no block holds [M].
+no other runs a body that no block holds [M]. A Tx that a peer says waits
+at that peer, 16 blocks' bytes at most; a node takes each peer's first
+between two readings of its socket, so no peer's Txs keep it from the
+blocks that come [M].
 
 **Storage.** Blocks go to one file (`DIR/blocks`), each after its length
 and before its Txs' keys: what each signature opened to, so it is opened

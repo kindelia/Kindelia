@@ -22,7 +22,8 @@
 # The node (kindelia node) follows no other node's blocks yet (see
 # node.bend). Its loop has no select: at each turn it waits on its UDP
 # socket (Base's try_recv), 20 ms at the most, or not at all while it
-# mines, then asks each HTTP connection for what it has (http.bend); the
+# mines or a peer's Tx waits, takes the first Tx that waits at each peer,
+# then asks each HTTP connection for what it has (http.bend); the
 # miners are the loop's own slices (node.bend). mkdir is the system's
 # command.
 
@@ -709,13 +710,15 @@ def Node.run.turn.web(
       IO.bind(
         Node.Web() & node.Node,
         Unit,
-        Node.run.serve(web, n),
+        Node.run.serve(web, node.Node.turn(n)),
         served => Node.run.turn.tick(path, sock, last, rest, served)
       )
 
 # One turn of the loop, at the clock's `now`, in the C's order: a slice of
 # mining (the C: the nonce that a miner found), the packets that came, the
-# HTTP connections, the second's tick, and what the node left to do.
+# first Tx that waits at each peer (while one is left, the next turn does
+# not wait on the socket), the HTTP connections, the second's tick, and
+# what the node left to do.
 def Node.run.turn(
   path: String,
   depth: Nat,
@@ -728,7 +731,7 @@ def Node.run.turn(
   rest: Socket -> Node.Web() -> node.Node -> word.U64 -> IO(Unit)
 ) -> IO(Unit):
   +n = Node.run.mine.go(depth, node.Node.set.now(n, now), nonc)
-  wait = Bool.pick(U32, Node.run.mines(n), 0, 20)
+  wait = Bool.pick(U32, Node.run.mines(n) || node.Node.left(n), 0, 20)
   IO.bind(
     Socket & node.Node,
     Unit,

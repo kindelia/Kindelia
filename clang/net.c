@@ -65,7 +65,8 @@ typedef struct {
 // A peer: where it is, when it last spoke (ms), whether it was given by
 // hand (such a peer is never forgotten), whether it proved its address,
 // its token for this node, whether it was asked for a name that it did
-// not give yet, when it was last asked for its line (ms), the parts of
+// not give yet, the Txs that it said and that wait to be taken (each after
+// its size), when it was last asked for its line (ms), the parts of
 // its messages (for one more, the least lately seen goes: no peer's
 // packets put out another's), and its walk (Node): the hashes of the heads
 // that it showed, in their order after the block of the tree at `base`
@@ -82,6 +83,7 @@ typedef struct {
   u32   known;
   u64   token;
   u32   sought;
+  Bytes waits;
   u64   asked;
   Part  parts[8];
   Hash* line;
@@ -218,6 +220,7 @@ static Peer* net_peer(Net* net, Addr addr, u32 fixed) {
   if (peer) {
     free(peer->line);
     free(peer->marks);
+    bytes_free(&peer->waits);
     memset(peer, 0, sizeof *peer);
     peer->addr  = addr;
     peer->seen  = now;
@@ -259,55 +262,62 @@ static void net_tell(Net* net, Addr* not, u8 kind, const u8* data, u64 size) {
   }
 }
 
-// Takes one packet off the socket. Returns 1 if it made a message whole:
+// Takes packets off the socket until one makes a message whole: 1, with
 // its kind, its sender and its bytes (which stay good until the next
-// call); 0 if not, or if no packet waits.
+// call); 0 when no packet waits.
 static u32 net_recv(Net* net, u8* kind, Addr* from, Reader* r) {
   static u8 packet[PACKET];
-  socklen_t len = sizeof *from;
-  ssize_t   n   = recvfrom(net->sock, packet, PACKET, MSG_DONTWAIT,
-                           (struct sockaddr*)from, &len);
-  if (n < 7 || packet[6] == 0 || packet[6] > 32 || packet[5] >= packet[6] ||
-      (packet[5] + 1 < packet[6] && n != PACKET)) {
-    return 0;
-  }
-  u32   name;
-  u32   index = packet[5];
-  u32   count = packet[6];
-  Peer* peer  = net_find(net, *from);
-  Part* part  = NULL;
-  memcpy(&name, packet + 1, 4);
-  *kind = packet[0];
-  *r    = (Reader){packet + 7, (u64)n - 7, 0};
-  if (count == 1 || !peer || !peer->known) {
-    return count == 1;
-  }
-  for (u32 i = 0; i < 8; i++) {
-    Part* p = &peer->parts[i];
-    if (p->count && p->name == name) {
-      part = p;
-      break;
+  for (;;) {
+    socklen_t len = sizeof *from;
+    ssize_t   n   = recvfrom(net->sock, packet, PACKET, MSG_DONTWAIT,
+                             (struct sockaddr*)from, &len);
+    if (n < 0) {
+      return 0;
     }
-    if (!part || p->seen < part->seen) {
-      part = p;
+    if (n < 7 || packet[6] == 0 || packet[6] > 32 ||
+        packet[5] >= packet[6] || (packet[5] + 1 < packet[6] && n != PACKET)) {
+      continue;
+    }
+    u32   name;
+    u32   index = packet[5];
+    u32   count = packet[6];
+    Peer* peer  = net_find(net, *from);
+    Part* part  = NULL;
+    memcpy(&name, packet + 1, 4);
+    *kind = packet[0];
+    *r    = (Reader){packet + 7, (u64)n - 7, 0};
+    if (count == 1) {
+      return 1;
+    }
+    if (!peer || !peer->known) {
+      continue;
+    }
+    for (u32 i = 0; i < 8; i++) {
+      Part* p = &peer->parts[i];
+      if (p->count && p->name == name) {
+        part = p;
+        break;
+      }
+      if (!part || p->seen < part->seen) {
+        part = p;
+      }
+    }
+    if (!part->count || part->name != name) {
+      part->name  = name;
+      part->count = count;
+      part->have  = 0;
+    }
+    part->seen  = ++net->seen;
+    part->have |= (u32)1 << index;
+    memcpy(part->data + (u64)index * CHUNK, packet + 7, (size_t)n - 7);
+    if (index == count - 1) {
+      part->last = (u64)n - 7;
+    }
+    if (part->count == count && part->have == (u32)(((u64)1 << count) - 1)) {
+      *r = (Reader){part->data, (u64)(count - 1) * CHUNK + part->last, 0};
+      part->count = 0;
+      part->seen  = 0;
+      return 1;
     }
   }
-  if (!part->count || part->name != name) {
-    part->name  = name;
-    part->count = count;
-    part->have  = 0;
-  }
-  part->seen  = ++net->seen;
-  part->have |= (u32)1 << index;
-  memcpy(part->data + (u64)index * CHUNK, packet + 7, (size_t)n - 7);
-  if (index == count - 1) {
-    part->last = (u64)n - 7;
-  }
-  if (part->count != count || part->have != (u32)(((u64)1 << count) - 1)) {
-    return 0;
-  }
-  *r = (Reader){part->data, (u64)(count - 1) * CHUNK + part->last, 0};
-  part->count = 0;
-  part->seen  = 0;
-  return 1;
 }

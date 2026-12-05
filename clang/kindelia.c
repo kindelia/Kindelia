@@ -264,10 +264,10 @@ static int node_run(Args* a) {
          START, LEVEL, node_height(&n), opt_numb("--port"), "127.0.0.1", http);
   fflush(stdout);
   node_fill(&n, n.chain.best);
-  for (u64 last = 0;;) {
+  for (u64 last = 0, left = 0;;) {
     fd_set fds;
     fd_set out;
-    struct timeval wait = {0, 100000};
+    struct timeval wait = {0, left ? 0 : 100000};
     int top = n.net.sock > n.job.wake[0] ? n.net.sock : n.job.wake[0];
     FD_ZERO(&fds);
     FD_ZERO(&out);
@@ -283,13 +283,13 @@ static int node_run(Args* a) {
         u8     kind;
         Addr   from;
         Reader r;
-        if (net_recv(&n.net, &kind, &from, &r)) {
-          node_hear(&n, kind, from, r);
-        } else if (i) {
+        if (!net_recv(&n.net, &kind, &from, &r)) {
           break;
         }
+        node_hear(&n, kind, from, r);
       }
     }
+    left = node_turn(&n);
     if (woke >= 0) {
       http_serve(&n, &fds, &out);
     }

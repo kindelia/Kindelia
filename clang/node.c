@@ -27,7 +27,10 @@
 // When blocks leave the best line, their Txs go back to the pool, first in
 // it. A Tx that comes builds no block: the block being built is built by
 // the second's tick, or by a new best block, and only by a node that
-// mines: no other runs a body that no block holds.
+// mines: no other runs a body that no block holds. A Tx that a peer says
+// waits at that peer, 16 blocks' bytes at the most, and a node takes the
+// first of each peer between two readings of the socket: so no peer's Txs
+// keep it from the blocks that come.
 //
 // A node hears its peers alone, but for a hello and a question that says
 // its token (see Net), and spends on a block only what work pays for (see
@@ -133,6 +136,10 @@ typedef struct {
 // the most that it may be sent at once.
 #define SERVE_RATE (16 * BLOCK_SIZE)
 #define SERVE_MOST (64 * BLOCK_SIZE)
+
+// The most bytes of Txs that wait at a peer: 16 blocks'. One that does not
+// fit is as if not heard.
+#define WAITS_SIZE (16 * BLOCK_SIZE)
 
 // A peer is not asked twice within this long (ms), unless its answer came
 // and brought a head or a block: one that is lost, or brought nothing, is
@@ -582,6 +589,26 @@ static u32 node_tx(Node* n, const u8* data, u64 size, Addr* from) {
   return 1;
 }
 
+// Takes the first Tx that waits at each peer: so between two readings of
+// the socket a node opens one signature a peer, whatever the peers say, and
+// loses no Tx for it. Returns whether a Tx still waits.
+static u32 node_turn(Node* n) {
+  u32 left = 0;
+  for (u32 i = 0; i < n->net.size; i++) {
+    Peer*  p = &n->net.peers[i];
+    Bytes* b = &p->waits;
+    if (b->size) {
+      Reader r    = {b->data, b->size, 0};
+      u64    size = reader_u64(&r);
+      node_tx(n, r.data, size, &p->addr);
+      memmove(b->data, r.data + size, r.size - size);
+      b->size = r.size - size;
+      left   |= b->size > 0;
+    }
+  }
+  return left;
+}
+
 // Whether the block of this hash is wanted: it is the next of a walk.
 static u32 node_wants(Node* n, Hash hash) {
   for (u32 i = 0; i < n->net.size; i++) {
@@ -926,7 +953,10 @@ static void node_hear(Node* n, u8 kind, Addr from, Reader r) {
       node_block(n, r.data, r.size, p);
       return;
     case 't':
-      node_tx(n, r.data, r.size, &from);
+      if (p->waits.size + 8 + r.size <= WAITS_SIZE) {
+        bytes_push_u64(&p->waits, r.size);
+        bytes_push(&p->waits, r.data, r.size);
+      }
       return;
   }
 }

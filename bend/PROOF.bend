@@ -66676,5 +66676,7 @@ def laws.value_typed(texts, book, n, arg, heat, gave, last):
 # is read off the peer that the put builds.
 def laws.walk_grows(p, hash, time, more):
   match p:
-    case net.Peer{a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, q, r, s, t, v}:
+    case net.Peer{
+      a, b, c, d, e, f, _, g, h, i, j, k, l, m, n, o, q, r, s, t, v
+    }:
       ({==}, ({==}, ({==}, ({==}, {==}))))
