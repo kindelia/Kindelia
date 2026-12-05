@@ -159,6 +159,38 @@ static Args args_read(int argc, char** argv) {
 // Node
 // ----
 
+// Reads "START:LEVEL": 1, with both numbers in *start and *level; 0 if not.
+static u32 network_read(const char* text, u64* start, u32* level) {
+  char* colon = strchr(text, ':');
+  if (!colon || colon == text) {
+    return 0;
+  }
+  u64 s = 0;
+  u64 l = 0;
+  for (const char* p = text; p < colon; p++) {
+    if (!isdigit((u8)*p) || s > (~(u64)0 - (u64)(*p - '0')) / 10) {
+      return 0;
+    }
+    s = s * 10 + (u64)(*p - '0');
+  }
+  const char* p = colon + 1;
+  if (!isdigit((u8)*p)) {
+    return 0;
+  }
+  for (; isdigit((u8)*p); p++) {
+    if (l > (~(u32)0 - (u64)(*p - '0')) / 10) {
+      return 0;
+    }
+    l = l * 10 + (u64)(*p - '0');
+  }
+  if (*p) {
+    return 0;
+  }
+  *start = s;
+  *level = (u32)l;
+  return 1;
+}
+
 // The network of a directory: the one its `net` file names, or the one
 // asked for, or else a new test network that starts now.
 static void node_network(void) {
@@ -174,8 +206,12 @@ static void node_network(void) {
     }
     fclose(f);
   } else {
-    snprintf(text, sizeof text, "%llu:%u", time_now(), TEST_LEVEL);
-    snprintf(text, sizeof text, "%s", net ? net : text);
+    u64 start = time_now();
+    u32 level = TEST_LEVEL;
+    if (net && !network_read(net, &start, &level)) {
+      die("--net takes START:LEVEL, not %s", net);
+    }
+    snprintf(text, sizeof text, "%llu:%u", start, level);
     f = fopen(path, "w");
     if (!f) {
       die("cannot write %s", path);
