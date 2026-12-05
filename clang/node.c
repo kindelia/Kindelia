@@ -413,6 +413,9 @@ static void node_pack(Node* n) {
       }
     }
     if (!best) {
+      if (c->ahead) {
+        chain_back(c, c->best);
+      }
       return;
     }
     Mark  mark = book_mark();
