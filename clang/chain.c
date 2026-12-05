@@ -372,11 +372,12 @@ static u32 head_fits(const u8* head, u64 height, u64 after, Diff* diff) {
 }
 
 // Gives a block's bytes to the chain: no block (VOID) unless its Txs read
-// as Txs. It is taken if its parent is in the tree, its head is that of a
-// block there, and it would be the best block or is wanted (`want`: a
-// block of the file, or of a line that a peer proved). A block taken goes
-// to the file; if it is now the best, the state stands after it (once the
-// file is read: a start applies the best line only).
+// as Txs, in no more bytes than an applied block's (a Tx's size is its
+// bytes at the least). It is taken if its parent is in the tree, its head
+// is that of a block there, and it would be the best block or is wanted
+// (`want`: a block of the file, or of a line that a peer proved). A block
+// taken goes to the file; if it is now the best, the state stands after it
+// (once the file is read: a start applies the best line only).
 static u32 chain_add(Chain* c, const u8* data, u64 size, u32 want) {
   u8    head[HEAD_BYTES];
   Link  l     = {.prev = NOWHERE, .lies = c->end};
@@ -386,7 +387,8 @@ static u32 chain_add(Chain* c, const u8* data, u64 size, u32 want) {
   Hash  prev;
   Diff  diff;
   Block b;
-  if (size < BLOCK_BYTES || !block_read(data, size, &b)) {
+  if (size < BLOCK_BYTES || size > BLOCK_BYTES + BLOCK_SIZE
+      || !block_read(data, size, &b)) {
     return VOID;
   }
   block_head(data, size, head);

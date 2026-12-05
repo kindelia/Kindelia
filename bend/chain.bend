@@ -1263,16 +1263,19 @@ def Chain.take(
   now: word.U64,
   file: Bool
 ) -> Chain & Took:
+  most = Nat.add(block.BLOCK_BYTES(), word.U64.to_nat(block.BLOCK_SIZE()))
   whole = bytes.Bytes.has(block.BLOCK_BYTES(), data)
+  short = Bool.not(bytes.Bytes.has(1n+most, data))
   read = block.Block.read(data)
-  Chain.add.read(net, c, data, want, now, file, read, whole)
+  Chain.add.read(net, c, data, want, now, file, read, whole && short)
 
 # Gives a block's bytes to the chain, at the clock's `now`: no block (Void)
-# unless its Txs read as Txs. It is taken if its parent is in the tree,
-# its head is that of a block there, and it would be the best block or is
-# wanted (`want`: a block of the file, or of a line that a peer proved).
-# A block taken lies at the file's end from then on, before its Txs'
-# keys (Chain.keys of the tree's last block): who called writes both
+# unless its Txs read as Txs, in no more bytes than an applied block's (a
+# Tx's size is its bytes at the least). It is taken if its parent is in the
+# tree, its head is that of a block there, and it would be the best block
+# or is wanted (`want`: a block of the file, or of a line that a peer
+# proved). A block taken lies at the file's end from then on, before its
+# Txs' keys (Chain.keys of the tree's last block): who called writes both
 # there. If it is now the best, the state stands after it.
 def Chain.add(
   net: tx.Net, c: Chain, data: bytes.Bytes, want: Bool, now: word.U64
