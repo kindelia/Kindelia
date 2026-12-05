@@ -20,7 +20,7 @@ The use case is 100% uptime apps.
 
 Agents are building it right now. Launch expected in ~weeks.
 
-- [ANNOUNCEMENT.](...)
+- [ANNOUNCEMENT.](https://x.com/VictorTaelin/status/2129058793547833827)
 
 - [PAPER.](PAPER.md)
 
