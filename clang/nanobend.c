@@ -2174,7 +2174,7 @@ static void asm_num(u32 n, u32 d, u32 x, u32 y, u64 k) {
   u32 low  = k ? (u32)__builtin_ctzll(k) : 0;
   u64 run  = k >> low;
   if (y == LIT && n < 2) {
-    asm_add(d, x, n ? -(int64_t)k : (int64_t)k);
+    asm_add(d, x, (int64_t)(n ? -k : k));
   } else if (y == LIT && wide && k > 63) {
     asm_imm(d, 0);
   } else if (y == LIT && wide && !k) {
