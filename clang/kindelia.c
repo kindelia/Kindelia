@@ -191,6 +191,16 @@ static void node_network(void) {
   LEVEL = (u32)strtoull(colon + 1, NULL, 10);
 }
 
+// The port bound to a socket.
+static u32 sock_port(int sock) {
+  Addr      addr = {0};
+  socklen_t len  = sizeof addr;
+  if (getsockname(sock, (struct sockaddr*)&addr, &len)) {
+    die("cannot read bound port");
+  }
+  return ntohs(addr.sin_port);
+}
+
 // Runs a node: forever.
 static int node_run(Args* a) {
   static Node n;
@@ -239,8 +249,9 @@ static int node_run(Args* a) {
     }
   }
   signal(SIGPIPE, SIG_IGN);
-  printf("network %llu:%u, %llu blocks, UDP %llu, explorer http://%s:%llu/\n",
-         START, LEVEL, node_height(&n), opt_numb("--port"), "127.0.0.1", http);
+  printf("network %llu:%u, %llu blocks, UDP %u, explorer http://%s:%u/\n",
+         START, LEVEL, node_height(&n), sock_port(n.net.sock), "127.0.0.1",
+         sock_port(n.http));
   fflush(stdout);
   node_fill(&n, n.chain.best);
   for (u64 last = 0;;) {
