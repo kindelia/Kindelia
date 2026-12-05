@@ -1,0 +1,656 @@
+// Kindelia
+// ========
+//
+// The reference client, in C: one program, built from this file. USAGE
+// says its commands. Each file beside this one is one type and what is
+// done with it; they are read in this order, each after what it needs.
+
+// Linux's C library declares strcasestr only when asked.
+#define _GNU_SOURCE
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <netdb.h>
+#include <netinet/in.h>
+#include <pthread.h>
+#include <sys/select.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include "nanobend.c"
+#include "bytes.c"
+#include "hash.c"
+#include "sign.c"
+#include "vm.c"
+#include "state.c"
+#include "tx.c"
+#include "exec.c"
+#include "block.c"
+#include "chain.c"
+#include "net.c"
+#include "node.c"
+#include "http.c"
+
+// Types
+// -----
+
+// An option: its name, and its value, the one given or else this one.
+// One that is OFF takes no value: given, it is ON.
+typedef struct {
+  const char* name;
+  const char* value;
+} Opt;
+
+// A command's words that are no option, each --peer, the cells that its
+// Tx may add to the state, and the work that it asks.
+typedef struct {
+  char**       word;
+  u32          size;
+  const char** peer;
+  u32          peers;
+  u64          cells;
+  u64          work;
+} Args;
+
+// Constants
+// ---------
+
+static const char* USAGE =
+  "kindelia node [--dir DIR] [--net START:LEVEL] [--port N] [--http N]\n"
+  "              [--open] [--peer HOST:PORT].. [--mine ADDR] [--threads N]\n"
+  "kindelia key [FILE]                      a wallet's address on the node's\n"
+  "                                         network; the file is made if new\n"
+  "kindelia send TO KI                      pays KI to the address TO\n"
+  "kindelia deploy FILE.nb                  adds a file to the Book, and\n"
+  "                                         says its entries' numbers\n"
+  "kindelia make MAIN INIT SALT [NUMBER]..  makes a contract\n"
+  "kindelia call ADDR KI [NUMBER]..         pays and calls a contract\n"
+  "                                         (an address is four NUMBERs)\n"
+  "kindelia run FILE.nb                     a transaction with this body\n"
+  "kindelia check FILE.nb                   would the Book take this file?\n"
+  "kindelia get PATH                        asks the node (/info, /book ..)\n"
+  "wallet commands take [--wallet FILE] [--node HOST:PORT] [--fee UNITS]\n"
+  "                     [--work N] [--size BYTES]: without --size, a Tx\n"
+  "                     asks for its bytes and the cells its kind needs\n";
+
+static const char OFF[] = "";
+static const char ON[]  = "1";
+
+// A test network's first difficulty: about one block a second for one
+// core. The real network's is 2^32, and its start a constant not yet set.
+#define TEST_LEVEL 21
+
+// A body's type line, and its last step: Done.
+static const char* BODY_HEAD =
+  "S = ⊤ | ⊤;\n"
+  "main : S & @0 & U64 & U64 & @1 → (S & @1) | (@2 & S) = λ! λ{\n"
+  "  -: λ$ λ-x. +(";
+static const char* BODY_TAIL =
+  ", +$);\n"
+  "  +: λ$ λ-x. -(-$, -$);\n"
+  "};\n";
+
+// Globals
+// -------
+
+static Opt OPTS[] = {
+  {"--dir",     ".chain"},
+  {"--net",     NULL},
+  {"--port",    "42000"},
+  {"--http",    "8420"},
+  {"--open",    OFF},
+  {"--peer",    NULL},
+  {"--mine",    NULL},
+  {"--threads", "1"},
+  {"--wallet",  "wallet.key"},
+  {"--node",    "127.0.0.1:8420"},
+  {"--fee",     "1000"},
+  {"--work",    "4194304"},
+  {"--size",    "0"},
+  {NULL,        NULL},
+};
+
+// Opt
+// ---
+
+// The option of a name, or the row after the last.
+static Opt* opt_find(const char* name) {
+  Opt* o = OPTS;
+  while (o->name && strcmp(o->name, name)) {
+    o++;
+  }
+  return o;
+}
+
+static const char* opt_text(const char* name) {
+  return opt_find(name)->value;
+}
+
+static u64 opt_numb(const char* name) {
+  return strtoull(opt_text(name), NULL, 10);
+}
+
+// Args
+// ----
+
+static Args args_read(int argc, char** argv) {
+  Args a = {.cells = 64};
+  a.word = malloc(argc * sizeof *a.word);
+  a.peer = malloc(argc * sizeof *a.peer);
+  for (int i = 2; i < argc; i++) {
+    Opt* o = opt_find(argv[i]);
+    if (strncmp(argv[i], "--", 2)) {
+      a.word[a.size++] = argv[i];
+    } else if (!o->name) {
+      die("unknown option %s", argv[i]);
+    } else if (o->value == OFF) {
+      o->value = ON;
+    } else {
+      o->value = ++i < argc ? argv[i] : "";
+    }
+    if (o == opt_find("--peer")) {
+      a.peer[a.peers++] = o->value;
+    }
+  }
+  a.work = opt_numb("--work");
+  return a;
+}
+
+// Node
+// ----
+
+// The network of a directory: the one its `net` file names, or the one
+// asked for, or else a new test network that starts now.
+static void node_network(void) {
+  const char* dir = opt_text("--dir");
+  const char* net = opt_text("--net");
+  char  path[1024];
+  char  text[64] = "";
+  snprintf(path, sizeof path, "%s/net", dir);
+  FILE* f = fopen(path, "r");
+  if (f) {
+    if (!fgets(text, sizeof text, f)) {
+      text[0] = 0;
+    }
+    fclose(f);
+  } else {
+    snprintf(text, sizeof text, "%llu:%u", time_now(), TEST_LEVEL);
+    snprintf(text, sizeof text, "%s", net ? net : text);
+    f = fopen(path, "w");
+    if (!f) {
+      die("cannot write %s", path);
+    }
+    fprintf(f, "%s\n", text);
+    fclose(f);
+  }
+  char* colon = strchr(text, ':');
+  if (!colon || (net && strncmp(net, text, strlen(net)))) {
+    die("%s is of the network %s", dir, text);
+  }
+  START = strtoull(text, NULL, 10);
+  LEVEL = (u32)strtoull(colon + 1, NULL, 10);
+}
+
+// Runs a node: forever.
+static int node_run(Args* a) {
+  static Node n;
+  const char* dir  = opt_text("--dir");
+  const char* mine = opt_text("--mine");
+  u64  http = port_read(opt_text("--http"));
+  Addr addr = {0};
+  int  yes  = 1;
+  mkdir(dir, 0755);
+  node_network();
+  vm_init();
+  chain_init(&n.chain, dir);
+  net_init(&n.net, port_read(opt_text("--port")));
+  for (u32 i = 0; i < a->peers; i++) {
+    if (!addr_read(a->peer[i], &addr)) {
+      die("no such peer: %s", a->peer[i]);
+    }
+    if (!net_peer(&n.net, addr, 1)) {
+      die("no place for the peer %s", a->peer[i]);
+    }
+    node_hello(&n, addr, 0, 1);
+  }
+  n.http = socket(AF_INET, SOCK_STREAM, 0);
+  memset(&addr, 0, sizeof addr);
+  addr.sin_family      = AF_INET;
+  addr.sin_port        = htons((uint16_t)http);
+  addr.sin_addr.s_addr = opt_text("--open") == ON ? htonl(INADDR_ANY)
+                                                  : htonl(INADDR_LOOPBACK);
+  setsockopt(n.http, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes);
+  struct sockaddr* at = (struct sockaddr*)&addr;
+  if (bind(n.http, at, sizeof addr) || listen(n.http, 64)) {
+    die("cannot listen on TCP port %llu", http);
+  }
+  pthread_mutex_init(&n.job.lock, NULL);
+  if (pipe(n.job.wake)) {
+    die("no pipe");
+  }
+  if (mine) {
+    if (!hash_read(mine, &n.mine)) {
+      die("--mine takes an address: 64 hex digits");
+    }
+    n.mining = 1;
+    for (u64 i = 0; i < opt_numb("--threads"); i++) {
+      pthread_t miner;
+      pthread_create(&miner, NULL, job_mine, &n.job);
+    }
+  }
+  signal(SIGPIPE, SIG_IGN);
+  printf("network %llu:%u, %llu blocks, UDP %llu, explorer http://%s:%llu/\n",
+         START, LEVEL, node_height(&n), opt_numb("--port"), "127.0.0.1", http);
+  fflush(stdout);
+  node_fill(&n, n.chain.best);
+  for (u64 last = 0;;) {
+    fd_set fds;
+    fd_set out;
+    struct timeval wait = {0, 100000};
+    int top = n.net.sock > n.job.wake[0] ? n.net.sock : n.job.wake[0];
+    FD_ZERO(&fds);
+    FD_ZERO(&out);
+    FD_SET(n.net.sock, &fds);
+    FD_SET(n.job.wake[0], &fds);
+    http_wait(&n, &fds, &out, &top);
+    int woke = select(top + 1, &fds, &out, NULL, &wait);
+    if (woke > 0) {
+      if (FD_ISSET(n.job.wake[0], &fds)) {
+        node_mined(&n);
+      }
+      for (u32 i = 0; FD_ISSET(n.net.sock, &fds) && i < 256; i++) {
+        u8     kind;
+        Addr   from;
+        Reader r;
+        if (net_recv(&n.net, &kind, &from, &r)) {
+          node_hear(&n, kind, from, r);
+        } else if (i) {
+          break;
+        }
+      }
+    }
+    if (woke >= 0) {
+      http_serve(&n, &fds, &out);
+    }
+    if (time_now() != last) {
+      last = time_now();
+      node_tick(&n);
+    }
+  }
+}
+
+// Wallet
+// ------
+
+// The whole file at path, with a 0 after its end.
+static Bytes wallet_file(const char* path) {
+  Bytes file = bytes_load(path);
+  if (!file.data) {
+    die("cannot read %s", path);
+  }
+  return file;
+}
+
+// Asks the node: sends an HTTP request, and returns the answer's body.
+static char* wallet_ask(const char* path, const char* post) {
+  const char* node = opt_text("--node");
+  Addr  addr;
+  Bytes ask  = {0};
+  Bytes out  = {0};
+  char  text[4096];
+  int   sock = socket(AF_INET, SOCK_STREAM, 0);
+  if (!addr_read(node, &addr)) {
+    die("no such node: %s", node);
+  }
+  if (connect(sock, (struct sockaddr*)&addr, sizeof addr)) {
+    die("no node answers at %s", node);
+  }
+  bytes_print(&ask, post ? "POST " : "GET ");
+  bytes_push(&ask, path, strlen(path));
+  post = post ? post : "";
+  bytes_print(&ask, " HTTP/1.1\r\nHost: node\r\nContent-Length: %zu\r\n\r\n",
+              strlen(post));
+  bytes_push(&ask, post, strlen(post));
+  if (write(sock, ask.data, ask.size) != (ssize_t)ask.size) {
+    die("the node hung up");
+  }
+  for (ssize_t more; (more = read(sock, text, sizeof text)) > 0;) {
+    bytes_push(&out, text, (u64)more);
+  }
+  bytes_push(&out, "", 1);
+  close(sock);
+  char* body = strstr((char*)out.data, "\r\n\r\n");
+  if (!body) {
+    die("the node said nothing");
+  }
+  return body + 4;
+}
+
+// The `nth` value of the field `name` in the JSON that the node said (a
+// field that is no list has one): a number's digits, or a string with its
+// escapes undone. NULL past a list's end.
+static char* wallet_field(const char* said, const char* name, u32 nth) {
+  char  key[64];
+  int   skip = snprintf(key, sizeof key, "\"%s\":", name);
+  char* text = malloc(strlen(said) + 1);
+  const char* at = strstr(said, key);
+  if (!at) {
+    die("the node said: %s", said);
+  }
+  at += skip;
+  at += *at == '[';
+  for (u32 i = 0; i <= nth; i++) {
+    u64 size = 0;
+    u32 code;
+    if (isdigit((u8)*at)) {
+      while (isdigit((u8)*at)) {
+        text[size++] = *at++;
+      }
+    } else if (*at == '"') {
+      for (at++; *at && *at != '"'; at++) {
+        if (sscanf(at, "\\u%4x", &code) == 1) {
+          at  += 5;
+        } else {
+          at  += *at == '\\';
+          code = (u8)*at;
+        }
+        text[size++] = (char)code;
+      }
+      at += *at == '"';
+    } else {
+      return NULL;
+    }
+    text[size] = 0;
+    at += *at == ',';
+  }
+  return text;
+}
+
+// The secret in a wallet's file: 64 hex digits. A file that is not there
+// is made, of 32 bytes from the system. The node says which network the
+// wallet is on: its secrets are of that network alone.
+static Hash wallet_read(const char* path) {
+  Hash  secret;
+  char  hex[65] = "";
+  char* info = wallet_ask("/info", NULL);
+  FILE* f    = fopen(path, "r");
+  START = strtoull(wallet_field(info, "start", 0), NULL, 10);
+  LEVEL = (u32)strtoull(wallet_field(info, "level", 0), NULL, 10);
+  if (!f) {
+    FILE* random = fopen("/dev/urandom", "rb");
+    f = fopen(path, "w");
+    if (!random || !f || fread(secret.byte, 1, 32, random) != 32) {
+      die("cannot make %s", path);
+    }
+    fclose(random);
+    fprintf(f, "%s\n", hash_text(secret));
+    fclose(f);
+    chmod(path, 0600);
+    return secret;
+  }
+  if (!fgets(hex, sizeof hex, f) || !hash_read(hex, &secret)) {
+    die("%s is not a wallet", path);
+  }
+  fclose(f);
+  return secret;
+}
+
+// The n-th secret of a wallet on its network: each signs one Tx. The
+// network is in it, so that one file never signs twice with one secret
+// on two networks: there it is two accounts.
+static Hash wallet_nth(Hash wallet, u64 n) {
+  Bytes b = {0};
+  bytes_push_hash(&b, wallet);
+  bytes_push_u64(&b, START);
+  bytes_push_u64(&b, LEVEL);
+  bytes_push_u64(&b, n);
+  Hash secret = hash_of(b.data, b.size);
+  bytes_free(&b);
+  return secret;
+}
+
+// The size that a Tx of this body asks for: its bytes and its cells', or
+// --size. Dies if no block can hold the Tx: the wallet alone says so, as
+// it alone has the Tx.
+static u64 wallet_size(Args* a, const char* body) {
+  u64 bytes = TX_BYTES + strlen(body);
+  u64 size  = opt_numb("--size");
+  size = size ? size : bytes + 16 * a->cells;
+  if (size < bytes || size > BLOCK_SIZE || a->work > BLOCK_WORK) {
+    die("no block can hold this transaction: %llu bytes, size %llu, work %llu",
+        bytes, size, a->work);
+  }
+  return size;
+}
+
+// Signs a Tx of this body with the wallet's next secret, gives it to the
+// node, and prints what became of it: 0 if it joined the node's pool. A
+// secret signs once, and no block is final: so the wallet keeps for ever,
+// in FILE.START.LEVEL.sent (its network's own), each Tx it signed after
+// the number of its secret. The account's key on the chain says which
+// secrets a block has seen: each kept Tx of a later one is given to the
+// node again, never signed anew, and the new Tx takes the secret after
+// the last kept one's: the key is looked for from that one down, then up.
+// A last line that does not end is none: the next takes its place.
+static int wallet_send(Args* a, const char* body) {
+  Hash  wallet = wallet_read(opt_text("--wallet"));
+  Hash  addr   = sign_key(wallet_nth(wallet, 0));
+  Hash  key;
+  char  path[1100];
+  snprintf(path, sizeof path, "/entry/%s", hash_text(addr));
+  char* entry = wallet_ask(path, NULL);
+  if (strcmp(wallet_field(entry, "kind", 0), "account")) {
+    die("the account %s has no coin yet", hash_text(addr));
+  }
+  hash_read(wallet_field(entry, "key", 0), &key);
+  snprintf(path, sizeof path, "%s.%llu.%u.sent", opt_text("--wallet"), START,
+           LEVEL);
+  Bytes old  = bytes_load(path);
+  while (old.size && old.data[old.size - 1] != '\n') {
+    old.data[--old.size] = 0;
+  }
+  u64   last = old.size;
+  while (last && (last == old.size || old.data[last - 1] != '\n')) {
+    last--;
+  }
+  u64   nth  = old.size ? strtoull((char*)old.data + last, NULL, 10) + 1 : 0;
+  u64   seen = nth;
+  while (!hash_same(sign_key(wallet_nth(wallet, seen)), key)) {
+    seen = seen > nth ? seen + 1 : seen ? seen - 1 : nth + 1;
+    if (seen >> 20) {
+      die("the account's key is none of this wallet's first million");
+    }
+  }
+  nth = seen > nth ? seen : nth;
+  for (char* line = old.data ? strtok((char*)old.data, "\n") : NULL; line;
+       line = strtok(NULL, "\n")) {
+    char* hex;
+    u64   was = strtoull(line, &hex, 10);
+    if (was >= seen && *hex == ' ') {
+      wallet_ask("/tx", hex + 1);
+    }
+  }
+  Tx tx = {.from = addr, .fees = opt_numb("--fee"), .work = a->work,
+           .size = wallet_size(a, body),
+           .body = (const u8*)body, .body_size = strlen(body)};
+  tx.next = sign_key(wallet_nth(wallet, nth + 1));
+  tx_sign(&tx, wallet_nth(wallet, nth));
+  Bytes bytes = {0};
+  tx_push(&bytes, &tx);
+  char* hex = malloc(2 * bytes.size + 1);
+  hex_show(bytes.data, bytes.size, hex);
+  FILE* f = old.data && truncate(path, old.size) ? NULL : fopen(path, "a");
+  if (!f || fprintf(f, "%llu %s\n", nth, hex) < 0 || fclose(f)) {
+    die("cannot write %s: nothing was sent", path);
+  }
+  char* said = wallet_ask("/tx", hex);
+  u32   ok   = *wallet_field(said, "ok", 0) == '1';
+  char* why  = wallet_field(said, "why", 0);
+  if (!ok) {
+    printf("not sent: %s\n", why);
+  } else {
+    printf("sent %s (%s)\n", wallet_field(said, "hash", 0), why);
+  }
+  return !ok;
+}
+
+// The cells that a payment to this address may add to the state: none to
+// an account, a new account's where there is none, any call's to a
+// contract.
+static u64 wallet_room(Args* a, const char* hex) {
+  char path[128];
+  snprintf(path, sizeof path, "/entry/%.64s", hex);
+  char* kind = wallet_field(wallet_ask(path, NULL), "kind", 0);
+  return !strcmp(kind, "account") ? 0
+       : !strcmp(kind, "none")    ? SIZE_USER
+       : a->cells;
+}
+
+// A number of Ki, as "12" or "0.5", in units.
+static u64 wallet_units(const char* ki) {
+  char* dot;
+  u64   units = strtoull(ki, &dot, 10) * KI;
+  u64   place = KI / 10;
+  for (dot += *dot == '.'; isdigit((u8)*dot); dot++, place /= 10) {
+    units += (u64)(*dot - '0') * place;
+  }
+  return units;
+}
+
+// Pushes an address as a program writes it: its four numbers.
+static void wallet_addr(Bytes* b, const char* hex) {
+  Hash addr;
+  if (!hash_read(hex, &addr)) {
+    die("not an address: %s", hex);
+  }
+  bytes_print(b, "(%llu, %llu, %llu, %llu)", hash_numb(addr, 0),
+              hash_numb(addr, 1), hash_numb(addr, 2), hash_numb(addr, 3));
+}
+
+// Pushes the words from `from` on as a list of numbers. A word of 64 hex
+// digits is an address: its four numbers.
+static void wallet_data(Bytes* b, Args* a, u32 from) {
+  u32 size = 0;
+  for (u32 i = from; i < a->size; i++) {
+    Hash addr;
+    if (hash_read(a->word[i], &addr)) {
+      for (u32 k = 0; k < 4; k++, size++) {
+        bytes_print(b, "+(%llu, ", hash_numb(addr, k));
+      }
+    } else {
+      bytes_print(b, "+(%llu, ", strtoull(a->word[i], NULL, 0));
+      size++;
+    }
+  }
+  bytes_print(b, "-$");
+  for (u32 i = 0; i < size; i++) {
+    bytes_print(b, ")");
+  }
+}
+
+// Asks the node which numbers the Book would give a file's definitions
+// now, and prints each with its name: 1, with the cells that its Defn pays
+// in *cells; or 0 if the Book would refuse the file (and why is printed).
+static u32 wallet_check(const char* text, u64* cells) {
+  char* said = wallet_ask("/check", text);
+  *cells = strtoull(wallet_field(said, "cells", 0), NULL, 10);
+  u64   from = strtoull(wallet_field(said, "from", 0), NULL, 10);
+  char* name;
+  if (*wallet_field(said, "ok", 0) != '1') {
+    printf("refused: %s\n", wallet_field(said, "why", 0));
+    return 0;
+  }
+  for (u32 i = 0; (name = wallet_field(said, "names", i)); i++) {
+    printf("@%llu %s\n", from + i, name);
+  }
+  return 1;
+}
+
+// The body that does one action, then is Done.
+static char* wallet_body(Bytes* actn) {
+  Bytes body = {0};
+  bytes_print(&body, "%s", BODY_HEAD);
+  bytes_push(&body, actn->data, actn->size);
+  bytes_print(&body, "%s", BODY_TAIL);
+  bytes_push(&body, "", 1);
+  return (char*)body.data;
+}
+
+// Main
+// ----
+
+int main(int argc, char** argv) {
+  Args  a    = args_read(argc, argv);
+  char* verb = argc > 1 ? argv[1] : "";
+  Bytes actn = {0};
+  if (!strcmp(verb, "node")) {
+    return node_run(&a);
+  }
+  if (!strcmp(verb, "key")) {
+    Hash wallet = wallet_read(a.size ? a.word[0] : opt_text("--wallet"));
+    printf("%s\n", hash_text(sign_key(wallet_nth(wallet, 0))));
+    return 0;
+  }
+  if (!strcmp(verb, "get") && a.size == 1) {
+    printf("%s\n", wallet_ask(a.word[0], NULL));
+    return 0;
+  }
+  // A send is a call with no number, which asks for the cells that its
+  // address needs and no more.
+  u32 send = !strcmp(verb, "send") && a.size == 2;
+  if (send || (!strcmp(verb, "call") && a.size >= 2)) {
+    bytes_print(&actn, "++-(");
+    wallet_addr(&actn, a.word[0]);
+    bytes_print(&actn, ", %llu, ", wallet_units(a.word[1]));
+    wallet_data(&actn, &a, 2);
+    bytes_print(&actn, ")");
+    a.cells = send ? wallet_room(&a, a.word[0]) : a.cells;
+    return wallet_send(&a, wallet_body(&actn));
+  }
+  if (!strcmp(verb, "make") && a.size >= 3) {
+    Hash wallet = wallet_read(opt_text("--wallet"));
+    Hash maker  = sign_key(wallet_nth(wallet, 0));
+    u64  salt   = strtoull(a.word[2], NULL, 0);
+    printf("contract %s\n", hash_text(hash_with(maker, salt)));
+    bytes_print(&actn, "+-(%llu, %llu, %llu, ", strtoull(a.word[0], NULL, 0),
+                strtoull(a.word[1], NULL, 0), salt);
+    wallet_data(&actn, &a, 3);
+    bytes_print(&actn, ")");
+    return wallet_send(&a, wallet_body(&actn));
+  }
+  // A Defn pays cells for its file's numbers, definitions and types. A key
+  // signs once, and a file that is refused costs its fee: so the node is
+  // asked first, which also says the cells, and nothing is signed if it
+  // would refuse; but not for a file whose bytes alone no block can hold.
+  if (!strcmp(verb, "deploy") && a.size == 1) {
+    Bytes file = wallet_file(a.word[0]);
+    u8  zero[8] = {0};
+    u64 numbers = (file.size + 7) / 8;
+    bytes_push(&file, zero, 8);
+    Reader r = {file.data, 8 * numbers, 0};
+    bytes_print(&actn, "-");
+    for (u64 i = 0; i < numbers; i++) {
+      bytes_print(&actn, "+(0x%llx,", reader_u64(&r));
+    }
+    bytes_print(&actn, "-$");
+    for (u64 i = 0; i < numbers; i++) {
+      bytes_print(&actn, ")");
+    }
+    u64 work = 2 * REACH_WORK + numbers * 8 * REACH_BYTE;
+    a.work = a.work > work ? a.work : work;
+    char* body = wallet_body(&actn);
+    a.cells = 0;
+    wallet_size(&a, body);
+    return wallet_check((char*)file.data, &a.cells) ? wallet_send(&a, body) : 1;
+  }
+  if (!strcmp(verb, "check") && a.size == 1) {
+    Bytes file = wallet_file(a.word[0]);
+    return !wallet_check((char*)file.data, &a.cells);
+  }
+  if (!strcmp(verb, "run") && a.size == 1) {
+    Bytes file = wallet_file(a.word[0]);
+    return wallet_send(&a, (char*)file.data);
+  }
+  fprintf(stderr, "%s", USAGE);
+  return 1;
+}

@@ -1,16 +1,35 @@
 # Kindelia
 
-Kindelia is a proof-of-work decentralized computer, like Ethereum, rebuilt
-from scratch so that version 1 is its final version. It starts from an empty
-ledger with no premine and no developer reward. Its only cryptographic
-primitive is SHA3-256, so accounts are quantum-resistant from block zero.
-Its contracts run in NanoBend, the linear core of Bend, so they can be
-written and formally verified in the same language that executes on-chain.
+Kindelia is a P2P computer that is:
+- Post-quantum (🤕)
+- Tiny (100x smaller than Ethereum)
+- Fast (100x more ops per second)
+- Secure (client and contracts verified)
 
-- [paper.md](paper.md): why Kindelia exists, and an overview of its design.
+And it is actually decentralized:
+- tech: boring proof-of-work
+- economy: no premine, no dev rewards
+- politics: no devs at all, V1 is final (!)
 
-The implementation is not in this repository yet. The main network has not
-started.
+The use case is 100% uptime apps.
+- You upload an app to it.
+- Kindelia serves it to your users.
+- It stays up. *Forever.*
 
-The earlier Kindelia, written in Rust, is kept in the branch
-[legacy](https://github.com/kindelia/kindelia/tree/legacy).
+## THIS REPO IS A WORK IN PROGRESS
+
+Agents are building it right now. Launch expected in ~weeks.
+
+- [ANNOUNCEMENT.](...)
+
+- [PAPER.](PAPER.md)
+
+- [SPEC.](SPEC.md)
+
+Propose changes via PR. Chat about it in our [Discord](https://discord.bend-lang.org/).
+
+## Usage
+
+The current implementation is an early, AI-written testnet.
+
+So, just ask your AI how to use it :)

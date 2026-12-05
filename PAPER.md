@@ -18,8 +18,8 @@ Kindelia is a proof-of-work decentralized computer rebuilt from scratch to fix
 all five flaws, designed so version 1 is its final version. It starts from an
 empty ledger with no premine, no developer reward, and no upgrade mechanism.
 Every cryptographic step uses a single primitive, SHA3-256, making accounts
-quantum-resistant from block zero. A complete full node in C fits in 7,485
-lines, roughly 71x smaller than Ethereum's. Smart contracts run in NanoBend,
+quantum-resistant from block zero. A complete full node in C fits in < 10k
+lines, roughly 62x smaller than Ethereum's. Smart contracts run in NanoBend,
 the linear core of Bend, so they can be written and formally verified in the
 same language that executes on-chain. Blocks arrive every second with 2^28
 computation steps (roughly 160x Ethereum's raw arithmetic throughput), trading
@@ -80,14 +80,14 @@ requires both an execution client and a consensus client, spanning over half a
 million lines of code:
 
     Ethereum full node (go-ethereum + Prysm)    533,173 lines
-    Kindelia full node (C reference client)       7,485 lines
+    Kindelia full node (C reference client)       8,659 lines
 
 Almost no user can audit half a million lines, so in practice everyone trusts
 the few teams that maintain them. Complexity also hides consensus bugs and puts
 machine-checked verification out of reach.
 
 Kindelia's reference C client (virtual machine, miner, networking, wallet, and
-HTTP server) is roughly 83x smaller, small enough for one engineer to read
+HTTP server) is roughly 62x smaller, small enough for one engineer to read
 whole. It stays that small by leaving out everything a shared computer does not
 strictly need: Merkle state roots, light clients, receipts, event logs, storage
 slots, nonces, transaction types, fee markets, and human-readable names.
@@ -131,7 +131,7 @@ a blockchain exists to remove.
 Kindelia produces 1-second blocks capped at 2^28 interactions per second,
 giving 12x faster blocks and roughly 160x Ethereum's raw arithmetic throughput.
 Dropping Merkle state hashing and garbage collection lets a single CPU core run
-a full 2^28-work arithmetic block in 0.19 s even in the interpreter.
+a full 2^28-work arithmetic block in under 0.03 s.
 
                        Kindelia             Ethereum
     Block time         1 s                  12 s
@@ -152,9 +152,10 @@ This speed involves three deliberate tradeoffs:
   mining threshold from 50% to about 46%.
 - **Full nodes only:** There are no light clients. Chain growth is capped at
   517 GB per year (16 KiB/s), and replaying a year of completely full blocks
-  takes about 10 weeks on one CPU core.
+  takes about 5 weeks on one CPU core.
 
-The remainder of this paper specifies the language and protocol.
+The remainder of this paper is an overview of the language and protocol;
+`SPEC.md` is the complete specification.
 
 ## 2. NanoBend
 
@@ -233,7 +234,7 @@ signatures [5, 6] over plain SHA3-256:
     sign(i) = H^(d(i))(part(i))             d(i) = byte i of digest
 
 - **Verification:** Hash each `sign(i)` an additional `255 - d(i)` times and
-  check that the 32 tops hash to `key` (4,080 hashes total, under 1 ms).
+  check that the 32 tops hash to `key` (4,080 hashes total, under 2 ms).
 - **Constant-sum digest:** No checksum chains are used. Only digests whose 32
   bytes sum to 4,080 are valid [6], preventing an attacker from forging by
   advancing chains. The signer increments `tx.salt` until met (~1,000 tries).
@@ -254,11 +255,13 @@ A transaction is a one-shot NanoBend program paid for by an account:
     size    maximum byte budget allowed (Section 3.5)
     salt    nonce varied until digest bytes sum to 4,080
     body    NanoBend source file
-    sign    1,024-byte signature over H(all bytes before sign)
+    sign    1,024-byte signature over H(start, level, bytes before sign)
 
 Wire layout: `from` 32, `next` 32, `fees` 8, `work` 8, `size` 8, `salt` 8,
 `body_len` 8, `body`, `sign` 1,024 (minimum 1,128 bytes). Transaction ID is
-`H(all bytes)`.
+`H(all bytes)`. The signed hash starts with the network's two launch
+constants, `start` and `level` (`D0 = 2^level`, Section 3.7), so a transaction
+signed for one network, such as a test network, is invalid on every other.
 
 A transaction is valid iff:
 
@@ -305,7 +308,7 @@ Four actions (`@2 Actn`):
 - **Defn** (`-code`): Appends a NanoBend file (8 bytes per `U64`, little-endian)
   to the Book. Returns the first new Book index.
 - **Inst** (`+-(...)`): Deploys a contract at `H(maker, salt)` with state
-  `init(argm)`. Returns its address; fails if already occupied.
+  `init(argm)`. Returns its address; fails if a contract is already there.
 - **Send** (`++-(...)`): Transfers `coin` to `addr`. If `addr` is a contract,
   runs its `main` to `Done` and returns `retr`. If absent, creates an account.
 - **Hash** (`+++data`): Computes SHA3-256 of `data`, returning `@0 Hash`.
@@ -349,14 +352,33 @@ Execution time is bounded by `work`:
     each extra use of a shared variable    1
     function call that is not a tail call  1
     tail call, erasure                     0
+    each read of a cell kept in the state  2^7
+    each new cell left in the state        2^8
+    each state-tree node an action walks   2^7
     each call of a main                    2^10
-    Hash (per U64 word)                    2^6
+    Hash (per U64 word)                    2^8
     Send                                   2^12
     Inst                                   2^13
-    Defn (per U64 word of code, plus 4)    2^15
+    Defn (plus 2^9 per U64 word of code)   2^12
 
 Every cell is made by a step that counts, so a run's memory is bounded by its
 work, and every call that deepens the stack counts, so its stack is too.
+
+State memory is priced as a cache miss, about 100 ns against 1 ns for a plain
+step, because no CPU cache holds it. A run pays 2^7 before reading a cell that
+was in the state before its transaction, the transaction pays 2^8 for each new
+cell it leaves there, and each node of the state's binary tree (keyed by
+address bits) that a `Send`, an `Inst`, or a returning contract call walks
+costs 2^7. Copying, erasing or moving a stored value whole reads nothing and is
+free; a stored pair that every arm of a function opens or erases, one at least
+opening it, is read as the function is entered, whichever arm then runs.
+
+A run's own memory is priced too. No transaction is capped below a block's
+work; instead a read that misses the cache costs the work of the time it
+takes. A cell is near while it is among the last 2^18 born, or on one of the
+last 2^8 pages entered; any other read counts 2^8, and a transaction pays the
+larger of its work and that count. A file's code is not priced so yet: calls
+among functions far apart hold a node for up to 3.4 s.
 
 Storage growth is bounded by `size`: the transaction's byte length plus 16
 bytes per cell that the state grows by. The whole state is one value, and the
@@ -367,8 +389,11 @@ growth is its size after the transaction minus its size before:
   choice tags are free (up to 31 per cell). Every node computes the exact
   same size regardless of internal sharing or retained history.
 - A new account costs 10 cells, wherever its address falls (free via block
-  reward). A new contract costs 8 cells plus its initial state. `Defn` code
-  costs 1 cell per 16 bytes.
+  reward). A new contract costs 8 cells plus its initial state. A `Defn` costs
+  1 cell per 16 bytes of code, 2 per definition and 1 per type node.
+- The chain keeps a file's text, never its machine code: a transaction that
+  calls into a file pays for compiling it (2^12 work and 2^6 per byte, once
+  per transaction), so nothing a node keeps is unpaid.
 - There is no storage rent and no refunds. All fees go to the miner.
 
 Per-block limits (summing declared transaction budgets):
@@ -437,11 +462,13 @@ ties break by first seen.
 
 Single-core timings measured on an Apple M4:
 
-    SHA3-256 hash                         245 ns
-    Winternitz sign / verify              0.91 ms
+    SHA3-256 hash                         480 ns
+    Winternitz sign / verify              1.8 ms
     Proof-of-work attempt                 487 ns (2.05M / s)
     Simple payment                        1,294 bytes, 1.9 ms
-    Full 2^28-work arithmetic block       0.19 s (interpreted)
+    Full 2^28-work block, arithmetic      0.01 to 0.03 s
+    Full 2^28-work block, building memory 0.2 to 0.3 s
+    Worst 2^28-work transaction found     3.4 s (cache misses of code; unpriced)
 
 In a 105-second local test with 12 miners across two machines, all 12 nodes
 converged on one chain and confirmed all 80 submitted payments using roughly
@@ -449,9 +476,9 @@ converged on one chain and confirmed all 80 submitted payments using roughly
 
 ## 5. Status
 
-No mainnet is live. A reference C client (7,485 lines) runs local and multi-node
+No mainnet is live. A reference C client (8,659 lines) runs local and multi-node
 test networks on macOS and Linux, including node, miner, wallet, and block
-explorer, with 130 passing tests. Remaining work before launch:
+explorer. Remaining work before launch:
 
 - **Formal verification:** The protocol laws, Bend and Lean proofs, and the
   Bend-to-NanoBend compilation pipeline are not built yet; the C client is
@@ -462,9 +489,11 @@ explorer, with 130 passing tests. Remaining work before launch:
   proved.
 - **Wire encoding:** Code currently travels as text; type-guided bit encoding
   is designed but not yet built.
-- **Execution and storage:** The node runs the NanoBend interpreter (the native
-  compiler is not yet wired in) and keeps state in memory rather than in a
-  single memory-mapped file.
+- **Execution and storage:** The node keeps state in memory rather than in a
+  single memory-mapped file. A run's stack is 2^33 bytes, more than a
+  block's work opens by measure, so no run ends "out of stack"; but which byte
+  a run reaches is set by the compiler's frames, not by the language: that
+  bound must be proved before launch.
 - **Calibration and audit:** Action work prices and mainnet launch constants
   are provisional. No external audit or open-Internet testnet has been run.
 
