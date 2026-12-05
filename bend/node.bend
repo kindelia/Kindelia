@@ -2911,6 +2911,61 @@ def Node.hear.tip(+n: Node, +p: net.Peer, +r: bytes.Bytes) -> Node:
     u => n
   )
 
+# How many heads of r, from its first on, are those of the walk in its
+# order: `same` of them are counted, and the count goes on from there.
+def Peer.again.same(turns: Nat, +p: net.Peer, +r: bytes.Bytes, +same: U32) ->
+  U32:
+  match turns:
+    case 0n:
+      same
+    case 1n+turns:
+      +one = block.HEAD_BYTES()
+      word.Bool.if(
+        U32,
+        bytes.Bytes.has(one, r) && U32.is_lt(same, Peer.get.size(p)),
+        u => word.Bool.if(
+          U32,
+          hash.Hash.same(
+            block.Head.hash(bytes.Bytes.take(one, r)),
+            Line.at(Peer.get.line(p), same)
+          ),
+          u => Peer.again.same(
+            turns, p, bytes.Bytes.drop(one, r), (same + 1 : U32)
+          ),
+          u => same
+        ),
+        u => same
+      )
+
+# The heads of an answer that a peer's walk is yet to take. An answer
+# starts after the newest block that the question named and the peer's
+# line holds. When that block is the walk's base, the answer brings again
+# the heads that the walk holds, from its first on. If it brings them all,
+# the heads after them are the walk's next. If it leaves them before the
+# walk's last and goes on, the peer's line is another from there: the walk
+# starts anew after its base, and takes the answer whole. An answer that
+# ends before the walk's last says nothing new, and a line with marks is
+# walked as it was.
+def Peer.again(home: tx.Net, c: chain.Chain, +p: net.Peer, +r: bytes.Bytes) ->
+  net.Peer & bytes.Bytes:
+  +one = block.HEAD_BYTES()
+  turns = Nat.add(1n, Nat.div(bytes.Bytes.size(r), one))
+  +same = Peer.again.same(turns, p, r, 0)
+  +rest = bytes.Bytes.drop(Nat.mul(U32.to_nat(same), one), r)
+  parts = U32.is_ne(same, 0) && bytes.Bytes.has(one, rest)
+  +plain = U32.is_eq(Peer.get.full(p), 0)
+  word.Bool.if(
+    net.Peer & bytes.Bytes,
+    U32.is_eq(same, Peer.get.size(p)) && plain,
+    u => (p, rest),
+    u => word.Bool.if(
+      net.Peer & bytes.Bytes,
+      parts && plain,
+      u => (Peer.start(home, c, p, Peer.get.base(p)), r),
+      u => (p, r)
+    )
+  )
+
 def Node.hear.heads.one(
   r: net.Peer & chain.Took,
   rest: net.Peer -> chain.Took -> net.Peer & chain.Took
@@ -2947,6 +3002,18 @@ def Node.hear.heads.go(
         ),
         u => (p, took)
       )
+
+# The heads that the walk is yet to take go to it (Peer.again).
+def Node.hear.heads.rest(
+  turns: Nat,
+  +home: tx.Net,
+  +c: chain.Chain,
+  now: word.U64,
+  r: net.Peer & bytes.Bytes
+) -> net.Peer & chain.Took:
+  match r:
+    case (p, rest):
+      Node.hear.heads.go(turns, home, c, now, p, rest, chain.Took{})
 
 def Node.hear.heads.ask(+n: Node, r: net.Peer & Bool) -> Node:
   match r:
@@ -2988,9 +3055,10 @@ def Node.hear.heads(+n: Node, p: net.Peer, +r: bytes.Bytes) -> Node:
   +size = bytes.Bytes.size(r)
   whole = Nat.mul(U32.to_nat(SERVE_HEADS()), block.HEAD_BYTES())
   turns = Nat.add(1n, Nat.div(size, block.HEAD_BYTES()))
-  home = Node.get.home(n)
-  c = Node.get.chain(n)
-  took = Node.hear.heads.go(turns, home, c, Node.clock(n), p, r, chain.Took{})
+  +home = Node.get.home(n)
+  +c = Node.get.chain(n)
+  rest = Peer.again(home, c, p, r)
+  took = Node.hear.heads.rest(turns, home, c, Node.clock(n), rest)
   Node.hear.heads.end(n, Nat.is_eq(size, whole), took)
 
 def Node.hear.blocks.took(r: Node & chain.Took) -> Node:
