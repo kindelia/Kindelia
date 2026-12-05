@@ -21,8 +21,7 @@
 // (book_undo); a value may outlive the runs (val_keep), and no run writes
 // its cells, so a run that fails is taken back by forgetting the cells it
 // was given (heap_back); and a value may come from outside the program,
-// so every pair taken apart is tested for being the only reference to a
-// fresh cell (path_open).
+// so every pair taken apart is tested for a fresh cell (path_open).
 //
 // Language
 // ========
@@ -157,39 +156,36 @@
 // (head_new). And a body's last call reuses its frame: a loop runs in
 // constant stack, and moves only the slots that change.
 //
-// A value is one word. A number is its 64 bits. Any other's low half is a
-// chain of up to CHAIN injections, the outermost lowest, under a leading 1;
-// its high half is what they hold: nothing for "$", the heap cell of a
-// pair, that of a number (under a sign, a number is the first word of a
-// cell), or that of a box, the rest of a chain too long for one word. Types
+// A value is one word. A number is its 64 bits. Any other's ROW low bits
+// are a chain of up to CHAIN injections, the outermost lowest, under a
+// leading 1; the bits over them are what they hold: nothing for "$", the
+// heap cell of a pair, that of a number (under a sign, a number is the
+// first word of a cell), or that of a box, the rest of a chain too long for
+// one word. Types
 // say which: no value has a tag, and matching a "-" or a "+" reads no
 // memory. A sum's word has 1 to CHAIN signs, and a box has CHAIN: the λ{}
 // that takes a word's only sign off a sum takes that sum's chain out of its
 // box. So a value has one word, however it was made, and k signs in a row
 // have (k - 1) / CHAIN boxes.
 //
+// But the first box of a chain over "$" is no cell. Such a value has no
+// number, and its row, once full, goes up in its own word, into the bits
+// of one: bit 62, which no number reaches, says so (ROW2). So those k signs
+// have a box less in the heap, and none up to twice CHAIN. Only what boxes
+// a row and what reads a box know of it (hand_box, val_rest, stub_emit).
+//
 // Sharing
 // -------
 //
 // A cell is two words: a pair's parts, a box's chain and a 0, or a number
-// under a sign and a 0. The value that holds its address is the only
-// reference to it, unless its MANY bit, the highest, says that there may be
-// others. A number has no cell of its own: its copy shares nothing.
-//
-// - Each use of a variable but its body's last takes a copy of the value,
-//   which shares its cell: the two are each one of MANY from then on, and
-//   no memory is touched.
-// - What is read through a shared reference is shared: a pair that is one
-//   of many, taken apart, is left as it is, and its parts are marked where
-//   they are read; a box's chain is marked so. Only what takes a cell apart
-//   tests for it: a GET, and a λ{} that finds a box, whose chain it had to
-//   load anyway. All other code runs as if nothing were shared.
-// - An erasure has no code, and a run gives no cell back: a pair, a box or
-//   a number under a sign takes the next fresh cell, always. So a cell's
-//   address says how many were born before it in its run, on every
-//   processor, however the code was made: a pair is born after its parts,
-//   a sign after what is under it, a call's argument before its function
-//   runs. A run's cells are forgotten together (heap_back).
+// under a sign and a 0. No run writes a cell after its birth, and none
+// gives one back: a copy of a value is its word again, an erasure has no
+// code, and nothing asks how many references a cell has. A pair, a box or
+// a number under a sign takes the next fresh cell, always. So a cell's
+// address says how many were born before it in its run, on every
+// processor, however the code was made: a pair is born after its parts,
+// a sign after what is under it, a call's argument before its function
+// runs. A run's cells are forgotten together (heap_back).
 //
 // The far rule
 // ------------
@@ -209,17 +205,16 @@
 // kept cell's read is no cold one: it spends KEPT_WORK.
 //
 // The layout makes the test of a fresh cell one comparison. A value's bits
-// 32 to 62 are the number of its cell in the heap plus WINDOW: the kept
-// cells' numbers are under the runs' first, HEAP_RUN / 2, and a run's cell
-// has that and its number of birth. The bump's register is the number of
-// the next fresh cell. So the only reference to a fresh cell is the value
-// whose high half, as a signed number, is over the bump: one that is no
-// more leaves the written code by one branch (path_open), to a stub
-// (stub_emit): one of many, which is negative; a kept one, under the bump
+// ROW to 62 are the word of its cell in the heap plus twice WINDOW: the kept
+// cells' words are under the runs' first, HEAP_RUN, and a run's cell has
+// that and twice its number of birth. The bump's register is the word of
+// the next fresh cell. So a fresh cell's value is the one whose bits from
+// ROW up are over the bump: any other leaves the written code by one
+// branch (path_open), to a stub (stub_emit): a kept one, under the bump
 // always; or an old one. HP is the heap's address less 16 x WINDOW bytes: a
-// cell is at HP + 16 x its value's number. A page's byte is 1 while it is
-// hot (FLAGS, at FB + the value's number / CELL_PAGE), and RING has the hot
-// pages in the order they entered.
+// cell is at HP + 8 x its value's number, which no instruction doubles. A
+// page's byte is 1 while it is hot (FLAGS, at FB + the value's number / 2 /
+// CELL_PAGE), and RING has the hot pages in the order they entered.
 //
 // An instruction's time grows with no value's size. And each fresh cell is
 // taken by what counts an interaction: a pair written, a sign over a
@@ -390,11 +385,10 @@ typedef struct {
 // A rare case of an instruction, its code out of line: the jump to it, at
 // `site`, and where the stub goes `back`; what it does (`kind`), to the
 // value in the register r; the slot s that takes the result (0: none); a
-// and b, the slots that take a pair's parts, in the registers x and y (t:
-// which of them are shared with the pair), or a chain's signs and how
-// many; and whether its path's frame has the return address; how `high`
-// it named the stack. A scratch register, as r, x or y, says that its slot
-// is in the frame.
+// and b, a chain's signs and how many; whether its path's frame has the
+// return address; how `high` it named the stack; and where the written
+// code's read of a cell is (`load`). A scratch register, as r, says that
+// its slot is in the frame.
 typedef struct {
   u32 site;
   u32 back;
@@ -403,9 +397,6 @@ typedef struct {
   u32 s;
   u32 a;
   u32 b;
-  u32 x;
-  u32 y;
-  u32 t;
   u32 link;
   u32 high;
   u32 load;
@@ -432,8 +423,7 @@ typedef struct {
 // it is machine code (code_emit).
 //   MAT s t _ w  s is -x or +x: becomes x in the arm; the w arm's code comes
 //                next, and the other sign jumps (t: tree_emit's)
-//   GET s a b t  s is (x, y): a becomes x, b becomes y; if s shares its
-//                cell, the parts are shared: those of t that may have cells
+//   GET s a b    s is (x, y): a becomes x, b becomes y
 //   ONE s w      s becomes w, a chain around $
 //   INJ s w n t  s, of type t, becomes s under the n injections of w; a
 //                number is boxed: the first word of a new cell
@@ -450,7 +440,7 @@ typedef struct {
 //                the n / 2 bytes at the address of halves a and b has no arm
 //                for - (n even) or + (n odd)
 //   PAY k        counts k interactions
-//   DUP d s t    d becomes a copy of s, of type t, which shares its cell
+//   DUP d s      d becomes a copy of s
 //   LIT c l h    c becomes the number of halves l and h
 //   ADD c a b    c becomes the number a + b: so each operation of OPRS that
 //                gives a number. EQL d a b: d becomes -$, or +$ if a == b;
@@ -494,8 +484,8 @@ enum {
 static const u8 SLOTS[] = {1, 7, 1, 1, 3, 3, 14, 10, 1, 0, 0, 3, 0, 1};
 
 // What a stub does: it calls a helper (Evaluator), by its number, or its
-// own code takes apart a pair that is one of many (END); or it leaves the
-// run (OUT).
+// own code is the far rule of a pair's read (END); or it leaves the run
+// (OUT).
 enum {
   HELP_BOX, HELP_SIGN, HELP_HALT, HELP_READ, HELPS,
   STUB_END = HELPS, STUB_OUT,
@@ -522,7 +512,7 @@ enum {
 // passes it ends the process (machine_die).
 #define CODE_SIZE ((u32)1 << 31)
 #define CODE_MOST (CODE_SIZE - (1 << 27))
-#define HEAP_SIZE ((u64)1 << 32) // words: 32 GB, all that a value addresses
+#define HEAP_SIZE ((u64)1 << 32) // words: 32 GB (a value's number reaches 2^41)
 #define HEAP_RUN  (HEAP_SIZE / 2) // where the runs' cells start (Keep)
 
 // The words past a stack's cap that no frame reaches over.
@@ -533,11 +523,15 @@ enum {
 // A name's text, as the two arguments of a "%.*s".
 #define NAME(x) (int)NAMES[x].size, NAMES[x].text
 
-#define CHAIN 31
+// A row has ROW bits: CHAIN signs and their leading 1. The number is over
+// them, and it is even (a cell is two words): a value's bit ROW is 0. A
+// value with ROW2 has no number: a full row's signs are over that bit.
+#define CHAIN 20
+#define ROW   (CHAIN + 1)
 #define FULL  ((u64)1 << CHAIN)
-#define HIGH  (~(u64)0 << 32)
+#define HIGH  (~(u64)0 << ROW)
 #define UNIT  ((Val)1)
-#define MANY  ((Val)1 << 63)
+#define ROW2  ((Val)1 << 62)
 // The far rule's numbers, each a power of 2: a cell is fresh while the
 // cells born less its number are under WINDOW; then it is of a page of
 // CELL_PAGE cells, hot while among the last HOT entered; a cold read counts
@@ -548,8 +542,8 @@ enum {
 #define COLD_WORK 256
 // In a cell's count: the cell is of a kept value (Keep), and no run writes
 // it or its count. It is under HEAP_RUN, and the kept cells end WINDOW cells
-// before it: bit 62 of its value is clear. A run spends KEPT_WORK, a power
-// of 2, before it reads one.
+// before it: HEAP_RUN's bit of its value's number is clear. A run spends
+// KEPT_WORK, a power of 2, before it reads one.
 #define KEPT  ((u32)1 << 31)
 #define KEPT_WORK 128
 #define ANY   2
@@ -605,9 +599,8 @@ static struct {
   u32   once;
   u32   odd;
   u32   used;
-  // The instructions written, 5 a piece: the words they take in the
-  // interpreted NanoBend, whose inlines these counts decide; the last one,
-  // and where its code is.
+  // How many instructions were written; the last one, and where its code
+  // is.
   u32   code_len;
   u32   last[5];
   u32   last_at;
@@ -672,10 +665,6 @@ static Type* TYPES;
 static u32   TYPES_LEN = 1;
 static u32   TYPES_MAX;
 static u32   NUMS; // the type of the numbers, once the file has it
-// Whether a value's cell may be one of many: shared outside. The command,
-// whose values are all its own, starts it at 0: 1 once a variable is used
-// twice.
-static u32   SHARED = 1;
 static List* LISTS;
 static u32   LISTS_LEN = 1;
 static u32   LISTS_MAX;
@@ -710,14 +699,14 @@ static Stub STUBS[MAX_STUBS];
 
 static Val* HEAP;
 static Val* FLOW;
-static u64  BUMP = HEAP_RUN / 2; // the number of the next fresh cell
+static u64  BUMP = HEAP_RUN;     // the word of the next fresh cell
 static u64  LEFT = ~(u64)0;      // what the cold reads may still count
 static u8*  FLAGS;               // a byte a page: 1 if hot
 static u32  RING[HOT + 1];       // the hot pages (0: none); how many entered
 static u32  ENTER;               // the code of a cold read's entry
 static u64  READS[5];            // a build that tells (TELL): reads, by kind
 // The cells born since the last heap_back.
-#define BORN (BUMP - HEAP_RUN / 2)
+#define BORN ((BUMP - HEAP_RUN) / 2)
 // The cells that the kept values gave back (Keep): a keep takes them
 // before fresh ones. The command keeps nothing, and has none.
 static u32* FREE;
@@ -844,7 +833,6 @@ static void tables(u64 types, u64 defs, u64 bytes) {
 static void load_open(const char* text, u64 most) {
   u64 n = strlen(text);
   memset(&L, 0, sizeof L);
-  SHARED = 0;
   if (n >= FILE_MOST) {
     fail(NULL, "the program is too big");
   }
@@ -895,26 +883,33 @@ static void load_shut(void) {
 // ===
 
 static inline Val val_peel(Val v) {
-  return (v & HIGH) | ((u32)v >> 1);
+  return (v & HIGH) | ((v & ~HIGH) >> 1);
 }
 
 // v under the n injections of w, which fit.
 static inline Val val_wrap(Val v, u32 n, u32 w) {
-  return (v & HIGH) | ((u32)v << n) | w;
+  return (v & HIGH) | ((v & ~HIGH) << n) | w;
 }
 
 static inline Val val_cell(u32 loc) {
-  return (Val)(loc / 2 + WINDOW) << 32 | UNIT;
+  return (Val)(loc + 2 * WINDOW) << ROW | UNIT;
 }
 
 // The number of v's cell in the heap (0: it has none).
 static inline u32 val_loc(Val v) {
-  return v >> 32 ? (u32)((v << 1 >> 33) - WINDOW) : 0;
+  return v & HIGH && !(v & ROW2) ? (u32)((v >> ROW) / 2 - WINDOW)
+                                 : 0;
 }
 
 // The cell of the heap that v refers to.
 static inline Val* val_at(Val* heap, Val v) {
   return heap + 2 * (u64)val_loc(v);
+}
+
+// The chain that the box v holds: its cell's first word, or the row that
+// went up in v's own word (ROW2), which comes down full.
+static inline Val val_rest(Val v) {
+  return v & ROW2 ? FULL | (v >> (ROW + 1) & (FULL - 1)) : val_at(HEAP, v)[0];
 }
 
 // Show
@@ -948,7 +943,7 @@ static void val_show(Val v, u32 t) {
     Type* T = &TYPES[t];
     if (T->tag == SUM) {
       do {
-        v = (u32)v == UNIT ? val_at(HEAP, v)[0] : v;
+        v = (v & ~HIGH) == UNIT ? val_rest(v) : v;
         t = v & 1 ? T->b : T->a;
         show_put("-+"[v & 1]);
         v = val_peel(v);
@@ -1415,7 +1410,6 @@ static void term_check(u32 t, u32 T) {
       v->uses++;
       ODD    += v->mark != ANY && v->uses > v->mark;
       ODD    -= v->mark == 1 && v->uses == 1;
-      SHARED |= v->uses > 1 && TYPES[v->type].tag >= SUM;
       if (!type_equal(v->type, T)) {
         fail(m->at, "%.*s has another type", NAME(v->name));
       }
@@ -1565,22 +1559,12 @@ static void file_check(void) {
 // Evaluator
 // =========
 
-// Which parts of a pair of type t may have cells: 1 its first, 2 its second.
-static u32 type_dups(u32 t) {
-  return CELLS(TYPES[t].a) | CELLS(TYPES[t].b) << 1;
-}
-
 // Keep: what the node does with values outside the runs: what a cell is by
 // its value's type, the values made and read by hand, and the values kept.
 //
 // An engine gives it these, on the heap between its runs:
 static u32  hand_new(void);          // a cell that nothing holds
 static Val  hand_box(Val v);         // v, a full chain, in a box
-static Val  hand_get(Val v);         // the chain out of its box v
-static Val  hand_num(Val v);         // the number out of its cell v
-static void hand_end(Val v, Val* a, Val* b, u32 f); // the pair v apart, for
-                                     // good: f says which parts have cells
-static void hand_free(Val v, u32 t); // one reference less to v, of type t
 static void heap_back(void);         // forgets every cell of the runs' part,
                                      // and the compiled one's code
 
@@ -1596,10 +1580,10 @@ static u32 (*OPEN_TYPE)(u64);
 #define BOX ((u32)1 << 31)
 INRUN u32 val_in(Val v, u32 t, u32* k) {
   Type T = TYPES[t];
-  if (T.tag < SUM || !(v >> 32)) {
+  if (T.tag < SUM || !val_loc(v)) {
     return 0;
   }
-  while (T.tag == SUM && (u32)v != UNIT) {
+  while (T.tag == SUM && (v & ~HIGH) != UNIT) {
     t = v & 1 ? T.b : T.a;
     v = val_peel(v);
     T = TYPES[t];
@@ -1633,7 +1617,7 @@ static Val val_pair(Val a, Val b) {
 // v, of type t, under one more sign: side 0 is "-", 1 is "+". A number
 // goes in a cell, and a full chain is boxed.
 static Val val_sign(Val v, u32 t, u32 side) {
-  v = TYPES[t].tag == U64 || v & FULL ? hand_box(v) : v;
+  v = TYPES[t].tag == U64 ? val_pair(v, 0) : v & FULL ? hand_box(v) : v;
   return val_wrap(v, 1, side);
 }
 
@@ -1644,32 +1628,18 @@ static u32 val_side(Val* v, u32 t) {
   u32 side = *v & 1;
   Val w    = val_peel(*v);
   u32 tag  = TYPES[side ? TYPES[t].b : TYPES[t].a].tag;
-  *v = tag == U64 ? hand_num(w)
-       : tag == SUM && (u32)w == UNIT ? hand_get(w) : w;
+  *v = tag == U64 ? val_at(HEAP, w)[0]
+       : tag == SUM && (w & ~HIGH) == UNIT ? val_rest(w) : w;
   return side;
 }
 
-// Takes the pair v, of type t, apart, for good (OPEN_PAIR: by its first).
+// The two parts of the pair v, of type t.
 static void val_open(Val v, u32 t, Val* a, Val* b) {
-  u32 f = t == OPEN_PAIR ? CELLS(OPEN_TYPE(val_at(HEAP, v)[0])) << 1
-                         : type_dups(t);
-  hand_end(v, a, b, f);
+  *a = val_at(HEAP, v)[0];
+  *b = val_at(HEAP, v)[1];
 }
 
-static void val_drop(Val v, u32 t) {
-  hand_free(v, t);
-}
-
-// The same three readings of a value that stays whole: its outermost side
-// (and *v without it), and a pair's two parts.
-static u32 val_peek(Val* v, u32 t) {
-  u32 side = *v & 1;
-  Val w    = val_peel(*v);
-  u32 tag  = TYPES[side ? TYPES[t].b : TYPES[t].a].tag;
-  *v = tag == U64 || (tag == SUM && (u32)w == UNIT) ? val_at(HEAP, w)[0] : w;
-  return side;
-}
-
+// A pair's parts, one at a time.
 static Val val_fst(Val v) {
   return val_at(HEAP, v)[0];
 }
@@ -1693,9 +1663,9 @@ static void val_text(Val v, u32 t, char* text, u64 room) {
 // A value kept (val_keep) outlives the runs. The heap is two parts of the
 // same cell numbers: the kept cells are in the words under HEAP_RUN, and
 // a run's from there on. A kept cell is KEPT: no run writes it, or its
-// count. A reference to a kept cell is one of MANY, so a run that takes
-// the value apart reads it, and builds what it makes of it in cells of its
-// own. So all that the runs wrote since the last keep is in their part:
+// count: a run that takes the value apart reads it, and builds what it
+// makes of it in cells of its own. So all that the runs wrote since the
+// last keep is in their part:
 // forgetting it (heap_back) takes the runs back, and keeping a value
 // copies what it reaches there into kept cells. A kept cell's count is of
 // its holders: the kept cells that refer to it, and whoever holds it by
@@ -1796,7 +1766,7 @@ static int val_pay(Val v, u32 t) {
 // Keeps the value at v, of type t, and returns its size. Each cell that v
 // reaches and is not kept is copied into a kept one (a free one, its parts
 // lost now, or the next fresh one), the copy's only holder the reference
-// that found it, now one of MANY to the copy. The copy holds its parts, the
+// that found it. The copy holds its parts, the
 // words that its type says are values (its SIZE says which from now on),
 // and its size is counted after theirs (a size stops at SIZE_MOST). A cell
 // kept already has one more holder, and is not entered. Nothing is written
@@ -1835,7 +1805,7 @@ static u64 val_keep(Val* v, u32 t) {
         cell_lose(SIZE[loc / 2] & WORD(i) ? val_loc(cell[i]) : 0);
       }
       memcpy(cell, HEAP + 2 * (u64)old, 2 * sizeof *cell);
-      HEAP[at] = (val_cell((u32)loc) ^ UNIT) | MANY | (u32)HEAP[at];
+      HEAP[at] = (val_cell((u32)loc) ^ UNIT) | (HEAP[at] & ~HIGH);
       *cell_refs(loc / 2) = KEPT | 1;
       SIZE[loc / 2]       = 0;
       walk_push(loc / 2 | KEPT);
@@ -1856,23 +1826,11 @@ static u64 val_keep(Val* v, u32 t) {
   return val_in(*v, t, &k) ? val_size(*v) : 0;
 }
 
-// A copy of v. Its cell, if it has one, is shared: each reference to it is
-// one of many from now on.
-static Val val_dup(Val v) {
-  return v >> 32 ? v | MANY : v;
-}
-
-// The chain out of its box v: shared, if the box is.
-static Val box_get(Val v) {
-  Val w = val_at(HEAP, v)[0];
-  return v & MANY ? val_dup(w) : w;
-}
-
-// A read, in a build that tells them (TELL): of a fresh cell by its only
-// reference, by one of many; of an old one, by each; of a kept one.
+// A read, in a build that tells them (TELL), by its cell's place: fresh
+// (READS[0]), old (READS[2]) or kept (READS[4]).
 static Val cell_seen(Val v) {
-  u64 cell = v << 1 >> 33;
-  READS[cell < HEAP_RUN / 2 + WINDOW ? 4 : (v >> 63) + 2 * (cell <= BUMP)]++;
+  u64 cell = v >> ROW;
+  READS[cell < HEAP_RUN + 2 * WINDOW ? 4 : 2 * (cell <= BUMP)]++;
   return v;
 }
 
@@ -1882,38 +1840,20 @@ static Val cell_seen(Val v) {
 // back: heap_back forgets them all. A box's second word is 0. A cell made
 // by hand is born as a run's: it has the next number.
 static u32 hand_new(void) {
-  return (u32)(2 * BUMP++);
+  BUMP += 2;
+  return (u32)(BUMP - 2);
 }
 
+// A chain with no number is its own first box: its full row goes up in its
+// word, over the bit that a number leaves 0, and no cell is born (ROW2).
 static Val hand_box(Val v) {
-  u32 loc = hand_new();
-  HEAP[loc + 0] = v;
-  HEAP[loc + 1] = 0;
-  return val_cell(loc);
-}
-
-static Val hand_get(Val v) {
-  return box_get(v);
-}
-
-static Val hand_num(Val v) {
-  return val_at(HEAP, v)[0];
-}
-
-// The parts of a pair that is one of many are shared.
-static void hand_end(Val v, Val* a, Val* b, u32 f) {
-  Val* cell = val_at(HEAP, v);
-  *a = v & MANY && f & 1 ? val_dup(cell[0]) : cell[0];
-  *b = v & MANY && f & 2 ? val_dup(cell[1]) : cell[1];
-}
-
-static void hand_free(Val v, u32 t) {
+  return v & HIGH ? val_pair(v, 0) : ROW2 | (v ^ FULL) << (ROW + 1) | UNIT;
 }
 
 // The next run's cells are numbered from 0, its code is made again, and no
 // page is hot.
 static void heap_back(void) {
-  BUMP      = HEAP_RUN / 2;
+  BUMP      = HEAP_RUN;
   for (u32 i = 0; i <= HOT; i++) {
     FLAGS[i < HOT ? RING[i] : 0] = 0;
     RING[i] = 0;
@@ -1941,7 +1881,7 @@ static void fun_halt(const char* name, u32 n) {
 
 // The helpers, by number: plain C functions, as a door keeps the registers
 // that C's functions do not.
-static void* const HELPERS[HELPS] = {box_get, val_signs, fun_halt, cell_seen};
+static void* const HELPERS[HELPS] = {val_rest, val_signs, fun_halt, cell_seen};
 
 // Assembler
 // =========
@@ -1967,27 +1907,27 @@ static void* const HELPERS[HELPS] = {box_get, val_signs, fun_halt, cell_seen};
 //   asm_shr(d, s, k)      d ← s >> k
 //   asm_shr32(d, s, k)    d ← the low half of s, >> k
 //   asm_shl32(d, s, k)    d ← the low half of s << k
-//   asm_cell(d, v)        d ← where asm_load2 and asm_save2 find the
-//                         cell whose value has the number v
-//   asm_loc(d, s)         d ← the number in the value s: its bits 32 to 62
-//   asm_many(r)           the value in r is one of many; T1 may be lost
-//   asm_old(r)            a jump unless the value in r is the only
-//                         reference to a fresh cell; no register changes
-//                         that the read (asm_lone, asm_pair) does not take
-//   asm_lone(r)           T0 ← the number in r, the only reference
-//   asm_pair(r)           T0 ← asm_cell's of r, the only reference to a
-//                         pair: its low half is UNIT
+//   asm_cell(d, v)        where asm_load2 and asm_save2 find the cell
+//                         whose value has the number v: in d, or v itself
+//   asm_loc(d, s)         d ← the number in the value s: its bits ROW to 62
+//   asm_old(r)            a jump unless the value in r has a fresh cell;
+//                         no register changes that the read (asm_lone,
+//                         asm_pair) does not take
+//   asm_lone(r)           T0 ← the number in r
+//   asm_pair(r)           T0 ← asm_cell's of r, a pair: its row is UNIT
 //   asm_cold(i)           a jump if the page's byte i is 0; i is lost
 //   asm_here()            T1 ← an address, that asm_patch says
 //   asm_enter()           the code of a cold read's entry, and its start,
 //                         returned: T0 has the value's number, T1 where
 //                         to go back; A1, A2 and T0 are lost
 //   asm_add(d, s, k)      d ← s + k
-//   asm_half(d, s)        d ← its high half, over the low half of s
+//   asm_half(d, s)        d ← its number, over the ROW low bits of s
 //   asm_orl(d, s, k)      d ← d | s << k; with k, s is lost
 //   asm_jump()            a jump; like every jump, it returns its site,
 //   asm_jz(r, on)         if r is 0, or with `on` if it is not;
 //   asm_jbit(r, bit, on)  if that bit of r is `on`;
+//   asm_jbits(r, lo, hi, on)  if one of r's bits lo to hi - 1 is set, or
+//                         with `on` 0 if none is;
 //   asm_jcc(cond)         if the last comparison says cond (EQ, NE, HS,
 //                         LO: its opposite is itself ^ 1)
 //   asm_patch(site, to)   the jump at `site` goes to `to`,
@@ -2128,16 +2068,13 @@ static void asm_shl32(u32 d, u32 s, u32 k) {
   asm_word(0x53000000 | (-k & 31) << 16 | (31 - k) << 10 | s << 5 | d);
 }
 
-static void asm_cell(u32 d, u32 v) {
-  asm_word(0x8B000000 | v << 16 | 4 << 10 | HP << 5 | d);
+static u32 asm_cell(u32 d, u32 v) {
+  asm_word(0x8B000000 | v << 16 | 3 << 10 | HP << 5 | d);
+  return d;
 }
 
 static void asm_loc(u32 d, u32 s) {
-  asm_word(0xD360F800 | s << 5 | d);
-}
-
-static void asm_many(u32 r) {
-  asm_word(0xB2410000 | r << 5 | r);
+  asm_word(0xD340F800 | ROW << 16 | s << 5 | d);
 }
 
 static void asm_add(u32 d, u32 s, int64_t k) {
@@ -2158,7 +2095,7 @@ static void asm_add(u32 d, u32 s, int64_t k) {
 }
 
 static void asm_half(u32 d, u32 s) {
-  asm_word(0xB3407C00 | s << 5 | d);
+  asm_word(0xB3400000 | CHAIN << 10 | s << 5 | d);
 }
 
 static void asm_orl(u32 d, u32 s, u32 k) {
@@ -2207,19 +2144,24 @@ static u32 asm_jcc(u32 cond) {
   return asm_word(0x54000000 | cond);
 }
 
+static u32 asm_jbits(u32 r, u32 lo, u32 hi, u32 on) {
+  asm_word(0x7200001F | (-lo & 31) << 16 | (hi - lo - 1) << 10 | r << 5);
+  return asm_jcc(EQ ^ on);
+}
+
 static u32 asm_old(u32 r) {
-  asm_word(0xEB80801F | r << 16 | BP << 5);
+  asm_word(0xEB80001F | r << 16 | ROW << 10 | BP << 5);
   return asm_jcc(GE);
 }
 
 static void asm_lone(u32 r) {
-  asm_shr(T0, r, 32);
+  asm_shr(T0, r, ROW);
 }
 
-// T0 <- the address of the cell of the pair in r, the only reference: a
-// pair's low half is UNIT, no bit of it comes down.
+// T0 <- the address of the cell of the pair in r: a pair's row is UNIT, no
+// bit of it comes down.
 static void asm_pair(u32 r) {
-  asm_word(0x8B807000 | r << 16 | HP << 5 | T0);
+  asm_word(0x8B800000 | r << 16 | (ROW - 3) << 10 | HP << 5 | T0);
 }
 
 static u32 asm_cold(u32 i) {
@@ -2240,9 +2182,9 @@ static u32 asm_enter(void) {
   asm_imm(A1, (u64)&LEFT);
   asm_load(A2, A1, 0);
   asm_word(0xF1000042 | COLD_WORK << 10);
-  asm_patch(asm_jcc(LO), OUT);
   asm_save(A2, A1, 0);
-  asm_shr(T0, T0, __builtin_ctz(CELL_PAGE));
+  asm_patch(asm_jcc(LO), OUT);
+  asm_shr(T0, T0, __builtin_ctz(2 * CELL_PAGE));
   asm_imm(A1, (u64)RING);
   asm_word(0xB9400000 | HOT << 10 | A1 << 5 | A2);
   asm_word(0x11000400 | A2 << 5 | 8);
@@ -2560,20 +2502,13 @@ static void asm_shl32(u32 d, u32 s, u32 k) {
   }
 }
 
-static void asm_cell(u32 d, u32 v) {
-  asm_rm(0x8D, d, v, v, 0, 0);
+static u32 asm_cell(u32 d, u32 v) {
+  return v;
 }
 
 static void asm_loc(u32 d, u32 s) {
   asm_rm(0x8D, d, s, s, 0, 0);
-  asm_rrk(0xC1, 5, d, 33, 1);
-}
-
-// By `or`: a bit set by its number (bts) is two cycles late on Zen 4, on a
-// shared part's way to its own read.
-static void asm_many(u32 r) {
-  asm_imm(T1, MANY);
-  asm_rr(0x0B, r, T1);
+  asm_rrk(0xC1, 5, d, ROW + 1, 1);
 }
 
 // An address: it reaches 2^31 at a time.
@@ -2588,10 +2523,10 @@ static void asm_add(u32 d, u32 s, int64_t k) {
   }
 }
 
-// The low half of s comes in over d's high half; then the halves turn.
+// The row in s comes in over d's number; then the two turn.
 static void asm_half(u32 d, u32 s) {
-  asm_rrk(0x1AC, s, d, 32, 1);
-  asm_rrk(0xC1, 1, d, 32, 1);
+  asm_rrk(0x1AC, s, d, ROW, 1);
+  asm_rrk(0xC1, 0, d, ROW, 1);
 }
 
 static void asm_orl(u32 d, u32 s, u32 k) {
@@ -2623,7 +2558,7 @@ static u32 asm_jcc(u32 cond) {
 
 static u32 asm_old(u32 r) {
   asm_mov(T0, r);
-  asm_rrk(0xC1, 7, T0, 32, 1);
+  asm_rrk(0xC1, 7, T0, ROW, 1);
   asm_rr(0x3B, BP, T0);
   return asm_jcc(GE);
 }
@@ -2633,7 +2568,6 @@ static void asm_lone(u32 r) {
 }
 
 static void asm_pair(u32 r) {
-  asm_cell(T0, T0);
 }
 
 static u32 asm_cold(u32 i) {
@@ -2655,7 +2589,7 @@ static u32 asm_enter(void) {
   asm_imm(A1, (u64)&LEFT);
   asm_raw(0x000001002E8148, 7);
   asm_patch(asm_jcc(LO), OUT);
-  asm_rrk(0xC1, 5, T0, __builtin_ctz(CELL_PAGE), 1);
+  asm_rrk(0xC1, 5, T0, __builtin_ctz(2 * CELL_PAGE), 1);
   asm_imm(A1, (u64)RING);
   asm_raw(0x00000400BE8B, 6);
   asm_raw(0x0000040086FF, 6);
@@ -2682,11 +2616,15 @@ static u32 asm_jz(u32 r, u32 on) {
   return asm_jcc(EQ ^ on);
 }
 
-// A low half's bit is tested by its mask.
+// Bits of a low half are tested by their mask.
+static u32 asm_jbits(u32 r, u32 lo, u32 hi, u32 on) {
+  asm_rrk(0xF7 | LOW, 0, r, ((u64)1 << hi) - ((u64)1 << lo), 4);
+  return asm_jcc(EQ ^ on);
+}
+
 static u32 asm_jbit(u32 r, u32 bit, u32 on) {
   if (bit < 32) {
-    asm_rrk(0xF7 | LOW, 0, r, (u32)1 << bit, 4);
-    return asm_jcc(EQ ^ on);
+    return asm_jbits(r, bit, bit + 1, on);
   }
   asm_rrk(0x1BA, 4, r, bit, 1);
   return asm_jcc(HS ^ on);
@@ -3080,25 +3018,16 @@ static void code_land(u32 at, u32 to) {
 static Stub* stub_new(u32 site, u32 kind, u32 r, u32 s, u32 a, u32 b) {
   Stub* u = &STUBS[STUBS_LEN++];
   u32   i = path_find(s);
-  *u = (Stub){site, HERE, kind, r, s, a, b, 0, 0, 0, NOW.link, NOW.high};
+  *u = (Stub){site, HERE, kind, r, s, a, b, NOW.link, NOW.high};
   NOW.dirty |= i < REGS ? 1 << i : 0;
   return u;
-}
-
-// The value in r is shared by one more: if it has a cell, it is one of
-// many.
-static void code_dup(u32 r) {
-  asm_shr(T0, r, 32);
-  u32 none = asm_jz(T0, 0);
-  asm_many(r);
-  asm_patch(none, HERE);
 }
 
 // T1 becomes the number, in a value, of a cell that nothing holds: the next
 // of the bump.
 static void path_new(void) {
-  asm_add(T1, BP, WINDOW);
-  asm_add(BP, BP, 1);
+  asm_add(T1, BP, 2 * WINDOW);
+  asm_add(BP, BP, 2);
 }
 
 // A call of the helper k on the value in r, which its result takes.
@@ -3129,98 +3058,62 @@ static void code_cold(Stub* u) {
   asm_patch(site, HERE);
 }
 
-// The stub's read of its pair, in the cell whose number T0 holds: the parts
-// shared, if it is one of `many`, those that the types say; then back.
-static void stub_load(Stub* u, u32 many) {
-  asm_cell(A0, T0);
-  asm_load2(u->x, u->y, A0);
-  if (many && u->t & 1) {
-    code_dup(u->x);
-  }
-  if (many && u->t & 2) {
-    code_dup(u->y);
-  }
-  if (u->x == A1) {
-    asm_save(A1, FP, u->a);
-  }
-  if (u->y == A2 && u->b) {
-    asm_save(A2, FP, u->b);
+// The stub u goes back: its result in its slot, if the frame has it.
+static void stub_back(Stub* u) {
+  if (u->s && u->r == A0) {
+    asm_save(A0, FP, u->s);
   }
   asm_patch(asm_jump(), u->back);
 }
 
 // Emits the stub u. A helper's call, on r, with a chain's signs: its result
 // goes to the slot s. Or the read of a cell that the written code left: a
-// pair's, whose parts go to a and b, or a box's, by its helper. One of many
-// and fresh, the pair is read here, its parts shared, those of t's bits,
-// and its cell left as it is. Not fresh, its page's byte says: hot, one of
-// many is read the same way, and the only reference goes back to the
-// written code's read. Else it is a kept cell, whose byte is never set,
-// read as one of many by a run that spends first; or a cold read: the page
-// enters, and the byte is asked again. Both read the stack first, as
-// path_sync does.
+// pair's, not fresh, or a box's, read by its helper if it is fresh. Not
+// fresh, the cell's page's byte says: hot, the read goes on, the pair's in
+// the written code (`load`), with the cell's number in T0. Else it is a kept
+// cell, whose byte is never set, read by a run that spends first; or a
+// cold read: the page enters, and the byte is asked again. Both read the
+// stack first, as path_sync does.
 static void stub_emit(Stub* u) {
   u32 r    = u->r;
-  u32 kept = 0;
+  u32 read = u->load;
   asm_patch(u->site, HERE);
   if (u->kind == STUB_OUT) {
     code_go(OUT);
     return;
   }
   if (u->kind == STUB_END || u->kind == HELP_BOX) {
-    // T0 is the cell's number: one of many and fresh, a pair is read
-    // here; else by its page's byte; then the only reference goes back
-    // to the written code's read
-    u32 box  = u->kind == HELP_BOX;
-    u32 many = box || SHARED ? 0 : asm_jbit(r, 63, 1);
-    // a file that copies no value with a cell tests for the only
-    // reference first: its cell is old here
-    if (many) {
-      u32 warm = HERE;
-      asm_shr(T1, r, 32 + __builtin_ctz(CELL_PAGE));
-      u32 far = asm_cold(T1);
-      asm_patch(asm_jump(), u->load);
-      asm_patch(far, HERE);
-      code_cold(u);
+    if (u->kind == HELP_BOX) {
+      // a box that is no cell (ROW2): the row that went up comes down, full
+      u32 cell = asm_jbit(r, __builtin_ctzll(ROW2), 0);
+      asm_shr(T0, r, ROW + 1);
+      asm_shl32(T0, T0, 0);
+      asm_add(r, T0, FULL);
+      stub_back(u);
+      asm_patch(cell, HERE);
       asm_loc(T0, r);
-      asm_patch(asm_jump(), warm);
-      asm_patch(many, HERE);
+      asm_cmp(BP, T0, 0);
+      u32 old = asm_jcc(GE);
+      read    = HERE;
+      code_help(HELP_BOX, r, u->link);
+      stub_back(u);
+      asm_patch(old, HERE);
     }
     asm_loc(T0, r);
-    asm_cmp(BP, T0, 0);
-    u32 old  = asm_jcc(GE);
-    u32 join = HERE;
-    if (box) {
-      code_help(HELP_BOX, r, u->link);
-      if (u->s && r == A0) {
-        asm_save(A0, FP, u->s);
-      }
-      asm_patch(asm_jump(), u->back);
-    } else {
-      stub_load(u, 1);
-    }
-    asm_patch(old, HERE);
-    u32 hot = HERE;
-    asm_shr(T1, T0, __builtin_ctz(CELL_PAGE));
+    u32 hot  = HERE;
+    asm_shr(T1, T0, __builtin_ctz(2 * CELL_PAGE));
     u32 cold = asm_cold(T1);
-    if (box) {
-      asm_patch(asm_jump(), join);
-    } else {
-      if (!many) {
-        asm_patch(asm_jbit(r, 63, 0), u->load);
-      }
-      stub_load(u, 1);
-    }
+    asm_patch(asm_jump(), read);
     // a kept cell, whose byte is never set; or a cold read
     asm_patch(cold, HERE);
-    kept = asm_jbit(r, 62, 0);
+    u32 kept = asm_jbit(r, ROW + __builtin_ctzll(HEAP_RUN), 0);
     code_cold(u);
     asm_loc(T0, r);
     asm_patch(asm_jump(), hot);
     asm_patch(kept, HERE);
     stub_pay(u);
     asm_loc(T0, r);
-    asm_patch(asm_jump(), join);
+    asm_patch(asm_jump(), read);
     return;
   }
   asm_mov(A0, r);
@@ -3228,10 +3121,7 @@ static void stub_emit(Stub* u) {
   asm_imm(A2, u->b);
   asm_help(u->kind, u->link);
   asm_mov(r, A0);
-  if (u->s && r == A0) {
-    asm_save(A0, FP, u->s);
-  }
-  asm_patch(asm_jump(), u->back);
+  stub_back(u);
 }
 
 // Emits the stubs that have no code yet: where no code runs into them.
@@ -3264,33 +3154,27 @@ static void jump_land(void) {
 static void path_pair(u32 s, u32 d, u32 w) {
   u32 x = path_reg(s, A0);
   u32 y = d ? path_reg(d, A1) : ZR;
-  asm_cell(T0, T1);
-  asm_save2(x, y, T0);
+  asm_save2(x, y, asm_cell(T0, T1));
   u32 r = path_dst(s, A0);
   asm_imm(r, w);
-  asm_orl(r, T1, 32);
+  asm_orl(r, T1, ROW);
   path_put(s, r);
   path_drop(d);
 }
 
-// Takes apart the pair in slot s, for good, into the slots a and b (0:
-// lost); `dups`: which of the parts (1, 2) a pair that is one of many
-// shares, those whose types may have cells. The only reference to a fresh
-// cell reads it here; any other leaves, by the one branch, to the stub. A
-// number's cell is read so too (a is s, and no b): its low half is a
-// chain's.
-static void path_open(u32 s, u32 a, u32 b, u32 dups) {
+// Takes apart the pair in slot s into the slots a and b (0: lost). A fresh
+// cell is read here; any other leaves, by the one branch, to the stub,
+// which comes back to the read. A number's cell is read so too (a is s,
+// and no b): its row is a chain's.
+static void path_open(u32 s, u32 a, u32 b) {
   u32   r    = path_reg(s, A0);
   u32   x    = path_dst(a, A1);
   u32   y    = b ? path_dst(b, A2) : A2;
 #ifdef TELL
   code_help(HELP_READ, r, NOW.link);
 #endif
-  // the only reference to a fresh cell reads it here: T0 is its number
-  Stub* stub = stub_new(asm_old(r), STUB_END, r, 0, a, b);
-  stub->x    = x;
-  stub->y    = y;
-  stub->t    = dups;
+  // a fresh cell is read here: T0 is its number
+  Stub* stub = stub_new(asm_old(r), STUB_END, r, 0, 0, 0);
   stub->load = HERE;
   if (a == s && !b) {
     asm_lone(r);
@@ -3306,7 +3190,6 @@ static void path_open(u32 s, u32 a, u32 b, u32 dups) {
   if (b) {
     path_put(b, y);
   }
-  stub->back = HERE;
 }
 
 // Compiler
@@ -3370,20 +3253,21 @@ static void code_emit(u32 op, u32 a, u32 b, u32 c, u32 d, u32 e) {
     fail(P, "the program is too big");
   }
   memcpy(LAST, code, sizeof code);
-  CODE_LEN += 5;
+  CODE_LEN++;
   NOW.high   = high;
   NOW.busy   = 0;
   code_far();
   LAST_AT = HERE;
   switch (op) {
     case OP_MAT: {
+      // T0's ROW low bits are the row less its sign: bit ROW comes down, 0
       u32 r = path_reg(a, A0);
       asm_shr32(T0, r, 1);
       jump_new(asm_jbit(r, 0, !d));
       break;
     }
     case OP_GET: {
-      path_open(a, b, c, d);
+      path_open(a, b, c);
       break;
     }
     case OP_INJ: {
@@ -3394,8 +3278,7 @@ static void code_emit(u32 op, u32 a, u32 b, u32 c, u32 d, u32 e) {
         break;
       }
       u32 r = path_reg(a, A0);
-      asm_shr32(T0, r, 32 - c);
-      u32 full = asm_jz(T0, 1);
+      u32 full = asm_jbits(r, ROW - c, ROW, 1);
       asm_shl32(T0, r, c);
       asm_add(T0, T0, b);
       asm_half(r, T0);
@@ -3453,16 +3336,7 @@ static void code_emit(u32 op, u32 a, u32 b, u32 c, u32 d, u32 e) {
       break;
     }
     case OP_DUP: {
-      u32 r = path_reg(b, A0);
-      if (CELLS(c)) {
-        u32 i = path_find(b);
-        code_dup(r);
-        NOW.dirty |= i < REGS ? 1 << i : 0;
-        if (i == REGS) {
-          asm_save(r, FP, b);
-        }
-      }
-      path_set(a, r);
+      path_set(a, path_reg(b, A0));
       break;
     }
     case OP_ONE:
@@ -3616,15 +3490,6 @@ static u32 path_slot(Path* p) {
   return c ?: p->top++;
 }
 
-// Emits the move d ← s: counted as one instruction with the move before
-// it, if that one is alone and after `first` (version A's count).
-static void move_emit(u32 first, u32 d, u32 s) {
-  u32 two = CODE_LEN > first && LAST[0] == OP_MOV;
-  CODE_LEN -= 5 * two;
-  code_emit(OP_MOV, d, s, 0, 0, 0);
-  LAST[0] = two ? OP_END : OP_MOV;
-}
-
 // Emits the n moves from + i ← src[i], as if all at once, but the last,
 // left for the call: its source at index 0, under the top, its slot returned.
 // Each slot is read by one move at most (by[]): after a move whose slot none
@@ -3632,9 +3497,8 @@ static void move_emit(u32 first, u32 d, u32 s) {
 // of each, a slot is saved aside, past every move's, and its reader reads
 // it there. With no slot to change, the last move is of `from` to itself.
 static u32 moves_emit(u32 from, u32* src, u32 n, Path* p) {
-  u32 first = CODE_LEN;
-  u32 d     = from;
-  u32 s     = from;
+  u32 d = from;
+  u32 s = from;
   u32 by[n];
   for (u32 j = 0; j < n; j++) {
     by[j] = n;
@@ -3651,12 +3515,12 @@ static u32 moves_emit(u32 from, u32* src, u32 n, Path* p) {
         continue;
       }
       src[by[j]] = ++p->top;
-      move_emit(first, src[by[j]], from + j);
+      code_emit(OP_MOV, src[by[j]], from + j, 0, 0, 0);
       by[j] = n;
     }
     while (j < n && src[j] != from + j) {
       if (s != d) {
-        move_emit(first, d, s);
+        code_emit(OP_MOV, d, s, 0, 0, 0);
       }
       d      = from + j;
       s      = src[j];
@@ -3764,6 +3628,7 @@ static u32 term_emit(u32 t, Path* p) {
   u32   w = 0;
   u32   n = 0;
   u32   s;
+  _Static_assert(CHAIN >= 16, "the signs of one instruction are a row");
   for (; m->tag == INJ && n < 16; m = &TERMS[m->a]) {
     w |= m->x << n++;
   }
@@ -3784,7 +3649,7 @@ static u32 term_emit(u32 t, Path* p) {
     case VAR: {
       s = VARS[m->x].slot;
       if (VARS[m->x].mark == ANY && --VARS[m->x].uses) {
-        code_emit(OP_DUP, p->top, s, m->type, 0, 0);
+        code_emit(OP_DUP, p->top, s, 0, 0, 0);
         p->itrs++;
         s = p->top++;
       }
@@ -3852,7 +3717,7 @@ static void tree_emit(u32 f, u32 t, Path p, u32 plus) {
     // The parts of the pair in s come next, in two new slots, and s is
     // left to the path.
     if (m->tag == GET && s) {
-      code_emit(OP_GET, s, p.top, p.top + 1, type_dups(m->type), 0);
+      code_emit(OP_GET, s, p.top, p.top + 1, 0, 0);
       p.todo = list_new(p.top, list_new(p.top + 1, p.todo));
       p.cell = list_new(s, p.cell);
       p.top += 2;
@@ -3867,9 +3732,10 @@ static void tree_emit(u32 f, u32 t, Path p, u32 plus) {
       u32   arm[2] = {m->a, m->b};
       u32   w      = in->tag == GET;
       u32   jumps  = JUMPS_LEN;
-      // Version A reads the two signs of a + arm λ{} that matches s again
-      // at once, that arm first, if it falls on - too and this is no such
-      // λ{}'s + arm: the arms keep its order, which its counts follow.
+      // The + arm comes first too if it is a λ{} whose own + arm opens with
+      // no λ!, the - arm here opens with none, and this is not the + arm of
+      // such a λ{}: version A's order, kept because the code laid so is the
+      // faster one (measured: the other order was built, and lost).
       u32   two    = TERMS[arm[w]].tag != GET && in->tag == MAT &&
                      TERMS[in->b].tag != GET && !plus;
       w |= two;
@@ -3893,20 +3759,19 @@ static void tree_emit(u32 f, u32 t, Path p, u32 plus) {
           continue;
         }
         // An arm that uses the value whole takes it without its sign: the
-        // low half that the MAT left in T0; a number, out of its cell; a
+        // row that the MAT left in T0; a number, out of its cell; a
         // sum left no sign there, out of its box. One that starts with a
         // λ-x. reads nothing: no cell, of the run or kept.
         u32 kind = TYPES[TERMS[arm[i]].type].tag;
         if (tag == LAM && !TERMS[arm[i]].b) {
         } else if (kind == U64) {
-          path_open(s, s, 0, 0);
+          path_open(s, s, 0);
         } else if (tag == LAM || tag == MAT) {
           u32 r = path_reg(s, A0);
           asm_half(r, T0);
           path_put(s, r);
           if (kind == SUM) {
-            asm_cmp(T0, LIT, 1);
-            stub_new(asm_jcc(EQ), HELP_BOX, r, s, 0, 0);
+            stub_new(asm_jbits(T0, 1, ROW, 0), HELP_BOX, r, s, 0, 0);
           }
         }
         tree_emit(f, arm[i], p, two && !j);
@@ -3924,7 +3789,7 @@ static void tree_emit(u32 f, u32 t, Path p, u32 plus) {
       // a `$` under its signs, born by the body's last instruction, is
       // returned by it
       if (CODE_LEN > code && LAST[0] == OP_ONE && LAST[1] == s) {
-        CODE_LEN -= 5;
+        CODE_LEN--;
         HERE      = LAST_AT;
         NOW       = at;
         path_mark();
@@ -4006,7 +3871,7 @@ static void fun_emit(u32 x) {
   head_walk(x, 0, 0, at, of, pair);
   for (u32 i = 0, k = 0; i < n; i++) {
     if (!at[i]) {
-      code_emit(OP_GET, pair[k], 2 * k + 2, 2 * k + 3, type_dups(TERMS[of[i]].type), 0);
+      code_emit(OP_GET, pair[k], 2 * k + 2, 2 * k + 3, 0, 0);
       k++;
     }
   }

@@ -18,9 +18,9 @@
 # is the cells of that value. Here it is a Tree (Bend's Base has a Map of
 # its own: map_set is Tree.set), and Tree.size counts the same cells: 4
 # and its body's a leaf, 2 a node; 4 an account, 2 and its state's a
-# contract. An old tree, while held, is the old state whole: so val_hold,
-# val_lose and val_drop have no twin, state_put is State.set, and an
-# entry is read (state_get) as it is (no entry_val, val_see_entry).
+# contract. An old tree, while held, is the old state whole: so val_hold
+# and val_lose have no twin, state_put is State.set, and an entry is
+# read (state_get) as it is (no entry_val, val_see_entry).
 #
 # A leaf and a node are old or new, as a value's pair is (nanobend.Val),
 # and as the C's cells are KEPT or not: a set makes its leaf, with its

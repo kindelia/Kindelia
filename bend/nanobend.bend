@@ -622,22 +622,23 @@ def Val.open(v: Val) -> Maybe<(Val & Val)>:
 #   cells($)              = 0
 #   cells(n : U64)        = 0            a number in a pair
 #   cells((a, b))         = 1 + cells(a) + cells(b)
-#   cells(k signs over x) = (k - 1) / 31 + (x : U64 ? 1 : cells(x))
+#   cells(k signs over $) = k > 40 ? (k - 1) / 20 - 1 : 0
+#   cells(k signs over x) = (k - 1) / 20 + (x : U64 ? 1 : cells(x))
 def Val.size.go(v: Val, k: Nat) -> Nat:
   match v k:
     case VOne{} 0n:
       0n
     case VOne{} 1n+p:
-      Nat.div(p, 31n)
+      Nat.sub(Nat.div(p, 20n), 1n)
     case VNum{n} 0n:
       0n
     case VNum{n} 1n+p:
-      1n+Nat.div(p, 31n)
+      1n+Nat.div(p, 20n)
     case VTup{c, a, b} 0n:
       1n+Nat.add(Val.size.go(a, 0n), Val.size.go(b, 0n))
     case VTup{c, a, b} 1n+p:
       n = Nat.add(Val.size.go(a, 0n), Val.size.go(b, 0n))
-      1n+Nat.add(Nat.div(p, 31n), n)
+      1n+Nat.add(Nat.div(p, 20n), n)
     case VInj{c, x, a} k:
       Val.size.go(a, 1n+k)
 
@@ -657,17 +658,17 @@ def Val.left.go(v: Val, k: Nat, room: Nat) -> Maybe<&2, Nat>:
     case VOne{} 0n:
       Some{room}
     case VOne{} 1n+p:
-      Nat.left(room, Nat.div(p, 31n))
+      Nat.left(room, Nat.sub(Nat.div(p, 20n), 1n))
     case VNum{n} 0n:
       Some{room}
     case VNum{n} 1n+p:
-      Nat.left(room, 1n+Nat.div(p, 31n))
+      Nat.left(room, 1n+Nat.div(p, 20n))
     case VTup{c, a, b} 0n:
       r = Nat.left(room, 1n)
       r = Maybe.bind(&2, Nat, Nat, r, r => Val.left.go(a, 0n, r))
       Maybe.bind(&2, Nat, Nat, r, r => Val.left.go(b, 0n, r))
     case VTup{c, a, b} 1n+p:
-      r = Nat.left(room, 1n+Nat.div(p, 31n))
+      r = Nat.left(room, 1n+Nat.div(p, 20n))
       r = Maybe.bind(&2, Nat, Nat, r, r => Val.left.go(a, 0n, r))
       Maybe.bind(&2, Nat, Nat, r, r => Val.left.go(b, 0n, r))
     case VInj{c, x, a} k:
@@ -721,42 +722,36 @@ def HOT() -> Nat:
 def COLD_WORK() -> Nat:
   256n
 
-# The boxes of k signs in a row: (k - 1) / 31.
+# The boxes of k signs in a row: (k - 1) / 20.
 def Val.boxes(k: Nat) -> Nat:
   match k:
     case 0n:
       0n
     case 1n+p:
-      Nat.div(p, 31n)
+      Nat.div(p, 20n)
 
-# The signs that v starts with.
-def Val.signs(v: Val) -> Nat:
+# The boxes of the signs that v starts with, and of k more over them, in
+# one row: one less if they are over `$`, where the first 20 that fill
+# are no cell (they stay in the value, beside the next 20).
+def Val.rows(v: Val, k: Nat) -> Nat:
   match v:
+    case VOne{}:
+      Nat.sub(Val.boxes(k), 1n)
     case VInj{c, x, a}:
-      1n+Val.signs(a)
+      Val.rows(a, 1n+k)
     case _:
-      0n
-
-# Whether v starts with 31 signs, or 62, or any such count: `left` of
-# its signs still fill the 31 at hand, and `full` says that the signs
-# before v are such a count.
-def Val.full(v: Val, left: Nat, full: Bool) -> Bool:
-  match v left:
-    case VInj{c, x, a} 1n:
-      Val.full(a, 31n, True{})
-    case VInj{c, x, a} 2n+p:
-      Val.full(a, 1n+p, False{})
-    case v left:
-      full
+      Val.boxes(k)
 
 # Whether the sign over v has a cell, which taking that sign off reads:
-# a number's, or the box of the 31 signs under it (Val.boxes).
-def Val.boxed(v: Val) -> Bool:
+# a number's, or the box of the 20 signs under it: the one that v's signs
+# have not, and they and one more have (Val.rows). So 20 signs over `$`
+# are under no cell, and reading them back reads none.
+def Val.boxed(+v: Val) -> Bool:
   match v:
     case VNum{n}:
       True{}
-    case v:
-      Val.full(v, 31n, False{})
+    case _:
+      Nat.is_lt(Val.rows(v, 0n), Val.rows(v, 1n))
 
 # A value whose cells are numbered, and the count after them.
 def Val.born.sign(+x: Bool, +v: Val, +n: Nat) -> Born:
@@ -846,27 +841,26 @@ def Val.peel_work(v: Val) -> Nat:
 
 # The room left after the new cells of v, which is under n new signs:
 # None if they are more. A cell is its sign's, new when the sign is: a
-# number's is the sign's over it, a box that of the sign over its 31. So
+# number's is the sign's over it, a box that of the sign over its 20. So
 # new signs over old ones add the boxes that all have and the old had
 # not; over a number, its cell, and over a pair, the pair's if it is new.
 # An old pair or sign is not entered: its cells are old.
 def Val.news.go(v: Val, n: Nat, room: Nat) -> Maybe<&2, Nat>:
   match v n:
     case VOne{} n:
-      Nat.left(room, Val.boxes(n))
+      Nat.left(room, Val.rows(VOne{}, n))
     case VNum{m} 0n:
       Some{room}
     case VNum{m} 1n+p:
-      Nat.left(room, 1n+Nat.div(p, 31n))
+      Nat.left(room, 1n+Nat.div(p, 20n))
     case VTup{CKept{}, a, b} n:
       Nat.left(room, Val.boxes(n))
     case VTup{c, a, b} n:
       r = Nat.left(room, 1n+Val.boxes(n))
       r = Maybe.bind(&2, Nat, Nat, r, r => Val.news.go(a, 0n, r))
       Maybe.bind(&2, Nat, Nat, r, r => Val.news.go(b, 0n, r))
-    case VInj{CKept{}, x, a} n:
-      +q = Val.signs(a)
-      Nat.left(room, Nat.sub(Nat.div(Nat.add(n, q), 31n), Nat.div(q, 31n)))
+    case VInj{CKept{}, x, +a} n:
+      Nat.left(room, Nat.sub(Val.rows(a, 1n+n), Val.rows(a, 1n)))
     case VInj{c, x, a} n:
       Val.news.go(a, 1n+n, room)
 
@@ -2888,7 +2882,7 @@ def File.check(k: Nat, +x: U32) -> P(Unit):
 #   1  a call that is not its body's last
 #   0  a call that is its body's last, a `$`, an erasure
 #   KEPT_WORK  each read of a kept cell: the pair that a λ! opens, the
-#      number that a λ{} takes from under its sign, the box of the 31
+#      number that a λ{} takes from under its sign, the box of the 20
 #      signs that a λ{} goes on to (a copy or an erasure reads nothing,
 #      and so a λ{} whose arm taken starts with λ-x. reads no cell, nor
 #      does one whose arm is left out); a kept pair of a function's
@@ -2912,8 +2906,9 @@ def File.check(k: Nat, +x: U32) -> P(Unit):
 # A run numbers its cells by their birth, from the count of those born
 # since its transaction's start, by its runs or by hand (Val.born: the
 # same order). A pair bears a cell, born after both its parts; a
-# sign bears one if what is under it is a number, or starts with 31
-# signs in a row, or 62, ..: born after what is under it. No other term
+# sign bears one if what is under it is a number, or starts with 20
+# signs in a row, or 40, .. (but not with the first 20 over a `$`, which
+# stay in the value): born after what is under it. No other term
 # bears a cell, and a kept cell has no number. A function has a shape,
 # by its own text: the places of its argument that its head takes apart
 # (Head.walk: a place is in the shape if an arm takes it apart with a

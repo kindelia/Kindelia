@@ -4099,7 +4099,7 @@ def Val.left.is(+v: nanobend.Val, +k: Nat, +n: Nat) -> {
     case nanobend.VTup{c, a, b} 1n+p:
       ha = {r => Val.left.is(a, 0n, r) : Val.left.says(a)}
       hb = {r => Val.left.is(b, 0n, r) : Val.left.says(b)}
-      Val.left.tup(a, b, 1n+Nat.div(p, 31n), n, ha, hb)
+      Val.left.tup(a, b, 1n+Nat.div(p, 20n), n, ha, hb)
     case nanobend.VInj{c, x, a} k:
       Val.left.is(a, 1n+k, n)
 
@@ -9626,7 +9626,7 @@ def Val.tup_size(
     case 1n+p:
       -x = cells(u, 0n)
       -y = cells(v, 0n)
-      -n = Nat.div(p, 31n)
+      -n = Nat.div(p, 20n)
       %ha : {
         1n+Nat.add(n, Nat.add(x, y))
         == 1n+Nat.add(n, Nat.add(_, cells(b, 0n)))

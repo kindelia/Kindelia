@@ -141,10 +141,11 @@ property of the values alone, never of a node's memory or history:
     cells($)              = 0
     cells(n : U64)        = 0            a number in a pair
     cells((a, b))         = 1 + cells(a) + cells(b)
-    cells(k signs over x) = (k - 1) / 31 + (x : U64 ? 1 : cells(x))
+    cells(k signs over $) = k > 40 ? (k - 1) / 20 - 1 : 0
+    cells(k signs over x) = (k - 1) / 20 + (x : U64 ? 1 : cells(x))
 
-(`k >= 1` signs in a row, `x` no sign, the division rounded down: 31 signs
-are free, each 31 more take a cell; a number under a sign takes one.)
+(`k >= 1` signs in a row, `x` no sign and no `$`, the division rounded
+down.)
 
     size(State) = sum over entries of (4 + body) + 2 * (entries - 1)
     body        = 4 for an account, 2 + cells(stat) for a contract
@@ -289,19 +290,19 @@ consensus; its text, and the work it had counted, are the node's own [M].
 
 Kept memory counts too [M]. Every value is old or new. The state that a
 body is given, every part of it, and the map before the body are old. A
-pair, a number under a sign or a row of 31 signs that a run makes is new,
-even when it equals an old one; taking an old pair apart gives its two
-parts, old. A number alone has no cell: the cell of a number under a
-sign is made when the sign is put, and is new whatever the number was.
-A row of signs has its first 31 in the value itself; when one more is
-put over 31, those go in a cell, which is new and belongs to that sign:
-so taking the one sign off an old row of 32 gives 31 old signs, and
-putting it back makes a new cell. What the node makes for a call (the
-caller's address, the argument, an answer) is new, and counts if the
-body leaves it in a state.
+pair, a number under a sign or a row of 20 signs that a run puts in a
+cell is new, even when it equals an old one; taking an old pair apart
+gives its two parts, old. A number alone has no cell: the cell of a
+number under a sign is made when the sign is put, and is new whatever
+the number was. A row of signs has its first 20 in the value itself, its
+first 40 over `$`; when one more is put, 20 go in a cell, which is new
+and belongs to that sign: so taking the one sign off an old row of 21
+over a pair gives 20 old signs, and putting it back makes a new cell.
+What the node makes for a call (the caller's address, the argument, an
+answer) is new, and counts if the body leaves it in a state.
 
 A run pays 2^7 work before each read of an old cell: a pair taken apart
-(`λ!`), a number taken from under its sign, the 31 signs of a cell that a
+(`λ!`), a number taken from under its sign, the signs of a cell that a
 `λ{}` goes on to. A cell read twice pays twice; a copy or an erasure of an
 old value reads nothing, and pays nothing, nor does a `λ{}` whose arm starts
 with `λ-`; but a call that hands nothing reads the pairs of its function's

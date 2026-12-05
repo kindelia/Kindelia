@@ -258,7 +258,6 @@ static u32 exec_send(Exec* e, Val v, u32 t, Val* out) {
     case USER:
       to.coin += coin;
       state_put(e->root, addr, to);
-      val_drop(v, TYPE_DATA);
       *out = data_val(NULL, 0);
       return ANSWER;
     case CONT:
@@ -333,8 +332,6 @@ static u32 exec_loop(Exec* e, Val io) {
     } else {
       val_open(io, done, &stat, &answer);
       if (e->depth == 1) {
-        val_drop(stat, TYPES[done].a);
-        val_drop(answer, TYPE_DATA);
         return 1;
       }
       state_put(e->root, c->self, (Entry){CONT, {{0}}, c->coin, c->main, stat});

@@ -665,15 +665,16 @@ law size_tup:
   -n: Nat = Nat.add(nanobend.Val.size(a), nanobend.Val.size(b))
   {nanobend.Val.size(nanobend.VTup{cell, a, b}) == 1n+n : Nat}
 
-# 1 + k signs over `$` are k / 31 cells, whatever their sides: 31 signs
-# are free, each 31 more take a cell.
+# 1 + k signs over `$` are k / 20 - 1 cells, whatever their sides, and
+# none while k < 40: 20 signs are free, and 20 more over `$`, which has
+# no number; then each 20 more take a cell.
 law size_signs_one:
   for cell: nanobend.Cell
   for x: Bool
   for +xs: List<&2, Sign>
   -k: Nat = List.length(&2, Sign, xs)
   -v: nanobend.Val = nanobend.VInj{cell, x, Val.signs(xs, nanobend.VOne{})}
-  {nanobend.Val.size(v) == Nat.div(k, 31n) : Nat}
+  {nanobend.Val.size(v) == Nat.sub(Nat.div(k, 20n), 1n) : Nat}
 
 # 1 + k signs over a number are one cell more: the number's.
 law size_signs_num:
@@ -683,9 +684,9 @@ law size_signs_num:
   for +n: word.U64
   -k: Nat = List.length(&2, Sign, xs)
   -v: nanobend.Val = nanobend.VInj{cell, x, Val.signs(xs, nanobend.VNum{n})}
-  {nanobend.Val.size(v) == 1n+Nat.div(k, 31n) : Nat}
+  {nanobend.Val.size(v) == 1n+Nat.div(k, 20n) : Nat}
 
-# 1 + k signs over a pair are k / 31 cells more than the pair.
+# 1 + k signs over a pair are k / 20 cells more than the pair.
 law size_signs_tup:
   for cell: nanobend.Cell
   for x: Bool
@@ -697,7 +698,7 @@ law size_signs_tup:
   -p: nanobend.Val = nanobend.VTup{old, a, b}
   -v: nanobend.Val = nanobend.VInj{cell, x, Val.signs(xs, p)}
   -n: Nat = Nat.add(nanobend.Val.size(a), nanobend.Val.size(b))
-  {nanobend.Val.size(v) == 1n+Nat.add(Nat.div(k, 31n), n) : Nat}
+  {nanobend.Val.size(v) == 1n+Nat.add(Nat.div(k, 20n), n) : Nat}
 
 # The bounded walk gives what the size says: the room left after v's
 # cells, exactly when v's cells are no more than the room. A node weighs

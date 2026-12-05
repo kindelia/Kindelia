@@ -63,11 +63,11 @@ static Val entry_val(Entry e) {
 // Reads a body, which stays whole.
 static Entry val_see_entry(Val v) {
   Entry e = {0};
-  if (!val_peek(&v, TYPE_BODY)) {
+  if (!val_side(&v, TYPE_BODY)) {
     e.kind = USER;
     e.key  = val_see_hash(val_fst(v));
     e.coin = val_snd(v);
-  } else if (!val_peek(&v, TYPES[TYPE_BODY].b)) {
+  } else if (!val_side(&v, TYPES[TYPE_BODY].b)) {
     e.kind = CONT;
     e.coin = val_fst(v);
     v      = val_snd(v);
@@ -111,15 +111,15 @@ static Val map_node(u64 bit, Val zero, Val one) {
 // (0: the map is empty). If addr is in the map, that is its leaf; if not,
 // no address of the map shares more first bits with addr.
 static Val map_near(Val map, Hash addr) {
-  if (!val_peek(&map, TYPE_MAP)) {
+  if (!val_side(&map, TYPE_MAP)) {
     return 0;
   }
-  while (val_peek(&map, TYPES[TYPE_MAP].b)) {
+  while (val_side(&map, TYPES[TYPE_MAP].b)) {
     u64 bit   = val_fst(map);
     Val sides = val_snd(map);
     MET++;
     map = hash_bit(addr, bit) ? val_snd(sides) : val_fst(sides);
-    val_peek(&map, TYPE_MAP);
+    val_side(&map, TYPE_MAP);
   }
   return map;
 }
@@ -135,10 +135,10 @@ static Val map_set(Val map, u32 split, Hash addr, Val body, Val* old) {
   Val zero;
   Val one;
   *old = 0;
-  if (!val_peek(&map, TYPE_MAP)) {
+  if (!val_side(&map, TYPE_MAP)) {
     return map_leaf(hash_val(addr), body);
   }
-  u32 leaf = !val_peek(&map, TYPES[TYPE_MAP].b);
+  u32 leaf = !val_side(&map, TYPES[TYPE_MAP].b);
   if (!leaf && val_fst(map) < split) {
     val_side(&whole, TYPE_MAP);
     val_side(&whole, TYPES[TYPE_MAP].b);
@@ -156,7 +156,6 @@ static Val map_set(Val map, u32 split, Hash addr, Val body, Val* old) {
     val_side(&whole, TYPE_MAP);
     val_side(&whole, TYPES[TYPE_MAP].b);
     val_open(whole, TYPE_LEAF, &one, old);
-    val_drop(one, TYPE_HASH);
     return map_leaf(hash_val(addr), body);
   }
   one = map_leaf(hash_val(addr), body);
@@ -211,6 +210,5 @@ static void state_put(Val* root, Hash addr, Entry e) {
   Val old;
   state_set(root, addr, e, &old);
   if (old) {
-    val_drop(old, TYPE_BODY);
   }
 }
