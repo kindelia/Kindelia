@@ -370,22 +370,21 @@ def Node.network.end(dir: String, net: Maybe<&2, String>, +text: String) ->
       other = Bool.not(String.starts_with(text, net))
       Node.network.of(dir, text, String.after(text, ":"), other)
 
-def Node.network.new(
-  dir: String, net: Maybe<&2, String>, path: String, text: String, ok: Bool
-) -> IO(tx.Net):
+def Node.network.new(home: tx.Net, path: String, ok: Bool) -> IO(tx.Net):
   match ok:
     case False{}:
       bytes.die(tx.Net, String.append("cannot write ", path))
     case True{}:
-      Node.network.end(dir, net, text)
+      IO.pure(tx.Net, home)
 
 def Node.network.made(
   dir: String, net: Maybe<&2, String>, +path: String, +text: String
 ) -> IO(tx.Net):
   line = bytes.Bytes.print(bytes.BNil{}, String.append(text, "\n"))
   do IO<tx.Net>:
+    home : tx.Net <- Node.network.end(dir, net, text)
     ok : Bool <- bytes.Bytes.save(path, "w", line)
-    Node.network.new(dir, net, path, text, ok)
+    Node.network.new(home, path, ok)
 
 def Node.network.file(
   +net: Maybe<&2, String>,
@@ -407,7 +406,8 @@ def Node.network.file(
         Node.network.made(dir, net, path, text)
 
 # The network of a directory: the one its `net` file names, or the one
-# asked for, or else a new test network that starts now.
+# asked for, or else a new test network that starts now. The file is
+# made only once that name has a ':': a bad one is not kept.
 def Node.network(a: Args, zero: word.U64) -> IO(tx.Net):
   +opts = Args.opts(a)
   +dir = Maybe.default(&2, String, Opt.text(opts, "--dir"), "")
