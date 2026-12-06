@@ -78,9 +78,20 @@ static Sign sign_make(Hash secret, Hash digest) {
   return s;
 }
 
+// Build with -DKINDELIA_SIGN_AVX512 to select eight public hash chains at run time.
+#if defined(KINDELIA_SIGN_AVX512) && defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+#include "sign_avx512.c"
+#endif
+
 // The key whose secret made s for this digest, if a secret did.
 static Hash sign_open(const Sign* s, Hash digest) {
   u8 tops[1024];
+#ifdef KINDELIA_HAS_SIGN_OPEN8
+  if (__builtin_cpu_supports("avx512f")) {
+    sign_open8(s->byte, digest.byte, tops);
+    return hash_of(tops, sizeof tops);
+  }
+#endif
   for (u32 i = 0; i < 32; i++) {
     Hash link;
     memcpy(link.byte, s->byte + 32 * i, 32);
