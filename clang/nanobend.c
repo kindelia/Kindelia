@@ -1985,6 +1985,7 @@ static void asm_state(void (*move)(u32, u32, u32), u32 fuel);
 enum { A0 = 0, A1 = 1, A2 = 2, T0 = 16, T1 = 17, FP = 19, HP = 20, FL = 21 };
 enum { BP = 23, ZR = 31, REGS = 15 };
 enum { REACH = 30000, MOST = 480, LONG = 12 };
+_Static_assert(REACH + 2 * MOST + 1800 < 1 << 15, "code_far's bound");
 enum { EQ, NE, HS, LO, GE = 10, FB = 22 };
 
 static const u8 SR[REGS] = {9, 10, 11, 12, 13, 14, 15, 24, 25, 26, 3, 4, 5, 6, 7};
@@ -2100,9 +2101,6 @@ static void asm_patch(u32 site, u32 to) {
   u32 bits = wide ? 26 : (w >> 25 & 63) == 27 ? 14 : 19;
   u32 mask = (((u32)1 << bits) - 1) << (wide ? 0 : 5);
   int n    = (int)(to - site) / 4;
-  if (n >> (bits - 1) != 0 && n >> (bits - 1) != -1) {
-    fail(NULL, "a jump past its reach: code_far's bound is wrong");
-  }
   w = (w & ~mask) | ((u32)n << (wide ? 0 : 5) & mask);
   memcpy(CODE + site, &w, 4);
 }
@@ -3195,13 +3193,14 @@ static void calls_pool(void) {
 }
 
 // Jumps and stubs whose sites would no longer REACH the end of an island
-// written after one more template (at most a jump, 2 stubs and 1,700
-// bytes: less than a jump reaches past REACH) get an island here, which
-// the code jumps over: a jump goes on from it, by LONG bytes kept for a
-// jump as far as its target will be, and the stubs are in it. So do the
-// calls that the code has gone a POOL from: their slots are in it. `far`
-// counts all that the island would hold, and every template comes after
-// a call of this one: no site is ever left past its reach.
+// written after one more template (at most a jump, 2 stubs and 1,800
+// bytes, an arm's first read in them: less than a jump reaches past REACH)
+// get an island here, which the code jumps over: a jump goes on from it,
+// by LONG bytes kept for a jump as far as its target will be, and the
+// stubs are in it. So do the calls that the code has gone a POOL from:
+// their slots are in it. `far` counts all that the island would hold, and
+// every template comes after a call of this one: no site is ever left past
+// its reach.
 static void code_far(void) {
   u32 pool = CALLS_POOLED < CALLS_LEN && HERE - CALLS[CALLS_POOLED].site > POOL;
   u32 kept = JUMPS_LEN - JUMPS_NEAR + (pool ? CALLS_LEN - CALLS_POOLED : 0);
@@ -3227,8 +3226,8 @@ static void code_far(void) {
 
 // Emits the instruction op of the path p: its machine code. No slot is
 // GUARD - 1 words up its frame, or more: test/guard-*.nb. And the room's
-// code is under CODE_MOST bytes: they are the processor's, so that limit
-// is the machine's.
+// code is under CODE_MOST bytes, and an instruction's under 1,700: they
+// are the processor's, so those limits are the machine's.
 static void code_emit(u32 op, u32 a, u32 b, u32 c, u32 d, u32 e) {
   u32 code[5] = {op, a, b, c, d};
   u32 form    = op < OP_ADD ? 0 : (op - OP_ADD) % 3;
@@ -3357,6 +3356,9 @@ static void code_emit(u32 op, u32 a, u32 b, u32 c, u32 d, u32 e) {
       }
       break;
     }
+  }
+  if (HERE - LAST_AT > 1700) {
+    machine_die("an instruction's code is too long");
   }
 }
 
