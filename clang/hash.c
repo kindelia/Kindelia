@@ -120,12 +120,6 @@ static u64 hash_numb(Hash h, u32 i) {
   return n;
 }
 
-static Hash hash_from(const u64 numb[4]) {
-  Hash h;
-  memcpy(h.byte, numb, 32);
-  return h;
-}
-
 // The i-th bit of a hash, from its first byte's low bit.
 static u32 hash_bit(Hash h, u32 i) {
   return h.byte[i / 8] >> i % 8 & 1;

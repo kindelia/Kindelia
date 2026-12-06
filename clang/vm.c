@@ -165,13 +165,15 @@ static Val hash_val(Hash h) {
 
 // Reads a Hash, which stays whole.
 static Hash val_see_hash(Val v) {
-  u64 numb[4];
+  Hash h;
+  u64  numb[4];
   for (u32 i = 0; i < 3; i++) {
     numb[i] = val_fst(v);
     v       = val_snd(v);
   }
   numb[3] = v;
-  return hash_from(numb);
+  memcpy(h.byte, numb, 32);
+  return h;
 }
 
 // Data
