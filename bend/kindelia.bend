@@ -1863,14 +1863,48 @@ def Main.make(+a: Args) -> IO(U32):
     read : tx.Net & hash.Hash <- Wallet.read(a, path)
     Main.make.end(a, read)
 
+# How many bytes a file has before its first 0: what /check is given.
+def Main.deploy.seen(file: bytes.Bytes) -> Nat:
+  match file:
+    case bytes.BNil{}:
+      0n
+    case bytes.BCon{h, t}:
+      word.Bool.if(
+        Nat,
+        U32.is_eq(word.Byte.to_u32(h), 0),
+        u => 0n,
+        u => Nat.add(1n, Main.deploy.seen(t))
+      )
+
+# The cells of `more` packed words past the `less` that /check counted.
+# A Defn pays one cell for every two words. less is never past more: the
+# text /check sees is a prefix of the file.
+def Main.deploy.gap(more: Nat, less: Nat) -> Nat:
+  match more less:
+    case n 0n:
+      n
+    case 0n 1n+k:
+      0n
+    case 1n+n 1n+k:
+      Main.deploy.gap(n, k)
+
+def Main.deploy.half(n: Nat) -> Nat:
+  Nat.div(Nat.add(n, 1n), 2n)
+
+def Main.deploy.extra(numbers: Nat, seen: Nat) -> word.U64:
+  paid = Main.deploy.half(numbers)
+  told = Main.deploy.half(Nat.div(Nat.add(seen, 7n), 8n))
+  word.Nat.u64(Main.deploy.gap(paid, told))
+
 def Main.deploy.end(
-  a: Args, work: word.U64, body: String, cells: Maybe<&2, word.U64>
+  a: Args, work: word.U64, body: String, cells: Maybe<&2, word.U64>,
+  extra: word.U64
 ) -> IO(U32):
   match cells:
     case None{}:
       IO.pure(U32, 1)
     case Some{cells}:
-      Wallet.send(Args.ask(a, cells, work), body)
+      Wallet.send(Args.ask(a, word.U64.add(cells, extra), work), body)
 
 # A Defn pays cells for its file's numbers, definitions and types. A key
 # signs once, and a file that is refused costs its fee: so the node is
@@ -1886,11 +1920,12 @@ def Main.deploy.go(+a: Args, +file: bytes.Bytes) -> IO(U32):
   +work = Bool.pick(word.U64, word.U64.is_lt(work, asks), asks, work)
   +body = Wallet.body(Actn.defn(numbers, file))
   text = String.cut(exec.Bytes.text(file))
+  extra = Main.deploy.extra(numbers, Main.deploy.seen(file))
   bare = Args.ask(a, word.U64.zero(), work)
   do IO<U32>:
     size : word.U64 <- Wallet.must(word.U64, Wallet.size(bare, body))
     cells : Maybe<&2, word.U64> <- Wallet.check(a, text)
-    Main.deploy.end(a, work, body, cells)
+    Main.deploy.end(a, work, body, cells, extra)
 
 # kindelia deploy FILE.nb
 def Main.deploy(+a: Args) -> IO(U32):

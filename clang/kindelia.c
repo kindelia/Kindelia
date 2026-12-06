@@ -662,7 +662,15 @@ int main(int argc, char** argv) {
     char* body = wallet_body(&actn);
     a.cells = 0;
     wallet_size(&a, body);
-    return wallet_check((char*)file.data, &a.cells) ? wallet_send(&a, body) : 1;
+    if (!wallet_check((char*)file.data, &a.cells)) {
+      return 1;
+    }
+    // /check sizes the text it was given, which ends at the first 0. A
+    // Defn pays for every packed word, and the bytes after that 0 are
+    // words too: paid, and never read.
+    u64 seen = (strlen((char*)file.data) + 7) / 8;
+    a.cells += (numbers + 1) / 2 - (seen + 1) / 2;
+    return wallet_send(&a, body);
   }
   if (!strcmp(verb, "check") && a.size == 1) {
     Bytes file = wallet_file(a.word[0]);
