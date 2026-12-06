@@ -444,13 +444,23 @@ static u64 wallet_size(Args* a, const char* body) {
   return size;
 }
 
-// Signs a Tx of this body with the wallet's next secret, gives it to the
-// node, and prints what became of it: 0 if it joined the node's pool. A
+// Gives a Tx to the node and prints the answer: 0 if it joined the pool.
+static int wallet_give(const char* hex, Hash hash) {
+  char* said = wallet_ask("/tx", hex);
+  u32   ok   = *wallet_field(said, "ok", 0) == '1';
+  printf("%s %s (%s)\n", ok ? "sent" : "pending", hash_text(hash),
+         wallet_field(said, "why", 0));
+  return !ok;
+}
+
+// Signs a Tx of this body with the wallet's next secret and gives it. A
 // secret signs once, and no block is final: so the wallet keeps for ever,
 // in FILE.START.LEVEL.sent (its network's own), each Tx it signed after
 // the number of its secret. The account's key on the chain says which
-// secrets a block has seen: each kept Tx of a later one is given to the
-// node again, never signed anew, and the new Tx takes the secret after
+// secrets a block has seen: each kept Tx of a later one is pending,
+// whatever a node said of it: it is given to the node again, never signed
+// anew, and shown. One of this body is this Tx: nothing is signed, so a
+// command given twice pays once. Else the new Tx takes the secret after
 // the last kept one's: the key is looked for from that one down, then up.
 // A last line that does not end is none: the next takes its place.
 static int wallet_send(Args* a, const char* body) {
@@ -483,13 +493,24 @@ static int wallet_send(Args* a, const char* body) {
     }
   }
   nth = seen > nth ? seen : nth;
+  u32 same = 0;
   for (char* line = old.data ? strtok((char*)old.data, "\n") : NULL; line;
        line = strtok(NULL, "\n")) {
     char* hex;
     u64   was = strtoull(line, &hex, 10);
-    if (was >= seen && *hex == ' ') {
-      wallet_ask("/tx", hex + 1);
+    if (was >= seen && *hex++ == ' ') {
+      u64 size = strlen(hex) / 2;
+      u8* data = malloc(size);
+      Tx  tx = {0};
+      hex_read(hex, data, size);
+      same |= tx_read(&(Reader){data, size, 0}, &tx)
+           && tx.body_size == strlen(body)
+           && !memcmp(tx.body, body, tx.body_size);
+      wallet_give(hex, tx.hash);
     }
+  }
+  if (same) {
+    die("this is that transaction: nothing was signed");
   }
   Tx tx = {.from = addr, .fees = opt_numb("--fee"), .work = a->work,
            .size = wallet_size(a, body),
@@ -504,15 +525,7 @@ static int wallet_send(Args* a, const char* body) {
   if (!f || fprintf(f, "%llu %s\n", nth, hex) < 0 || fclose(f)) {
     die("cannot write %s: nothing was sent", path);
   }
-  char* said = wallet_ask("/tx", hex);
-  u32   ok   = *wallet_field(said, "ok", 0) == '1';
-  char* why  = wallet_field(said, "why", 0);
-  if (!ok) {
-    printf("not sent: %s\n", why);
-  } else {
-    printf("sent %s (%s)\n", wallet_field(said, "hash", 0), why);
-  }
-  return !ok;
+  return wallet_give(hex, hash_of(bytes.data, bytes.size));
 }
 
 // The cells that a payment to this address may add to the state: none to
