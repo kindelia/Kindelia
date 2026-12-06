@@ -100,8 +100,11 @@ TRACE = r'''
 '''
 
 
-def instrument(source, selector, hook, backend):
-    source = source.replace(selector, f"#if {int(backend == 'aarch64')}").replace(hook, TRACE + hook)
+def instrument(source, selectors, hook, backend):
+    arm, x86 = selectors
+    source = (source.replace(arm, f"#if {int(backend == 'aarch64')}")
+                    .replace(x86, f"#elif {int(backend == 'x86_64')}")
+                    .replace(hook, TRACE + hook))
     field = "  u32 held[16];"
     require(source.count(field) == 1, "path snapshot changed")
     source = source.replace(field, "  u64 review_paid;\n" + field)
@@ -132,9 +135,9 @@ def main():
     ident = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
     require(ident == BLOB, f"unexpected source blob {ident}")
     source = data.decode()
-    selector = "#if defined(__aarch64__)"
+    selectors = ("#if defined(__aarch64__)", "#elif defined(__x86_64__)")
     hook = "  u32 code[5] = {op, a, b, c, d};"
-    require(source.count(selector) == source.count(hook) == 1, "source anchors changed")
+    require(all(source.count(anchor) == 1 for anchor in (*selectors, hook)), "source anchors changed")
     traces = {}
     with tempfile.TemporaryDirectory() as tmp:
         wd = Path(tmp)
@@ -143,7 +146,7 @@ def main():
         driver.write_text(DRIVER)
         for backend, expected in EXPECTED.items():
             native = int(backend == host)
-            variant = instrument(source, selector, hook, backend)
+            variant = instrument(source, selectors, hook, backend)
             (wd / "emitter.c").write_text(variant)
             subprocess.run(["cc", "-std=gnu11", "-O2", f"-DREVIEW_NATIVE={native}",
                             str(driver), "-o", str(exe)], check=True)
