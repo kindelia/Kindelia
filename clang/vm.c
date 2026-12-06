@@ -90,7 +90,10 @@ static u32 type_stat(u64 main) {
 
 // Opens NanoBend, loads the Book's first entries, and makes the types of
 // the state.
-static void vm_init(void) {
+static void vm_init(const char* dir) {
+  if (dir) {
+    book_state(dir);
+  }
   book_init();
   if (!vm_keep(GENESIS)) {
     die("genesis: %s", WHY);
