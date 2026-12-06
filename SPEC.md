@@ -282,10 +282,16 @@ measure no run of a block's work does (gap 2). The three verdicts (no
 arm, out of work, out of stack) hang on the run alone, never on the node
 or its processor.
 
-The order in which a term's parts run is not stated. A run can only give
-a value or fail, so that order never changes whether it fails, only which
-failure is met first: of a body that fails, the failing alone is
-consensus; its text, and the work it had counted, are the node's own [M].
+The order in which a term's parts run is consensus: the far rule below
+counts a read as cold or hot by the order the reads come in, so two clients
+that run one term's parts in two orders can differ on whether a run ends
+"out of work". A pair runs its first part, then its second, and is born
+after both. A call runs its argument before it enters the function. An
+operation runs the operand that is no variable before the one that is a
+variable, and a number written is taken as the instruction's own operand;
+of two operands that are no numbers, the first runs first. Of a body that
+fails, the failing alone is consensus; its text, and the work it had
+counted, are the node's own [M].
 
 Kept memory counts too [M]. Every value is old or new. The state that a
 body is given, every part of it, and the map before the body are old. A
