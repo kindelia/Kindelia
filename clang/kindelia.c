@@ -180,6 +180,38 @@ static Args args_read(int argc, char** argv) {
 // Node
 // ----
 
+// Reads "START:LEVEL": 1, with both numbers in *start and *level; 0 if not.
+static u32 network_read(const char* text, u64* start, u32* level) {
+  char* colon = strchr(text, ':');
+  if (!colon || colon == text) {
+    return 0;
+  }
+  u64 s = 0;
+  u64 l = 0;
+  for (const char* p = text; p < colon; p++) {
+    if (!isdigit((u8)*p) || s > (~(u64)0 - (u64)(*p - '0')) / 10) {
+      return 0;
+    }
+    s = s * 10 + (u64)(*p - '0');
+  }
+  const char* p = colon + 1;
+  if (!isdigit((u8)*p)) {
+    return 0;
+  }
+  for (; isdigit((u8)*p); p++) {
+    if (l > (~(u32)0 - (u64)(*p - '0')) / 10) {
+      return 0;
+    }
+    l = l * 10 + (u64)(*p - '0');
+  }
+  if (*p) {
+    return 0;
+  }
+  *start = s;
+  *level = (u32)l;
+  return 1;
+}
+
 // The network of a directory: the one its `net` file names, or the one
 // asked for, or else a new test network that starts now.
 static void node_network(void) {
@@ -187,6 +219,11 @@ static void node_network(void) {
   const char* net = opt_text("--net");
   char  path[1024];
   char  text[64] = "";
+  u64   want_start = 0;
+  u32   want_level = 0;
+  if (net && !network_read(net, &want_start, &want_level)) {
+    die("--net takes START:LEVEL, not %s", net);
+  }
   snprintf(path, sizeof path, "%s/net", dir);
   FILE* f = fopen(path, "r");
   if (f) {
@@ -194,9 +231,11 @@ static void node_network(void) {
       text[0] = 0;
     }
     fclose(f);
+    text[strcspn(text, "\r\n")] = 0;
   } else {
-    snprintf(text, sizeof text, "%llu:%u", time_now(), TEST_LEVEL);
-    snprintf(text, sizeof text, "%s", net ? net : text);
+    u64 start = net ? want_start : time_now();
+    u32 level = net ? want_level : TEST_LEVEL;
+    snprintf(text, sizeof text, "%llu:%u", start, level);
     f = fopen(path, "w");
     if (!f) {
       die("cannot write %s", path);
@@ -204,12 +243,10 @@ static void node_network(void) {
     fprintf(f, "%s\n", text);
     fclose(f);
   }
-  char* colon = strchr(text, ':');
-  if (!colon || (net && strncmp(net, text, strlen(net)))) {
+  if (!network_read(text, &START, &LEVEL)
+      || (net && (want_start != START || want_level != LEVEL))) {
     die("%s is of the network %s", dir, text);
   }
-  START = strtoull(text, NULL, 10);
-  LEVEL = (u32)strtoull(colon + 1, NULL, 10);
 }
 
 // Runs a node: forever.
