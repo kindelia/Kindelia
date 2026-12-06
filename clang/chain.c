@@ -156,10 +156,21 @@ enum { TOOK, HAVE, LONE, WAIT, SOON, VOID };
 // as the blocks' file), that grows under its map: no memory of the
 // process's, and never moved. No start reads one: each makes it anew.
 static void* table_make(const char* dir, FILE** file) {
-  char path[1024];
-  snprintf(path, sizeof path, "%s/table", dir ? dir : "");
-  *file = dir ? fopen(path, "w+b") : tmpfile();
-  if (!*file || (dir && unlink(path))) {
+  char path[1024] = "table";
+  if (dir) {
+    int n = snprintf(path, sizeof path, "%s/.table.XXXXXX", dir);
+    if (n < 0 || (size_t)n >= sizeof path) {
+      die("directory path too long: %s", dir);
+    }
+    int fd = mkstemp(path);
+    if (fd < 0 || unlink(path)) {
+      die("cannot write %s", path);
+    }
+    *file = fdopen(fd, "w+b");
+  } else {
+    *file = tmpfile();
+  }
+  if (!*file) {
     die("cannot write %s", path);
   }
   void* map = mmap(NULL, TABLE_ROOM, PROT_READ | PROT_WRITE, MAP_SHARED,
