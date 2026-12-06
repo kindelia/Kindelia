@@ -1,33 +1,75 @@
-# SPEC: should V1 commit to post-block state?
+# SPEC: commit V1 blocks to their post-state
 
-Review draft based on [`ff64423`](https://github.com/kindelia/Kindelia/commit/ff64423d2d7303c45a91d9140446209c4b3cb2ed). Not a merge request.
+**Recommendation:** V1 should let light clients authenticate a state entry
+against a block they have accepted. Put this commitment in the protocol;
+leave job IDs, receipt retention and settlement rules to dApps.
 
-## Problem
+## Why before V1
 
-Given a block it accepts, can a light client verify that contract C paid for job A without replaying the chain or trusting the peer that answers?
+A client can go offline after delivering a compute, storage or SQL job
+and return after the recent transaction lookup window. On unmodified C
+(f05b125), the same signed transaction did pay on one branch and failed
+when re-included late on the replacement branch. The fee and next signing
+key advanced in both runs. After 256 blocks, neither transaction was
+returned by the lookup, but the two recipients' balances were 10 and 20
+base units versus zero. #341 can locate the exact block while a receipt is
+available; a node's response still does not authenticate the effect.
 
-A valid transaction can be included even when its body fails. Two accounts can end with the same balances whether A or B was paid. An app can keep a settlement record under the job ID, but it cannot authenticate native state against a header that commits only to transactions. This matters for Ki wallets and for escrow in P2P compute, storage and data services. The decision belongs before the V1 freeze; job receipts and marketplace rules do not.
+A dApp can preserve a small settlement record keyed by job ID. It cannot
+independently bind that record to native state. An indexer can find the
+record; an authenticated witness can verify it. Compare against verifiable
+replay at equivalent trust and practical cost before freezing the format.
 
-## Laws to preserve
+## Candidate
 
-Two proposed statements, written against the protocol semantics. The names are illustrative, not new Bend definitions:
+- Keep the 112-byte header. Set its pack to SHA3(P || 1 || tx_root ||
+  post_state_root), where P is one ASCII byte and 1 is one byte. Keep the
+  legacy SHA3 of count and transaction bytes as tx_root. The body carries
+  the claimed state root immediately after the miner address and before the
+  count. Empty blocks grow from 88 to 120 bytes. This is a new wire format.
+- The state root is SHA3(G || 1 || map_root || book_root), with G a
+  single ASCII byte. The map uses logical trie and value structure,
+  not heap locations or cache flags. Bind the Book's accepted source
+  sequence (start index and hash of the exact kept bytes); ignore JIT
+  state. The built-in genesis Book is fixed by this protocol version.
+- A validator verifies the pack, executes transactions, credits rewards
+  and fees, and checks the computed root before adopting the new state.
+  An opening transmits the transaction, map and Book roots (96 bytes)
+  plus a bounded address-path witness. The verifier checks the opening
+  under the selected header. A receipt inside a larger contract state
+  also needs a selective logical-value opening and a known schema.
+- The request/response API, witness retention and branch selection are
+  separate. Proof of absence is against one selected state; a pruned
+  receipt is not evidence that no past payment occurred.
 
-**`block_commits_post_state`.** For any valid block, the state committed by its header is the canonical state after applying the block, including fees, key rotations and reward.
+## Laws
 
-**`state_proof_agrees`.** For any valid block, if a witness opens against that block's header and proves an entry or its absence, its answer is exactly `State.get` on that block's post-state.
+1. A valid block commits the canonical post-state produced by executing it.
+2. An entry witness accepted under that commitment agrees with State.get
+   for that address at that block.
 
-Bind the witness to the accepted header and rely on SHA3 binding. These laws do not imply that a client has selected a valid chain or that a peer will serve a witness.
+## Implementation and merge gate
 
-## Smallest candidate to review
+This branch contains an **opt-in C reference implementation**, not an
+activation. The default C build and the Bend node retain the existing
+wire format. In the candidate C build, the miner installs the claimed
+root in the block, the validator rejects a mismatch before committing
+the result, and the verifier checks an address witness against the
+accepted header. The separate Bend implementation currently covers the
+canonical map digest, not acceptance of the candidate block format.
 
-Reuse SHA3 and the existing persistent trie if practical. Keep the 112-byte head by changing the pack to `H(domain | H(count | txns) | state_root)`. An opening for one header adds 64 bytes; the full block must supply the root for pre-execution work checks and nodes must check it again after execution. This preserves header size, not wire compatibility. No change to the VM, PoW schedule or application API is proposed.
+Run `bash examples/post-state-v1/check.sh`. Set `BEND` to a Bend 2.0.40
+binary to compare a C/Bend digest vector. The C replay covers delayed
+lookup, fee/key behavior, a reorg, old-branch proof rejection against
+the new header, a wrong claimed root, and Book rollback. Its witnesses
+prove an account digest (or absence); the example does not yet prove a
+specific job's selective receipt in a large contract.
 
-Retain the current V1 if verifiable replay outside consensus can deliver the same guarantee at viable cost. An RPC signature or checkpoint alone is a different trust model.
-
-## Acceptance and review
-
-Use one fixture: both branches end at the same balance; A is included in both, but in one A settles and in the other A's body fails and B settles. The client must distinguish them and reject the stale witness after changing branches. The separate Bend fixture passes ten cases in a model, not on a modified node. Before merge, check the laws against the actual C/Bend block and state models, and measure worst-case validation and rollback against the one-second block budget.
-
-[#335](https://github.com/kindelia/Kindelia/pull/335) concerns header sync, [#310](https://github.com/kindelia/Kindelia/pull/310) candidate versus committed state, and [#329](https://github.com/kindelia/Kindelia/pull/329) inclusion versus execution results. None introduces a state commitment. No equivalent public proposal was found in the search.
-
-Review question for Victor and Fable: is this minimum guarantee worth changing the V1 rule, or can the unchanged protocol deliver it under the same assumptions? Review that trade-off before choosing the final codec or building a client.
+Before enabling the feature: port block handling and Book folding to
+the Bend node and replay identical bytes; cover multiple value shapes,
+Book/deploy and restart paths; implement and measure incremental hashing
+of shared map/value subtrees; test selective settlement receipts and
+specify client/witness encoding. Full state traversal per block is a
+reference implementation, not a production cost bound. No new VM
+opcode, settlement rule, data-availability promise, or finality rule is
+proposed.

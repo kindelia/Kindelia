@@ -105,9 +105,7 @@ static Hash hash_of(const u8* data, u64 size) {
 static Hash hash_with(Hash h, u64 n) {
   u8 seed[40];
   memcpy(seed, h.byte, 32);
-  for (u32 i = 0; i < 8; i++) {
-    seed[32 + i] = (u8)(n >> 8 * i);
-  }
+  memcpy(seed + 32, &n, 8);
   return hash_of(seed, 40);
 }
 
@@ -117,18 +115,14 @@ static u32 hash_same(Hash a, Hash b) {
 
 // The i-th of a hash's four numbers, and the hash of four numbers.
 static u64 hash_numb(Hash h, u32 i) {
-  u64 n = 0;
-  for (u32 k = 0; k < 8; k++) {
-    n |= (u64)h.byte[8 * i + k] << 8 * k;
-  }
+  u64 n;
+  memcpy(&n, h.byte + 8 * i, 8);
   return n;
 }
 
 static Hash hash_from(const u64 numb[4]) {
   Hash h;
-  for (u32 i = 0; i < 32; i++) {
-    h.byte[i] = (u8)(numb[i / 8] >> 8 * (i % 8));
-  }
+  memcpy(h.byte, numb, 32);
   return h;
 }
 
