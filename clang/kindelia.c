@@ -261,7 +261,8 @@ static int node_run(Args* a) {
   }
   signal(SIGPIPE, SIG_IGN);
   printf("network %llu:%u, %llu blocks, UDP %llu, explorer http://%s:%llu/\n",
-         START, LEVEL, node_height(&n), opt_numb("--port"), "127.0.0.1", http);
+         START, LEVEL, node_height(&n), sock_port(n.net.sock), "127.0.0.1",
+         sock_port(n.http));
   fflush(stdout);
   node_fill(&n, n.chain.best);
   for (u64 last = 0, left = 0;;) {
