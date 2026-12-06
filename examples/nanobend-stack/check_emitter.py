@@ -2,11 +2,12 @@
 from pathlib import Path
 import hashlib
 import platform
+import struct
 import subprocess
 import sys
 import tempfile
 
-BLOB = "7ca507b61a344850b76a74d27c67b937e8eb5f4d"
+BLOB = "b2fe9e3372d868eb906ce209aff82d2d51c4e8bc"
 
 DRIVER = r'''
 #include "emitter.c"
@@ -30,8 +31,18 @@ static void sample_call_bytes(void) {
   dump_span("ret", start);
 }
 
+static void dump_frames(void) {
+  for (unsigned i = 0; i < frames_len; i++) {
+    FrameSample s = frames[i];
+    u32 target = s.kind == 'R' ? 0 : ADDR[s.tree];
+    printf("frame %c %u %u %u %u ", s.kind, s.up, s.link, s.begin, target);
+    for (u32 j = s.begin; j < s.end; j++) printf("%02x", CODE[j]);
+    putchar('\n');
+  }
+}
+
 int main(int argc, char **argv) {
-  if (argc != 2) return 2;
+  if (argc != 2 && !(argc == 3 && !strcmp(argv[2], "42"))) return 2;
   const char *programs[] = {
     "inc : U64 → U64 = λx. [x + 1]; f : U64 → U64 = λx. inc(x);",
     "id : U64 → U64 = λx. x; f : U64 → U64 = λx. [id(x) + 1];",
@@ -41,7 +52,11 @@ int main(int argc, char **argv) {
     "sum : U64 & U64 & U64 & U64 & U64 & U64 & U64 & U64 & U64 & U64 → U64 = "
     "λ! λa. λ! λb. λ! λc. λ! λd. λ! λe. λ! λf. λ! λg. λ! λh. λ! λi. λj. "
     "[a + [b + [c + [d + [e + [f + [g + [h + [i + j]]]]]]]]]; "
-    "total : U64 → U64 = λx. sum(x,1,0,0,0,0,0,0,0,0);"
+    "total : U64 → U64 = λx. sum(x,1,0,0,0,0,0,0,0,0);",
+    "id : U64 → U64 = λx. x; "
+    "branch : (⊤ | ⊤) & U64 → U64 = λ! λ{"
+    "-: λ$ λx. [id(x) + 2]; +: λ$ λx. id([id(x) + 1])}; "
+    "f : U64 → U64 = λ+x. branch([x == 41], x);"
   };
   book_init();
   if (!strcmp(argv[1], "bytes")) {
@@ -60,6 +75,7 @@ int main(int argc, char **argv) {
   TRAPPED = 1;
   load_work(&load);
   TRAPPED = 0;
+  if (load.ok) dump_frames(); // Local branch relocations are now resolved.
   load_shut();
   if (!load.ok || !entry) {
     fprintf(stderr, "%s\n", WHY);
@@ -68,7 +84,7 @@ int main(int argc, char **argv) {
   printf("max_explicit_slot=%u\n", review_peak);
 #if REVIEW_NATIVE
   Val result;
-  if (!fun_call(entry, 41, &result)) return 1;
+  if (!fun_call(entry, argc == 2 ? 41 : 42, &result)) return 1;
   printf("value=%llu work=%llu\n", result, 64 - FUEL);
 #endif
   return 0;
@@ -114,7 +130,75 @@ def instrument(source, selectors, hook, backend):
         require(source.count(signature) == 2, "unexpected backend memory helpers")
         guard = r'if (b == FP && (u64)i >= GUARD) { fputs("unbounded flow slot\n", stderr); exit(1); }'
         source = source.replace(signature, signature + "\n  " + guard + "\n  if (b == FP && i > review_peak) review_peak = i;")
+    # Record the span of each transfer chosen by code_emit. Capture the incoming
+    # link state before asm_call can change it. Only the temporary copy is edited.
+    signature = "static void code_emit(u32 op,"
+    require(source.count(signature) == 1, "code_emit signature changed")
+    source = source.replace(signature, FRAME_LOG + signature)
+    for call, args in [("asm_call(c, a);", "'C', c, a"),
+                       ("asm_tail(a);", "'T', 0, a"),
+                       ("asm_ret();", "'R', 0, 0")]:
+        anchor = "      " + call
+        require(source.count(anchor) == 1, f"unexpected transfer site: {call}")
+        source = source.replace(anchor, "      { frame_begin(" + args + "); " +
+                                call + " frames[frames_len - 1].end = HERE; }")
     return source
+
+
+FRAME_LOG = r'''
+typedef struct { char kind; u32 up, tree, link, begin, end; } FrameSample;
+static FrameSample frames[64];
+static u32 frames_len;
+static void frame_begin(char kind, u32 up, u32 tree) {
+  if (frames_len >= 64 || (tree & BOOKED)) exit(2); // small, single-file fixtures
+  frames[frames_len++] = (FrameSample){kind, up, tree, NOW.link, HERE, 0};
+}
+'''
+
+
+def linked_frame(backend, line):
+    """Independent encoding oracle for the direct, small-offset fixture forms."""
+    _, kind, up, link, start, target, raw = line.split()
+    up, link, start, target = map(int, (up, link, start, target))
+    if backend == "x86_64":
+        # LEA accounts for the implicit 8-byte write by CALL, undone by RET.
+        if kind == "R":
+            expected = b"\xc3"
+        else:
+            delta = 8 * (up + 1)
+            require(kind == "T" or delta < 128, "fixture needs a wide LEA")
+            adjust = bytes.fromhex("48 8d 64 24")
+            before = adjust + bytes([delta]) if kind == "C" else b""
+            after = adjust + bytes([256 - delta]) if kind == "C" else b""
+            next_pc = start + len(before) + 5
+            opcode = b"\xe8" if kind == "C" else b"\xe9"
+            expected = before + opcode + struct.pack("<i", target - next_pc) + after
+    else:
+        # X19 is the active base. The first nested call saves LR in word zero.
+        # A linked return or tail transfer restores LR from that same word.
+        words = []
+        if kind == "C" and not link:
+            words.append(0xF900027E)
+        if kind != "C" and link:
+            words.append(0xF940027E)
+        if kind == "R":
+            words.append(0xD65F03C0)
+        else:
+            offset = 8 * up
+            require(offset < 4096, "fixture needs a wide adjustment")
+            if kind == "C" and offset:
+                words.append(0x91000273 | offset << 10)
+            relative = target - (start + 4 * len(words))
+            require(relative % 4 == 0 and -(1 << 27) <= relative < 1 << 27,
+                    "fixture needs a far branch")
+            branch = 0x94000000 if kind == "C" else 0x14000000
+            words.append(branch | ((relative // 4) & 0x03FFFFFF))
+            if kind == "C" and offset:
+                words.append(0xD1000273 | offset << 10)
+        expected = struct.pack("<" + "I" * len(words), *words)
+    require(bytes.fromhex(raw) == expected,
+            f"{backend} {kind} at {start}: got {raw}, expected {expected.hex()}")
+    return kind, up, link
 
 
 def run(*args):
@@ -155,8 +239,25 @@ def main():
                                zip(("call", "tail", "ret"), expected)], str(actual))
             print(f"{backend} frame bytes OK (up=3)")
             traces[backend] = []
-            for index, cost in enumerate((4, 5, 7, 7, 47)):
+            observed = []
+            for index, cost in enumerate((4, 5, 7, 7, 47, 14)):
                 rows = run(exe, str(index))
+                transfers = [r for r in rows if r.startswith("frame ")]
+                require(transfers, f"no linked frame records in fixture {index}")
+                frames = [linked_frame(backend, r) for r in transfers]
+                observed.extend(frames)
+                rows = [r for r in rows if not r.startswith("frame ")]
+                if index == 5:
+                    calls = [r for r in rows if r.startswith("call_up=")]
+                    require(calls == ["call_up=4/paid=7"] * 2, "arm-local credit differs")
+                    if backend == "aarch64":
+                        # Both arms inherit the same unsaved LR from their parent.
+                        require([f for f in frames if f[0] == "C"] == [("C", 4, 0)] * 2,
+                                "one arm inherited the sibling's LR state")
+                    if native:
+                        other = run(exe, str(index), "42")[-1]
+                        require(other == "value=44 work=13", other)
+                        print("  branch input 42:", other)
                 if native:
                     require(rows[-1] == f"value=42 work={cost}", str(rows))
                     print(f"  native fixture {index}: {rows.pop()}")
@@ -167,6 +268,13 @@ def main():
                     print(f"  ten-term sum: max emitted explicit FP slot {value}")
                 traces[backend].append(rows)
                 print(f"  emission {index}: {', '.join(rows)}")
+            counts = {kind: sum(f[0] == kind for f in observed) for kind in "CTR"}
+            print(f"{backend}: {len(observed)} linked transfers {counts}")
+
+            if backend == "aarch64":
+                require({(kind, link) for kind, _, link in observed} ==
+                        {(kind, link) for kind in "CTR" for link in (0, 1)},
+                        "missing an incoming LR state")
     x86, arm = traces["x86_64"], traces["aarch64"]
     require(x86 == arm, "compiler-event records differ")
     require(any(row.startswith("tail_pay=") for row in x86[0]), "missing tail")

@@ -4,7 +4,7 @@ set -euo pipefail
 # Run on a native Linux host or VM. This cannot attest absence of emulation.
 expected=${1:?usage: run-native.sh x86_64|aarch64 /path/to/upstream}
 repo=${2:?path to git checkout of original Kindelia}
-commit=f26054df9c9fa440e6b940c28e9365eec4f4b0e5
+commit=f89f979df146494a4e1cc1b2b8ec164ebb366bae
 here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 
 case "$expected" in x86_64|aarch64) ;; *) exit 2 ;; esac
