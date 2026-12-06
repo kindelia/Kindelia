@@ -1768,6 +1768,11 @@ static int val_pay(Val v, u32 t) {
 // each reference found, under its type (word 0 is *v meanwhile), and each
 // copy, with KEPT, to count its size after its parts. Then the runs' cells
 // are forgotten.
+#ifdef KIND_POST_STATE_V1
+static void state_hash_recycled(u32 loc);
+static void state_hash_reset(void);
+#endif
+
 static u64 val_keep(Val* v, u32 t) {
   u32 k = NIL;
   HEAP[0] = *v;
@@ -1791,6 +1796,9 @@ static u64 val_keep(Val* v, u32 t) {
         machine_die("out of memory");
       }
       u64  loc  = FREE_LEN ? FREE[--FREE_LEN] : (KEPT_BUMP += 2) - 2;
+#ifdef KIND_POST_STATE_V1
+      state_hash_recycled((u32)(loc / 2));
+#endif
       Val* cell = HEAP + loc;
       for (u32 i = 0; i < 2; i++) {
         cell_lose(SIZE[loc / 2] & WORD(i) ? val_loc(cell[i]) : 0);
@@ -4090,6 +4098,10 @@ typedef struct {
   u32         book;
   u32         types;
   u64         made;
+#ifdef KIND_POST_STATE_V1
+  u8          commit[32];
+  u8          committed;
+#endif
 } File;
 static File* FILES;
 static u32   FILES_LEN;
@@ -4119,6 +4131,9 @@ static void book_undo(Mark m) {
 // body's, for a type a byte of the longest file and two; the type of the
 // numbers comes after it.
 static void book_init(void) {
+#ifdef KIND_POST_STATE_V1
+  state_hash_reset();
+#endif
   rooms(run_full, FLOW_MOST);
   TYPES_LEN = FILE_MOST + 3;
   tables(TYPES_LEN + 1, 0, 0);
@@ -4184,7 +4199,7 @@ static int book_load(const char* text) {
     book_undo(m);
   } else if (BOOK_LEN > m.book) {
     table(&FILES, &FILES_MAX, (u64)FILES_LEN + 1, sizeof *FILES);
-    FILES[FILES_LEN++] = (File){text, m.book, m.types, 0};
+    FILES[FILES_LEN++] = (File){.text = text, .book = m.book, .types = m.types};
   }
   return ok;
 }

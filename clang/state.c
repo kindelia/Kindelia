@@ -228,6 +228,47 @@ static Hash state_hash_item(u8 domain, u8 tag, const u8* data, u32 size) {
   return hash_of(bytes, size + 2);
 }
 
+#ifdef KIND_POST_STATE_V1
+// Optional acceleration only. Cache by the immutable kept cell and its
+// complete logical interpretation; invalidate before a cell is reused.
+// A collision is just a miss, and run-heap cells are never cached.
+#define STATE_HASH_CACHE (1u << 18)
+#define STATE_HASH_TREE ((u32)-1)
+typedef struct {
+  Val value;
+  u32 loc;
+  u32 type;
+  Hash hash;
+} StateHashCache;
+static StateHashCache STATE_HASH[STATE_HASH_CACHE];
+static void state_hash_reset(void) {
+  memset(STATE_HASH, 0, sizeof STATE_HASH);
+}
+static StateHashCache* state_hash_slot(u32 loc) {
+  return &STATE_HASH[loc & (STATE_HASH_CACHE - 1)];
+}
+
+static void state_hash_recycled(u32 loc) {
+  StateHashCache* slot = state_hash_slot(loc);
+  if (slot->loc == loc) slot->loc = 0;
+}
+
+static u32 state_hash_cached(Val value, u32 type, Hash* hash) {
+  u32 loc = val_loc(value);
+  if (!loc || loc >= HEAP_RUN / 2) return 0;
+  StateHashCache* slot = state_hash_slot(loc);
+  if (slot->loc != loc || slot->type != type || slot->value != value) return 0;
+  *hash = slot->hash;
+  return 1;
+}
+
+static void state_hash_remember(Val value, u32 type, Hash hash) {
+  u32 loc = val_loc(value);
+  if (!loc || loc >= HEAP_RUN / 2) return;
+  *state_hash_slot(loc) = (StateHashCache){value, loc, type, hash};
+}
+#endif
+
 typedef struct {
   Val v;
   u32 type;
@@ -246,6 +287,12 @@ static Hash state_hash_value(Val v, u32 type) {
   while (len) {
     StateHashFrame* f = &work[len - 1];
     Type t = TYPES[f->type];
+#ifdef KIND_POST_STATE_V1
+    if (!f->stage && t.tag >= SUM && state_hash_cached(f->v, f->type, &hash)) {
+      len--;
+      continue;
+    }
+#endif
     u8 data[64] = {0};
     Val child = 0;
     u32 kind = 0;
@@ -287,6 +334,9 @@ static Hash state_hash_value(Val v, u32 type) {
         machine_die("invalid state value type");
     }
     if (!kind) {
+#ifdef KIND_POST_STATE_V1
+      if (t.tag >= SUM) state_hash_remember(f->v, f->type, hash);
+#endif
       len--;
       continue;
     }
@@ -321,7 +371,9 @@ static Hash state_hash_entry(Val v) {
 }
 
 // Each recursive call descends one strictly increasing address bit.
-static Hash state_root_hash(Val root) {
+static Hash state_root_hash(Val root);
+
+static Hash state_root_fold(Val root) {
   u8 data[72] = {0};
   if (!val_side(&root, TYPE_MAP)) return state_hash_item('S', 0, data, 0);
   if (!val_side(&root, TYPES[TYPE_MAP].b)) {
@@ -339,6 +391,18 @@ static Hash state_root_hash(Val root) {
   memcpy(data + 8, zero.byte, 32);
   memcpy(data + 40, one.byte, 32);
   return state_hash_item('S', 2, data, 72);
+}
+
+static Hash state_root_hash(Val root) {
+#ifdef KIND_POST_STATE_V1
+  Hash hash;
+  if (state_hash_cached(root, STATE_HASH_TREE, &hash)) return hash;
+  hash = state_root_fold(root);
+  state_hash_remember(root, STATE_HASH_TREE, hash);
+  return hash;
+#else
+  return state_root_fold(root);
+#endif
 }
 
 // An opening authenticates the entry digest (or absence), not its
@@ -409,13 +473,18 @@ static u32 state_verify(Hash root, Hash addr, const StateProof* proof) {
 static Hash state_book_hash(void) {
   u8 data[72] = {0};
   Hash book = state_hash_item('B', 0, data, 0);
-  for (u32 i = 1; i < FILES_LEN; i++) {
-    const File* f = &FILES[i];
+  u32 from = FILES_LEN;
+  while (from > 1 && !FILES[from - 1].committed) from--;
+  if (from > 1) memcpy(book.byte, FILES[from - 1].commit, 32);
+  for (u32 i = from; i < FILES_LEN; i++) {
+    File* f = &FILES[i];
     Hash text = hash_of((const u8*)f->text, strlen(f->text));
     memcpy(data, book.byte, 32);
     state_hash_u64(data + 32, f->book);
     memcpy(data + 40, text.byte, 32);
     book = state_hash_item('B', 1, data, 72);
+    memcpy(f->commit, book.byte, 32);
+    f->committed = 1;
   }
   return book;
 }

@@ -67,9 +67,21 @@ specific job's selective receipt in a large contract.
 
 Before enabling the feature: port block handling and Book folding to
 the Bend node and replay identical bytes; cover multiple value shapes,
-Book/deploy and restart paths; implement and measure incremental hashing
-of shared map/value subtrees; test selective settlement receipts and
-specify client/witness encoding. Full state traversal per block is a
-reference implementation, not a production cost bound. No new VM
+Book/deploy and restart paths; stress incremental hashing across realistic
+blocks, rollback and restart; test selective settlement receipts and
+specify client/witness encoding. The C candidate caches hashes of immutable kept cells and accepted Book
+prefixes. Collisions are misses and cell reuse invalidates the cached result.
+A cold map fold still traverses the state; that is not a production cost
+bound. Reproduce the cold versus one-account update measurement by compiling
+`examples/post-state-v1/scale.c` with `-DKIND_POST_STATE_V1 -O2 -I clang -pthread -lm`
+(using `-lm` after the source). A local x86-64 smoke run with 100,000 synthetic
+accounts took about 538 ms cold and 4.25 ms to hash one update with 12 MiB of
+cache. The incremental and cleared-cache hashes agreed. This is one account
+update, not a block-throughput or worst-case claim. No new VM
 opcode, settlement rule, data-availability promise, or finality rule is
 proposed.
+
+A separate local smoke test produced 322 empty blocks with the candidate C
+miner, then reopened the same block store without mining. The restarted
+node reported the identical best block. Nonempty-block behavior is tested
+by the deterministic offline replay; the restart smoke uses empty blocks.

@@ -117,7 +117,12 @@ int main(int argc, char **argv) {
     assert(hash_same(state_get(chain.root, payer).key, tx.next));
     StateProof proof = state_prove(chain.root, a);
     assert(proof.leaf && hash_same(proof.addr, a));
-    assert(state_verify(state_root_hash(chain.root), a, &proof));
+    const Block* last = &chain.near[chain.links[chain.best].height % KEEP].block;
+    u8 accepted_head[HEAD_BYTES];
+    block_head(last->data, last->size, accepted_head);
+    assert(hash_same(head_hash(accepted_head), chain.links[chain.best].hash));
+    assert(block_verify_state(accepted_head, block_tx_root(last->data, last->size),
+                             state_root_hash(chain.root), state_book_hash(), a, &proof));
     printf("return_paid head=%llu recent_tx=missing recipient_coins=10,20 rotated=1\n",chain.links[chain.best].height);
     return 0;
   }
