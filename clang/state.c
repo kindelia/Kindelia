@@ -212,3 +212,291 @@ static void state_put(Val* root, Hash addr, Entry e) {
   if (old) {
   }
 }
+
+// Canonical hashes of logical values, independent of heap locations,
+// boxed signs, sharing, and the kept/new representation. Each tag is
+// local to the value domain. Integers are little endian.
+static void state_hash_u64(u8* out, u64 n) {
+  for (u32 i = 0; i < 8; i++) {
+    out[i] = (u8)(n >> (8 * i));
+  }
+}
+
+static Hash state_hash_item(u8 domain, u8 tag, const u8* data, u32 size) {
+  u8 bytes[82] = {domain, tag};
+  memcpy(bytes + 2, data, size);
+  return hash_of(bytes, size + 2);
+}
+
+#ifdef KIND_POST_STATE_V1
+// Optional acceleration only. Cache by the immutable kept cell and its
+// complete logical interpretation; invalidate before a cell is reused.
+// A collision is just a miss, and run-heap cells are never cached.
+#define STATE_HASH_CACHE (1u << 18)
+#define STATE_HASH_TREE ((u32)-1)
+typedef struct {
+  Val value;
+  u32 loc;
+  u32 type;
+  Hash hash;
+} StateHashCache;
+static StateHashCache STATE_HASH[STATE_HASH_CACHE];
+static void state_hash_reset(void) {
+  memset(STATE_HASH, 0, sizeof STATE_HASH);
+}
+static StateHashCache* state_hash_slot(u32 loc) {
+  return &STATE_HASH[loc & (STATE_HASH_CACHE - 1)];
+}
+
+static void state_hash_recycled(u32 loc) {
+  StateHashCache* slot = state_hash_slot(loc);
+  if (slot->loc == loc) slot->loc = 0;
+}
+
+static u32 state_hash_cached(Val value, u32 type, Hash* hash) {
+  u32 loc = val_loc(value);
+  if (!loc || loc >= HEAP_RUN / 2) return 0;
+  StateHashCache* slot = state_hash_slot(loc);
+  if (slot->loc != loc || slot->type != type || slot->value != value) return 0;
+  *hash = slot->hash;
+  return 1;
+}
+
+static void state_hash_remember(Val value, u32 type, Hash hash) {
+  u32 loc = val_loc(value);
+  if (!loc || loc >= HEAP_RUN / 2) return;
+  *state_hash_slot(loc) = (StateHashCache){value, loc, type, hash};
+}
+#endif
+
+typedef struct {
+  Val v;
+  u32 type;
+  u8 stage;
+  Hash first;
+} StateHashFrame;
+
+// Fold using a resizable work list rather than the native call stack:
+// a contract can store logical values much deeper than a map path.
+static Hash state_hash_value(Val v, u32 type) {
+  size_t cap = 32, len = 1;
+  StateHashFrame* work = malloc(cap * sizeof *work);
+  if (!work) machine_die("out of memory");
+  work[0] = (StateHashFrame){.v = v, .type = type};
+  Hash hash = {{0}};
+  while (len) {
+    StateHashFrame* f = &work[len - 1];
+    Type t = TYPES[f->type];
+#ifdef KIND_POST_STATE_V1
+    if (!f->stage && t.tag >= SUM && state_hash_cached(f->v, f->type, &hash)) {
+      len--;
+      continue;
+    }
+#endif
+    u8 data[64] = {0};
+    Val child = 0;
+    u32 kind = 0;
+    switch (t.tag) {
+      case TOP:
+        hash = state_hash_item('V', 0, data, 0);
+        break;
+      case U64:
+        state_hash_u64(data, f->v);
+        hash = state_hash_item('V', 1, data, 8);
+        break;
+      case AND:
+        if (f->stage == 0) {
+          f->stage = 1;
+          child = val_fst(f->v);
+          kind = t.a;
+        } else if (f->stage == 1) {
+          f->stage = 2;
+          f->first = hash;
+          child = val_snd(f->v);
+          kind = f->type == OPEN_PAIR ? OPEN_TYPE(val_fst(f->v)) : t.b;
+        } else {
+          memcpy(data, f->first.byte, 32);
+          memcpy(data + 32, hash.byte, 32);
+          hash = state_hash_item('V', 2, data, 64);
+        }
+        break;
+      case SUM:
+        if (f->stage == 0) {
+          child = f->v;
+          u32 side = val_side(&child, f->type);
+          f->stage = 1 + side;
+          kind = side ? t.b : t.a;
+        } else {
+          hash = state_hash_item('V', 2 + f->stage, hash.byte, 32);
+        }
+        break;
+      default:
+        machine_die("invalid state value type");
+    }
+    if (!kind) {
+#ifdef KIND_POST_STATE_V1
+      if (t.tag >= SUM) state_hash_remember(f->v, f->type, hash);
+#endif
+      len--;
+      continue;
+    }
+    if (len == cap) {
+      if (cap > SIZE_MAX / sizeof *work / 2) machine_die("out of memory");
+      cap *= 2;
+      StateHashFrame* more = realloc(work, cap * sizeof *work);
+      if (!more) machine_die("out of memory");
+      work = more;
+    }
+    work[len++] = (StateHashFrame){.v = child, .type = kind};
+  }
+  free(work);
+  return hash;
+}
+
+static Hash state_hash_entry(Val v) {
+  Entry e = val_see_entry(v);
+  u8 data[48];
+  state_hash_u64(data, e.coin);
+  if (e.kind == USER) {
+    memcpy(data + 8, e.key.byte, 32);
+    return state_hash_item('E', 0, data, 40);
+  }
+  if (e.kind == CONT) {
+    state_hash_u64(data + 8, e.main);
+    Hash stat = state_hash_value(e.stat, OPEN_TYPE(e.main));
+    memcpy(data + 16, stat.byte, 32);
+    return state_hash_item('E', 1, data, 48);
+  }
+  return state_hash_item('E', 2, data, 0);
+}
+
+// Each recursive call descends one strictly increasing address bit.
+static Hash state_root_hash(Val root);
+
+static Hash state_root_fold(Val root) {
+  u8 data[72] = {0};
+  if (!val_side(&root, TYPE_MAP)) return state_hash_item('S', 0, data, 0);
+  if (!val_side(&root, TYPES[TYPE_MAP].b)) {
+    Hash addr = val_see_hash(val_fst(root));
+    Hash body = state_hash_entry(val_snd(root));
+    memcpy(data, addr.byte, 32);
+    memcpy(data + 32, body.byte, 32);
+    return state_hash_item('S', 1, data, 64);
+  }
+  u64 bit = val_fst(root);
+  Val sides = val_snd(root);
+  Hash zero = state_root_hash(val_fst(sides));
+  Hash one  = state_root_hash(val_snd(sides));
+  state_hash_u64(data, bit);
+  memcpy(data + 8, zero.byte, 32);
+  memcpy(data + 40, one.byte, 32);
+  return state_hash_item('S', 2, data, 72);
+}
+
+static Hash state_root_hash(Val root) {
+#ifdef KIND_POST_STATE_V1
+  Hash hash;
+  if (state_hash_cached(root, STATE_HASH_TREE, &hash)) return hash;
+  hash = state_root_fold(root);
+  state_hash_remember(root, STATE_HASH_TREE, hash);
+  return hash;
+#else
+  return state_root_fold(root);
+#endif
+}
+
+// An opening authenticates the entry digest (or absence), not its
+// interpretation. A caller opens an account by hashing its key and coin,
+// or a contract by hashing its balance, main and logical value digest.
+typedef struct {
+  u64  bit;
+  Hash sibling;
+} StateHop;
+
+typedef struct {
+  u32 count;
+  u32 leaf;
+  Hash addr;
+  Hash entry;
+  StateHop hop[256];
+} StateProof;
+
+static StateProof state_prove(Val root, Hash addr) {
+  StateProof proof = {0};
+  if (!val_side(&root, TYPE_MAP)) return proof;
+  while (val_side(&root, TYPES[TYPE_MAP].b)) {
+    u64 bit = val_fst(root);
+    Val pair = val_snd(root);
+    u32 side = hash_bit(addr, bit);
+    Val next = side ? val_snd(pair) : val_fst(pair);
+    Val sibling = side ? val_fst(pair) : val_snd(pair);
+    proof.hop[proof.count++] = (StateHop){bit, state_root_hash(sibling)};
+    root = next;
+    val_side(&root, TYPE_MAP);
+  }
+  proof.leaf = 1;
+  proof.addr = val_see_hash(val_fst(root));
+  proof.entry = state_hash_entry(val_snd(root));
+  return proof;
+}
+
+static u32 state_verify(Hash root, Hash addr, const StateProof* proof) {
+  u8 data[72] = {0};
+  if (proof->leaf > 1 || proof->count > 256) return 0;
+  if (!proof->leaf) {
+    return !proof->count && hash_same(root, state_hash_item('S', 0, data, 0));
+  }
+  for (u32 i = 0; i < proof->count; i++) {
+    u64 bit = proof->hop[i].bit;
+    if (bit >= 256 || (i && bit <= proof->hop[i - 1].bit) ||
+        hash_bit(addr, bit) != hash_bit(proof->addr, bit)) return 0;
+  }
+  memcpy(data, proof->addr.byte, 32);
+  memcpy(data + 32, proof->entry.byte, 32);
+  Hash at = state_hash_item('S', 1, data, 64);
+  for (u32 i = proof->count; i--;) {
+    u64 bit = proof->hop[i].bit;
+    u32 side = hash_bit(addr, bit);
+    state_hash_u64(data, bit);
+    memcpy(data + 8 + 32 * side, at.byte, 32);
+    memcpy(data + 40 - 32 * side, proof->hop[i].sibling.byte, 32);
+    at = state_hash_item('S', 2, data, 72);
+  }
+  return hash_same(root, at);
+}
+
+
+// Commit to the accepted Book alongside the address map. The first
+// file is the fixed V1 genesis program, covered by the protocol version.
+// Cache/compilation flags are intentionally excluded.
+#ifdef KIND_POST_STATE_V1
+static Hash state_book_hash(void) {
+  u8 data[72] = {0};
+  Hash book = state_hash_item('B', 0, data, 0);
+  u32 from = FILES_LEN;
+  while (from > 1 && !FILES[from - 1].committed) from--;
+  if (from > 1) memcpy(book.byte, FILES[from - 1].commit, 32);
+  for (u32 i = from; i < FILES_LEN; i++) {
+    File* f = &FILES[i];
+    Hash text = hash_of((const u8*)f->text, strlen(f->text));
+    memcpy(data, book.byte, 32);
+    state_hash_u64(data + 32, f->book);
+    memcpy(data + 40, text.byte, 32);
+    book = state_hash_item('B', 1, data, 72);
+    memcpy(f->commit, book.byte, 32);
+    f->committed = 1;
+  }
+  return book;
+}
+
+static Hash state_post_hash(Hash tree, Hash book) {
+  u8 data[64];
+  memcpy(data, tree.byte, 32);
+  memcpy(data + 32, book.byte, 32);
+  return state_hash_item('G', 1, data, 64);
+}
+
+static Hash state_commit(Val root) {
+  return state_post_hash(state_root_hash(root), state_book_hash());
+}
+#endif

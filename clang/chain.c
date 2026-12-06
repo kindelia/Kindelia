@@ -286,6 +286,15 @@ static Hash chain_key(Chain* c, u32 place, u64 i) {
   return key;
 }
 
+// Candidate and validator must credit exactly the same reward and fees.
+static Val chain_credit_miner(Val root, Hash addr, u64 height, u64 fees) {
+  Entry mine = state_get(root, addr);
+  if (mine.kind == NONE) mine = (Entry){USER, addr, 0, 0, 0};
+  mine.coin += block_reward(height) + fees;
+  state_put(&root, addr, mine);
+  return root;
+}
+
 // Applies the block at `place`, whose parent the state stands after: each
 // Tx in order, then the reward and the fees to `mine`. Returns 0, the
 // state as it was, if a Tx is not valid.
@@ -313,13 +322,16 @@ static u32 chain_apply(Chain* c, u32 place) {
     spent += b->txns[i].work - FUEL;
   }
   spent += (b->count + 1) * 520 * KEEP_WORK;
-  Entry mine = state_get(c->root, b->mine);
-  if (mine.kind == NONE) {
-    mine = (Entry){USER, b->mine, 0, 0, 0};
+  Val next = chain_credit_miner(c->root, b->mine, l->height, fees);
+#ifdef KIND_POST_STATE_V1
+  if (!hash_same(state_commit(next), b->post_state)) {
+    heap_back();
+    val_lose(c->root);
+    c->root = past;
+    vm_undo(mark);
+    return 0;
   }
-  mine.coin += block_reward(l->height) + fees;
-  Val next = c->root;
-  state_put(&next, b->mine, mine);
+#endif
   val_keep(&next, TYPE_MAP);
   val_lose(c->root);
   val_lose(past);

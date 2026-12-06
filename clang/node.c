@@ -298,6 +298,16 @@ static void node_job(Node* n) {
   bytes_push_u64(&n->block, time);
   bytes_push_u64(&n->block, 0);
   bytes_push_hash(&n->block, n->mine);
+#ifdef KIND_POST_STATE_V1
+  u64 fees = 0;
+  for (u32 i = 0; i < n->pool_size; i++) {
+    if (n->pool[i].used) fees += n->pool[i].tx.fees;
+  }
+  Val rewarded = chain_credit_miner(c->root, n->mine, node_height(n), fees);
+  Hash post = state_commit(rewarded);
+  heap_back();
+  bytes_push_hash(&n->block, post);
+#endif
   bytes_push_u64(&n->block, n->block_txns);
   for (u32 place = 1; place <= n->block_txns; place++) {
     for (u32 i = 0; i < n->pool_size; i++) {

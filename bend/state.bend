@@ -30,6 +30,7 @@
 import Base
 import ./word.bend as word
 import ./hash.bend as hash
+import ./bytes.bend as bytes
 import ./nanobend.bend as nanobend
 
 # Types
@@ -384,3 +385,48 @@ def State.set.cells(+root: Tree, +addr: hash.Hash, e: Entry) -> Nat:
 # gives the contract too, its body apart: here it was read (State.get).
 def State.take(+root: Tree, +addr: hash.Hash) -> Tree:
   State.set(root, addr, Busy{})
+
+# Canonical hashes of logical values, ignoring kept/new and sharing.
+def Commit.tag(domain: U32, tag: U32) -> bytes.Bytes:
+  bytes.BCon{word.Byte.from_u32(domain),
+    bytes.BCon{word.Byte.from_u32(tag), bytes.BNil{}}}
+
+def Commit.hash(domain: U32, tag: U32, data: bytes.Bytes) -> hash.Hash:
+  hash.Hash.of(bytes.Bytes.push(Commit.tag(domain, tag), data))
+
+def Commit.value(v: nanobend.Val) -> hash.Hash:
+  match v:
+    case nanobend.VOne{}:
+      Commit.hash(86, 0, bytes.BNil{})
+    case nanobend.VNum{n}:
+      Commit.hash(86, 1, bytes.Bytes.push_u64(bytes.BNil{}, n))
+    case nanobend.VTup{_, a, b}:
+      data = hash.Bytes.push_hash(bytes.BNil{}, Commit.value(a))
+      Commit.hash(86, 2, hash.Bytes.push_hash(data, Commit.value(b)))
+    case nanobend.VInj{_, x, a}:
+      tag = Bool.pick(U32, x, 4, 3)
+      Commit.hash(86, tag, hash.Bytes.push_hash(bytes.BNil{}, Commit.value(a)))
+
+def Entry.commit(e: Entry) -> hash.Hash:
+  match e:
+    case User{key, coin}:
+      data = bytes.Bytes.push_u64(bytes.BNil{}, coin)
+      Commit.hash(69, 0, hash.Bytes.push_hash(data, key))
+    case Cont{coin, main, stat}:
+      data = bytes.Bytes.push_u64(bytes.BNil{}, coin)
+      data = bytes.Bytes.push_u64(data, main)
+      Commit.hash(69, 1, hash.Bytes.push_hash(data, Commit.value(stat)))
+    case Busy{}:
+      Commit.hash(69, 2, bytes.BNil{})
+
+def Tree.commit(tree: Tree) -> hash.Hash:
+  match tree:
+    case Void{}:
+      Commit.hash(83, 0, bytes.BNil{})
+    case Leaf{_, addr, body}:
+      data = hash.Bytes.push_hash(bytes.BNil{}, addr)
+      Commit.hash(83, 1, hash.Bytes.push_hash(data, Entry.commit(body)))
+    case Node{_, bit, zero, one}:
+      data = bytes.Bytes.push_u64(bytes.BNil{}, word.U64.from_nat(bit))
+      data = hash.Bytes.push_hash(data, Tree.commit(zero))
+      Commit.hash(83, 2, hash.Bytes.push_hash(data, Tree.commit(one)))

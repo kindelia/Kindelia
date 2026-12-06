@@ -80,6 +80,9 @@ import ./state.bend as state
 import ./tx.bend as tx
 import ./exec.bend as exec
 import ./block.bend as block
+import ./profile.bend as profile
+import ./wire.bend as wire
+import ./post.bend as post
 import ./chain.bend as chain
 import ./net.bend as net
 
@@ -511,14 +514,28 @@ def Draft.push(left: Nat, +pool: List<&2, Pend>, +place: U32, b: bytes.Bytes) ->
       Draft.push(left, pool, (place + 1 : U32), b)
 
 def Node.job.put(+n: Node, +b: bytes.Bytes, last: word.U64) -> Node:
-  core = block.Block.core(b)
+  core = block.Head.core(wire.Block.head(b))
   diff = block.Diff.at(Node.get.home(n), Node.height(n), last)
   job = Job.give(Node.get.job(n), core, diff)
   Node.set.job(Node.set.draft(n, Draft.built(Node.get.draft(n), b)), job)
 
+def Draft.fees(pool: List<&2, Pend>) -> word.U64:
+  match pool:
+    case Nil{}:
+      word.U64.zero()
+    case Pend{t, key, used, late, told} <> rest:
+      fee = Bool.pick(word.U64, U32.is_eq(used, 0), word.U64.zero(), Tx.fees(t))
+      word.U64.add(fee, Draft.fees(rest))
+
+def Draft.claim(+n: Node, mine: hash.Hash) -> hash.Hash:
+  +c = Node.get.chain(n)
+  fees = Draft.fees(Node.get.pool(n))
+  root = chain.Miner.credit(chain.Chain.state(c), mine, Node.height(n), fees)
+  post.State.commit(root, chain.Chain.book(c))
+
 def Node.job.go(+n: Node, mine: Maybe<&2, hash.Hash>, stale: Bool) -> Node:
   match mine stale:
-    case Some{mine} False{}:
+    case Some{+mine} False{}:
       +c = Node.get.chain(n)
       +l = chain.Chain.link(c, chain.Chain.tip(c))
       +none = U32.is_eq(chain.Chain.tip(c), chain.NOWHERE())
@@ -533,7 +550,9 @@ def Node.job.go(+n: Node, mine: Maybe<&2, hash.Hash>, stale: Bool) -> Node:
       b = hash.Bytes.push_hash(bytes.BNil{}, prev)
       b = bytes.Bytes.push_u64(b, time)
       b = bytes.Bytes.push_u64(b, word.U64.zero())
-      b = hash.Bytes.push_hash(b, mine)
+      +b = hash.Bytes.push_hash(b, mine)
+      b = word.Bool.if(bytes.Bytes, profile.POST_STATE_V1(),
+        u => hash.Bytes.push_hash(b, Draft.claim(n, mine)), u => b)
       b = bytes.Bytes.push_u64(b, word.U64.from_u32(txns))
       b = Draft.push(U32.to_nat(txns), Node.get.pool(n), 1, b)
       Node.job.put(n, b, last)
@@ -2174,7 +2193,7 @@ def Node.add.go(+data: bytes.Bytes, r: Node & chain.Took) ->
   Node & chain.Took:
   match r:
     case (n, chain.Pass{}):
-      hash = block.Head.hash(block.Block.head(data))
+      hash = block.Head.hash(wire.Block.head(data))
       Node.add.want(data, Node.wants(n, hash))
     case (n, t):
       (n, t)
@@ -2603,7 +2622,7 @@ def Node.block.from(
 def Node.block.left(
   +n: Node, +data: bytes.Bytes, from: Maybe<&2, net.Addr>, +rank: U32
 ) -> Node:
-  +head = block.Block.head(data)
+  +head = wire.Block.head(data)
   held = Node.hold(n, data, block.Head.hash(head))
   n = Bool.pick(Node, U32.is_ge(rank, 2), held, n)
   Node.block.from(n, head, U32.is_le(rank, 3), from)
