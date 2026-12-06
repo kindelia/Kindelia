@@ -98,7 +98,7 @@ static void json_names(Bytes* b, u32 from, u32 size) {
 
 // A Tx; `why` (NULL: it has not run) and `height` (under 0: in no block)
 // say what became of it.
-static void json_tx(Bytes* b, const Tx* tx, const char* why, int height) {
+static void json_tx_at(Bytes* b, const Tx* tx, const char* why, int height, const Hash* block) {
   bytes_print(b, "{\"hash\":\"%s\",\"from\":\"%s\",\"next\":\"%s\",",
               hash_text(tx->hash), hash_text(tx->from), hash_text(tx->next));
   bytes_print(b, "\"fees\":%llu,\"work\":%llu,\"size\":%llu,\"bytes\":%llu,",
@@ -106,11 +106,18 @@ static void json_tx(Bytes* b, const Tx* tx, const char* why, int height) {
   if (height >= 0) {
     bytes_print(b, "\"height\":%d,", height);
   }
+  if (block) {
+    bytes_print(b, "\"block_hash\":\"%s\",", hash_text(*block));
+  }
   if (why) {
     json_text(b, "why", why, strlen(why));
   }
   json_text(b, "body", (const char*)tx->body, tx->body_size);
   json_close(b, '}');
+}
+
+static void json_tx(Bytes* b, const Tx* tx, const char* why, int height) {
+  json_tx_at(b, tx, why, height, NULL);
 }
 
 // A block; `whole`: with its Txs, each with its result if it ran and the
@@ -238,7 +245,8 @@ static u32 http_tx(Node* n, Bytes* b, const char* name) {
     u64   size = near->place == c->line[h] ? near->block.count : 0;
     for (u64 i = 0; i < size; i++) {
       if (hash_same(near->block.txns[i].hash, hash)) {
-        json_tx(b, &near->block.txns[i], near->why[i], (int)h);
+        json_tx_at(b, &near->block.txns[i], near->why[i], (int)h,
+                   &c->links[near->place].hash);
         return 1;
       }
     }
