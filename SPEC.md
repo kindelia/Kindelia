@@ -58,7 +58,6 @@ A rule with no mark follows from the marked ones.
 | D0 | 2^32 = 2^level; mainnet level 32 | T |
 | start | mainnet's first second: a launch-day constant, NOT SET | T |
 | cell | 16 bytes of size | T |
-| run's stack | 2^33 bytes: a run that touches the next ends | U |
 | file | under 2^16 bytes | U |
 | ports | UDP 42000, HTTP 8420 (this client's defaults) | U |
 
