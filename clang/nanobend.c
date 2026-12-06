@@ -2101,6 +2101,9 @@ static void asm_patch(u32 site, u32 to) {
   u32 bits = wide ? 26 : (w >> 25 & 63) == 27 ? 14 : 19;
   u32 mask = (((u32)1 << bits) - 1) << (wide ? 0 : 5);
   int n    = (int)(to - site) / 4;
+  if (n >> (bits - 1) != 0 && n >> (bits - 1) != -1) {
+    machine_die("a jump past its reach");
+  }
   w = (w & ~mask) | ((u32)n << (wide ? 0 : 5) & mask);
   memcpy(CODE + site, &w, 4);
 }
