@@ -92,7 +92,8 @@ static const char* USAGE =
   "kindelia get PATH                        asks the node (/info, /book ..)\n"
   "wallet commands take [--wallet FILE] [--node HOST:PORT] [--fee UNITS]\n"
   "                     [--work N] [--size BYTES]: without --size, a Tx\n"
-  "                     asks for its bytes and the cells its kind needs\n";
+  "                     asks for its bytes and the cells its kind needs;\n"
+  "                     without --fee, it pays the pools' least fee\n";
 
 static const char OFF[] = "";
 static const char ON[]  = "1";
@@ -125,7 +126,7 @@ static Opt OPTS[] = {
   {"--threads", "1"},
   {"--wallet",  "wallet.key"},
   {"--node",    "127.0.0.1:8420"},
-  {"--fee",     "1000"},
+  {"--fee",     NULL},
   {"--work",    "4194304"},
   {"--size",    "0"},
   {NULL,        NULL},
@@ -512,9 +513,13 @@ static int wallet_send(Args* a, const char* body) {
   if (same) {
     die("this is that transaction: nothing was signed");
   }
-  Tx tx = {.from = addr, .fees = opt_numb("--fee"), .work = a->work,
-           .size = wallet_size(a, body),
+  Tx tx = {.from = addr, .work = a->work, .size = wallet_size(a, body),
            .body = (const u8*)body, .body_size = strlen(body)};
+  u64 least = (u64)fee_least(&tx);
+  tx.fees = opt_text("--fee") ? opt_numb("--fee") : least;
+  if (tx.fees < least) {
+    die("no pool takes a fee under %llu: nothing was signed", least);
+  }
   tx.next = sign_key(wallet_nth(wallet, nth + 1));
   tx_sign(&tx, wallet_nth(wallet, nth));
   Bytes bytes = {0};

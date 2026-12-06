@@ -57,7 +57,6 @@ A rule with no mark follows from the marked ones.
 | difficulty | doubles per 2^10 blocks ahead of the clock | T |
 | D0 | 2^32 = 2^level; mainnet level 32 | T |
 | start | mainnet's first second: a launch-day constant, NOT SET | T |
-| prices | the cost table (section 6) | M |
 | cell | 16 bytes of size | T |
 | run's stack | 2^33 bytes: a run that touches the next ends | U |
 | file | under 2^16 bytes | U |
@@ -270,6 +269,7 @@ pure step, at its worst for the rest. These prices miss the 0.2 s bar
 | Defn: its reach; a number of its code | 2^12; 2^9 [M] | 290 / 131 |
 | a signature opened (14 a block at most) | 0 [M] | 1.8 ms |
 | heap, stack page first touched; far code | none | 391 / 910; 483 / 1,510; 57 |
+| pool's least fee a byte of max(size, work/2^14) | 1 unit [M] | payment ~1,370 |
 
 - A `λ{}` counts 1, and the λ of the arm it goes to counts its own.
 - A pair or a sign in a call's argument counts, and so does a number that
@@ -399,7 +399,7 @@ it did is undone; the fee and the new key stay [T]. A body that is no
 program fails too: a key signs once, so what it signed must be able to
 land [T].
 
-There is no fee floor [T]: how a miner fills a block is the miner's
+No block rule floors the fee [T]: how a miner fills a block is the miner's
 matter. A stuck Tx is never re-signed. A second Tx, signed by `next` with
 a higher fee, is valid only after the first, so a miner takes both [T]:
 as one bid, all or none, if one block holds them; failed bids fit one
@@ -672,10 +672,10 @@ once; so is a keyed 64th of the IPs with no place, where who asks most
 starves the rest.
 
 **Pool.** It holds only Txs that can land: each signed by the key its
-account has after the pool's earlier Txs of it, fees covered. At most 1,024;
-a full pool gives way to a Tx that pays more for the share of a block it
-asks. A block is filled with the best-paying first. Txs of blocks that
-left the best line go back first while it has room: one with none
+account has after the pool's earlier Txs of it, fees covered. A full pool
+gives way to a Tx that pays more for the share of a block it asks. A
+block is filled with the best-paying first. Txs of blocks that left the
+best line go back first while it has room: one with none
 lands only when its sender tells it again [M]. A Tx that comes builds no
 block: a
 miner builds its block at the second's tick or at a new best block, and
@@ -823,7 +823,7 @@ Runs were timed before births (gap 23).
   s in 3.6 GB (a Ryzen 1.01 s).
 - Difficulty, power x 10: one block a second again after 55 min; x 0.1:
   1 h 49 min; x 0.001: 3 h 50 min. Steady: within 0.94 to 1.07 of power.
-- A signature made, or opened: 1.8 ms each (before it is made, about
+- A signature made: 1.8 ms (before it is made, about
   1,000 salts are tried: not timed).
 - A key: 8,160 hashes, 3.6 ms. A file's load: 340 us of fixed time.
 - The testnet (64 nodes, one per Mac, links delayed by a map of cities,
@@ -868,8 +868,7 @@ What the client does not do yet, and what is not decided.
    space; with less it ends at its start, with a line. The tree is on disk
    [M]: a year of empty blocks starts in 118 s in 10 MB; in memory,
    111 s in 5.4 GB, over the testnet's 4.
-6. **Prices** are first values: see the cost table (section 6) and
-   gap 23.
+6. **Prices**: section 6.
 7. **Mainnet's `start` is not set.** Why: a first difficulty too low
    gives the first blocks away. D0 = 2^32 is audited by reading and
    simulation, not proved. Not audited: rival miners with delay. On 64
@@ -883,7 +882,7 @@ What the client does not do yet, and what is not decided.
    [M]. So a reorg `d` blocks deep replays at most `d + d / 128` blocks,
    up to 2^16 deep. Each of the 1,280 states holds what was overwritten
    since, and a block may write 2^20 cells for no size: so one is held
-   only while the blocks after it spent at most 2^35 work, or if 2^15
+   only while the blocks after it kept at most 2^27 cells anew, or if 2^15
    divides its height [M]: a reorg up to 2^15 deep replays under
    2^15 more, and the stored part stays under 3 times the largest state
    held + 2^27 cells + one block's new.

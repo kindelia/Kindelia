@@ -1671,8 +1671,9 @@ static void val_text(Val v, u32 t, char* text, u64 room) {
 #define WORD(i)   ((u64)1 << (62 + (i)))
 
 // The kept part's next fresh cell: a keep takes it when no kept cell is
-// free.
+// free. KEEPS counts the cells that keeps took.
 static u64 KEPT_BUMP = 2;
+static u64 KEEPS;
 // The cells that a walk has yet to see; val_keep's, each under what it is,
 // a copy marked COPY.
 #define COPY ((u64)1 << 63)
@@ -1794,6 +1795,7 @@ static u64 val_keep(Val* v, u32 t) {
         machine_die("out of memory");
       }
       u64  loc  = FREE_LEN ? FREE[--FREE_LEN] : (KEPT_BUMP += 2) - 2;
+      KEEPS++;
       Val* cell = HEAP + loc;
       for (u32 i = 0; i < 2; i++) {
         cell_lose(SIZE[loc / 2] & WORD(i) ? val_loc(cell[i]) : 0);
