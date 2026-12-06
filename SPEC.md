@@ -712,7 +712,8 @@ mine best` (a block). A block: `height hash prev time nonc mine count bytes
 difficulty reward bad line` (`nonc` in quotes), and `txns` in `/block/X`. A
 Tx: `hash from next fees work size bytes body`; `height` when `/tx` or `/txs`
 found it in a block (they look in the pool and the line's last 256
-blocks); `why` when it ran in one of those (empty: its body did not fail);
+blocks); `block_hash` only in `/tx/HASH` when found in a block, naming
+that same block; `why` when it ran in one of those (empty: its body did not fail);
 `used` in `/pool`. `/entry`: `addr coin kind`, and `key` of an `account`,
 `main cells stat` of a `contract`, no more of a `none`. `/book`: files, each
 `from size names text`. `POST /tx` takes the Tx's bytes as hex text and

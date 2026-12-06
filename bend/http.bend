@@ -126,10 +126,19 @@ def Json.tx.why(why: Maybe<&2, String>) -> String:
     case Some{why}:
       Json.text("why", why)
 
+def Json.tx.block(block: Maybe<&2, hash.Hash>) -> String:
+  match block:
+    case None{}:
+      ""
+    case Some{h}:
+      Json.hash("block_hash", h)
+
 # A Tx; `why` (None: it has not run) and `height` (None: in no block)
 # say what became of it.
-def Json.tx(+t: tx.Tx, why: Maybe<&2, String>, height: Maybe<&2, U32>) ->
-  String:
+def Json.tx.at(
+  +t: tx.Tx, why: Maybe<&2, String>, height: Maybe<&2, U32>,
+  block: Maybe<&2, hash.Hash>
+) -> String:
   match t:
     case tx.Tx{from, next, fees, work, size, salt, body, sign, name}:
       text = String.concat([
@@ -142,10 +151,15 @@ def Json.tx(+t: tx.Tx, why: Maybe<&2, String>, height: Maybe<&2, U32>) ->
         Json.numb("size", size),
         Json.numb("bytes", word.U64.from_nat(tx.Tx.bytes(t))),
         Json.tx.high(height),
+        Json.tx.block(block),
         Json.tx.why(why),
         Json.text("body", exec.Bytes.text(body))
       ])
       Json.close(text, '}')
+
+def Json.tx(t: tx.Tx, why: Maybe<&2, String>, height: Maybe<&2, U32>) ->
+  String:
+  Json.tx.at(t, why, height, None{})
 
 # The limbs of 32 bits of a number, the highest first.
 def U128.limbs(x: word.U128) -> List<&2, Nat>:
@@ -454,7 +468,8 @@ def Http.tx.pool(pool: List<&2, node.Pend>, +name: hash.Hash) ->
 
 # The Tx of a name among a block's.
 def Http.tx.txns(
-  txns: List<&2, tx.Tx>, why: List<&2, String>, +name: hash.Hash, +h: U32
+  txns: List<&2, tx.Tx>, why: List<&2, String>, +name: hash.Hash, +h: U32,
+  +block: hash.Hash
 ) -> Maybe<&2, String>:
   match txns why:
     case Nil{} _:
@@ -463,15 +478,15 @@ def Http.tx.txns(
       word.Bool.if(
         Maybe<&2, String>,
         hash.Hash.same(tx.Tx.hash(t), name),
-        u => Some{Json.tx(t, None{}, Some{h})},
-        u => Http.tx.txns(txns, Nil{}, name, h)
+        u => Some{Json.tx.at(t, None{}, Some{h}, Some{block})},
+        u => Http.tx.txns(txns, Nil{}, name, h, block)
       )
     case +t <> txns +w <> why:
       word.Bool.if(
         Maybe<&2, String>,
         hash.Hash.same(tx.Tx.hash(t), name),
-        u => Some{Json.tx(t, Some{w}, Some{h})},
-        u => Http.tx.txns(txns, why, name, h)
+        u => Some{Json.tx.at(t, Some{w}, Some{h}, Some{block})},
+        u => Http.tx.txns(txns, why, name, h, block)
       )
 
 def Http.tx.or(found: Maybe<&2, String>, rest: Unit -> Maybe<&2, String>) ->
@@ -507,10 +522,13 @@ def Http.tx.line(back: Nat, +c: chain.Chain, +h: U32, +name: hash.Hash) ->
         Maybe<&2, String>,
         U32.is_eq(h, 0),
         u => None{},
-        u => Http.tx.or(
-          Http.tx.txns(Near.txns(c, at), Near.whys(c, at), name, at),
-          v => Http.tx.line(back, c, at, name)
-        )
+        u =>
+          place = chain.Chain.line(c, at)
+          block = chain.Link.hash(chain.Chain.link(c, place))
+          Http.tx.or(
+            Http.tx.txns(Near.txns(c, at), Near.whys(c, at), name, at, block),
+            v => Http.tx.line(back, c, at, name)
+          )
       )
 
 def Http.tx.go(+n: node.Node, name: Maybe<&2, hash.Hash>) -> Maybe<&2, String>:
