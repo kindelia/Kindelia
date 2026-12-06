@@ -143,7 +143,9 @@ int main(int argc, char **argv) {
   StateProof paid_proof = state_prove(chain.root, a);
   assert(paid_proof.leaf && hash_same(paid_proof.addr, a));
   assert(state_verify(paid_root, a, &paid_proof));
-  assert(hash_same(paid_proof.entry, state_hash_entry(map_get(chain.root, a))));
+  Val paid_leaf = map_near(chain.root, a);
+  assert(paid_leaf && hash_same(val_see_hash(val_fst(paid_leaf)), a));
+  assert(hash_same(paid_proof.entry, state_hash_entry(val_snd(paid_leaf))));
   const char *why = chain.near[1 % KEEP].why[0];
   if (*why) fprintf(stderr, "A1: %s\n", why);
   assert(!*why);

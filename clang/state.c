@@ -163,20 +163,14 @@ static Val map_set(Val map, u32 split, Hash addr, Val body, Val* old) {
                                : map_node(split, one, whole);
 }
 
-// The body at addr, borrowed (0: none). The map stays whole.
-static Val map_get(Val map, Hash addr) {
-  Val leaf = map_near(map, addr);
-  return leaf && hash_same(val_see_hash(val_fst(leaf)), addr) ? val_snd(leaf)
-                                                              : 0;
-}
-
 // State
 // -----
 
 // The entry at addr, read: a NONE if there is none.
 static Entry state_get(Val root, Hash addr) {
-  Val body = map_get(root, addr);
-  return body ? val_see_entry(body) : (Entry){0};
+  Val leaf = map_near(root, addr);
+  return leaf && hash_same(val_see_hash(val_fst(leaf)), addr)
+       ? val_see_entry(val_snd(leaf)) : (Entry){0};
 }
 
 // Puts e at addr: in *old, the body that was there (0: none).
@@ -236,7 +230,6 @@ static Hash state_hash_item(u8 domain, u8 tag, const u8* data, u32 size) {
 #define STATE_HASH_TREE ((u32)-1)
 typedef struct {
   Val value;
-  u32 loc;
   u32 type;
   Hash hash;
 } StateHashCache;
@@ -244,28 +237,28 @@ static StateHashCache STATE_HASH[STATE_HASH_CACHE];
 static void state_hash_reset(void) {
   memset(STATE_HASH, 0, sizeof STATE_HASH);
 }
-static StateHashCache* state_hash_slot(u32 loc) {
+static StateHashCache* state_hash_slot(u64 loc) {
   return &STATE_HASH[loc & (STATE_HASH_CACHE - 1)];
 }
 
-static void state_hash_recycled(u32 loc) {
+static void state_hash_recycled(u64 loc) {
   StateHashCache* slot = state_hash_slot(loc);
-  if (slot->loc == loc) slot->loc = 0;
+  if (val_loc(slot->value) == loc) slot->value = 0;
 }
 
 static u32 state_hash_cached(Val value, u32 type, Hash* hash) {
-  u32 loc = val_loc(value);
+  u64 loc = val_loc(value);
   if (!loc || loc >= HEAP_RUN / 2) return 0;
   StateHashCache* slot = state_hash_slot(loc);
-  if (slot->loc != loc || slot->type != type || slot->value != value) return 0;
+  if (slot->value != value || slot->type != type) return 0;
   *hash = slot->hash;
   return 1;
 }
 
 static void state_hash_remember(Val value, u32 type, Hash hash) {
-  u32 loc = val_loc(value);
+  u64 loc = val_loc(value);
   if (!loc || loc >= HEAP_RUN / 2) return;
-  *state_hash_slot(loc) = (StateHashCache){value, loc, type, hash};
+  *state_hash_slot(loc) = (StateHashCache){value, type, hash};
 }
 #endif
 

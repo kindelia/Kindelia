@@ -341,11 +341,6 @@ static u32 exec_loop(Exec* e, Val io) {
 // Tx
 // --
 
-// Whether S is a body's state: ⊤ | K, to start from -$.
-static u32 type_body(u32 stat) {
-  return TYPES[stat].tag == SUM && TYPES[TYPES[stat].a].tag == TOP;
-}
-
 // Applies tx to the state at *root, a kept value that the caller holds,
 // in a block of this height. Returns 0 if tx is not valid there, with why:
 // then nothing changed, and a block that holds it is not valid. A Tx is
@@ -400,7 +395,8 @@ static u32 tx_apply(Val* root, const Tx* tx, Hash kept, u64 height,
   e.work = FUEL;
   if (!ok) {
     exec_fail(&e, "body: %s", WHY);
-  } else if (!entry || !def_main(last, &stat) || !type_body(stat)) {
+  } else if (!entry || !def_main(last, &stat) || TYPES[stat].tag != SUM
+             || TYPES[TYPES[stat].a].tag != TOP) {
     ok = 0;
     exec_fail(&e, "body: its last definition is not a main");
   }

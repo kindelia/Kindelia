@@ -107,3 +107,28 @@ printing the digest. This is a full fold in the Bend runner, not a native
 optimized or consensus-throughput benchmark. It is sufficient reason to
 keep the profile disabled by default and to require incremental Bend
 hashing and multi-architecture throughput measurements before activation.
+
+### Refresh on upstream 196ca20
+
+With upstream's expanded heap layout, the C candidate's immutable-cell
+cache now follows the runtime's full-width cell index. The cache size and
+the hash encoding are unchanged. The refreshed fixture checks the exact
+leaf against the current map lookup. The 11-block cross-implementation
+fixture, legacy encoding, restart, 32,000-update cache churn, and
+replicated-credit replay were rerun against this composition. The proof
+delivery example additionally distinguishes a stale observation after
+incomplete sync from an unavailable witness and a historical verified
+value. It does not add a public proof endpoint.
+
+`BEND=... bash examples/post-state-v1/check.sh` checks correctness; it
+does not time sustained block admission. Run
+`bend examples/post-state-v1/BookScale.bend` for a separate CLI diagnostic
+with an empty tree and 0, 25, or 100 synthetic retained file records of
+fixed text size. It prints the row count, elapsed milliseconds and digest,
+with digest printing after the measured interval. Five sequential runs
+gave median elapsed times of 7, 49 and 88 ms respectively in this
+diagnostic. The records are synthetic, not deployments. These timings
+are not directly comparable with the separate C map benchmark or an
+end-to-end block budget. The activation gate remains a matched C/Bend
+measurement on identical retained state and blocks, with the map and Book
+costs isolated and new-process and subsequent admissions both measured.

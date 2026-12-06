@@ -102,8 +102,10 @@ class Client:
         self.points = {anchor.ident: anchor}
         self.objects = {}
         self.best = anchor
+        self.sync_complete = False
 
     def sync(self, peers, now=NOW):
+        self.sync_complete = False
         size = checks = 0
         complete = True
         online = 0
@@ -142,7 +144,8 @@ class Client:
                     checks += 1
                     if parent.work > self.best.work:
                         self.best = parent
-        return size, checks, bool(online and complete)
+        self.sync_complete = bool(online and complete)
+        return size, checks, self.sync_complete
 
     def verify(self, ident, addr, proof):
         raw = self.objects[ident]
@@ -165,13 +168,18 @@ class Client:
         return account(tree, addr, path)
 
     def query(self, peers, ident, addr):
+        if ident not in self.objects:
+            return "unavailable", None, 0, 0
         for peer in peers:
             if peer:
                 proof = peer[2].get((ident, addr))
                 if proof is not None:
                     value, hops = self.verify(ident, addr, proof)
-                    return ("observed" if ident == self.best.ident else "historical",
-                            value, len(proof), hops)
+                    if ident != self.best.ident:
+                        observation = "historical"
+                    else:
+                        observation = "observed" if self.sync_complete else "stale"
+                    return observation, value, len(proof), hops
         return "unavailable", None, 0, 0
 
 
@@ -331,6 +339,22 @@ def experiment(mode, args):
     assert not slow.sync([rival], now=1000)[2] and slow.best == anchor
     assert slow.sync([rival], now=NOW)[2] and slow.best.ident == ids["B4"]
     assert fresh.query(broken, ids["A3"], who["marker"])[0] == "unavailable"
+    # The old service is down. A separate header source and witness source
+    # can complete the observation, but neither alone establishes freshness.
+    sleeper = Client(mode, anchor)
+    assert sleeper.sync(boot)[2]
+    assert sleeper.sync([None, None]) == (0, 0, False)
+    assert sleeper.query([paid], ids["A1"], who["claimant"])[:2] == (
+        "stale", (100, who["claimant"]))
+    assert not sleeper.sync([broken[1], None])[2]
+    assert sleeper.query([paid], ids["A1"], who["claimant"])[0] == "stale"
+    header_only = (current[0], current[1], {})
+    witness_only = (current[0], {}, current[2])
+    assert sleeper.sync([header_only, None])[2]
+    assert sleeper.query([header_only], ids["A3"], who["marker"])[0] == "unavailable"
+    assert sleeper.query([witness_only], ids["A3"], who["marker"])[:2] == (
+        "observed", (1, who["marker"]))
+    assert sleeper.query([paid], ids["A1"], who["claimant"])[0] == "historical"
     # Two equal-work tips: the first seen stays selected.
     ties = [paid, peer(["G", "B1"])]
     for pair in (ties, ties[::-1]):
