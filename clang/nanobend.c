@@ -2528,8 +2528,10 @@ static u32 asm_here(void) {
 static u32 asm_enter(void) {
   u32 at = HERE;
   asm_imm(A1, (u64)&LEFT);
-  asm_raw(0x000001002E8148, 7);
+  asm_load(A2, A1, 0);
+  asm_alu(5, A2, COLD_WORK);
   asm_patch(asm_jcc(LO), OUT);
+  asm_save(A2, A1, 0);
   asm_rrk(0xC1, 5, T0, __builtin_ctz(CELL_PAGE), 1);
   asm_imm(A1, (u64)RING);
   asm_raw(0x00000400BE8B, 6);
