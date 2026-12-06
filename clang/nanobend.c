@@ -4201,13 +4201,13 @@ static int file_reach(u32 n) {
     u32 mid = (lo + hi) / 2;
     *(FILES[mid].book > n ? &hi : &lo) = mid;
   }
-  File* f    = &FILES[lo];
-  u64   work = REACH_WORK + REACH_BYTE * strlen(f->text);
-  u32   book = BOOK_LEN;
-  u32   top  = TYPES_LEN;
+  File* f = &FILES[lo];
   if (f->made == MADE) {
     return 1;
   }
+  u64 work = REACH_WORK + REACH_BYTE * strlen(f->text);
+  u32 book = BOOK_LEN;
+  u32 top  = TYPES_LEN;
   if (FUEL < work) {
     FUEL = 0;
     snprintf(WHY, sizeof WHY, "out of work");
