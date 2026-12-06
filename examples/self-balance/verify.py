@@ -1,0 +1,98 @@
+"""Verify a candidate against the exact upstream commit underlying the checkout."""
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import tarfile
+import tempfile
+from io import BytesIO
+from pathlib import Path
+
+lab = Path(__file__).resolve().parent
+repo = lab.parents[1]
+rel = lab.relative_to(repo)
+bend = Path(shutil.which(os.environ.get("BEND", "bend")) or "").resolve()
+if not bend.is_file():
+    sys.exit("Set BEND to the Bend 2.0.40 executable")
+sha = "f89f979df146494a4e1cc1b2b8ec164ebb366bae"
+
+def run(args,cwd,**kwargs):
+    return subprocess.run([str(a) for a in args],cwd=cwd,check=True,**kwargs)
+
+def build(src, dest, candidate):
+    flags=["-DCHECK_BALANCE"] if candidate else []
+    run(["cc","-std=gnu11","-O2","-pthread",*flags,"-I",src/"clang",
+         lab/"fixture.c","-lm","-o",dest],src)
+
+def c_run(out,exe,mode,last):
+    out.mkdir()
+    shutil.copy(exe,out/"fixture")
+    run([sys.executable,lab/"cases.py",out,mode],out)
+    with (out/"c.trace").open("w") as f:
+        run([out/"fixture",last],out,stdout=f)
+    return [s.split(maxsplit=8) for s in (out/"c.trace").read_text().splitlines()]
+
+def replay(out,src):
+    trace=run([bend,src/rel/"Replay.bend"],out,stdout=subprocess.PIPE).stdout
+    assert trace==(out/"c.trace").read_bytes(), (out,src)
+    (out/"bend.trace").write_bytes(trace)
+
+def check(out):
+    print("upstream",sha,flush=True)
+    archive=subprocess.check_output(["git","archive",sha,"bend","clang"],cwd=repo)
+    ref=out/"official"; ref.mkdir()
+    with tarfile.open(fileobj=BytesIO(archive)) as tar:
+        tar.extractall(ref,filter="data")
+    (ref/rel).mkdir(parents=True)
+    shutil.copy(lab/"Replay.bend",ref/rel)
+    build(ref,out/"old-c",False)
+    build(repo,out/"new-c",True)
+    run([out/"new-c","u64"],out)
+    for family,last in [("main",23),("legacy",15),("near",8),("mixed",8),("example",4),("price",6),("hash-price",6)]:
+        dest=out/family
+        rows=c_run(dest,out/"new-c",family,last)
+        replay(dest,repo)
+        why=[r[8] for r in rows]
+        if family=="main":
+            run([sys.executable,lab/"assert_trace.py",dest/"c.trace"],out)
+        elif family=="near":
+            for h in range(1,last+1):
+                assert why[h]==("ok" if h%2 else "Inst: not a main and the init of its state")
+        elif family=="legacy":
+            assert all(why[h]=="ok" for h in [0,1,2,3,4,5,6,7,8,12,13,14])
+            assert why[9]=="Inst: the Book has no such entry" and why[10].startswith("body:")
+            assert why[11]=="Send: not enough coin" and why[15]=="ok has no arm for -"
+        elif family=="example":
+            assert all(w=="ok" for w in why) and rows[4][3]=="40/40"
+        elif family=="mixed":
+            assert all(w=="ok" for w in why)
+            for h,data in [(7,(42).to_bytes(8,"little")),(8,b"")]:
+                word=int.from_bytes(hashlib.sha3_256(data).digest()[:8],"little")
+                assert rows[h][3:5]==[f"35/{word}","42/42"]
+        else:
+            assert all(w=="ok" for w in why)
+            work=[int(rows[h][1])-int(rows[h-1][1])-2*520*256 for h in (3,4,5,6)]
+            slope=1043 if family=="price" else 1046
+            assert work==[work[0]+slope*n for n in (0,1,64,1024)]
+            print(family,"work for 0/1/64/1024 iterations",*work,flush=True)
+        if family in ["main","legacy","near"]:
+            old=out/(family+"-official")
+            oldrows=c_run(old,out/"old-c",family,last)
+            for h in range(last+1):
+                assert (dest/f"{h}.raw").read_bytes()==(old/f"{h}.raw").read_bytes()
+            replay(old,ref)
+            if family=="main":
+                assert rows[:7]==oldrows[:7] and rows[7][8]=="ok"
+                assert oldrows[7][8]=="Inst: not a main and the init of its state"
+            else:
+                assert (old/"c.trace").read_bytes()==(dest/"c.trace").read_bytes()
+        print(family,last+1,"blocks verified",flush=True)
+    run([bend,repo/"bend/PROOF.bend","--check-only"],repo)
+if len(sys.argv)==2:
+    output=Path(sys.argv[1]).resolve()
+    output.mkdir()
+    check(output)
+else:
+    with tempfile.TemporaryDirectory() as tmp:
+        check(Path(tmp))
