@@ -335,14 +335,50 @@ static char* wallet_ask(const char* path, const char* post) {
   if (write(sock, ask.data, ask.size) != (ssize_t)ask.size) {
     die("the node hung up");
   }
-  for (ssize_t more; (more = read(sock, text, sizeof text)) > 0;) {
+  ssize_t more;
+  while ((more = read(sock, text, sizeof text)) > 0) {
     bytes_push(&out, text, (u64)more);
   }
-  bytes_push(&out, "", 1);
   close(sock);
-  char* body = strstr((char*)out.data, "\r\n\r\n");
+  if (more < 0) {
+    die("the node hung up");
+  }
+  u64 total = out.size;
+  bytes_push(&out, "", 1);
+  char* head = (char*)out.data;
+  char* body = strstr(head, "\r\n\r\n");
   if (!body) {
     die("the node said nothing");
+  }
+  u64 got = total - (u64)(body + 4 - head);
+  for (char* line = strstr(head, "\r\n"); line && line < body;
+       line = strstr(line + 2, "\r\n")) {
+    char* p = line + 2;
+    if (strncasecmp(p, "Content-Length:", 15)) {
+      continue;
+    }
+    for (p += 15; *p == ' ' || *p == '\t'; p++) {
+    }
+    if (!isdigit((u8)*p)) {
+      die("the node sent a bad Content-Length");
+    }
+    u64 need = 0;
+    for (; isdigit((u8)*p); p++) {
+      u64 d = (u64)(*p - '0');
+      if (need > (~(u64)0 - d) / 10) {
+        die("the node sent a bad Content-Length");
+      }
+      need = need * 10 + d;
+    }
+    while (*p == ' ' || *p == '\t') {
+      p++;
+    }
+    if (*p != '\r' || p[1] != '\n') {
+      die("the node sent a bad Content-Length");
+    }
+    if (got < need) {
+      die("the node cut its answer short: %llu of %llu bytes", got, need);
+    }
   }
   return body + 4;
 }
