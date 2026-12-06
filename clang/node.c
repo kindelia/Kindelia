@@ -197,6 +197,9 @@ static u32 peer_head(Chain* c, Peer* p, const u8* head) {
   Diff diff;
   memcpy(prev.byte, head, 32);
   if (place != NOWHERE) {
+    if (c->links[place].bad) {
+      return VOID;
+    }
     u64 nth = c->links[place].height + p->size - p->high;
     if (nth >= p->size || !hash_same(hash, p->line[nth])) {
       peer_start(c, p, place);
@@ -211,7 +214,15 @@ static u32 peer_head(Chain* c, Peer* p, const u8* head) {
     if (place == NOWHERE && !hash_zero(prev)) {
       return LONE;
     }
+    if (place != NOWHERE && c->links[place].bad) {
+      return VOID;
+    }
     peer_start(c, p, place);
+  }
+  if (p->base < c->size && c->links[p->base].bad) {
+    p->goal = 0;
+    peer_start(c, p, NOWHERE);
+    return VOID;
   }
   u32 fits = head_fits(head, p->high, p->time, &diff);
   u32 over = p->size == WALK_MOST;
@@ -249,6 +260,11 @@ static u32 peer_head(Chain* c, Peer* p, const u8* head) {
 // block; or, of a line with marks, its goal is, and the walk ends at its
 // mark. Once the tree has such a walk whole, the next starts after it.
 static u32 peer_wants(Chain* c, Peer* p) {
+  if ((p->size || p->goal) && p->base < c->size && c->links[p->base].bad) {
+    p->goal = 0;
+    peer_start(c, p, NOWHERE);
+    return 0;
+  }
   while (p->took < p->size && chain_find(c, p->line[p->took]) != NOWHERE) {
     p->took++;
   }
