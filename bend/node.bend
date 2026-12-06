@@ -1008,14 +1008,74 @@ def Peer.head.base(
     )
   )
 
+# Steps a proved line past marks that the tree already has, returning the
+# peer and the last such mark's place (NOWHERE if none).
+def Peer.mark.step(left: Nat, +c: chain.Chain, +p: net.Peer, +at: U32) ->
+  net.Peer & U32:
+  match left:
+    case 0n:
+      (p, at)
+    case 1n+left:
+      +mark = Peer.get.mark(p)
+      +place = chain.Chain.find(c, Line.at(Peer.get.marks(p), mark))
+      +next = (mark + 1 : U32)
+      done = U32.is_eq(next, Peer.get.full(p))
+      +q = Peer.set.mark(p, next)
+      q = word.Bool.if(
+        net.Peer,
+        done,
+        u => Peer.set.full(Peer.set.goal(q, chain.U128.none()), 0),
+        u => q
+      )
+      word.Bool.if(
+        net.Peer & U32,
+        Peer.aims(p) && U32.is_ne(place, chain.NOWHERE()),
+        u => Peer.mark.step(left, c, q, place),
+        u => (p, at)
+      )
+
+def Peer.mark.go(home: tx.Net, +c: chain.Chain, r: net.Peer & U32) -> net.Peer:
+  match r:
+    case (+p, +at):
+      +size = Peer.get.size(p)
+      last = Line.at(Peer.get.line(p), (size - 1 : U32))
+      have = U32.is_eq(size, 0)
+        || U32.is_ne(chain.Chain.find(c, last), chain.NOWHERE())
+      word.Bool.if(
+        net.Peer,
+        U32.is_ne(at, chain.NOWHERE()) && have,
+        u => Peer.start(home, c, p, at),
+        u => p
+      )
+
+# Steps a proved line past marks that the tree already has, moving a walk
+# that the tree already has whole after the last of them.
+def Peer.mark(home: tx.Net, +c: chain.Chain, +p: net.Peer) -> net.Peer:
+  word.Bool.if(
+    net.Peer,
+    Peer.aims(p),
+    u => Peer.mark.go(
+      home,
+      c,
+      Peer.mark.step(
+        U32.to_nat((Peer.get.full(p) - Peer.get.mark(p) : U32)),
+        c,
+        p,
+        chain.NOWHERE()
+      )
+    ),
+    u => p
+  )
+
 def Peer.head.next(
   +home: tx.Net,
   +c: chain.Chain,
-  +p: net.Peer,
+  p: net.Peer,
   +head: bytes.Bytes,
   +hash: hash.Hash,
   +now: word.U64
 ) -> net.Peer & chain.Took:
+  +p = Peer.mark(home, c, p)
   +prev = chain.Head.at(head, 0n)
   +size = Peer.get.size(p)
   last = Line.at(Peer.get.line(p), (size - 1 : U32))
@@ -1096,57 +1156,47 @@ def Peer.wants.took(left: Nat, +c: chain.Chain, +p: net.Peer) -> net.Peer:
         u => p
       )
 
-# Of a line with marks: its goal is no more than the best block (the proof
-# is over), or the walk ends at its mark and the tree has it whole (the
-# next walk starts after it), or it is wanted if it ends at its mark.
-def Peer.wants.goal(home: tx.Net, +c: chain.Chain, +p: net.Peer) ->
-  net.Peer & Bool:
-  +size = Peer.get.size(p)
-  +took = Peer.get.took(p)
-  +mark = Line.at(Peer.get.marks(p), Peer.get.mark(p))
-  last = Line.at(Peer.get.line(p), (size - 1 : U32))
-  +ends = U32.is_ne(size, 0) && hash.Hash.same(last, mark)
-  +next = (Peer.get.mark(p) + 1 : U32)
-  none = chain.U128.none()
-  goal = Bool.pick(
-    word.U128, U32.is_lt(next, Peer.get.full(p)), Peer.get.goal(p), none
-  )
+# A proof ends once the best block is worth its goal, or the walk itself
+# is worth more than the best block.
+def Peer.wants.drop(+c: chain.Chain, +p: net.Peer) -> net.Peer:
+  +best = chain.Chain.work(c)
+  drop = Peer.aims(p)
+    && (Bool.not(word.U128.is_lt(best, Peer.get.goal(p)))
+      || word.U128.is_lt(best, Peer.get.work(p)))
   word.Bool.if(
-    net.Peer & Bool,
-    Bool.not(word.U128.is_lt(chain.Chain.work(c), Peer.get.goal(p))),
-    u => (Peer.set.goal(p, chain.U128.none()), False{}),
-    u => word.Bool.if(
-      net.Peer & Bool,
-      ends && U32.is_eq(took, size),
-      u => (
-        Peer.start(
-          home,
-          c,
-          Peer.set.goal(Peer.set.mark(p, next), goal),
-          chain.Chain.find(c, mark)
-        ),
-        False{}
-      ),
-      u => (p, ends && U32.is_lt(took, size))
-    )
+    net.Peer,
+    drop,
+    u => Peer.set.full(Peer.set.goal(p, chain.U128.none()), 0),
+    u => p
   )
 
-def Peer.wants.go(home: tx.Net, +c: chain.Chain, +p: net.Peer) ->
+# Of a line with marks: it is wanted if the walk ends at its mark and the
+# tree lacks a block of it.
+def Peer.wants.goal(+p: net.Peer) -> net.Peer & Bool:
+  +size = Peer.get.size(p)
+  mark = Line.at(Peer.get.marks(p), Peer.get.mark(p))
+  last = Line.at(Peer.get.line(p), (size - 1 : U32))
+  ends = U32.is_ne(size, 0) && hash.Hash.same(last, mark)
+  (p, ends && U32.is_lt(Peer.get.took(p), size))
+
+def Peer.wants.go(home: tx.Net, +c: chain.Chain, p: net.Peer) ->
   net.Peer & Bool:
+  +p = Peer.mark(home, c, Peer.wants.drop(c, p))
   more = word.U128.is_lt(chain.Chain.work(c), Peer.get.work(p))
   left = U32.is_lt(Peer.get.took(p), Peer.get.size(p))
   word.Bool.if(
     net.Peer & Bool,
     Peer.aims(p),
-    u => Peer.wants.goal(home, c, p),
+    u => Peer.wants.goal(p),
     u => (p, more && left)
   )
 
 # Whether a block of a peer's walk is wanted: the tree lacks one (`took`
 # steps over those that it has), and the walk is worth more than the best
 # block; or, of a line with marks, its goal is, and the walk ends at its
-# mark. Once the tree has such a walk whole, the next starts after it.
-# The peer is given back: asking moves its walk.
+# mark. Once the tree has a mark, the line steps past it; once the best
+# block is worth its goal, or the walk itself is worth more than the best,
+# the proof is over. The peer is given back: asking moves its walk.
 def Peer.wants(home: tx.Net, +c: chain.Chain, +p: net.Peer) ->
   net.Peer & Bool:
   left = U32.to_nat((Peer.get.size(p) - Peer.get.took(p) : U32))
