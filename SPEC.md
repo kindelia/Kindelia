@@ -245,7 +245,7 @@ The cost table holds every price the client charges. Taelin has not
 reviewed it: each row is [M] (the unit 1 of a pure step is his [T]). Its
 ns are one M4 core / one Ryzen 9 7900X core, Dec 4 and 5: in cache for a
 pure step, at its worst for the rest. These prices miss the 0.2 s bar
-(gap 23).
+(gap 22).
 
 | what | work | ns |
 |---|---|---|
@@ -281,13 +281,12 @@ pure step, at its worst for the rest. These prices miss the 0.2 s bar
 A run that would count past its limit ends: "out of work". Every cell is
 made by something that counts, and a run takes no freed cell again [U]: a
 run's cells are at most its work, of 2^4 bytes each. So a node needs
-10.6 GB free for the worst run of a block's work: 2^32 bytes of cells
-(the bound; 3.6 GB measured), 2^32 of stack (its bound by measure, gap
-2; 2.1 GB touched at most; whether one run fills both is not measured)
-and 2^31 - 2^27 of machine code (gap 26), beside its state and the older
+10.6 GB free for the worst run of a block's work: 2^32 bytes of cells,
+2^32 of stack (gap 2; whether one run fills both is not measured)
+and 2^31 - 2^27 of machine code (gap 25), beside its state and the older
 states that it holds (gap 8).
-A run that touches byte 2^33 of its stack ends: "out of stack" [U]; by
-measure no run of a block's work does (gap 2). The three verdicts (no
+A run that touches byte 2^33 of its stack ends: "out of stack" [U].
+The three verdicts (no
 arm, out of work, out of stack) hang on the run alone, never on the node
 or its processor.
 
@@ -314,7 +313,7 @@ A run pays 2^7 work before each read of an old cell: a pair taken apart
 `λ{}` goes on to. A cell read twice pays twice; a copy or an erasure of an
 old value reads nothing, and pays nothing, nor does a `λ{}` whose arm starts
 with `λ-`; but a call that hands nothing reads the pairs of its function's
-shape first (gap 23), erased after or not.
+shape first (gap 22), erased after or not.
 
 A run's own cells are priced by the far rule [T: the model; M: its
 numbers]. A cell's read is free while the cell is fresh, one of the last
@@ -812,11 +811,9 @@ of gap 4: no other was tried. The tests are not in the repository.
 
 ## 12. Measured (one M4 core unless said; a miner ran beside)
 
-Runs were timed before births (gap 23).
+Runs were timed before births (gap 22).
 
-- H of 32 bytes: 480 ns. A proof-of-work try: 487 ns, 2.05 M a second.
-- A payment: 1,294 bytes (166 are the body's text), 1.88 ms to check and
-  run.
+- A payment: 1,294 bytes (166 the body's text), checked and run in 1.88 ms.
 - A block of 2^28 work in one body: a loop that counts down 0.006 s, one
   that adds 0.023 s, a recursion 22 million deep 0.10 s, a list of cells of
   33 numbers built 0.20 s (a quiet M4); pairs made until its work ends 0.25
@@ -850,7 +847,7 @@ What the client does not do yet, and what is not decided.
    2.1 GB touched, the same bytes on both processors.
 3. **Loader.** Why: a load slower than its bytes pay is an attack.
    Linear by measure, not proved. A file is refused for what it says,
-   never for a machine's limit (gap 26).
+   never for a machine's limit (gap 25).
 4. **Engine.** Why: two nodes whose engines differ on one run split the
    chain. The node runs NanoBend compiled, in one pass, to arm64 or
    x86-64 code [T: the compiler alone]. Checked, not proved, under Apple
@@ -865,9 +862,9 @@ What the client does not do yet, and what is not decided.
    room, or a reservation or allocation that the system refuses. When
    the machine's memory ends first, the system ends the process, with no
    line. A start replays the blocks file. A node needs 26 TB of address
-   space; with less it ends at its start, with a line. The tree is on disk
-   [M]: a year of empty blocks starts in 118 s in 10 MB; in memory,
-   111 s in 5.4 GB, over the testnet's 4.
+   space; with less it ends at its start, with a line. The disk tree [M]
+   starts a year of empty blocks in 118 s in 10 MB (in memory: 111 s,
+   5.4 GB, over the testnet's 4).
 6. **Prices**: section 6.
 7. **Mainnet's `start` is not set.** Why: a first difficulty too low
    gives the first blocks away. D0 = 2^32 is audited by reading and
@@ -893,8 +890,8 @@ What the client does not do yet, and what is not decided.
    line that cost one block at that old difficulty and then nothing: at
    most as many blocks as seconds since its best block's time, once, up
    to 16 KiB each.
-10. **Caps picked by hand** (the node's own, no consensus): 64 held
-    blocks, 16 HTTP connections, 1,024 pool Txs, 64 peers. Why: who
+10. **Caps picked by hand** (the node's own, no consensus): 1,024
+    pool Txs, and section 10's. Why: who
     fills one keeps honest Txs or peers out.
 11. **The wallet's file** only grows. Why: disk, twice a Tx's bytes a
     line, 2.3 KB a payment.
@@ -917,21 +914,17 @@ What the client does not do yet, and what is not decided.
     their wallets send them again. A Tx whose account is paid by a Tx
     that is not yet in a block cannot wait in a pool; after a reorg such
     Txs return only so.
-19. **Nothing bounds what a peer sends.** Why: an attack: about 500
-    signed Txs a second of an account that exists hold a node's one
-    loop, 1.9 ms each to verify. A bound per peer was left: it would
-    stop a peer's blocks whenever Txs flow.
-20. **Stored cells lie in no order** (a contract can scramble its
+19. **Stored cells lie in no order** (a contract can scramble its
     state's). Why: each read of the state is a miss of the cache, and is
     priced so (the cost table): the worst Tx found takes 0.21 s (computed).
-21. **Anyone can deepen the map over an address.** Why: an attack on one
+20. **Anyone can deepen the map over an address.** Why: an attack on one
     account's fees. Sends of 0 coin to addresses that share its first
     bits add up to 256 nodes. A Tx that changes its entry then pays
     229,376 work more.
-22. **A process's first heavy run.** Why: a slow node, once a start: it
+21. **A process's first heavy run.** Why: a slow node, once a start: it
     takes its memory, 3.6 GB at the first full-work Tx that builds 235 M
     cells, none at the second (lab).
-23. **Work does not bound time.** OPEN. Why: a block must be checked in
+22. **Work does not bound time.** OPEN. Why: a block must be checked in
     well under its second. At the cost table's prices the worst block
     found, a walk of old cells' reads, takes 0.905 s on the M4 and 2.59
     s on the Ryzen, and 68 of 99 programs tried take over 0.2 s on the M4
@@ -940,11 +933,11 @@ What the client does not do yet, and what is not decided.
     No cap on a Tx may cure it [T]: work must follow time, so what is
     100 times slower costs 100 times the work, a fast program pays as
     today, and a block keeps 2^28. So the far rule (section 6) prices a
-    run's cells, whose shuffled walk took 3.2 / 3.5 s. Its cost: the 24
-    benchmarks pay the same work; those with few reads of older cells
-    run within 1.05x (three on the Ryzen at 1.07 to 1.11x), those that
-    walk them up to 1.22x (a 6 ms one 1.32x), two dense walks 2.2x,
-    under 0.7 s. Far code is unpriced (the cost table's last row): a test
+    run's cells, whose shuffled walk took 3.2 / 3.5 s. Its cost on the 24
+    benchmarks, same work: within 1.05x for few reads of older cells
+    (three on the Ryzen 1.07 to 1.11x), up to 1.22x for walks of them (a
+    6 ms one 1.32x), two dense walks 2.2x, under 0.7 s. Far code is
+    unpriced (the cost table's last row): a test
     at each entry cost honest code 6 to 9% [M], refused.
 
     The number of a cell is the language's [M], built: the cells born
@@ -959,14 +952,13 @@ What the client does not do yet, and what is not decided.
     else all written are born. An `@N` call and a Tx's own hand nothing;
     a call that hands nothing reads the shape's pairs at entry, in the
     order written. Cost (the
-    engine owner's 24 benches, arm64 / x86-64): runs take 1.16 / 1.32
-    times as long (worst 2.1 / 3.2), peak memory 2.1 times; their
-    answers and work the same.
-24. **A teller names whom it likes.** Why: an attack on joiners: who
+    engine owner's 24 benches, arm64 / x86-64): 1.16 / 1.32x the time
+    (worst 2.1 / 3.2x), 2.1x peak memory; answers and work the same.
+23. **A teller names whom it likes.** Why: an attack on joiners: who
     hears only an attacker's nodes sees only his line. A share f of the
     speaking places captures about f of the joiners; a seed naming its
     own, all. A node whose peers all died finds none.
-25. **Telling and fetching.** Why: a node's bandwidth, and a slow sync.
+24. **Telling and fetching.** Why: a node's bandwidth, and a slow sync.
     A Tx, then its block, goes to every speaking peer but its sender: 2
     MB a second at 64 peers, full blocks. A waiting Tx is told
     again only when its wallet gives it again, once a second: 176 KB a
@@ -974,7 +966,7 @@ What the client does not do yet, and what is not decided.
     A chain comes a block a round trip, a full block one answer: 12 a
     second from a peer while answers come; a year of full blocks in a
     month (computed).
-26. **One Tx can end a node.** OPEN. Why: an attack on every node. The
+25. **One Tx can end a node.** OPEN. Why: an attack on every node. The
     machine code of the files that a Tx names has 2^31 - 2^27 bytes of
     memory, and a load that passes it, or its own stack, ends the
     process, with no verdict.
