@@ -80,3 +80,6 @@ out a transaction removes its effect at B3; a later block could include
 the order again if its signing key and funds still permit it. This is
 native account credit and spend. It makes no exchange, order-book,
 data-availability, finality or contract-substate proof claim.
+
+For the companion wallet experiment that verifies a state opening without
+replaying blocks, see [light-client evidence and V1 decision](LIGHT.md).

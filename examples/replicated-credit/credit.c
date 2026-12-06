@@ -44,9 +44,12 @@ static void mine(Node *n, u64 nonce, const char *order) {
   }
   node_fill(n, c->best);
   assert(n->block_txns == (u32)(order != NULL));
-  // Level zero and deterministic fixture time. Recompute/admit the full header.
+  // Deterministic fixture clock and PoW; admit the full block.
   u64 time = START + node_height(n);
+  if (getenv("CREDIT_TIME")) time = strtoull(getenv("CREDIT_TIME"), NULL, 10);
   memcpy(n->block.data + 32, &time, 8);
+  Hash core = block_core(n->block.data, n->block.size);
+  while (!diff_meets(n->job.diff, core_hash(core, nonce))) ++nonce;
   memcpy(n->block.data + 40, &nonce, 8);
   assert(chain_stand(c, c->best));
   assert(chain_add(c, n->block.data, n->block.size, 1) == TOOK);
@@ -118,7 +121,7 @@ static int verify(const char *pin, Hash addr, const char *expected, Hash expecte
 int main(int argc, char **argv) {
   if (argc < 2) return 1;
   START = 1000;
-  LEVEL = 0;
+  LEVEL = getenv("CREDIT_LEVEL") ? strtoul(getenv("CREDIT_LEVEL"), NULL, 10) : 0;
   vm_init();
   const char *op = argv[1];
   if (!strcmp(op, "voucher")) { pay("issuer", "issuer/1", address("claimant"), 100); return 0; }
@@ -126,6 +129,11 @@ int main(int argc, char **argv) {
   if (!strcmp(op, "address") && argc == 3) { copy_out(address(argv[2]).byte, 32); return 0; }
   if (!strcmp(op, "verify") && argc == 6)
     return verify(argv[2], address(argv[3]), argv[4], address(argv[5]));
+  Hash marker;
+  if (!strcmp(op, "receipt") && argc == 3 && hash_read(argv[2], &marker)) {
+    pay("payout", "payout/1", marker, 1);
+    return 0;
+  }
   static Node n;
   chain_init(&n.chain, ".");
   if (!strcmp(op, "mine") && (argc == 3 || argc == 4)) {
@@ -134,6 +142,8 @@ int main(int argc, char **argv) {
     Bytes b = bytes_load(argv[2]);
     assert(b.data && chain_add(&n.chain, b.data, b.size, 1) == TOOK);
     assert(!n.chain.links[n.chain.size - 1].bad);
+  } else if (!strcmp(op, "marker-opening") && argc == 3 && hash_read(argv[2], &marker)) {
+    opening(&n.chain, marker);
   } else if (!strcmp(op, "opening") && argc == 3) {
     opening(&n.chain, address(argv[2]));
   } else if (!strcmp(op, "header") && n.chain.best != NOWHERE) {
