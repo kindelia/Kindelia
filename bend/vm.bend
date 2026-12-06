@@ -380,7 +380,23 @@ def Typ.one(+book: nanobend.Book, +a: U32, +b: U32) -> Bool:
   flat = Bool.not(nanobend.Typ.is_sum(x) || nanobend.Typ.is_and(x))
   U32.is_eq(a, b) || (flat && nanobend.Typ.same_tag(x, y))
 
+# A local sum with the actual Book action type on the left and unit on the right.
+def Typ.balance(+book: nanobend.Book, shape: nanobend.Typ) -> Bool:
+  match shape:
+    case nanobend.TSum{a, b}:
+      U32.is_eq(a, Typ.actn(book)) && nanobend.Typ.is_top(nanobend.Book.type(book, b))
+    case _:
+      False{}
+
+# The action type in a checked contract main's return type.
+def Def.action(+book: nanobend.Book, d: nanobend.Def) -> U32:
+  match d:
+    case nanobend.Def{_, _, _, ret, _}:
+      pair = nanobend.Typ.b(nanobend.Book.type(book, ret))
+      nanobend.Typ.a(nanobend.Book.type(book, pair))
+
 def Def.main.end(
+  contract: Bool,
   +book: nanobend.Book,
   +stat: U32,
   rest: U32,
@@ -388,15 +404,16 @@ def Def.main.end(
   exec: List<&2, U32>
 ) -> Maybe<&2, U32>:
   match done exec:
-    case a <> b <> Nil{} c <> d <> Nil{}:
+    case a <> b <> Nil{} +c <> d <> Nil{}:
       e = Typ.one(book, rest, Typ.data(book))
       f = Typ.one(book, a, stat) && Typ.one(book, b, Typ.data(book))
-      g = Typ.one(book, c, Typ.actn(book)) && Typ.one(book, d, stat)
+      action = U32.is_eq(c, Typ.actn(book)) || (contract && Typ.balance(book, nanobend.Book.type(book, c)))
+      g = action && Typ.one(book, d, stat)
       Bool.pick(Maybe<&2, U32>, e && f && g, Some{stat}, None{})
     case _ _:
       None{}
 
-def Def.main.go(+book: nanobend.Book, arg: List<&2, U32>, ret: List<&2, U32>) ->
+def Def.main.go(contract: Bool, +book: nanobend.Book, arg: List<&2, U32>, ret: List<&2, U32>) ->
   Maybe<&2, U32>:
   match arg ret:
     case stat <> a <> b <> c <> rest <> Nil{} done <> exec <> Nil{}:
@@ -408,7 +425,7 @@ def Def.main.go(+book: nanobend.Book, arg: List<&2, U32>, ret: List<&2, U32>) ->
       word.Bool.if(
         Maybe<&2, U32>,
         e && f,
-        u => Def.main.end(book, stat, rest, done, exec),
+        u => Def.main.end(contract, book, stat, rest, done, exec),
         u => None{}
       )
     case _ _:
@@ -416,14 +433,14 @@ def Def.main.go(+book: nanobend.Book, arg: List<&2, U32>, ret: List<&2, U32>) ->
 
 # Whether the definition d is a main, and of which state S:
 #   S & Hash & U64 & U64 & Data → (S & Data) | (Actn & S)
-def Def.main(+book: nanobend.Book, d: nanobend.Def) -> Maybe<&2, U32>:
+def Def.main(contract: Bool, +book: nanobend.Book, d: nanobend.Def) -> Maybe<&2, U32>:
   match d:
     case nanobend.Def{name, typ, arg, ret, code}:
       ret = Typ.parts(nanobend.Book.type(book, ret), True{})
       word.Bool.if(
         Maybe<&2, U32>,
         U32.is_eq(typ, 0),
-        u => Def.main.go(book, Typ.spine(book, 4n, arg), ret),
+        u => Def.main.go(contract, book, Typ.spine(book, 4n, arg), ret),
         u => None{}
       )
 

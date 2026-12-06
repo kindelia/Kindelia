@@ -10373,7 +10373,7 @@ def Tx.reached_lands(
     case nanobend.Body{b, None{}} Some{r}:
       Kept{"body: its last definition is not a main", {==}}
     case nanobend.Body{+b, Some{+last}} Some{vm.Reach{next, left}}:
-      main = exec.Tx.apply.main(b, vm.Def.main(b, last))
+      main = exec.Tx.apply.main(b, vm.Def.main(False{}, b, last))
       +zero = word.U64.zero()
       stat = nanobend.Val.sign(nanobend.VOne{}, False{})
       wait = {[exec.Call{from, from, zero, zero, stat}] : List<&2, exec.Call>}
@@ -11597,7 +11597,7 @@ def Exec.inst_go_lows(
   +size = word.U64.from_u32(nanobend.Book.size(bk))
   +known = word.U64.is_lt(main, size) && word.U64.is_lt(init, size)
   +d = nanobend.Book.def(bk, word.U64.lo(init))
-  stat = vm.Def.main(bk, nanobend.Book.def(bk, word.U64.lo(main)))
+  stat = vm.Def.main(True{}, bk, nanobend.Book.def(bk, word.U64.lo(main)))
   +fits = exec.Exec.inst.fits(bk, d, stat)
   +addr = hash.Hash.with(exec.Exec.self(e), salt)
   +at = state.State.get(exec.Exec.tree(e), addr)
@@ -11916,6 +11916,23 @@ def Exec.done_lows(
       )
 
 # So does a step of the run: the IO that the last main gave is followed.
+def Exec.select_lows(balance: Maybe<&2, word.U64>, actn: nanobend.Val, +e: exec.Exec, -n: Nat) -> (
+  Exec.low(e, n) -> Exec.lows(exec.Exec.select(balance, actn, e), n)
+):
+  match balance actn:
+    case None{} a:
+      Exec.actn_lows(a, e, 0n, n)
+    case Some{_} nanobend.VInj{_, False{}, a}:
+      Exec.actn_lows(a, e, 0n, n)
+    case Some{coin} nanobend.VInj{_, True{}, _}:
+      Exec.answer_low(e, [coin], n)
+    case Some{_} nanobend.VOne{}:
+      a => Unit{}
+    case Some{_} nanobend.VNum{_}:
+      a => Unit{}
+    case Some{_} nanobend.VTup{_, _, _}:
+      a => Unit{}
+
 def Exec.step_exec_lows(
   +e: exec.Exec,
   +actn: nanobend.Val,
@@ -11929,9 +11946,10 @@ def Exec.step_exec_lows(
   -O = Exec.Out()
   -call = {x => exec.Exec.call(x) : E -> O}
   -w = exec.Call.keep(exec.Exec.calls(e), stat)
+  +balance = exec.Call.balance(exec.Exec.book(e), exec.Exec.calls(e))
   +x = exec.Exec.keep(e, stat)
-  a => Exec.bind_lows(exec.Exec.actn(actn, x, 0n), call, n)(
-    Exec.actn_lows(actn, x, 0n, n)(Exec.wait_low(e, w, n)(a))
+  a => Exec.bind_lows(exec.Exec.select(balance, actn, x), call, n)(
+    Exec.select_lows(balance, actn, x, n)(Exec.wait_low(e, w, n)(a))
   )(
     +y => b => Exec.call_lows(y, n)(b)
   )
@@ -12162,7 +12180,7 @@ def Tx.reached_low(
     case nanobend.Body{+b, Some{+last}} Some{vm.Reach{next, left}}:
       -L = exec.Land
       -P = {l => Land.low(l, n) : L -> Type}
-      main = exec.Tx.apply.main(b, vm.Def.main(b, last))
+      main = exec.Tx.apply.main(b, vm.Def.main(False{}, b, last))
       +zero = word.U64.zero()
       stat = nanobend.Val.sign(nanobend.VOne{}, False{})
       wait = {[exec.Call{from, from, zero, zero, stat}] : List<&2, exec.Call>}
@@ -13660,7 +13678,7 @@ def Exec.inst_go_all(
       +size = word.U64.from_u32(nanobend.Book.size(bk))
       +known = word.U64.is_lt(main, size) && word.U64.is_lt(init, size)
       +d = nanobend.Book.def(bk, word.U64.lo(init))
-      stat = vm.Def.main(bk, nanobend.Book.def(bk, word.U64.lo(main)))
+      stat = vm.Def.main(True{}, bk, nanobend.Book.def(bk, word.U64.lo(main)))
       +fits = exec.Exec.inst.fits(bk, d, stat)
       seed = hash.Bytes.push_hash(bytes.BNil{}, exec.Exec.self(x0))
       +addr = hash.Hash.of(bytes.Bytes.push_u64(seed, salt))
@@ -13961,6 +13979,23 @@ def Exec.actn_all(
       Exec.actn_all(v, e, 4n+w, k)
 
 # An Exec: the action is done, and the main called again.
+def Exec.select_all(balance: Maybe<&2, word.U64>, actn: nanobend.Val, +e: exec.Exec, -k: word.U64) -> (
+  Exec.at(Run.good(k), e) -> Exec.all(exec.Exec.select(balance, actn, e), Run.good(k))
+):
+  match balance actn:
+    case None{} a:
+      Exec.actn_all(a, e, 0n, k)
+    case Some{_} nanobend.VInj{_, False{}, a}:
+      Exec.actn_all(a, e, 0n, k)
+    case Some{coin} nanobend.VInj{_, True{}, _}:
+      Exec.answer_at(e, [coin], Run.good(k))
+    case Some{_} nanobend.VOne{}:
+      a => Unit{}
+    case Some{_} nanobend.VNum{_}:
+      a => Unit{}
+    case Some{_} nanobend.VTup{_, _, _}:
+      a => Unit{}
+
 def Exec.step_exec_all(
   +e: exec.Exec,
   +actn: nanobend.Val,
@@ -13974,9 +14009,10 @@ def Exec.step_exec_all(
   -O = Exec.Out()
   -q = Run.good(k)
   -call = {x => exec.Exec.call(x) : E -> O}
+  +balance = exec.Call.balance(exec.Exec.book(e), exec.Exec.calls(e))
   +x = exec.Exec.keep(e, stat)
-  a => Exec.bind_all(exec.Exec.actn(actn, x, 0n), call, q, q)(
-    Exec.actn_all(actn, x, 0n, k)(Exec.keep_at(e, stat, k)(a))
+  a => Exec.bind_all(exec.Exec.select(balance, actn, x), call, q, q)(
+    Exec.select_all(balance, actn, x, k)(Exec.keep_at(e, stat, k)(a))
   )(
     +x => b => Exec.call_all(x, q)(b)
   )
@@ -66680,3 +66716,17 @@ def laws.walk_grows(p, hash, time, more):
       a, b, c, d, e, f, _, g, h, i, j, k, l, m, n, o, q, r, s, t, v
     }:
       ({==}, ({==}, ({==}, ({==}, {==}))))
+
+def laws.balance_answer(e, coin, loc):
+  {==}
+
+def laws.balance_legacy(e, actn):
+  {==}
+
+def laws.balance_forward(e, coin, loc, actn):
+  {==}
+
+def laws.balance_body(book, body):
+  match body:
+    case exec.Call{_, _, word.U64{_, _}, _, _}:
+      {==}
