@@ -3803,7 +3803,7 @@ static void tree_emit(u32 f, u32 t, Path p, u32 plus) {
 static u32 call_emit(Term* m, Path* p, u32 last) {
   u32 f    = m->x;
   u32 to   = FUNS[f].tree;
-  u32 mark = last ? 1 : LISTS_LEN;
+  u32 mark = LISTS_LEN;
   u32 up   = last ? 0 : p->top++;
   u32 way  = p->way;
   p->way = way ?: up;
@@ -3829,7 +3829,7 @@ static u32 call_emit(Term* m, Path* p, u32 last) {
   p->top = p->top > up + n ? p->top : up + n + 1;
   src[at[n] - 1] = m->a ? term_emit(of[n], p) : p->top++;
   to      = n ? TERMS[to].a : to;
-  p->cell = cells_drop(p->cell, p->way, mark);
+  p->cell = last ? 0 : cells_drop(p->cell, p->way, mark);
   p->way  = way;
   u32 d = moves_emit(up + 1, src, n + 1, p);
   // The call is paid after its moves: by then the path named every slot
