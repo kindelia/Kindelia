@@ -885,7 +885,10 @@ What the client does not do yet, and what is not decided.
    only while the blocks after it kept at most 2^27 cells anew, or if 2^15
    divides its height [M]: a reorg up to 2^15 deep replays under
    2^15 more, and the stored part stays under 3 times the largest state
-   held + 2^27 cells + one block's new.
+   held + 2^27 cells + one block's new. The count is an upper bound: a Tx
+   that fails "out of size" leaves no cell, but the cells it kept before
+   are counted. A count over the truth only drops a state sooner, so both
+   bounds hold for any count at or over it (by reading, not run) [M].
 9. **Lines longer than a walk.** Why: who out-works a network's first 18
    hours once could else hold every new node on his line. They are
    followed by marks (section 10).
