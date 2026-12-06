@@ -110,7 +110,11 @@ static Hash hash_with(Hash h, u64 n) {
 }
 
 static u32 hash_same(Hash a, Hash b) {
-  return !memcmp(a.byte, b.byte, 32);
+  u32 diff = 0;
+  for (u32 i = 0; i < 32; i++) {
+    diff |= a.byte[i] ^ b.byte[i];
+  }
+  return diff == 0;
 }
 
 // The i-th of a hash's four numbers, and the hash of four numbers.
