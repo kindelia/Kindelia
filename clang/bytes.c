@@ -54,9 +54,15 @@ static u64 time_ms(void) {
 // -----
 
 static void bytes_push(Bytes* b, const void* data, u64 size) {
-  if (b->size + size > b->room) {
+  if (size > b->room - b->size) {
+    if (size > (~(u64)0 - b->size) / 2) {
+      die("out of memory");
+    }
     b->room = 2 * (b->size + size);
     b->data = realloc(b->data, b->room);
+    if (!b->data) {
+      die("out of memory");
+    }
   }
   if (size) {
     memcpy(b->data + b->size, data, size);
@@ -75,7 +81,9 @@ static void bytes_print(Bytes* b, const char* fmt, ...) {
   va_start(ap, fmt);
   int n = vsnprintf(text, sizeof text, fmt, ap);
   va_end(ap);
-  bytes_push(b, text, (u64)(n < (int)sizeof text ? n : (int)sizeof text - 1));
+  if (n > 0) {
+    bytes_push(b, text, (u64)(n < (int)sizeof text ? n : (int)sizeof text - 1));
+  }
 }
 
 // Pushes text as the inside of a JSON string.
