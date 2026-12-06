@@ -47,7 +47,8 @@ import ./http.bend as http
 # -----
 
 # An option: its name, and its value, the one given or else this one.
-# One that is OFF takes no value: given, it is ON.
+# One whose default is OFF takes no value, however often it is given:
+# each time, it is ON.
 type Opt is Data:
   Opt{name: String, value: Maybe<&2, String>}
 
@@ -177,6 +178,19 @@ def Opt.numb(opts: List<&2, Opt>, name: String) -> word.U64:
   text = Maybe.default(&2, String, Opt.text(opts, name), "")
   word.U64.numb(text, 10)
 
+# Whether a default is the flag's: OFF, not a text a word already gave.
+def Opt.bare.of(found: Maybe<&2, String>) -> Bool:
+  match found:
+    case Some{value}:
+      String.eq(value, OFF())
+    case None{}:
+      False{}
+
+# Whether the option of this name takes no value. That is its default,
+# not the value a word already gave it: OFF at the start, ON once given.
+def Opt.bare(name: String) -> Bool:
+  Opt.bare.of(Opt.value(Opt.find(OPTS(), name)))
+
 # The options with this value for a name.
 def Opt.set(opts: List<&2, Opt>, +name: String, +value: String) ->
   List<&2, Opt>:
@@ -254,10 +268,10 @@ def Args.read.opt(
   match o:
     case None{}:
       Fail{String.append("unknown option ", w)}
-    case Some{Opt{name, value}}:
-      +off = String.eq(Maybe.default(&2, String, value, "?"), OFF())
-      want = Bool.pick(Maybe<&2, String>, off, None{}, Some{w})
-      rest(want, Bool.pick(Args, off, Args.read.set(a, w, ON()), a))
+    case Some{Opt{name, _}}:
+      +bare = Opt.bare(name)
+      want = Bool.pick(Maybe<&2, String>, bare, None{}, Some{w})
+      rest(want, Bool.pick(Args, bare, Args.read.set(a, w, ON()), a))
 
 def Args.read.one(
   +w: String,
