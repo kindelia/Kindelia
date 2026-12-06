@@ -132,3 +132,40 @@ are not directly comparable with the separate C map benchmark or an
 end-to-end block budget. The activation gate remains a matched C/Bend
 measurement on identical retained state and blocks, with the map and Book
 costs isolated and new-process and subsequent admissions both measured.
+
+### Matched live-admission diagnostic
+
+`BEND=/path/to/bend bash examples/post-state-v1/matched.sh` generates the
+blocks locally and replays the **same bytes** in the C validator and the
+Bend 2.0.40 CLI. It fails on any difference in the admission traces,
+including block IDs, accepted tip, rejection flag, map digest and Book
+digest. The C input uses an anonymous temporary chain store. Bend uses its
+in-memory live-admission path. Both validate supplied blocks without using
+the precomputed signature keys in the fixture store. Time excludes input
+framing, process startup, mining, trace output and the diagnostic digest
+reads after admission. The trace after each measurement can affect later
+cache and allocator state, as can host scheduling. These are wall-clock
+medians, not pure CPU time or a production throughput test.
+
+| Selected case | Runs | C x86-64 (GCC 14.2) | Bend 2.0.40 CLI |
+| --- | ---: | ---: | ---: |
+| First empty block in a fresh process | 5 | 0.29 ms | 34 ms |
+| One transaction, two payments | 5 | 7.40 ms | 1,465 ms |
+| Empty block in the same process (small sequence) | 5 | 0.03 ms | 9 ms |
+| Eight transactions, 32 payments, 16,384 declared bytes | 3 | 102.33 ms | 11,703 ms |
+| Empty block immediately after that byte-full block | 3 | 0.06 ms | 52 ms |
+
+The byte-full block is 15,976 bytes on the fixture wire, below the work
+ceiling. Its observed ranges were 63.83–104.28 ms in C and 10,862–12,426 ms
+in the Bend CLI. The short fixture contains 11 blocks including controlled
+reorg/invalid-claim cases; the byte-full fixture contains 39 valid blocks.
+Time samples for rejected/side-branch blocks are not in the summary table.
+
+This comparison does **not** attribute the difference to state hashing:
+admission also includes block processing, signature opening and execution.
+It is **not** a native Bend result; the local toolchain lacked the required
+Clang for the native Bend build. Keep the profile opt-in. The remaining
+performance gate is native Bend admission under matched workloads, with
+signature, execution, map and Book costs separated at realistic state
+sizes. No claim about hitting the one-second target follows from this
+diagnostic.
