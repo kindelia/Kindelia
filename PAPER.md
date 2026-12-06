@@ -148,8 +148,8 @@ This speed involves three deliberate tradeoffs:
   with bit encoding). Kindelia optimizes for fast, heavy on-chain computation
   rather than base-layer payment count.
 - **Higher orphan rate:** At 1-second proof-of-work blocks, network simulations
-  show roughly 15% orphaned blocks across global links, lowering the honest
-  mining threshold from 50% to about 46%.
+  show roughly 15% orphaned blocks across global links, lowering the
+  hashpower an attacker needs from 50% to about 46%.
 - **Full nodes only:** There are no light clients. Chain growth is capped at
   517 GB per year (16 KiB/s), and replaying a year of completely full blocks
   takes about 5 weeks on one CPU core.
@@ -211,8 +211,9 @@ units.
 - **Book:** Append-only table of published types, functions, and constants,
   indexed from 0. Code references entries by index (`@12`); there are no global
   names.
-- **Account:** Address is the hash of its initial public key. Created on first
-  receipt of coin. `key` is the public key required for its next transaction.
+- **Account:** Address is its initial public key, `key` of Section 3.2.
+  Created on first receipt of coin, with `key` set to the address. `key` is
+  the public key required for its next transaction.
 - **Contract:** Address is `H(maker, salt)` (40 bytes, where `maker` is the
   transaction sender or calling contract). `main` is its Book entry index and
   `stat` is its single typed state value.
