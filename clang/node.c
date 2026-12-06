@@ -28,8 +28,8 @@
 // it. A Tx that comes builds no block: the block being built is built by
 // the second's tick, or by a new best block, and only by a node that
 // mines: no other runs a body that no block holds. A Tx that a peer says
-// waits at that peer, 16 blocks' bytes at the most, and a node takes the
-// first of each peer between two readings of the socket: so no peer's Txs
+// waits at that peer, 16 blocks' bytes at the most, and a node takes one,
+// the peers in turn, when its socket holds no packet: so no peer's Txs
 // keep it from the blocks that come.
 //
 // A node hears its peers alone, but for a hello and a question that says
@@ -605,13 +605,14 @@ static u32 node_tx(Node* n, const u8* data, u64 size, Addr* from) {
   return 1;
 }
 
-// Takes the first Tx that waits at each peer: so between two readings of
-// the socket a node opens one signature a peer, whatever the peers say, and
-// loses no Tx for it. Returns whether a Tx still waits.
+// Takes the first Tx that waits at one peer, the peers in turn: so a call
+// opens one signature, whatever the peers say, and a Tx waits 64 such at
+// most. The loop calls it when the socket holds no packet: Txs said as
+// fast as a node reads are not taken. Returns whether it took one.
 static u32 node_turn(Node* n) {
-  u32 left = 0;
-  for (u32 i = 0; i < n->net.size; i++) {
-    Peer*  p = &n->net.peers[i];
+  static u32 next;
+  for (u32 i = 0; i < 64; i++) {
+    Peer*  p = &n->net.peers[next++ % 64];
     Bytes* b = &p->waits;
     if (b->size) {
       Reader r    = {b->data, b->size, 0};
@@ -619,10 +620,10 @@ static u32 node_turn(Node* n) {
       node_tx(n, r.data, size, &p->addr);
       memmove(b->data, r.data + size, r.size - size);
       b->size = r.size - size;
-      left   |= b->size > 0;
+      return 1;
     }
   }
-  return left;
+  return 0;
 }
 
 // Whether the block of this hash is wanted: it is the next of a walk.
