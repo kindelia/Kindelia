@@ -311,7 +311,15 @@ A run pays 2^7 work before each read of an old cell: a pair taken apart
 `λ{}` goes on to. A cell read twice pays twice; a copy or an erasure of an
 old value reads nothing, and pays nothing, nor does a `λ{}` whose arm starts
 with `λ-`; but a call that hands nothing reads the pairs of its function's
-shape first (gap 23), erased after or not.
+shape first, erased after or not.
+
+A function's shape is the pairs of its argument, none under a sign, that an
+arm opens with `λ!` and that every arm written opens or erases: what is
+under a pair that an arm erases is not of it. A same-file call whose
+argument writes every pair of the shape hands them, unborn; else all pairs
+written are born. An `@N` call and a Tx's own hand nothing; a call that
+hands nothing reads the shape's pairs at entry, in the order written (a
+pair, then its first part, then its second).
 
 A run's own cells are priced by the far rule [T: the model; M: its
 numbers]. A cell's read is free while the cell is fresh, one of the last
@@ -973,17 +981,11 @@ What the client does not do yet, and what is not decided.
 
     The number of a cell is the language's [M], built: the cells born
     before it (a pair after its parts, a first sign after what is under
-    it), none written into an opened pair's cell. A function's shape:
-    the pairs of its argument, none under a sign, that an arm opens with
-    `λ!` and every arm written opens or erases, itself: what is under a
-    pair that an arm erases is not of it. So each arm meets each pair of
+    it), none written into an opened pair's cell. A function's shape and
+    what a call hands are section 6's; so each arm meets each pair of
     the shape with one counted λ before its body, which pays the reads
-    of a call that hands nothing and its 2 slots of stack a pair. A
-    same-file call whose argument writes them all hands them, unborn;
-    else all written are born. An `@N` call and a Tx's own hand nothing;
-    a call that hands nothing reads the shape's pairs at entry, in the
-    order written. Cost (the
-    engine owner's 24 benches, arm64 / x86-64): runs take 1.16 / 1.32
+    of a call that hands nothing and its 2 slots of stack a pair. Cost
+    (the engine owner's 24 benches, arm64 / x86-64): runs take 1.16 / 1.32
     times as long (worst 2.1 / 3.2), peak memory 2.1 times; their
     answers and work the same.
 24. **A teller names whom it likes.** Why: an attack on joiners: who
