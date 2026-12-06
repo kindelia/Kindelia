@@ -808,7 +808,10 @@ static u32 node_block(Node* n, const u8* data, u64 size, Peer* from) {
   Hash   prev;
   u32    took = node_add(n, data, size, head);
   if (took == LONE || took == WAIT || took == SOON) {
-    node_hold(n, data, size, head_hash(head));
+    Hash hash = head_hash(head);
+    if (!node_holds(n, hash)) {
+      node_hold(n, data, size, hash);
+    }
   }
   if (from && took >= HAVE && took <= WAIT) {
     memcpy(prev.byte, head, 32);
