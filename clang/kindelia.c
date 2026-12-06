@@ -147,8 +147,22 @@ static const char* opt_text(const char* name) {
   return opt_find(name)->value;
 }
 
+// The number that a word writes in decimal, or with `hex` also in hex
+// after "0x", as a program writes one. Dies unless the word is all of one,
+// under 2^64.
+static u64 numb_read(const char* word, u32 hex) {
+  char* end;
+  hex   = hex && word[0] == '0' && word[1] == 'x';
+  errno = 0;
+  u64 n = strtoull(word, &end, hex ? 16 : 10);
+  if (!isdigit((u8)*word) || errno || *end) {
+    die("not a number: %s", word);
+  }
+  return n;
+}
+
 static u64 opt_numb(const char* name) {
-  return strtoull(opt_text(name), NULL, 10);
+  return numb_read(opt_text(name), 0);
 }
 
 // Args
@@ -172,6 +186,12 @@ static Args args_read(int argc, char** argv) {
     if (o == opt_find("--peer")) {
       a.peer[a.peers++] = o->value;
     }
+  }
+  // Each option that takes a number is read now, before any is used.
+  const char* numbs[] = {"--port", "--http", "--threads", "--fee", "--work",
+                         "--size"};
+  for (u32 i = 0; i < 6; i++) {
+    opt_numb(numbs[i]);
   }
   a.work = opt_numb("--work");
   return a;
@@ -527,13 +547,21 @@ static u64 wallet_room(Args* a, const char* hex) {
        : a->cells;
 }
 
-// A number of Ki, as "12" or "0.5", in units.
+// A number of Ki, as "12" or "0.5", in units. Dies unless the word is all
+// of one, with 6 decimals at most, under 2^64 units: a payment is signed
+// once, so a word that reads as another number must not be sent.
 static u64 wallet_units(const char* ki) {
   char* dot;
-  u64   units = strtoull(ki, &dot, 10) * KI;
-  u64   place = KI / 10;
-  for (dot += *dot == '.'; isdigit((u8)*dot); dot++, place /= 10) {
+  u64   whole = strtoull(ki, &dot, 10);
+  u64   units = whole * KI;
+  u64   place = KI;
+  dot += *dot == '.' && isdigit((u8)dot[1]);
+  for (; place > 1 && isdigit((u8)*dot); dot++) {
+    place /= 10;
     units += (u64)(*dot - '0') * place;
+  }
+  if (!isdigit((u8)*ki) || whole >= UINT64_MAX / KI || *dot) {
+    die("not a number of Ki: %s", ki);
   }
   return units;
 }
@@ -559,7 +587,7 @@ static void wallet_data(Bytes* b, Args* a, u32 from) {
         bytes_print(b, "+(%llu, ", hash_numb(addr, k));
       }
     } else {
-      bytes_print(b, "+(%llu, ", strtoull(a->word[i], NULL, 0));
+      bytes_print(b, "+(%llu, ", numb_read(a->word[i], 1));
       size++;
     }
   }
@@ -631,12 +659,13 @@ int main(int argc, char** argv) {
   if (!strcmp(verb, "make") && a.size >= 3) {
     Hash wallet = wallet_read(opt_text("--wallet"));
     Hash maker  = sign_key(wallet_nth(wallet, 0));
-    u64  salt   = strtoull(a.word[2], NULL, 0);
-    printf("contract %s\n", hash_text(hash_with(maker, salt)));
-    bytes_print(&actn, "+-(%llu, %llu, %llu, ", strtoull(a.word[0], NULL, 0),
-                strtoull(a.word[1], NULL, 0), salt);
+    u64  run    = numb_read(a.word[0], 1);
+    u64  init   = numb_read(a.word[1], 1);
+    u64  salt   = numb_read(a.word[2], 1);
+    bytes_print(&actn, "+-(%llu, %llu, %llu, ", run, init, salt);
     wallet_data(&actn, &a, 3);
     bytes_print(&actn, ")");
+    printf("contract %s\n", hash_text(hash_with(maker, salt)));
     return wallet_send(&a, wallet_body(&actn));
   }
   // A Defn pays cells for its file's numbers, definitions and types. A key
