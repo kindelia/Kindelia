@@ -57,16 +57,7 @@ A rule with no mark follows from the marked ones.
 | difficulty | doubles per 2^10 blocks ahead of the clock | T |
 | D0 | 2^32 = 2^level; mainnet level 32 | T |
 | start | mainnet's first second: a launch-day constant, NOT SET | T |
-| call of a main | 2^10 work | U |
-| Send | 2^12 work | U |
-| Inst | 2^13 work | U |
-| map node met | 2^7 work | M |
-| Defn | its file's reach: 2^12 work, and 2^9 per number of code | M |
-| Hash | 2^8 work per number hashed | M |
-| kept read | 2^7 work per read of an old cell by a run | M |
-| cold read | 2^8, against the work: a run's far cell | M |
-| keep | 2^8 work per new cell that a Tx leaves in the state | M |
-| reach | 2^12 work per file, 2^6 per byte of its text, once a Tx | M |
+| prices | the cost table (section 6) | M |
 | cell | 16 bytes of size | T |
 | run's stack | 2^33 bytes: a run that touches the next ends | U |
 | file | under 2^16 bytes | U |
@@ -250,17 +241,35 @@ give 0. `==` and `<` give `+$` if it holds, `-$` if not. Calls are strict.
 
 ### Work
 
-A run counts its work one by one, each count before what it counts [T]:
+A run counts its work one by one, each count before what it counts [T].
+The cost table holds every price the client charges. Taelin has not
+reviewed it: each row is [M] (the unit 1 of a pure step is his [T]). Its
+ns are one M4 core / one Ryzen 9 7900X core, Dec 4 and 5: in cache for a
+pure step, at its worst for the rest. These prices miss the 0.2 s bar
+(gap 23).
 
-| what | work |
-|---|---|
-| a λ that takes a value: `λx.` `λ-x.` `λ+x.` `λ$` `λ!` `λ{}` | 1 [T] |
-| an operation on numbers | 1 [T] |
-| each pair, each sign, each number written | 1 [T] |
-| a `λ+x.` variable's uses but one, operand or not, on the path run | 1 [U] |
-| a call that is not its body's last | 1 [U] |
-| a call that is its body's last, a `$`, an erasure | 0 |
-| each read of an old cell (below) | 2^7 [M] |
+| what | work | ns |
+|---|---|---|
+| a λ takes a value (`λx.` `λ-x.` `λ+x.` `λ$`) | 1 [M] | 0.224 / 0.179 |
+| `λ!` on a pair handed over; on a cell | 1 [M] | 0.027 / 0.033; 0.389 / 1.06 |
+| `λ{}` picks an arm; the arm misguessed | 1 [M] | 0.111 / 0.095; 2.52 / 2.03 |
+| `+ - * *^ & \| ^ << >> == <` | 1 [M] | at most 0.590 / 0.627 |
+| `/`; `%` | 1 [M] | 1.51 / 2.74; 3.14 / 2.91 |
+| a number, sign or pair written | 1 [M] | at most 0.413 / 0.554 |
+| a `λ+x.` variable's use past the first | 1 [M] | 0.000 / 0.001 |
+| a call that is not its body's last | 1 [M] | 0.422 / 0.779 |
+| a last call, `$`, an erasure | 0 [M] | at most 0.223 / 0.179 |
+| a constant's last mention | 0 [M] | 0.47 / 0.40 |
+| a read of an old cell; a map node met | 2^7 [M] | 46 / 64 |
+| a cold read (against the work, not on top) | 2^8 [M] | 622 / 841 |
+| a new cell a Tx leaves in the state | 2^8 [M] | 55 / 63 |
+| a number hashed by Hash | 2^8 [M] | 36 / 40 |
+| a main called | 2^10 [M] | 626 / 697 |
+| Send; Inst | 2^12; 2^13 [M] | 5,250; 5,160 |
+| a file reached, once a Tx; a byte of it | 2^12; 2^6 [M] | 53.6 / 62.0 a byte |
+| Defn: its reach; a number of its code | 2^12; 2^9 [M] | 290 / 131 |
+| a signature opened (14 a block at most) | 0 [M] | 1.8 ms |
+| heap, stack page first touched; far code | none | 391 / 910; 483 / 1,510; 57 |
 
 - A `λ{}` counts 1, and the λ of the arm it goes to counts its own.
 - A pair or a sign in a call's argument counts, and so does a number that
@@ -707,20 +716,7 @@ request or to write an answer: 16 connections, a request under 2^16 bytes, an
 answer written as its socket takes it, and a connection closed once it is 2 s
 old and stands still [M].
 
-The JSON's fields. `/info`: `start level clock blocks book pool peers mining
-mine best` (a block). A block: `height hash prev time nonc mine count bytes
-difficulty reward bad line` (`nonc` in quotes), and `txns` in `/block/X`. A
-Tx: `hash from next fees work size bytes body`; `height` when `/tx` or `/txs`
-found it in a block (they look in the pool and the line's last 256
-blocks); `why` when it ran in one of those (empty: its body did not fail);
-`used` in `/pool`. `/entry`: `addr coin kind`, and `key` of an `account`,
-`main cells stat` of a `contract`, no more of a `none`. `/book`: files, each
-`from size names text`. `POST /tx` takes the Tx's bytes as hex text and
-answers `ok why`, and `hash` if ok; `POST /check` takes the file's text and
-answers `ok from size names why`. `stat` is the state's text: `$` the unit,
-`-` or `+` before what a sign holds, `(a,b)` a pair, with no space and each
-pair in its own brackets, a number in decimal; cut at 65,535 bytes. `Data`
-of 1 and 2 is `+(1,+(2,-$))`.
+The JSON's fields are named in `clang/http.c`.
 
 **Wallet** [U]. Secret `n` is `H(wallet | start | level | n)`, 56 bytes
 hashed, each number 8 [M]: its node's `/info` names the network, so one
@@ -784,14 +780,6 @@ of gap 4: no other was tried. The tests are not in the repository.
 - **A copy and a non-last call count 1** [U]: without them 11 lines took 28
   bytes of stack per work; with them it is measured under 16 on
   29,524 fuzzed programs (not proved).
-- **Prices of actions** [U]: each covers its step's time on a state of a
-  million accounts; a block full of any one action took 0.05 to 0.27 s
-  on 20,000 accounts.
-- **Prices of kept memory** [M]: no cache holds a kept cell, so each touch
-  is a miss: a read took up to 103 ns, a map node met 110 to 158, a number
-  hashed out of a state 124, a keep onto cells let go 106 to 116 a cell.
-  Plain work is 0.6 to 1 ns a count: 2^7 for the first two, 2^8 for the
-  others (gap 23).
 - **Defn pays size too** [U]: the Book is state.
 - **A map where an entry costs the same anywhere** [U]: with a node per
   shared bit, two near addresses cost 250 cells, paid by the second.
@@ -835,10 +823,6 @@ Runs were timed before births (gap 23).
   s in 3.6 GB (a Ryzen 1.01 s).
 - Difficulty, power x 10: one block a second again after 55 min; x 0.1:
   1 h 49 min; x 0.001: 3 h 50 min. Steady: within 0.94 to 1.07 of power.
-- Against Ethereum (60 M gas per 12 s): blocks 12 times sooner; 2^28
-  against 1.67 M additions a second, about 160 times; payments 12 a second
-  against 238 at its limit, 20 times FEWER. The cause: the 1,024-byte
-  signature and the 16 KiB block.
 - A signature made, or opened: 1.8 ms each (before it is made, about
   1,000 salts are tried: not timed).
 - A key: 8,160 hashes, 3.6 ms. A file's load: 340 us of fixed time.
@@ -875,13 +859,17 @@ What the client does not do yet, and what is not decided.
    compiler's bug can split nodes.
 5. **State on disk.** Why: a node whose state outgrows its memory ends.
    One mapped file is agreed [T], not built. The state lives in memory
-   (at most 2^30 - 2^18 stored cells of 28 bytes, 30 GB; 16 GB hold 571
-   million; past it the process ends, no verdict). The tree is on disk
+   (at most 2^37 - 2^18 stored cells of 28 bytes; 16 GB hold 571
+   million). `nanobend: out of memory` is printed only where the process
+   itself finds a bound: the kept cells' cap, the rooms' cap, the code
+   room, or a reservation or allocation that the system refuses. When
+   the machine's memory ends first, the system ends the process, with no
+   line. A start replays the blocks file. A node needs 26 TB of address
+   space; with less it ends at its start, with a line. The tree is on disk
    [M]: a year of empty blocks starts in 118 s in 10 MB; in memory,
    111 s in 5.4 GB, over the testnet's 4.
-6. **Prices are first values.** Why: a price too low is a slow block,
-   and one too high a fee for nothing. They come from two machines (an
-   M4, a Ryzen 9 7900X).
+6. **Prices** are first values: see the cost table (section 6) and
+   gap 23.
 7. **Mainnet's `start` is not set.** Why: a first difficulty too low
    gives the first blocks away. D0 = 2^32 is audited by reading and
    simulation, not proved. Not audited: rival miners with delay. On 64
@@ -936,7 +924,7 @@ What the client does not do yet, and what is not decided.
     stop a peer's blocks whenever Txs flow.
 20. **Stored cells lie in no order** (a contract can scramble its
     state's). Why: each read of the state is a miss of the cache, and is
-    priced so (section 11): the worst Tx found takes 0.21 s (computed).
+    priced so (the cost table): the worst Tx found takes 0.21 s (computed).
 21. **Anyone can deepen the map over an address.** Why: an attack on one
     account's fees. Sends of 0 coin to addresses that share its first
     bits add up to 256 nodes. A Tx that changes its entry then pays
@@ -945,24 +933,19 @@ What the client does not do yet, and what is not decided.
     takes its memory, 3.6 GB at the first full-work Tx that builds 235 M
     cells, none at the second (lab).
 23. **Work does not bound time.** OPEN. Why: a block must be checked in
-    well under its second, and one Tx can hold a node 3.4 s: a read
-    is 3 work at 0.5 ns or at 100. Seconds for one Tx of 2^28 work (M4 /
-    Ryzen):
-
-        cells read in the order made             0.17 / 0.21
-        a run's cells, read cold                 0.63 / 0.96
-        the same, hot (2^8 pages)                0.89 / 1.22
-        code far apart, run with no call         1.9  / 2.5
-        calls among functions far apart          1.7  / 3.4
-
-    No cap on a Tx may cure them [T]: work must follow time, so what is
+    well under its second. At the cost table's prices the worst block
+    found, a walk of old cells' reads, takes 0.905 s on the M4 and 2.59
+    s on the Ryzen, and 68 of 99 programs tried take over 0.2 s on the M4
+    (one agent, Dec 5). A table that holds 0.2 s on both is measured,
+    not in this client: it costs a typical block about 3x.
+    No cap on a Tx may cure it [T]: work must follow time, so what is
     100 times slower costs 100 times the work, a fast program pays as
     today, and a block keeps 2^28. So the far rule (section 6) prices a
     run's cells, whose shuffled walk took 3.2 / 3.5 s. Its cost: the 24
     benchmarks pay the same work; those with few reads of older cells
     run within 1.05x (three on the Ryzen at 1.07 to 1.11x), those that
     walk them up to 1.22x (a 6 ms one 1.32x), two dense walks 2.2x,
-    under 0.7 s. A file's text is unpriced (the last two rows): a test
+    under 0.7 s. Far code is unpriced (the cost table's last row): a test
     at each entry cost honest code 6 to 9% [M], refused.
 
     The number of a cell is the language's [M], built: the cells born
