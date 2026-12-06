@@ -142,8 +142,8 @@ static Val map_set(Val map, u32 split, Hash addr, Val body, Val* old) {
   if (!leaf && val_fst(map) < split) {
     val_side(&whole, TYPE_MAP);
     val_side(&whole, TYPES[TYPE_MAP].b);
-    val_open(whole, TYPE_NODE, &bit, &one);
-    val_open(one, TYPES[TYPE_NODE].b, &zero, &one);
+    val_open(whole, &bit, &one);
+    val_open(one, &zero, &one);
     MET++;
     if (hash_bit(addr, bit)) {
       one = map_set(one, split, addr, body, old);
@@ -155,7 +155,7 @@ static Val map_set(Val map, u32 split, Hash addr, Val body, Val* old) {
   if (split == 256) {
     val_side(&whole, TYPE_MAP);
     val_side(&whole, TYPES[TYPE_MAP].b);
-    val_open(whole, TYPE_LEAF, &one, old);
+    val_open(whole, &one, old);
     return map_leaf(hash_val(addr), body);
   }
   one = map_leaf(hash_val(addr), body);
@@ -200,8 +200,8 @@ static Entry state_take(Val* root, Hash addr) {
   state_set(root, addr, (Entry){.kind = BUSY}, &old);
   val_side(&old, TYPE_BODY);
   val_side(&old, TYPES[TYPE_BODY].b);
-  val_open(old, TYPE_CONT, &e.coin, &old);
-  val_open(old, TYPE_OPEN, &e.main, &e.stat);
+  val_open(old, &e.coin, &old);
+  val_open(old, &e.main, &e.stat);
   return e;
 }
 

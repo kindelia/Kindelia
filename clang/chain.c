@@ -464,11 +464,7 @@ static u32 chain_add(Chain* c, const u8* data, u64 size, u32 want) {
   }
   u32 place = chain_push(c, l, slot);
   if (c->file) {
-    u8 len[8];
-    for (u32 i = 0; i < 8; i++) {
-      len[i] = (u8)(size >> 8 * i);
-    }
-    fwrite(len, 1, 8, c->file);
+    fwrite(&size, 1, 8, c->file);
     fwrite(data, 1, size, c->file);
     for (u64 i = 0; i < b.count; i++) {
       fwrite(tx_key(&b.txns[i]).byte, 1, 32, c->file);

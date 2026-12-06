@@ -1047,9 +1047,7 @@ static void node_mined(Node* n) {
   if (!done) {
     return;
   }
-  for (u32 i = 0; i < 8; i++) {
-    n->block.data[40 + i] = (u8)(nonc >> 8 * i);
-  }
+  memcpy(n->block.data + 40, &nonc, 8);
   Bytes block = {0};
   bytes_push(&block, n->block.data, n->block.size);
   node_block(n, block.data, block.size, NULL);

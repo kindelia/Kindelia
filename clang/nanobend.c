@@ -732,11 +732,9 @@ static u32  BOOK_LEN;
 static u32  BOOK_MAX;
 
 // Where an error jumps to, if a load or a run is on (TRAPPED), and why.
-// PATH is the command's file, if this is the command.
 static sigjmp_buf TRAP;
 static int        TRAPPED;
 static char       WHY[256];
-static const char* PATH;
 
 // The closed span under the loads' stack (stack_run).
 static char* DEEP;
@@ -749,9 +747,8 @@ static const char* const OPR_TEXT[] = {OPRS(X)};
 // =======
 
 // Says why, with the line of `at` if it is in the file at hand (NULL: no
-// line). With a load or a run on, in WHY, and jumps to TRAP. With none, or
-// in the command, whose file is PATH, on stderr, after that name, and the
-// process ends.
+// line). With a load or a run on, in WHY, and jumps to TRAP. With none, on
+// stderr, and the process ends.
 _Noreturn static void fail(const char* at, const char* fmt, ...) {
   u32 line = at && at >= SRC && at <= SRC_END;
   int n    = 0;
@@ -760,9 +757,9 @@ _Noreturn static void fail(const char* at, const char* fmt, ...) {
   }
   va_list ap;
   va_start(ap, fmt);
-  if (PATH || !TRAPPED) {
+  if (!TRAPPED) {
     fflush(stdout);
-    fprintf(stderr, line ? "%s:%u: " : "%s: ", PATH ?: "nanobend", line);
+    fprintf(stderr, line ? "nanobend:%u: " : "nanobend: ", line);
     vfprintf(stderr, fmt, ap);
     fprintf(stderr, "\n");
     exit(1);
@@ -779,7 +776,6 @@ _Noreturn static void fail(const char* at, const char* fmt, ...) {
 // another machine would not say it: the process says which, as nanobend's
 // own word, and ends.
 _Noreturn static void machine_die(const char* why) {
-  PATH    = NULL;
   TRAPPED = 0;
   fail(NULL, "%s", why);
 }
@@ -829,14 +825,12 @@ static void tables(u64 types, u64 defs, u64 bytes) {
 // and a variable a byte; and the tables that stay
 // get room for the file. Its own are not zeroed: an entry is whole from
 // where it is made; the first name and the first term, none, from here.
-// The bits' tables are for `most` bytes, if that is more.
-static void load_open(const char* text, u64 most) {
-  u64 n = strlen(text);
+static void load_open(const char* text) {
+  u64 most = strlen(text);
   memset(&L, 0, sizeof L);
-  if (n >= FILE_MOST) {
+  if (most >= FILE_MOST) {
     fail(NULL, "the program is too big");
   }
-  most = most > n ? most : n;
   u64   vars = most + 1;
   char* at   = malloc((most + 3) * (sizeof *NAMES + sizeof *TERMS +
                                     sizeof *FUNS + sizeof *ALIAS +
@@ -858,7 +852,7 @@ static void load_open(const char* text, u64 most) {
   NAMES[0] = (Name){0};
   TERMS[0] = (Term){0};
   SRC          = text;
-  SRC_END      = text + n;
+  SRC_END      = text + most;
   P            = text;
   NAMES_LEN    = 1;
   NAMES_MAX    = most + 3;
@@ -868,7 +862,7 @@ static void load_open(const char* text, u64 most) {
   L.types_from = TYPES_LEN;
   L.types_own  = ~0u;
   BOOK_BASE    = BOOK_LEN;
-  tables(TYPES_LEN + most + 2, BOOK_LEN + n, n);
+  tables(TYPES_LEN + most + 2, BOOK_LEN + most, most);
 }
 
 // Ends the load: its own tables are freed, and nothing is at hand.
@@ -902,14 +896,14 @@ static inline u32 val_loc(Val v) {
 }
 
 // The cell of the heap that v refers to.
-static inline Val* val_at(Val* heap, Val v) {
-  return heap + 2 * (u64)val_loc(v);
+static inline Val* val_at(Val v) {
+  return HEAP + 2 * (u64)val_loc(v);
 }
 
 // The chain that the box v holds: its cell's first word, or the row that
 // went up in v's own word (ROW2), which comes down full.
 static inline Val val_rest(Val v) {
-  return v & ROW2 ? FULL | (v >> (ROW + 1) & (FULL - 1)) : val_at(HEAP, v)[0];
+  return v & ROW2 ? FULL | (v >> (ROW + 1) & (FULL - 1)) : val_at(v)[0];
 }
 
 // Show
@@ -919,16 +913,13 @@ static inline Val val_rest(Val v) {
 // under its type, the second part of a pair whose first is being printed,
 // and NIL, the end of a pair. U, the sum shown before T, guesses the next,
 // looked up if wrong: a number's digits alternate two sums. A U64 is shown
-// in decimal. The text goes in SHOW, as far as it has room, or to stdout
-// if there is no SHOW.
+// in decimal. The text goes in SHOW, as far as it has room.
 static char* SHOW;
 static u64   SHOW_LEN;
 static u64   SHOW_MAX;
 
 static void show_put(char c) {
-  if (!SHOW) {
-    putchar_unlocked(c);
-  } else if (SHOW_LEN < SHOW_MAX) {
+  if (SHOW_LEN < SHOW_MAX) {
     SHOW[SHOW_LEN++] = c;
   }
 }
@@ -937,7 +928,7 @@ static void val_show(Val v, u32 t) {
   Val*  sp = FLOW;
   Type* U  = TYPES;
   for (;;) {
-    if (SHOW && SHOW_LEN >= SHOW_MAX) {
+    if (SHOW_LEN >= SHOW_MAX) {
       return;
     }
     Type* T = &TYPES[t];
@@ -947,7 +938,7 @@ static void val_show(Val v, u32 t) {
         t = v & 1 ? T->b : T->a;
         show_put("-+"[v & 1]);
         v = val_peel(v);
-        v = TYPES[t].tag == U64 ? val_at(HEAP, v)[0] : v;
+        v = TYPES[t].tag == U64 ? val_at(v)[0] : v;
         Type* S = T;
         T = U;
         U = S;
@@ -955,7 +946,7 @@ static void val_show(Val v, u32 t) {
       continue;
     }
     if (T->tag == AND) {
-      Val* cell = val_at(HEAP, v);
+      Val* cell = val_at(v);
       show_put('(');
       *sp++ = NIL;
       *sp++ = cell[1];
@@ -1628,24 +1619,24 @@ static u32 val_side(Val* v, u32 t) {
   u32 side = *v & 1;
   Val w    = val_peel(*v);
   u32 tag  = TYPES[side ? TYPES[t].b : TYPES[t].a].tag;
-  *v = tag == U64 ? val_at(HEAP, w)[0]
+  *v = tag == U64 ? val_at(w)[0]
        : tag == SUM && (w & ~HIGH) == UNIT ? val_rest(w) : w;
   return side;
 }
 
-// The two parts of the pair v, of type t.
-static void val_open(Val v, u32 t, Val* a, Val* b) {
-  *a = val_at(HEAP, v)[0];
-  *b = val_at(HEAP, v)[1];
+// The two parts of the pair v.
+static void val_open(Val v, Val* a, Val* b) {
+  *a = val_at(v)[0];
+  *b = val_at(v)[1];
 }
 
 // A pair's parts, one at a time.
 static Val val_fst(Val v) {
-  return val_at(HEAP, v)[0];
+  return val_at(v)[0];
 }
 
 static Val val_snd(Val v) {
-  return val_at(HEAP, v)[1];
+  return val_at(v)[1];
 }
 
 // The text of v, of type t, in the `room` bytes at text: cut if longer.
@@ -4152,7 +4143,7 @@ typedef struct {
 static void load_work(void* arg) {
   Load* l = arg;
   if (!sigsetjmp(TRAP, 1)) {
-    load_open(l->text, 0);
+    load_open(l->text);
     L.loose     = l->entry != NULL;
     L.types_own = l->entry ? FILE_MOST + 2 : L.types_own;
     u32 last    = file_parse();
