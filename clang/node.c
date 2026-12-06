@@ -636,8 +636,10 @@ static void node_hold(Node* n, const u8* data, u64 size, Hash hash) {
 }
 
 // Gives a block's bytes to the chain, as wanted if it is the next of a
-// walk. Of a block that is not taken now, *head is its head.
+// walk. Of a block that is not taken now, *head is its head. The job is
+// locked meanwhile: no miner works beside a block that is being applied.
 static u32 node_add(Node* n, const u8* data, u64 size, u8* head) {
+  pthread_mutex_lock(&n->job.lock);
   u32 took = chain_add(&n->chain, data, size, 0);
   if (took != TOOK && took != VOID) {
     block_head(data, size, head);
@@ -645,6 +647,7 @@ static u32 node_add(Node* n, const u8* data, u64 size, u8* head) {
   if (took == WAIT && node_wants(n, head_hash(head))) {
     took = chain_add(&n->chain, data, size, 1);
   }
+  pthread_mutex_unlock(&n->job.lock);
   return took;
 }
 
