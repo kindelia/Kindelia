@@ -360,14 +360,24 @@ def Http.info.mine(mine: Maybe<&2, hash.Hash>) -> String:
     case Some{mine}:
       String.append("\"mining\":1,", Json.hash("mine", mine))
 
+# The peers that proved they read what this node sends. A place in the
+# table is an address being followed: one given by hand is, before it
+# answers. It is a peer once its hello says this node's token back.
+def Http.known(peers: List<&2, net.Peer>) -> Nat:
+  match peers:
+    case Nil{}:
+      0n
+    case p <> peers:
+      +rest = Http.known(peers)
+      Bool.pick(Nat, net.Peer.known(p), Nat.add(1n, rest), rest)
+
 def Http.info(+n: node.Node, +name: String) ->
   node.Node & Maybe<&2, String>:
   +home = node.Node.get.home(n)
   +c = node.Node.get.chain(n)
   book = nanobend.Book.size(vm.Vm.book(chain.Chain.book(c)))
   pool = List.length(&2, node.Pend, node.Node.get.pool(n))
-  peers = node.Net.peers(node.Node.get.net(n))
-  peers = List.length(&2, net.Peer, peers)
+  peers = Http.known(node.Net.peers(node.Node.get.net(n)))
   clock = word.U64.div(node.Node.get.now(n), word.U64{1000, 0})
   text = String.concat([
     "{",
