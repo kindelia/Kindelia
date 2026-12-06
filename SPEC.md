@@ -724,8 +724,11 @@ signs on two. It never signs twice with one secret, and no block is final:
 so it keeps every Tx it signed, for ever, in a file of that network's own.
 Each command gives the node again, as it is and in order, every kept Tx
 whose secret the chain does not show used; a new Tx takes the secret after
-the last kept one's [M]. A last line that does not end was cut as it was
-written: it is no line, and the next is written in its place [M].
+the last kept one's [M]. A command whose body is that of a kept Tx in no
+block yet signs nothing, at any fee: given twice it pays once, and a stuck
+payment cannot be re-priced by typing it again [U]. A last line that does
+not end was cut as it was written: it is no line, and the next is written
+in its place [M].
 `deploy` asks `/check` first and signs nothing
 if the file is refused: a refused file would cost its fee; a file whose
 bytes alone no block can hold is not asked about. It asks for the size of
