@@ -767,14 +767,21 @@ static void node_best(Node* n, u32 was, const u8* data, u64 size, Addr* not) {
   node_fill(n, was);
 }
 
-// Tries the blocks held again, while any of them joins.
+// Tries the blocks held again, while any of them joins. One whose parent
+// is not known is left unread: the chain would leave it (LONE), for no
+// block of the tree lacks its parent there.
 static void node_held(Node* n) {
   for (u32 again = 1; again;) {
     again = 0;
     for (u32 i = 0; i < 64; i++) {
       Held h = n->held[i];
       u8   head[HEAD_BYTES];
+      Hash prev;
       if (!h.data) {
+        continue;
+      }
+      memcpy(prev.byte, h.data, 32);
+      if (chain_find(&n->chain, prev) == NOWHERE && !hash_zero(prev)) {
         continue;
       }
       n->held[i] = (Held){0};
