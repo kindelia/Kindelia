@@ -118,12 +118,14 @@ static u32 block_read(const u8* data, u64 size, Block* b) {
   b->nonc  = reader_u64(&r);
   b->mine  = reader_hash(&r);
   b->count = reader_u64(&r);
-  u32 ok   = !r.bad && b->count <= BLOCK_SIZE / TX_BYTES;
+  u32 ok   = !r.bad && size <= BLOCK_BYTES + BLOCK_SIZE
+          && b->count <= BLOCK_SIZE / TX_BYTES;
   b->txns  = ok ? malloc((b->count + 1) * sizeof *b->txns) : NULL;
   for (u64 i = 0; ok && i < b->count; i++) {
     Tx* tx = &b->txns[i];
     ok     = tx_read(&r, tx);
-    ok     = ok && tx->work <= BLOCK_WORK && tx->size <= BLOCK_SIZE;
+    ok     = ok && tx->work <= BLOCK_WORK && tx->size <= BLOCK_SIZE
+          && tx->size >= tx_bytes(tx);
     work  += ok ? tx->work : 0;
     used  += ok ? tx->size : 0;
   }
