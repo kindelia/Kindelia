@@ -1,0 +1,34 @@
+# Local draft. Install under .github/workflows/ only once authorized.
+# Place check_emitter.py and run-native.sh beside each other in the harness path.
+name: NanoBend native fixture parity
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fixture:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            arch: x86_64
+          - runner: ubuntu-24.04-arm
+            arch: aarch64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+          path: harness
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          repository: kindelia/Kindelia
+          ref: f26054df9c9fa440e6b940c28e9365eec4f4b0e5
+          persist-credentials: false
+          path: upstream
+      - name: Run pinned fixtures
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: bash harness/examples/nanobend-stack/run-native.sh "$EXPECTED_ARCH" upstream
