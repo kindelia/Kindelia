@@ -50,26 +50,38 @@ replay at equivalent trust and practical cost before freezing the format.
 
 ## Implementation and merge gate
 
-This branch contains an **opt-in C reference implementation**, not an
-activation. The default C build and the Bend node retain the existing
-wire format. In the candidate C build, the miner installs the claimed
-root in the block, the validator rejects a mismatch before committing
-the result, and the verifier checks an address witness against the
-accepted header. The separate Bend implementation currently covers the
-canonical map digest, not acceptance of the candidate block format.
+C selects the candidate with `-DKIND_POST_STATE_V1`. For Bend 2.0.40,
+copy the `bend/` directory into an isolated build and copy
+`examples/post-state-v1/profile.bend` over its `bend/profile.bend`
+before invoking the ordinary `bend/kindelia.bend` entry point. Both
+defaults use section 9 of SPEC.md. Use a separate block directory for
+each build profile.
 
-Run `bash examples/post-state-v1/check.sh`. Set `BEND` to a Bend 2.0.40
-binary to compare a C/Bend digest vector. The C replay covers delayed
-lookup, fee/key behavior, a reorg, old-branch proof rejection against
-the new header, a wrong claimed root, and Book rollback. Its witnesses
-prove an account digest (or absence); the example does not yet prove a
-specific job's selective receipt in a large contract.
+The oldest kept file is the fixed genesis. Start the Book fold with
+`H('B' | 0)`. For each subsequent kept source in acceptance order, set
+`book = H('B' | 1 | book | first_entry_u64le | H(source_bytes))`.
+Hash the source bytes up to the first zero. A file adding no entries
+does not extend the fold. Cache and reach flags have no encoding.
 
-Before enabling the feature: port block handling and Book folding to
-the Bend node and replay identical bytes; cover multiple value shapes,
-Book/deploy and restart paths; stress incremental hashing across realistic
-blocks, rollback and restart; test selective settlement receipts and
-specify client/witness encoding. The C candidate caches hashes of immutable kept cells and accepted Book
+Run `BEND=/absolute/path/to/bend bash examples/post-state-v1/check.sh`.
+The fixture builds both profiles in temporary directories. It compares
+the default miner's empty block, then replays a C-generated block store
+through live Bend admission. For each record the Bend miner rebuilds the
+body at the same time and nonce. Every byte must match, including the
+known single-bit correction for intentionally wrong claims. The traces
+compare the block ID, best tip, invalid flag, end offset, trie and Book
+hashes. Two fresh processes reopen the same store using the C and Bend
+loaders. The last stored record has the most work and a wrong root.
+The valid prefix includes a paid transaction, its later failed execution
+after a reorg, two ordered deployments and a reorg dropping the second.
+The check script also runs the existing C witness fixtures and Bend
+type/proof checker in both profiles. The candidate laws cover the claim
+comparison and atomic rejection at the install step.
+
+Before activation, test a wider range of contract states and production
+loads, measure Bend's full trie/Book folds, and specify selective receipt
+openings and witness transport. The header-bound address witness verifier
+is currently implemented in C. The C candidate caches hashes of immutable kept cells and accepted Book
 prefixes. Collisions are misses and cell reuse invalidates the cached result.
 A cold map fold still traverses the state; that is not a production cost
 bound. Reproduce the cold versus one-account update measurement by compiling
@@ -85,3 +97,13 @@ A separate local smoke test produced 322 empty blocks with the candidate C
 miner, then reopened the same block store without mining. The restarted
 node reported the identical best block. Nonempty-block behavior is tested
 by the deterministic offline replay; the restart smoke uses empty blocks.
+
+The C cache also matched cold recomputation for current and retained
+roots during 32,000 synthetic updates with cell reuse
+(`examples/post-state-v1/cache-churn.c`).
+A local Bend CLI smoke measurement (`examples/post-state-v1/Scale.bend`)
+took 155 ms for 100 synthetic accounts and 1,318 ms for 1,000, including
+printing the digest. This is a full fold in the Bend runner, not a native
+optimized or consensus-throughput benchmark. It is sufficient reason to
+keep the profile disabled by default and to require incremental Bend
+hashing and multi-architecture throughput measurements before activation.

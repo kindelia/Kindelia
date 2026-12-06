@@ -1,0 +1,144 @@
+import Base
+import ../../bend/bytes.bend as bytes
+import ../../bend/block.bend as block
+import ../../bend/net.bend as net
+import ../../bend/exec.bend as exec
+import ../../bend/node.bend as node
+import ../../bend/wire.bend as wire
+import ../../bend/chain.bend as chain
+import ../../bend/hash.bend as hash
+import ../../bend/word.bend as word
+import ../../bend/tx.bend as tx
+import ../../bend/vm.bend as vm
+import ../../bend/state.bend as state
+import ../../bend/post.bend as post
+
+def Home() -> tx.Net:
+  tx.Net{word.U64{1000, 0}, word.U64.zero()}
+
+def Now() -> word.U64:
+  word.U64{2000, 0}
+
+def trace(phase: String, +c: chain.Chain) -> IO(Unit):
+  +last = chain.Chain.link(c, (chain.Chain.size(c) - 1 : U32))
+  best = chain.Chain.link(c, chain.Chain.tip(c))
+  IO.print(String.concat([
+    "trace ", phase, " ", word.U64.show(chain.Chain.end(c)), " ",
+    U32.show(Bool.to_u32(chain.Link.bad(last))), " ",
+    hash.Hash.text(chain.Link.hash(last)), " ", hash.Hash.text(chain.Link.hash(best)), " ",
+    hash.Hash.text(state.Tree.commit(chain.Chain.state(c))), " ",
+    hash.Hash.text(post.Book.commit(chain.Chain.book(c)))
+  ]))
+
+def Bytes.equal(x: bytes.Bytes, y: bytes.Bytes) -> Bool:
+  match x y:
+    case bytes.BNil{} bytes.BNil{}:
+      True{}
+    case bytes.BCon{a, x} bytes.BCon{b, y}:
+      U32.is_eq(word.Byte.to_u32(a), word.Byte.to_u32(b)) && Bytes.equal(x, y)
+    case _ _:
+      False{}
+
+def Miner.pool(ts: List<&2, tx.Tx>, n: node.Node) -> node.Node:
+  match ts:
+    case Nil{}:
+      n
+    case t <> ts:
+      r = node.Node.tx(n, tx.Tx.push(bytes.BNil{}, t), None{})
+      Miner.pool(ts, Pair.fst(node.Node, Bool, r))
+
+# The C fixture flips bit zero of the claim in its two invalid records.
+def Claim.flip(tail: bytes.Bytes) -> bytes.Bytes:
+  match tail:
+    case bytes.BCon{h, t}:
+      b = word.Byte.from_u32((word.Byte.to_u32(h) .^. 1 : U32))
+      bytes.BCon{b, t}
+    case bytes.BNil{}:
+      bytes.BNil{}
+
+# Rebuild the same job at the fixture timestamp, including on a side branch.
+def Miner.check(+c: chain.Chain, +data: bytes.Bytes, b: Maybe<&2, block.Block>, bad: Bool) -> Bool:
+  match b:
+    case None{}:
+      False{}
+    case Some{block.Block{prev, time, nonc, mine, ts}}:
+      +parent = chain.Chain.find(c, prev)
+      r = chain.Chain.stand(Home(), chain.Chain.best(c, parent), parent)
+      c = Pair.fst(chain.Chain, Bool, r)
+      n = node.Node.init(Home(), c, net.Net.init(chain.Hash.none()), Some{mine})
+      n = node.Node.set.now(n, word.U64.mul(time, word.U64{1000, 0}))
+      +n = node.Node.fill.end(Miner.pool(ts, n))
+      +built = node.Draft.block(node.Node.get.draft(n))
+      core = node.Job.core(node.Node.get.job(n))
+      hashed = block.Head.core(wire.Block.head(built))
+      prefix = bytes.Bytes.push_u64(bytes.Bytes.take(40n, built), nonc)
+      sealed = bytes.Bytes.push(prefix, bytes.Bytes.drop(48n, built))
+      expected = word.Bool.if(bytes.Bytes, bad,
+        u => bytes.Bytes.push(bytes.Bytes.take(80n, data), Claim.flip(bytes.Bytes.drop(80n, data))),
+        u => data)
+      hash.Hash.same(core, hashed) && Bytes.equal(expected, sealed)
+
+# Live admission opens each signature itself. The stored keys are skipped
+# only for framing the next record.
+def Live.next(+c: chain.Chain, rest: chain.Chain -> IO(Unit)) -> IO(Unit):
+  do IO<Unit>:
+    trace("add", c)
+    rest(c)
+
+def Live.add(parent: chain.Chain, +data: bytes.Bytes, r: chain.Chain & chain.Took, rest: chain.Chain -> IO(Unit)) -> IO(Unit):
+  match r:
+    case (+c, chain.Took{}):
+      last = chain.Chain.link(c, (chain.Chain.size(c) - 1 : U32))
+      ok = Miner.check(parent, data, wire.Block.read(data), chain.Link.bad(last))
+      word.Bool.if(IO(Unit), ok,
+        u => Live.next(c, rest),
+        u => bytes.die(Unit, "mining job differs from fixture"))
+
+    case _:
+      bytes.die(Unit, "fixture block was not taken")
+
+def Live.block(+c: chain.Chain, record: bytes.Bytes & bytes.Reader,
+               rest: chain.Chain -> bytes.Bytes -> IO(Unit)) -> IO(Unit):
+  match record:
+    case (+data, bytes.Left{more}):
+      tail = bytes.Bytes.drop(word.U64.size(chain.Block.keys(data)), more)
+      Live.add(c, data, chain.Chain.add(Home(), c, data, True{}, Now()), c => rest(c)(tail))
+    case _:
+      bytes.die(Unit, "truncated record")
+
+def Live.run(turns: Nat, c: chain.Chain, all: bytes.Bytes) -> IO(Unit):
+  match turns all:
+    case _ bytes.BNil{}:
+      IO.pure(Unit, Unit{})
+    case 1n+left all:
+      record = chain.Chain.load.size(bytes.Reader.u64(bytes.Left{all}))
+      Live.block(c, record, c => tail => Live.run(left, c, tail))
+    case _ _:
+      bytes.die(Unit, "too many fixture blocks")
+
+def Restart.end(r: chain.Chain & Nat) -> IO(Unit):
+  match r:
+    case (c, whole):
+      trace("restart", c)
+
+def Replay.run(data: Maybe<&2, bytes.Bytes>, restart: Bool) -> IO(Unit):
+  match data restart:
+    case Some{all} False{}:
+      Live.run(32n, chain.Chain.init(vm.Vm.init()), all)
+    case Some{all} True{}:
+      Restart.end(chain.Chain.load(32n, Home(), chain.Chain.init(vm.Vm.init()), all, Now(), 0n))
+    case _ _:
+      bytes.die(Unit, "cannot read fixture blocks")
+
+def Args.restart(argv: List<List<&2, U32>>) -> Bool:
+  match argv:
+    case prog <> arg <> Nil{}:
+      String.eq(exec.Bytes.text(bytes.Bytes.from_list(arg)), "restart")
+    case _:
+      False{}
+
+def main() -> IO(Unit):
+  do IO<Unit>:
+    data : Maybe<&2, bytes.Bytes> <- bytes.Bytes.load("blocks")
+    argv : List<List<&2, U32>> <- IO.args_bytes()
+    Replay.run(data, Args.restart(argv))

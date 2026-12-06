@@ -20,6 +20,8 @@ import ./block.bend as block
 import ./nanobend.bend as nanobend
 import ./vm.bend as vm
 import ./state.bend as state
+import ./post.bend as post
+import ./wire.bend as wire
 import ./exec.bend as exec
 import ./chain.bend as chain
 import ./net.bend as net
@@ -206,6 +208,28 @@ law block_read:
   -Result: Type = Maybe<&2, block.Block>
   -read: block.Block = block.Block{prev, time, nonc, mine, Txns.named(txns)}
   (few -> fits -> small -> {block.Block.read(data) == Some{read} : Result})
+
+# The opt-in validator checks the claim after transaction execution and
+# miner credit. A passing comparison binds both the tree and the Book.
+law post_claim_sound:
+  for +claim: hash.Hash
+  for +root: state.Tree
+  for +book: vm.Vm
+  ({True{} == post.State.matches(claim, root, book) : Bool} ->
+   {claim == post.State.commit(root, book) : hash.Hash})
+
+# At the install step a failing candidate comparison preserves the entire
+# parent chain, including its VM, independent of the install continuation.
+law post_reject_atomic:
+  for +c: chain.Chain
+  for +l: chain.Link
+  for +root: state.Tree
+  for +book: vm.Vm
+  for accepted: chain.Chain -> (chain.Chain & Bool)
+  -claim: hash.Hash = wire.Block.claim(chain.Chain.bytes(c, chain.Link.lies(l)))
+  -R: Type = chain.Chain & Bool
+  ({False{} == post.State.matches(claim, root, book) : Bool} ->
+   {(c, False{}) == chain.Chain.check.post(True{}, c, l, root, book, accepted) : R})
 
 # The coin of the blocks of the first `eras` eras: 2^26 blocks an era,
 # each paid what the first of its era is (a reward reads its height's era

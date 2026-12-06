@@ -4,7 +4,17 @@
 #undef main
 #include <assert.h>
 
-static Hash append(Chain *chain, Hash parent, u64 height, u64 nonce, Hash miner, Tx *tx) {
+static int parity;
+
+static void trace(Chain *chain, const char *phase) {
+  u32 index = chain->size - 1;
+  printf("trace %s %llu %u %s %s %s %s\n", phase, chain->end,
+         chain->links[index].bad, hash_text(chain->links[index].hash),
+         hash_text(chain->links[chain->best].hash),
+         hash_text(state_root_hash(chain->root)), hash_text(state_book_hash()));
+}
+
+static Hash append_claim(Chain *chain, Hash parent, u64 height, u64 nonce, Hash miner, Tx *tx, int wrong) {
   Bytes body = {0};
   bytes_push_hash(&body, parent);
   bytes_push_u64(&body, START + height);
@@ -23,6 +33,7 @@ static Hash append(Chain *chain, Hash parent, u64 height, u64 nonce, Hash miner,
   val_lose(chain->root);
   chain->root = prior;
   vm_undo(mark);
+  if (wrong) post.byte[0] ^= 1;
   bytes_push_hash(&body, post);
   bytes_push_u64(&body, tx != NULL);
   if (tx) tx_push(&body, tx);
@@ -34,8 +45,34 @@ static Hash append(Chain *chain, Hash parent, u64 height, u64 nonce, Hash miner,
   if (hash_same(chain->links[chain->best].hash, id)) {
     assert(hash_same(post, state_commit(chain->root)));
   }
+  if (parity) trace(chain, "add");
   bytes_free(&body);
   return id;
+}
+
+static Hash append(Chain *chain, Hash parent, u64 height, u64 nonce, Hash miner, Tx *tx) {
+  return append_claim(chain, parent, height, nonce, miner, tx, 0);
+}
+
+// Wallet Defn action, including the final zero padding of its last U64.
+static Tx deployment(Hash payer, Hash secret, Hash next, const char *source) {
+  Bytes action = {0};
+  bytes_print(&action, "-");
+  size_t length = strlen(source), words = (length + 7) / 8;
+  for (size_t i = 0; i < words; ++i) {
+    u64 n = 0;
+    for (size_t j = 0; j < 8 && i * 8 + j < length; ++j)
+      n |= (u64)(u8)source[i * 8 + j] << (8 * j);
+    bytes_print(&action, "+(0x%llx,", n);
+  }
+  bytes_print(&action, "-$");
+  for (size_t i = 0; i < words; ++i) bytes_print(&action, ")");
+  char *body = wallet_body(&action);
+  bytes_free(&action);
+  Tx tx = {.from = payer, .next = next, .fees = 9, .size = 4096, .work = 4194304,
+           .body = (const u8 *)body, .body_size = strlen(body)};
+  tx_sign(&tx, secret);
+  return tx;
 }
 
 // Call the JSON handlers offline; no socket listener or peer.
@@ -65,13 +102,19 @@ static void offline_window(Node* node, Hash tip, u64 first, Hash producer, Tx* t
   bytes_free(&answer);
 }
 int main(int argc, char **argv) {
-  (void)argv;
+  parity = argc == 3 && !strcmp(argv[1], "parity");
+  int restart = argc == 3 && !strcmp(argv[1], "restart");
   static Node node;
 #define chain node.chain
   START = 1000;
   LEVEL = 0;
   vm_init();
-  chain_init(&chain, NULL);
+  chain_init(&chain, parity || restart ? argv[2] : NULL);
+  if (restart) {
+    assert(chain.best != NOWHERE);
+    trace(&chain, "restart");
+    return 0;
+  }
   Hash zero = {{0}}, producer = {{11}}, a = {{1}}, b = {{2}};
   Hash secret = hash_of((const u8 *)"fixture/0", 9);
   Hash next_secret = hash_of((const u8 *)"fixture/1", 9);
@@ -111,7 +154,7 @@ int main(int argc, char **argv) {
   assert(hash_same(state_get(chain.root, payer).key, tx.next));
   receipt(&node, &tx, "A1");
   block_receipt(&node, live, "A1");
-  if (argc > 1) {
+  if (argc > 1 && !parity) {
     offline_window(&node, live, 2, producer, &tx);
     assert(state_get(chain.root, a).coin == 10 && state_get(chain.root, b).coin == 20);
     assert(hash_same(state_get(chain.root, payer).key, tx.next));
@@ -142,6 +185,35 @@ int main(int argc, char **argv) {
   assert(state_get(chain.root, payer).coin == block_reward(0) - 7);
   assert(hash_same(state_get(chain.root, payer).key, tx.next));
   printf("B3 same_tx_included=1 execution_failed=1 legs=0,0 fee=7 rotated=1 why=%s\n", why);
+  if (parity) {
+    Hash third = hash_of((const u8 *)"fixture/2", 9);
+    Tx deploy = deployment(payer, next_secret, sign_key(third), "first : U64 = 7;\n");
+    Hash before = state_commit(chain.root);
+    Hash wrong = append_claim(&chain, tip, 4, 2, producer, &deploy, 1);
+    assert(chain.links[chain_find(&chain, wrong)].bad);
+    assert(hash_same(chain.links[chain.best].hash, tip));
+    assert(hash_same(before, state_commit(chain.root)));
+    u32 files = FILES_LEN;
+    tip = append(&chain, tip, 4, 2, producer, &deploy);
+    assert(FILES_LEN == files + 1);
+    free((void *)deploy.body);
+    Hash fork = tip;
+    Hash one_file = state_book_hash();
+    deploy = deployment(payer, third, payer, "second_file : U64 = 12;\n");
+    tip = append(&chain, tip, 5, 2, producer, &deploy);
+    assert(FILES_LEN == files + 2 && hash_same(tip, chain.links[chain.best].hash));
+    free((void *)deploy.body);
+    Hash side = append(&chain, fork, 5, 3, producer, NULL);
+    tip = append(&chain, side, 6, 3, producer, NULL);
+    assert(hash_same(chain.links[chain.best].hash, tip));
+    assert(FILES_LEN == files + 1 && hash_same(one_file, state_book_hash()));
+    // The longest stored path now ends in a wrong claim. Restart must
+    // execute it, discard it and recover the same best valid parent.
+    wrong = append_claim(&chain, tip, 7, 3, producer, NULL, 1);
+    assert(chain.links[chain_find(&chain, wrong)].bad);
+    assert(hash_same(chain.links[chain.best].hash, tip));
+    return 0;
+  }
   for (int h = 4; h <= 5; h++) tip = append(&chain, tip, h, 2, producer, NULL);
   assert(hash_same(chain.links[chain.best].hash, tip));
   assert(chain.links[chain.best].height == 5 && state_get(chain.root, a).kind == NONE);

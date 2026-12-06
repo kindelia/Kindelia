@@ -14,6 +14,7 @@ import ./block.bend as block
 import ./nanobend.bend as nanobend
 import ./vm.bend as vm
 import ./state.bend as state
+import ./post.bend as post
 import ./exec.bend as exec
 import ./chain.bend as chain
 import ./net.bend as net
@@ -6986,6 +6987,15 @@ def Hash.same.is(
           )
         )
       )
+
+def laws.post_claim_sound(claim, root, book):
+  e => Hash.same.is(claim, post.State.commit(root, book), e)
+
+def laws.post_reject_atomic(c, l, root, book, accepted):
+  -R = chain.Chain & Bool
+  e =>
+    %e : {(c, False{}) == word.Bool.if(R, _, u => accepted(c), u => (c, False{})) : R}
+    {==}
 
 # No two hashes that are one have a bit that is v in one and not in the
 # other.

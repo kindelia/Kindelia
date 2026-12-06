@@ -51,6 +51,9 @@ import ./state.bend as state
 import ./tx.bend as tx
 import ./exec.bend as exec
 import ./block.bend as block
+import ./profile.bend as profile
+import ./wire.bend as wire
+import ./post.bend as post
 import ./nanobend.bend as nanobend
 
 # Types
@@ -501,7 +504,7 @@ def Index.grow(index: Index, +links: word.Tab<Link>, +size: U32) -> Index:
 # The block at `place`, read.
 def Chain.block(+c: Chain, place: U32) -> block.Block:
   data = Chain.bytes(c, Link.lies(Chain.link(c, place)))
-  Maybe.default(&2, block.Block, block.Block.read(data), Block.none())
+  Maybe.default(&2, block.Block, wire.Block.read(data), Block.none())
 
 # The keys that the file keeps for the block at `place`: what the
 # signature of each of its Txs opened to, 32 bytes a Tx, which lie after
@@ -815,24 +818,40 @@ def Chain.apply.put(
         near, map, end
       }
 
+def Miner.credit(+root: state.Tree, +mine: hash.Hash, high: word.U64, fees: word.U64) -> state.Tree:
+  more = word.U64.add(block.Block.reward(high), fees)
+  to = Entry.gain(state.State.get(root, mine), mine, more)
+  state.State.set(root, mine, to)
+
+# A mismatch returns the parent chain before any state or Book is installed.
+def Chain.check.post(
+  enabled: Bool, +c: Chain, l: Link, root: state.Tree, book: vm.Vm,
+  accepted: Chain -> (Chain & Bool)
+) -> Chain & Bool:
+  ok = word.Bool.if(Bool, enabled,
+    u => post.State.matches(wire.Block.claim(Chain.bytes(c, Link.lies(l))), root, book),
+    u => True{})
+  word.Bool.if(Chain & Bool, ok, u => accepted(c), u => (c, False{}))
+
 # The block at `place` applied: the reward and the fees go to `mine`, and
 # its link keeps the state and the Book.
 def Chain.apply.end(
   c: Chain, +place: U32, +l: Link, +b: block.Block, d: After
-) -> Chain:
+) -> Chain & Bool:
   match d:
-    case After{book, +root, fees, spent, whys}:
+    case After{+book, root, fees, spent, whys}:
       +mine = Block.mine(b)
       +high = Link.high(l)
-      more = word.U64.add(block.Block.reward(high), fees)
-      to = Entry.gain(state.State.get(root, mine), mine, more)
-      root = state.Tree.kept(state.State.set(root, mine, to))
+      +root = state.Tree.kept(Miner.credit(root, mine, high, fees))
       +k = {Kept{root, book} : Kept}
       many = Nat.add(1n, List.length(&2, tx.Tx, Block.txns(b)))
       path = Nat.mul(many, Nat.mul(520n, nanobend.KEEP_WORK()))
-      l = Link.done(l, k, word.U64.add(spent, word.U64.from_nat(path)))
+      +l = Link.done(l, k, word.U64.add(spent, word.U64.from_nat(path)))
       n = {Near{place, b, List.reverse(&2, String, whys)} : Near}
-      Chain.apply.put(c, place, word.U64.lo(high), l, k, n)
+      Chain.check.post(
+        profile.POST_STATE_V1(), c, l, root, book,
+        c => (Chain.apply.put(c, place, word.U64.lo(high), l, k, n), True{})
+      )
 
 # c with a block near, at its height's place of KEEP.
 def Chain.apply.near(c: Chain, h: U32, n: Near) -> Chain:
@@ -855,7 +874,7 @@ def Chain.apply.go(
       n = {Near{place, b, Nil{}} : Near}
       (Chain.apply.near(c, Link.height(l), n), False{})
     case Some{d}:
-      (Chain.apply.end(c, place, l, b, d), True{})
+      Chain.apply.end(c, place, l, b, d)
 
 # Applies the block at `place`, whose parent the state stands after: it
 # is read and is near from then on; each Tx in order, with the key that
@@ -1203,7 +1222,7 @@ def Chain.add.go(
 ) -> Chain & Took:
   match net:
     case tx.Net{start, level}:
-      +head = block.Block.head(data)
+      +head = wire.Block.head(data)
       +prev = Head.at(head, 0n)
       +hash = block.Head.hash(head)
       +free = Hash.zero(prev)
@@ -1261,10 +1280,10 @@ def Chain.take(
   now: word.U64,
   file: Bool
 ) -> Chain & Took:
-  most = Nat.add(block.BLOCK_BYTES(), word.U64.to_nat(block.BLOCK_SIZE()))
-  whole = bytes.Bytes.has(block.BLOCK_BYTES(), data)
+  most = Nat.add(wire.Block.minimum(), word.U64.to_nat(block.BLOCK_SIZE()))
+  whole = bytes.Bytes.has(wire.Block.minimum(), data)
   short = Bool.not(bytes.Bytes.has(1n+most, data))
-  read = block.Block.read(data)
+  read = wire.Block.read(data)
   Chain.add.read(net, c, data, want, now, file, read, whole && short)
 
 # Gives a block's bytes to the chain, at the clock's `now`: no block (Void)
@@ -1317,7 +1336,7 @@ def Chain.load.took(
 # How many bytes of keys the file has after a block's bytes: 32 for each
 # Tx that the block says it holds.
 def Block.keys(data: bytes.Bytes) -> word.U64:
-  many = bytes.Bytes.vec(8n, bytes.Bytes.drop(80n, data))
+  many = bytes.Bytes.vec(8n, bytes.Bytes.drop(wire.Count.offset(), data))
   word.U64.shln(word.U64.from_bytes(many), 5n)
 
 # A block of the file, with its keys: a record whose keys do not end in
