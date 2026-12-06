@@ -292,34 +292,37 @@ static Hash chain_key(Chain* c, u32 place, u64 i) {
 static u32 chain_apply(Chain* c, u32 place) {
   Link*  l     = &c->links[place];
   Near*  n     = &c->near[l->height % KEEP];
-  Block* b     = &n->block;
+  Block  b     = chain_block(c, place);
+  char   why[BLOCK_SIZE / TX_BYTES][160];
   Mark   mark  = book_mark();
   Val    past  = val_hold(c->root);
   u64    fees  = 0;
   u64    spent = l->prev == NOWHERE ? 0 : chain_step(c, l->prev)->spent;
   u64    since = l->prev == NOWHERE ? 0 : chain_step(c, l->prev)->since;
-  block_free(b);
-  *b       = chain_block(c, place);
-  n->place = place;
-  for (u64 i = 0; i < b->count; i++) {
+  for (u64 i = 0; i < b.count; i++) {
     Hash key = chain_key(c, place, i);
-    if (!tx_apply(&c->root, &b->txns[i], key, l->height, n->why[i])) {
+    if (!tx_apply(&c->root, &b.txns[i], key, l->height, why[i])) {
+      block_free(&b);
       val_lose(c->root);
       c->root = past;
       vm_undo(mark);
       return 0;
     }
-    fees  += b->txns[i].fees;
-    spent += b->txns[i].work - FUEL;
+    fees  += b.txns[i].fees;
+    spent += b.txns[i].work - FUEL;
   }
-  spent += (b->count + 1) * 520 * KEEP_WORK;
-  Entry mine = state_get(c->root, b->mine);
+  block_free(&n->block);
+  n->block = b;
+  n->place = place;
+  memcpy(n->why, why, b.count * sizeof why[0]);
+  spent += (b.count + 1) * 520 * KEEP_WORK;
+  Entry mine = state_get(c->root, b.mine);
   if (mine.kind == NONE) {
-    mine = (Entry){USER, b->mine, 0, 0, 0};
+    mine = (Entry){USER, b.mine, 0, 0, 0};
   }
   mine.coin += block_reward(l->height) + fees;
   Val next = c->root;
-  state_put(&next, b->mine, mine);
+  state_put(&next, b.mine, mine);
   val_keep(&next, TYPE_MAP);
   val_lose(c->root);
   val_lose(past);
