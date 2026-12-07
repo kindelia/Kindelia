@@ -8,7 +8,7 @@
 //   GET  /                 the explorer
 //   GET  /info             the network, the best block, the node
 //   GET  /blocks?from=H    the 32 blocks of the best line from height H down
-//   GET  /block/X          a block, by height or by hash, with its Txs
+//   GET  /block/HASH       a block, by its hash, with its Txs
 //   GET  /tx/HASH          a Tx, in the pool or in one of the last blocks
 //   GET  /txs              the last 32 Txs of the best line, the newest first
 //   GET  /entry/ADDR       an account or a contract, after the best block
@@ -211,8 +211,6 @@ static u32 http_block(Node* n, Bytes* b, const char* name) {
   u32    place = NOWHERE;
   if (hash_read(name, &hash)) {
     place = chain_find(c, hash);
-  } else if (isdigit((u8)*name) && strtoull(name, NULL, 10) < node_height(n)) {
-    place = c->line[strtoull(name, NULL, 10)];
   }
   if (place == NOWHERE) {
     return 0;
@@ -349,7 +347,7 @@ static const Route ROUTES[] = {
   {"GET / ",        http_page},    // the explorer
   {"GET /info ",    http_info},    // the network, the best block, the node
   {"GET /blocks",   http_blocks},  // ?from=H: the best line's 32 from H down
-  {"GET /block/",   http_block},   // a block, by height or hash, and its Txs
+  {"GET /block/",   http_block},   // a block, by hash, and its Txs
   {"GET /tx/",      http_tx},      // a Tx of the pool or of the last blocks
   {"GET /txs ",     http_txs},     // the best line's last 32 Txs, newest first
   {"GET /entry/",   http_entry},   // an account or a contract, by address

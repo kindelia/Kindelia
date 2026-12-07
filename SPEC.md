@@ -613,12 +613,13 @@ and hears unasked. At most 64 peers; one that speaks is never put out; one
 quiet for 30 s is not spoken to. One given by hand is followed with no
 place. A port given by hand is 1 to 5 decimal digits, at most 65,535, and
 an address (`--peer`, `--node`) `host:port`, the host an IPv4 address or a
-name; no other text is taken [M]. Each hello names in `who` a peer of its
-sender that speaks (IP, port; 0: none). While fewer than 8 of its peers
-spoke within 30 s, a node says hello each second to one of them, in turn,
-and then to the one that the answer names: one name an asking, at its own
-pace; a lost peer is replaced [U]. It drops its own hello (`mine` is its
-token for the sender).
+name; no other text is taken [M]. An option given no value, or an empty
+one, is refused in one line before any file opens [M]. Each hello names
+in `who` a peer of its sender that speaks (IP, port; 0: none). While fewer
+than 8 of its peers spoke within 30 s, a node says hello each second to
+one of them, in turn, and then to the one that the answer names: one name
+an asking, at its own pace; a lost peer is replaced [U]. It drops its own
+hello (`mine` is its token for the sender).
 
 **Sync** [U]. The law: a node spends memory or disk on a block only when
 work pays for it. The tree holds whole blocks alone. A block from the
@@ -699,19 +700,16 @@ blocks after it kept at most 2^26 cells anew, 2^16 blocks at most (gap
 stays the node's [M]: given back, 2^28 work of pairs cost 1.6 s of page
 faults on Linux x86-64 (0.3 s now).
 
-**HTTP** (this machine only unless `--open`) serves the explorer's
-page, JSON (`/info /blocks /block/X /tx/HASH /txs /entry/ADDR /book /pool`),
+**HTTP** (this machine only unless `--open`) serves the explorer's page,
+JSON (`/info /blocks /block/HASH /tx/HASH /txs /entry/ADDR /book /pool`),
 `POST /tx` (a Tx in hex) and `POST /check` (does this file load, and under
-which numbers; whether a Tx can carry it is the wallet's to say, which has the
-Tx). A list is 32 items at most, and `?from=` names the first: of `/blocks` a
-height (and down), of `/book` an entry's number (its file, and on), of `/pool`
-a place (from 0); the state has no list (an entry is asked by its address), so
-no answer grows with the chain [M]. It never waits for a client, to read a
-request or to write an answer: 16 connections, a request under 2^16 bytes, an
-answer written as its socket takes it, and a connection closed once it is 2 s
-old and stands still [M].
-
-The JSON's fields are named in `clang/http.c`.
+which numbers). A list is 32 items at most, and `?from=` names the first: of
+`/blocks` a height (and down), of `/book` an entry's number (its file, and
+on), of `/pool` a place (from 0); the state has no list (an entry is asked
+by its address), so no answer grows with the chain [M]. It never waits for
+a client, to read a request or to write an answer: 16 connections, a
+request under 2^16 bytes, an answer written as its socket takes it, and a
+connection closed once it is 2 s old and stands still [M].
 
 **Wallet** [U]. Secret `n` is `H(wallet | start | level | n)`, 56 bytes
 hashed, each number 8 [M]: its node's `/info` names the network, so one

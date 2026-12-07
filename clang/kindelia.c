@@ -168,8 +168,10 @@ static Args args_read(int argc, char** argv) {
       die("unknown option %s", argv[i]);
     } else if (o->value == OFF) {
       o->value = ON;
+    } else if (++i == argc || !*argv[i]) {
+      die("%s takes a value", o->name);
     } else {
-      o->value = ++i < argc ? argv[i] : "";
+      o->value = argv[i];
     }
     if (o == opt_find("--peer")) {
       a.peer[a.peers++] = o->value;

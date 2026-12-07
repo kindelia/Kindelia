@@ -149,11 +149,12 @@ enum { TOOK, HAVE, LONE, WAIT, SOON, VOID };
 // directory DIR, the one way to make one. A DIR that leaves no room for
 // the longest is refused at its first path, before a byte is written, and
 // no message says its bytes.
-static void dir_path(char path[1024], const char* dir, const char* name) {
+static char* dir_path(char path[1024], const char* dir, const char* name) {
   if (strlen(dir) + sizeof "/blocks" > 1024) {
     die("--dir is too long");
   }
   snprintf(path, 1024, "%s/%s", dir, name);
+  return path;
 }
 
 // A table: a file of the directory, with no name there (with no directory,
@@ -161,8 +162,7 @@ static void dir_path(char path[1024], const char* dir, const char* name) {
 // process's, and never moved. No start reads one: each makes it anew.
 static void* table_make(const char* dir, FILE** file) {
   char path[1024];
-  dir_path(path, dir ? dir : "", "table");
-  *file = dir ? fopen(path, "w+b") : tmpfile();
+  *file = dir ? fopen(dir_path(path, dir, "table"), "w+b") : tmpfile();
   if (!*file || (dir && unlink(path))) {
     die("cannot write a table");
   }
@@ -491,8 +491,7 @@ static void chain_init(Chain* c, const char* dir) {
   c->line   = table_make(dir, &c->line_file);
   c->root   = map_none();
   c->origin = book_mark();
-  dir_path(path, dir ? dir : "", "blocks");
-  FILE* file = dir ? fopen(path, "a+b") : tmpfile();
+  FILE* file = dir ? fopen(dir_path(path, dir, "blocks"), "a+b") : tmpfile();
   if (!file) {
     die("cannot write the blocks file");
   }
