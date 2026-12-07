@@ -258,7 +258,7 @@ static u32 exec_send(Exec* e, Val v, Val* out) {
       *out = data_val(NULL, 0);
       return ANSWER;
     case CONT:
-      to = state_take(e->root, addr);
+      state_put(e->root, addr, (Entry){.kind = BUSY});
       if (e->depth == e->room) {
         e->room  = 2 * e->room;
         e->calls = realloc(e->calls, e->room * sizeof *e->calls);

@@ -183,13 +183,6 @@ static void state_set(Val* root, Hash addr, Entry e, Val* old) {
   *root = map_set(*root, split, addr, entry_val(e), old);
 }
 
-// Takes out the contract at addr, its body apart: a BUSY stays there.
-static Entry state_take(Val* root, Hash addr) {
-  Val old;
-  state_set(root, addr, (Entry){.kind = BUSY}, &old);
-  return val_see_entry(old);
-}
-
 // Puts e at addr; the entry that was there is erased.
 static void state_put(Val* root, Hash addr, Entry e) {
   Val old;
