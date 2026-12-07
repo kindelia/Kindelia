@@ -3,6 +3,15 @@
 **Recommendation:** V1 should let light clients authenticate a state entry
 against a block they have accepted. Put this commitment in the protocol;
 leave job IDs, receipt retention and settlement rules to dApps.
+This is a decision about the V1 commitment, not a request to enable
+the experimental profile. The per-snapshot Bend digest memo is not
+part of this PR.
+
+- [Protocol and wire format](#candidate)
+- [Parity, rejection and restart checks](#implementation-and-merge-gate)
+- [Native admission and the C retention boundary](#native-diagnostic-and-real-c-retention-boundary-upstream-2ed132b)
+- [Signature cost outside the commitment](#isolate-native-bend-signature-opening)
+- [Cache trade-off and activation criteria](#cache-trade-off-and-review-boundary)
 
 ## Why before V1
 
@@ -265,3 +274,58 @@ separately. Do not subtract these runs from the admission median or
 treat either result as a consensus execution bound. A faster map cache
 cannot, on its own, address signature opening. No cache or SHA3 changes
 are part of this diagnostic.
+
+### Cache trade-off and review boundary
+
+**Recommendation: review the commitment independently; do not include the
+per-snapshot Bend digest memo in this PR.** The reference path stays
+unchanged and the profile stays disabled. The following experiments were
+local design tests, not code included in this branch.
+
+The local x86-64/Bend 2.0.40 comparison seeded 10,000 synthetic accounts,
+made 8,192 single-account updates, and kept the initial state and every
+subsequent state alive. Each retained snapshot was read back, and both
+programs returned the expected checksum (33,558,528). Peak RSS was
+measured per process (Linux `wait4`, not the size of the digest fields).
+The baseline did not compute a root at every update; this is a memory
+comparison, not a throughput comparison.
+
+| Update sequence | State tree without digests | Digests retained with all trees |
+| --- | ---: | ---: |
+| One address repeatedly | 18,784 KiB | 39,736 KiB |
+| 8,192 distinct addresses | 18,272 KiB | 38,840 KiB |
+
+These are single synthetic runs with no eviction at the production
+window. Neither is a network run, a production-memory bound, or evidence
+about the separate cell-retention limit. The prototype places immutable
+memo entries in tree nodes; copying the changed path keeps each old
+path's hashes alive as long as its snapshot. For a follow-up, prefer a bounded cache that
+evicts independently of history retention. Runtime identities may be
+used only while their lifetime and reuse rules are explicit (as in the
+existing C cell-reuse check); a cache miss must lead to the same
+canonical result. Test both the hot path and a branch switching to an
+evicted ancestor, plus restart. Do not infer an acceptable reorg bound
+from warm-path measurements.
+
+A second diagnostic retained the ordinary history but kept a memoized
+copy only of the current tip. After 8,192 distinct-address updates, the
+tip digest matched canonical recomputation and the history checksum
+still matched. Editing and sealing an uncached historical ancestor took
+13,507 ms in the timed sealing step; sealing an edited warm child of the
+current tip took 30 ms. Both roots matched cold recomputation. These are
+single samples on the same 10,000-account fixture, not a live reorg, a
+complete block validation or a latency bound. The process peaked at
+43,344 KiB including the second tree and the cold verification/rebuild
+probes; this is not comparable to retention-only peaks and does not
+establish a memory win for the tip-only design.
+
+**Review order.** First check the V1 semantics and wire format: the same
+accepted header must bind the same post-execution account map and Book,
+and an incorrect claim must fail before state installation. Then rerun
+`examples/post-state-v1/check.sh`, `native.sh`, `signatures.sh`, and the
+C `retention.sh` under the commands above. Separately test proof serving
+and branch selection assumptions. Before enabling the profile, require
+native C/Bend parity on relevant workloads, account and Book costs
+measured separately, and memory and cold recovery measured for the
+retention policy actually shipped. No timing in this PR supplies a
+bound or changes the activation decision.
