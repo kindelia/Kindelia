@@ -188,36 +188,55 @@ static u32 dir_sync(const char* path) {
 // Node
 // ----
 
+// Reads a network: 1 if the size bytes at text are what its two numbers
+// print as, "START:LEVEL", and then `end`, byte for byte and no more; else
+// 0. The byte after them is 0.
+static u32 network_read(const char* text, u64 size, const char* end,
+                        u64* start, u32* level) {
+  char  same[64];
+  char* colon;
+  *start = strtoull(text, &colon, 10);
+  *level = *colon == ':' ? (u32)strtoull(colon + 1, NULL, 10) : 0;
+  u64 length = snprintf(same, sizeof same, "%llu:%u%s", *start, *level, end);
+  return length == size && !memcmp(same, text, size);
+}
+
 // The network of a directory: the one its `net` file names, or the one
-// asked for, or else a new test network that starts now.
+// asked for, or else a new test network that starts now. A new directory's
+// file is written from the two numbers. The file is a network and a line's
+// end, whole; a file or a --net that is not a network, or a --net that is
+// not the file's, ends the process, and no message says a byte of either.
 static void node_network(void) {
   const char* dir = opt_text("--dir");
   const char* net = opt_text("--net");
   char  path[1024];
   char  text[64] = "";
+  u64   start    = time_now();
+  u32   level    = TEST_LEVEL;
+  if (net && !network_read(net, strlen(net), "", &start, &level)) {
+    die("--net takes a network: START:LEVEL");
+  }
   snprintf(path, sizeof path, "%s/net", dir);
   FILE* f = fopen(path, "r");
   if (f) {
-    if (!fgets(text, sizeof text, f)) {
-      text[0] = 0;
-    }
+    u64 size = fread(text, 1, sizeof text - 1, f);
     fclose(f);
+    if (!network_read(text, size, "\n", &START, &LEVEL)) {
+      die("the directory's net file is not a network");
+    }
+    if (net && (START != start || LEVEL != level)) {
+      die("the directory is of the network %llu:%u", START, LEVEL);
+    }
   } else {
-    snprintf(text, sizeof text, "%llu:%u", time_now(), TEST_LEVEL);
-    snprintf(text, sizeof text, "%s", net ? net : text);
-    f = fopen(path, "w");
+    START = start;
+    LEVEL = level;
+    f     = fopen(path, "w");
     if (!f) {
       die("cannot write %s", path);
     }
-    fprintf(f, "%s\n", text);
+    fprintf(f, "%llu:%u\n", START, LEVEL);
     fclose(f);
   }
-  char* colon = strchr(text, ':');
-  if (!colon || (net && strncmp(net, text, strlen(net)))) {
-    die("%s is of the network %s", dir, text);
-  }
-  START = strtoull(text, NULL, 10);
-  LEVEL = (u32)strtoull(colon + 1, NULL, 10);
 }
 
 // Runs a node: forever.
