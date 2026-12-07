@@ -39,14 +39,14 @@ static _Noreturn void die(const char* fmt, ...) {
   exit(1);
 }
 
-// The clock, in seconds since 1970, and in milliseconds.
+// The clock, in seconds since 1970, and a monotonic clock in milliseconds.
 static u64 time_now(void) {
   return (u64)time(NULL);
 }
 
 static u64 time_ms(void) {
   struct timespec t;
-  clock_gettime(CLOCK_REALTIME, &t);
+  clock_gettime(CLOCK_MONOTONIC, &t);
   return (u64)t.tv_sec * 1000 + (u64)t.tv_nsec / 1000000;
 }
 
