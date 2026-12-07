@@ -487,7 +487,7 @@ static const u8 SLOTS[] = {1, 7, 1, 1, 3, 3, 14, 10, 1, 0, 0, 3, 0, 1};
 // own code is the far rule of a pair's read (END); or it leaves the run
 // (OUT).
 enum {
-  HELP_BOX, HELP_SIGN, HELP_HALT, HELP_READ, HELPS,
+  HELP_BOX, HELP_SIGN, HELP_HALT, HELPS,
   STUB_END = HELPS, STUB_OUT,
 };
 
@@ -706,7 +706,6 @@ static u64  LEFT = ~(u64)0;      // what the cold reads may still count
 static u8*  FLAGS;               // a byte a page: 1 if hot
 static u32  RING[HOT + 1];       // the hot pages (0: none); how many entered
 static u32  ENTER;               // the code of a cold read's entry
-static u64  READS[5];            // a build that tells (TELL): reads, by kind
 // The cells born since the last heap_back.
 #define BORN ((BUMP - HEAP_RUN) / 2)
 // The cells that the kept values gave back (Keep): a keep takes them
@@ -1830,14 +1829,6 @@ static u64 val_keep(Val* v, u32 t) {
   return val_in(*v, t, &k) ? val_size(*v) : 0;
 }
 
-// A read, in a build that tells them (TELL), by its cell's place: fresh
-// (READS[0]), old (READS[2]) or kept (READS[4]).
-static Val cell_seen(Val v) {
-  u64 cell = v >> ROW;
-  READS[cell < HEAP_RUN + 2 * WINDOW ? 4 : 2 * (cell <= BUMP)]++;
-  return v;
-}
-
 // What keep.c asks of an engine, on the heap between the runs: the written
 // code does these in its own instructions. A cell is the next of the bump,
 // which no run under its cap takes past the heap (Room), and none is given
@@ -1885,7 +1876,7 @@ static void fun_halt(const char* name, u32 n) {
 
 // The helpers, by number: plain C functions, as a door keeps the registers
 // that C's functions do not.
-static void* const HELPERS[HELPS] = {val_rest, val_signs, fun_halt, cell_seen};
+static void* const HELPERS[HELPS] = {val_rest, val_signs, fun_halt};
 
 // Assembler
 // =========
@@ -3175,9 +3166,6 @@ static void path_open(u32 s, u32 a, u32 b) {
   u32   r    = path_reg(s, A0);
   u32   x    = path_dst(a, A1);
   u32   y    = b ? path_dst(b, A2) : A2;
-#ifdef TELL
-  code_help(HELP_READ, r, NOW.link);
-#endif
   // a fresh cell is read here: T0 is its number
   Stub* stub = stub_new(asm_old(r), STUB_END, r, 0, 0, 0);
   stub->load = HERE;

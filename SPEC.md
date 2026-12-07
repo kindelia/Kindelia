@@ -167,7 +167,7 @@ which files load, what a run returns, and what it counts.
     Alias ::= Name "=" Type ";"
     Def   ::= Name ":" Type ("→" Type)? "=" Fun ";"
 
-    Type  ::= "⊥" | "⊤" | Type "&" Type | Type "|" Type
+    Type  ::= "⊥" | "⊤" | Type "&" Type | Type "|" Type   ⊥ has no value
             | "μ" Name "." Type | Name | "(" Type ")"
 
     Fun   ::= "λ" Name "." Fun        names the next value, used once
@@ -181,7 +181,8 @@ which files load, what a run returns, and what it counts.
 
     Exp   ::= Name                    a variable, or else a constant
             | "$"                     : ⊤
-            | "-" Exp | "+" Exp       : A | B
+            | "-" Exp | "+" Exp       : A | B; -x has x : A, +x has x : B
+            | "(" Exp ")"             (x) is x
             | "(" Exp "," Exp ")"     : A & B; (x, y, z) is (x, (y, z))
             | Name "(" Exp ")"        a call; f(x, y) calls f on a pair
             | Dec | "0x" Hex          : U64; 2^64 or more is refused
@@ -189,7 +190,7 @@ which files load, what a run returns, and what it counts.
     Op    ::= "+" | "-" | "*^" | "*" | "/" | "%" | "&" | "|" | "^"
             | "<<" | ">>" | "==" | "<"
 
-    Name  ::= [a-zA-Z_][a-zA-Z0-9_]*      Dec ::= [0-9]+      Hex ::= hex+
+    Name  ::= [a-zA-Z_][a-zA-Z0-9_]*   Dec ::= [0-9]+   Hex ::= [0-9a-fA-F]+
 
 The text is UTF-8. Between tokens come spaces (C's `isspace`) and comments
 (`//` to the line's end). `&` binds tighter than `|`; both associate to the
@@ -232,9 +233,10 @@ A file **loads** when all of this holds:
   variable occurs once in the body, a `λ-x.` never, a `λ+x.` any number of
   times.
 
-Numbers are unsigned, modulo 2^64, and total. `*^` is the high 64 bits of
-the 128-bit product. `/` and `%` by 0 give 0. `<<` and `>>` by 64 or more
-give 0. `==` and `<` give `+$` if it holds, `-$` if not. Calls are strict.
+Numbers are unsigned, modulo 2^64, and total. An operation's operands are
+`U64`. `&`, `|` and `^` are bit by bit. `*^` is the high 64 bits of the
+128-bit product. `/` and `%` by 0 give 0. `<<` and `>>` by 64 or more give
+0. `==` and `<` give `+$` if it holds, `-$` if not. Calls are strict.
 
 ### Work
 
@@ -621,12 +623,14 @@ Any other hello is answered with a hello, never with more than it sent. A
 question says the token and needs no place: a peer is whom a node tells
 and hears unasked. At most 64 peers; one that speaks is never put out; one
 quiet for 30 s is not spoken to. One given by hand is followed with no
-place. Each hello names in `who` a peer of its sender that speaks (IP,
-port; 0: none). While fewer than 8 of its peers spoke within 30 s, a node
-says hello each second to one of them, in turn, and then to the one that
-the answer names: one name an asking, at its own pace; a lost
-peer is replaced [U]. It drops its own hello (`mine` is its token for the
-sender).
+place. A port given by hand is 1 to 5 decimal digits, at most 65,535, and
+an address (`--peer`, `--node`) `host:port`, the host an IPv4 address or a
+name; no other text is taken [M]. Each hello names in `who` a peer of its
+sender that speaks (IP, port; 0: none). While fewer than 8 of its peers
+spoke within 30 s, a node says hello each second to one of them, in turn,
+and then to the one that the answer names: one name an asking, at its own
+pace; a lost peer is replaced [U]. It drops its own hello (`mine` is its
+token for the sender).
 
 **Sync** [U]. The law: a node spends memory or disk on a block only when
 work pays for it. The tree holds whole blocks alone. A block from the
@@ -675,17 +679,16 @@ once; so is a keyed 64th of the IPs with no place, where who asks most
 starves the rest.
 
 **Pool.** It holds only Txs that can land: each signed by the key its
-account has after the pool's earlier Txs of it, fees covered. A full pool
-gives way to a Tx that pays more for the share of a block it asks. A
-block is filled with the best-paying first. Txs of blocks that left the
-best line go back first while it has room: one with none
-lands only when its sender tells it again [M]. A Tx that comes builds no
-block: a
-miner builds its block at the second's tick or at a new best block, and
-no other runs a body that no block holds [M]. A Tx that a peer says waits
-at that peer, 16 blocks' bytes at most; a node takes each peer's first
-between two readings of its socket, so no peer's Txs keep it from the
-blocks that come [M].
+account has after the pool's earlier Txs of it, fees covered. Full, it
+gives way only to a Tx that pays more for its share of a block, found
+without a walk [M]. Blocks fill best-paying first. Txs of blocks that
+left the best line go back first while it has room: one with none lands
+only when its sender, or a node that holds it, tells it again [M]. A Tx
+that comes builds no block: a miner builds at the second's tick or at a
+new best block, and no other runs a body that no block holds [M]. A Tx
+that a peer says waits at that peer, 16 blocks' bytes at most; a node
+takes each peer's first between two readings of its socket, so no peer's
+Txs keep it from the blocks that come [M].
 
 **Storage.** Blocks go to one file (`DIR/blocks`), each after its length
 and before its Txs' keys: what each signature opened to, so it is opened
@@ -701,11 +704,12 @@ node starts right, and its page tables alone grow, 0.14 bytes a block
 [M]. It is mapped (2^44 bytes: 34 years of full blocks) and a block is
 read where it lies: only the line's last 256 blocks are held read, with
 why each Tx's body failed (573,440 bytes) [M]. The state is a kept value
-that no run writes [T, A2: no undo list]: a failed body's
-cells are forgotten, and each of the last 256 blocks holds its root (gap
-8), so a reorg takes an older root. A run's memory stays the node's [M]:
-given back, 2^28 work of pairs cost 1.6 s of page faults on Linux x86-64
-(0.3 s now).
+that no run writes: a failed body's cells are forgotten
+[T, A2: no undo list], and a block of the line holds its root while the
+blocks after it kept at most 2^26 cells anew, 2^16 blocks at most (gap
+8), so a reorg that leaves from it takes that root [M]. A run's memory
+stays the node's [M]: given back, 2^28 work of pairs cost 1.6 s of page
+faults on Linux x86-64 (0.3 s now).
 
 **HTTP** (this machine only unless `--open`) serves the explorer's
 page, JSON (`/info /blocks /block/X /tx/HASH /txs /entry/ADDR /book /pool`),
@@ -730,9 +734,14 @@ Each command gives the node again, as it is and in order, every kept Tx
 whose secret the chain does not show used; a new Tx takes the secret after
 the last kept one's [M]. A command whose body is that of a kept Tx in no
 block yet signs nothing, at any fee: given twice it pays once, and a stuck
-payment cannot be re-priced by typing it again [U]. A last line that does
-not end was cut as it was written: it is no line, and the next is written
-in its place [M].
+payment cannot be re-priced by typing it again [U]. Each kept line ends
+with the hash of all of the file before it: a file whose last byte is not a
+line end, or whose last hash is not that, stops the wallet, and nothing is
+signed [M]. The hash has no key: it finds damage, not a file written again
+with its hashes. Of such a file, the lines to give before a bad one are
+given before the wallet stops, and a changed number or a 0 byte can make it
+sign a second Tx with a secret it used [M]. A file that lost its last lines
+signs again the secrets of the Txs it gave that no block holds [M].
 `deploy` asks `/check` first and signs nothing
 if the file is refused: a refused file would cost its fee; a file whose
 bytes alone no block can hold is not asked about. It asks for the size of
@@ -879,20 +888,22 @@ What the client does not do yet, and what is not decided.
    Macs (626 blocks) clocks up to 2.1 s behind kept within 1 block of the
    tip and mined their share; over 8 s ahead a node's blocks wait (by
    reading, not run).
-8. **Deep reorgs.** Why: a reorg deeper than the states held is a slow
-   node, and states held are memory. A node holds the state after each
-   of its last 256 blocks, and thinner with age: after the block at a
-   height that 2^j divides, 2^j times as far back, 2^16 blocks at most
-   [M]. So a reorg `d` blocks deep replays at most `d + d / 128` blocks,
-   up to 2^16 deep. Each of the 1,280 states holds what was overwritten
-   since, and a block may write 2^20 cells for no size: so one is held
-   only while the blocks after it kept at most 2^27 cells anew, or if 2^15
-   divides its height [M]: a reorg up to 2^15 deep replays under
-   2^15 more, and the stored part stays under 3 times the largest state
-   held + 2^27 cells + one block's new. The count is an upper bound: a Tx
-   that fails "out of size" leaves no cell, but the cells it kept before
-   are counted. A count over the truth only drops a state sooner, so both
-   bounds hold for any count at or over it (by reading, not run) [M].
+8. **Deep reorgs.** Why: states held are memory, and a block may write
+   2^20 cells for no size. A node holds the state after a block of its
+   line while the blocks after it kept at most 2^26 cells anew (counted
+   as kept: an upper bound), 2^16 blocks at most, and no other [M]: the
+   stored part stays under the largest state held + 2^26 cells + one
+   block's new. After a reorg, the new line's first block counts from the
+   block it leaves from, and the states dropped while the node stood on
+   the other line stay dropped: so fewer states can be held than these
+   bounds say. So the reach is 2^16 blocks, and 64 under blocks full of
+   writes: at the pool's least fee (section 6) 0.0164 Ki a block, 0.16%
+   of its reward. A reorg past the reach replays the line from its first
+   block, as a start does; the node answers and mines nothing until it
+   ends: 14.0 s for 126,988 blocks (M4; Ryzen not run), more with every
+   block. If the heavier line then proves not valid past the reach, a
+   second replay brings the old line back. State on disk (gap 5) is the
+   cure.
 9. **Lines longer than a walk.** Why: who out-works a network's first 18
    hours once could else hold every new node on his line. They are
    followed by marks (section 10).
@@ -970,9 +981,12 @@ What the client does not do yet, and what is not decided.
     own, all. A node whose peers all died finds none.
 24. **Telling and fetching.** Why: a node's bandwidth, and a slow sync.
     A Tx, then its block, goes to every speaking peer but its sender: 2
-    MB a second at 64 peers, full blocks. A waiting Tx is told
-    again only when its wallet gives it again, once a second: 176 KB a
-    second a peer at 128.
+    MB a second at 64 peers, full blocks. A waiting Tx is told again
+    when its wallet gives it again, once a second (176 KB a second a peer
+    at 128), and by every node: each second the one told longest ago, once
+    30 s passed. Named costs: at worst 16,384 Tx bytes a peer a second,
+    and a Tx's turn within 30 s + a second a Tx of the pool or that a
+    fork gave back since (17.6 min with none) [M].
     A chain comes a block a round trip, a full block one answer: 12 a
     second from a peer while answers come; a year of full blocks in a
     month (computed).
@@ -985,3 +999,5 @@ What the client does not do yet, and what is not decided.
     makes at most 156 bytes of code on arm64 and 111 on x86-64 (counted
     by hand), under the 458 that fill it at 2^28 work. That Tx is not
     rerun.
+26. A number with a leading zero is read differently by macOS and Linux;
+    write addresses without one [M].

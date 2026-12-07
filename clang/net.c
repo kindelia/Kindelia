@@ -134,32 +134,45 @@ static u32 addr_same(Addr a, Addr b) {
   return a.sin_addr.s_addr == b.sin_addr.s_addr && a.sin_port == b.sin_port;
 }
 
-// A port, read: none is past 65,535.
-static u32 port_read(const char* text) {
-  u64 port = strtoull(text, NULL, 10);
-  if (port > 65535) {
-    die("no such port: %s", text);
+// Reads a port: 1 to 5 decimal digits, at most 65,535; 0 if text is not one.
+static u32 port_parse(const char* text, u32* port) {
+  u32 size = 0;
+  *port = 0;
+  while (size <= 5 && text[size] >= '0' && text[size] <= '9') {
+    *port = *port * 10 + (u32)(text[size++] - '0');
   }
-  return (u32)port;
+  return size >= 1 && size <= 5 && text[size] == 0 && *port <= 65535;
 }
 
-// Reads "host:port" (an IPv4 address or a name).
+// A port given by hand: one that is not ends the process.
+static u32 port_read(const char* text) {
+  u32 port;
+  if (!port_parse(text, &port)) {
+    die("no such port: %s", text);
+  }
+  return port;
+}
+
+// Reads "host:port" (an IPv4 address or a name, then a port as port_parse
+// reads it); 0 if text is not that, or names no host.
 static u32 addr_read(const char* text, Addr* addr) {
   char  host[256];
+  u32   port;
   char* colon = strrchr(text, ':');
-  if (!colon || colon - text >= (long)sizeof host) {
+  if (!colon || colon - text >= (long)sizeof host
+      || !port_parse(colon + 1, &port)) {
     return 0;
   }
   memcpy(host, text, (size_t)(colon - text));
   host[colon - text] = 0;
-  struct hostent* found = gethostbyname(host);
-  if (!found || found->h_addrtype != AF_INET) {
+  struct addrinfo  want = {.ai_family = AF_INET};
+  struct addrinfo* found;
+  if (getaddrinfo(host, NULL, &want, &found)) {
     return 0;
   }
-  memset(addr, 0, sizeof *addr);
-  addr->sin_family = AF_INET;
-  addr->sin_port   = htons((uint16_t)port_read(colon + 1));
-  memcpy(&addr->sin_addr, found->h_addr_list[0], 4);
+  memcpy(addr, found->ai_addr, sizeof *addr);
+  freeaddrinfo(found);
+  addr->sin_port = htons((uint16_t)port);
   return 1;
 }
 

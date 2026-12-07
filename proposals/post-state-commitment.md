@@ -188,3 +188,55 @@ reservation, rather than disabling the pool rule. It matches the Bend
 replay and still detects duplicates, a replaced branch and stale proofs.
 These runs are not a native Bend throughput or deep-retention equivalence
 claim. The previous admission timing table is pinned to its measured base.
+
+### Native diagnostic and real C retention boundary (upstream `2ed132b`)
+
+The 112-byte header and committed values are unchanged. Both tests use
+the experimental profile; they do not change its disabled default.
+
+**Native Bend.** Run `BEND=/path/to/bend bash examples/post-state-v1/native.sh`
+with Clang 19, or set `NATIVE_CC` to a Clang-compatible compiler command.
+The harness emits C using Bend 2.0.40, compiles at `-O2`, and compares
+the full 39-block trace against the C node. Separately it hashes the same
+synthetic account trees with no transactions or Book work in the timed
+interval: the C digest cache starts cold and the Bend tree is built
+before timing. It fails on any trace or digest mismatch.
+
+| Selected case | C x86-64 (GCC 14.2) | Bend 2.0.40 native (Clang 19.1.7 via Zig 0.14.1) |
+| --- | ---: | ---: |
+| Byte-full block, 8 transactions and 32 payments | 56.73 ms | 10,796 ms |
+| Next empty block, same small state | 0.032 ms | 47 ms |
+| Cold map digest, 100 accounts | 0.88 ms | 127 ms |
+| Cold map digest, 1,000 accounts | 5.42 ms | 1,259 ms |
+| Cold map digest, 10,000 accounts | 56.19 ms | 11,891 ms |
+
+Wall-clock medians of three samples on an x86-64 Xeon Platinum 8573C
+cloud host; Bend's timer is millisecond-resolution. Byte-full admission
+ranged from 52.74–60.40 ms in C and 10,501–12,906 ms in native Bend.
+The admission numbers include opening signatures, executing transactions
+and checking the claim; subtracting the synthetic map times would not
+isolate signature or execution cost. These are not a controlled CLI
+versus native speed comparison, a throughput test or a bound.
+
+**C retention.** Run `bash examples/post-state-v1/retention.sh`.
+Two independently generated local branches share genesis and reward
+different accounts. The active branch is 65,535 or 65,537 blocks past
+genesis, bracketing the production 65,536-block state window. The test
+asserts genesis still held in the first run and expired in the second,
+without directly evicting an ancestor. The longer alternative then wins.
+The expected tip, combined commitment and account proof agree immediately
+and after a fresh restart using the same stored blocks. Across three runs
+past the retention window, the winning admission took 0.73–0.87 s and
+restart 2.15–3.09 s. The fixture uses empty blocks, a tiny state and
+local test difficulty. It does not reach the separate 67,108,864-cell
+budget, measure public-network recovery or claim deep-retention parity
+in Bend.
+
+**Recommendation:** review the commitment rule and encoding now; do
+not activate this implementation. Native compilation does not remove
+the full-state traversal in Bend: the cold map digest alone exceeded
+one second at 1,000 accounts in this diagnostic. Optimize reuse of
+unchanged subtree and Book digests without changing the committed bytes.
+Then check the optimized digest against full recomputation across updates,
+rollback, and restart, and repeat native admission on larger matched
+workloads before considering activation.

@@ -110,6 +110,7 @@ typedef struct {
   Wait* pool;
   u32   pool_size;
   u32   pool_room;
+  u32   least[2];
   Held  held[64];
   u32   held_next;
   Hash  mine;
@@ -428,23 +429,28 @@ static void pool_drop(Node* n, u32 place) {
   memmove(at, at + 1, (--n->pool_size - place) * sizeof *at);
 }
 
-// The place of the Tx that a full pool gives up for w: of those that are
-// the last of their account's, the one that pays least, if w pays more
-// (the latest come, of two that pay the same). pool_size if there is none.
-static u32 pool_least(Node* n, const Wait* w) {
-  u32 least = n->pool_size;
-  for (u32 i = n->pool_size; i--;) {
+// After the pool changed, if it is full: the places of the two Txs that
+// pay least of those that are the last of their account's (the latest
+// come, of two that pay the same), least first. A Tx that pays more than
+// the first, or than the second if the first is of its account, takes its
+// place: so a refusal costs one comparison. Whatever changes the pool calls
+// this after: the Tx at the first place is read with no check of the place.
+static void pool_least(Node* n) {
+  u32* l = n->least;
+  l[0] = l[1] = POOL_SIZE;
+  for (u32 i = n->pool_size; n->pool_size == POOL_SIZE && i--;) {
     Wait* at   = &n->pool[i];
-    u32   last = !hash_same(at->tx.from, w->tx.from);
+    u32   last = 1;
     for (u32 k = i + 1; last && k < n->pool_size; k++) {
       last = !hash_same(n->pool[k].tx.from, at->tx.from);
     }
-    if (last && wait_more(w, at)
-        && (least == n->pool_size || wait_more(&n->pool[least], at))) {
-      least = i;
+    if (last && (l[0] == POOL_SIZE || wait_more(&n->pool[l[0]], at))) {
+      l[1] = l[0];
+      l[0] = i;
+    } else if (last && (l[1] == POOL_SIZE || wait_more(&n->pool[l[1]], at))) {
+      l[1] = i;
     }
   }
-  return least;
 }
 
 // Puts in the block being built the units of the pool, while one fits
@@ -566,6 +572,7 @@ static void node_fill(Node* n, u32 was) {
     }
   }
   n->pool_size  = kept;
+  pool_least(n);
   n->block_work = 0;
   n->block_size = 0;
   n->block_txns = 0;
@@ -592,8 +599,8 @@ static u32 node_tx(Node* n, const u8* data, u64 size, Addr* from) {
   } else {
     u32 ok = pool_takes(n, &w, n->pool_size);
     if (ok && n->pool_size == POOL_SIZE) {
-      u32 least = pool_least(n, &w);
-      ok = least < n->pool_size;
+      u32 least = n->least[hash_same(n->pool[n->least[0]].tx.from, w.tx.from)];
+      ok = least < POOL_SIZE && wait_more(&w, &n->pool[least]);
       if (ok) {
         pool_drop(n, least);
       }
@@ -605,6 +612,7 @@ static u32 node_tx(Node* n, const u8* data, u64 size, Addr* from) {
     }
     w.told = time_now();
     pool_put(n, w, n->pool_size);
+    pool_least(n);
     n->stale = 1;
   }
   net_tell(&n->net, from, 't', data, size);
@@ -992,7 +1000,11 @@ static void node_hear(Node* n, u8 kind, Addr from, Reader r) {
 // back), and, while fewer than SEEK peers speak, asks one of them for a
 // name, each in its turn: so a peer lost is replaced. It tries the blocks
 // held, and builds the block again if a Tx joined the pool since, or else
-// gives the miners the new time.
+// gives the miners the new time. Then the pool's Tx that was told longest
+// ago is told again, if QUIET passed since: it may have been lost. QUIET,
+// as a peer that stops reading is told that long: its lost Tx comes again
+// when it reads, and one that lands sooner is told once. One Tx a second:
+// each within the pool's size and QUIET.
 static void node_tick(Node* n) {
   Chain* c = &n->chain;
   if (c->best != NOWHERE) {
@@ -1019,6 +1031,17 @@ static void node_tick(Node* n) {
     node_fill(n, n->chain.best);
   } else {
     node_job(n);
+  }
+  Wait* old = NULL;
+  for (u32 i = 0; i < n->pool_size; i++) {
+    if (!old || n->pool[i].told < old->told) {
+      old = &n->pool[i];
+    }
+  }
+  u64 now = time_now();
+  if (old && old->told + QUIET / 1000 <= now) {
+    old->told = now;
+    net_tell(&n->net, NULL, 't', old->data, old->size);
   }
 }
 
