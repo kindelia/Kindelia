@@ -687,11 +687,12 @@ node starts right, and its page tables alone grow, 0.14 bytes a block
 [M]. It is mapped (2^44 bytes: 34 years of full blocks) and a block is
 read where it lies: only the line's last 256 blocks are held read, with
 why each Tx's body failed (573,440 bytes) [M]. The state is a kept value
-that no run writes [T, A2: no undo list]: a failed body's
-cells are forgotten, and each of the last 256 blocks holds its root (gap
-8), so a reorg takes an older root. A run's memory stays the node's [M]:
-given back, 2^28 work of pairs cost 1.6 s of page faults on Linux x86-64
-(0.3 s now).
+that no run writes: a failed body's cells are forgotten
+[T, A2: no undo list], and a block of the line holds its root while the
+blocks after it kept at most 2^26 cells anew, 2^16 blocks at most (gap
+8), so a reorg that leaves from it takes that root [M]. A run's memory
+stays the node's [M]: given back, 2^28 work of pairs cost 1.6 s of page
+faults on Linux x86-64 (0.3 s now).
 
 **HTTP** (this machine only unless `--open`) serves the explorer's
 page, JSON (`/info /blocks /block/X /tx/HASH /txs /entry/ADDR /book /pool`),
@@ -870,20 +871,22 @@ What the client does not do yet, and what is not decided.
    Macs (626 blocks) clocks up to 2.1 s behind kept within 1 block of the
    tip and mined their share; over 8 s ahead a node's blocks wait (by
    reading, not run).
-8. **Deep reorgs.** Why: a reorg deeper than the states held is a slow
-   node, and states held are memory. A node holds the state after each
-   of its last 256 blocks, and thinner with age: after the block at a
-   height that 2^j divides, 2^j times as far back, 2^16 blocks at most
-   [M]. So a reorg `d` blocks deep replays at most `d + d / 128` blocks,
-   up to 2^16 deep. Each of the 1,280 states holds what was overwritten
-   since, and a block may write 2^20 cells for no size: so one is held
-   only while the blocks after it kept at most 2^27 cells anew, or if 2^15
-   divides its height [M]: a reorg up to 2^15 deep replays under
-   2^15 more, and the stored part stays under 3 times the largest state
-   held + 2^27 cells + one block's new. The count is an upper bound: a Tx
-   that fails "out of size" leaves no cell, but the cells it kept before
-   are counted. A count over the truth only drops a state sooner, so both
-   bounds hold for any count at or over it (by reading, not run) [M].
+8. **Deep reorgs.** Why: states held are memory, and a block may write
+   2^20 cells for no size. A node holds the state after a block of its
+   line while the blocks after it kept at most 2^26 cells anew (counted
+   as kept: an upper bound), 2^16 blocks at most, and no other [M]: the
+   stored part stays under the largest state held + 2^26 cells + one
+   block's new. After a reorg, the new line's first block counts from the
+   block it leaves from, and the states dropped while the node stood on
+   the other line stay dropped: so fewer states can be held than these
+   bounds say. So the reach is 2^16 blocks, and 64 under blocks full of
+   writes: at the pool's least fee (section 6) 0.0164 Ki a block, 0.16%
+   of its reward. A reorg past the reach replays the line from its first
+   block, as a start does; the node answers and mines nothing until it
+   ends: 14.0 s for 126,988 blocks (M4; Ryzen not run), more with every
+   block. If the heavier line then proves not valid past the reach, a
+   second replay brings the old line back. State on disk (gap 5) is the
+   cure.
 9. **Lines longer than a walk.** Why: who out-works a network's first 18
    hours once could else hold every new node on his line. They are
    followed by marks (section 10).
