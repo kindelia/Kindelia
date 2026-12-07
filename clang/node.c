@@ -990,7 +990,11 @@ static void node_hear(Node* n, u8 kind, Addr from, Reader r) {
 // back), and, while fewer than SEEK peers speak, asks one of them for a
 // name, each in its turn: so a peer lost is replaced. It tries the blocks
 // held, and builds the block again if a Tx joined the pool since, or else
-// gives the miners the new time.
+// gives the miners the new time. Then the pool's Tx that was told longest
+// ago is told again, if QUIET passed since: it may have been lost. QUIET,
+// as a peer that stops reading is told that long: its lost Tx comes again
+// when it reads, and one that lands sooner is told once. One Tx a second:
+// each within the pool's size and QUIET.
 static void node_tick(Node* n) {
   Chain* c = &n->chain;
   if (c->best != NOWHERE) {
@@ -1017,6 +1021,17 @@ static void node_tick(Node* n) {
     node_fill(n, n->chain.best);
   } else {
     node_job(n);
+  }
+  Wait* old = NULL;
+  for (u32 i = 0; i < n->pool_size; i++) {
+    if (!old || n->pool[i].told < old->told) {
+      old = &n->pool[i];
+    }
+  }
+  u64 now = time_now();
+  if (old && old->told + QUIET / 1000 <= now) {
+    old->told = now;
+    net_tell(&n->net, NULL, 't', old->data, old->size);
   }
 }
 

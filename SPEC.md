@@ -665,12 +665,12 @@ account has after the pool's earlier Txs of it, fees covered. Full, it
 gives way only to a Tx that pays more for its share of a block, found
 without a walk [M]. Blocks fill best-paying first. Txs of blocks that
 left the best line go back first while it has room: one with none lands
-only when its sender tells it again [M]. A Tx that comes builds no block:
-a miner builds at the second's tick or at a new best block, and no other
-runs a body that no block holds [M]. A Tx that a peer says waits at that
-peer, 16 blocks' bytes at most; a node takes each peer's first between
-two readings of its socket, so no peer's Txs keep it from the blocks
-that come [M].
+only when its sender, or a node that holds it, tells it again [M]. A Tx
+that comes builds no block: a miner builds at the second's tick or at a
+new best block, and no other runs a body that no block holds [M]. A Tx
+that a peer says waits at that peer, 16 blocks' bytes at most; a node
+takes each peer's first between two readings of its socket, so no peer's
+Txs keep it from the blocks that come [M].
 
 **Storage.** Blocks go to one file (`DIR/blocks`), each after its length
 and before its Txs' keys: what each signature opened to, so it is opened
@@ -963,9 +963,12 @@ What the client does not do yet, and what is not decided.
     own, all. A node whose peers all died finds none.
 24. **Telling and fetching.** Why: a node's bandwidth, and a slow sync.
     A Tx, then its block, goes to every speaking peer but its sender: 2
-    MB a second at 64 peers, full blocks. A waiting Tx is told
-    again only when its wallet gives it again, once a second: 176 KB a
-    second a peer at 128.
+    MB a second at 64 peers, full blocks. A waiting Tx is told again
+    when its wallet gives it again, once a second (176 KB a second a peer
+    at 128), and by every node: each second the one told longest ago, once
+    30 s passed. Named costs: at worst 16,384 Tx bytes a peer a second,
+    and a Tx's turn within 30 s + a second a Tx of the pool or that a
+    fork gave back since (17.6 min with none) [M].
     A chain comes a block a round trip, a full block one answer: 12 a
     second from a peer while answers come; a year of full blocks in a
     month (computed).
