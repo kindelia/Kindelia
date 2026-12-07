@@ -87,14 +87,13 @@ enum { FAIL, ANSWER, CALLED };
 // an action's walks meet, as any address can be sent to, the deepest too.
 // A Defn loads its file, so it costs what reaching that file costs
 // (NanoBend's REACH_WORK, and REACH_BYTE a byte).
-// Each price covers the time of its step on a state of a million accounts,
-// at the pace of plain work or near it: a block full of any one step
-// takes less than a second.
-#define WORK_CALL ((u64)1 << 10)
+// Each price is the worst time measured of its step, on a state of 5.2 GB
+// and the slower machine, over the unit's (SPEC "Work").
+#define WORK_CALL ((u64)2560)
 #define WORK_INST ((u64)1 << 13)
-#define WORK_SEND ((u64)1 << 12)
-#define WORK_NODE ((u64)1 << 7)
-#define WORK_HASH ((u64)1 << 8)
+#define WORK_SEND ((u64)7936)
+#define WORK_NODE 434
+#define WORK_HASH ((u64)325)
 
 // Exec
 // ----
@@ -353,9 +352,7 @@ static u32 exec_loop(Exec* e, Val io) {
 // pays, 16 bytes each. why says how it failed (empty if it ran). A body
 // that is no program, or whose last definition is no main, fails as any
 // other: a key signs once, so what it signed must be able to land. FUEL is
-// then the work that the Tx left: none if it failed, wherever it did. A Tx
-// spends the larger of its work and 2^8 a cold read (NanoBend's far rule):
-// LEFT is what its cold reads may still count, of the Tx's whole work.
+// then the work that the Tx left: none if it failed, wherever it did.
 static u32 tx_apply(Val* root, const Tx* tx, Hash kept, u64 height,
                     char* why) {
   Entry from  = state_get(*root, tx->from);
@@ -390,7 +387,7 @@ static u32 tx_apply(Val* root, const Tx* tx, Hash kept, u64 height,
                 NULL, {0}};
   memcpy(body, tx->body, tx->body_size);
   body[tx->body_size] = 0;
-  FUEL = LEFT = e.work;
+  FUEL = e.work;
   u32 ok = body_load(body, &entry, &last);
   e.work = FUEL;
   if (!ok) {
@@ -426,8 +423,6 @@ static u32 tx_apply(Val* root, const Tx* tx, Hash kept, u64 height,
   if (!ok) {
     vm_undo(mark);
     FUEL = 0;
-  } else if (LEFT < FUEL) {
-    FUEL = LEFT;
   }
   snprintf(why, 160, "%s", e.why);
   free(e.calls);
