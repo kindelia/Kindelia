@@ -147,11 +147,23 @@ enum { TOOK, HAVE, LONE, WAIT, SOON, VOID };
 
 // A table: a file of the directory, with no name there (with no directory,
 // as the blocks' file), that grows under its map: no memory of the
-// process's, and never moved. No start reads one: each makes it anew.
+// process's, and never moved. No start reads one: each makes it anew,
+// under a name of that call, which goes once the file is open.
 static void* table_make(const char* dir, FILE** file) {
   char path[1024];
-  snprintf(path, sizeof path, "%s/table", dir ? dir : "");
-  *file = dir ? fopen(path, "w+b") : tmpfile();
+  int  fd = -1;
+  if (!dir) {
+    *file = tmpfile();
+    snprintf(path, sizeof path, "table");
+  } else {
+    snprintf(path, sizeof path, "%s/tableXXXXXX", dir);
+    fd    = mkstemp(path);
+    *file = fd < 0 ? NULL : fdopen(fd, "w+b");
+    if (!*file && fd >= 0) {
+      close(fd);
+      unlink(path);
+    }
+  }
   if (!*file || (dir && unlink(path))) {
     die("cannot write %s", path);
   }
