@@ -10,6 +10,7 @@ part of this PR.
 - [Protocol and wire format](#candidate)
 - [Parity, rejection and restart checks](#implementation-and-merge-gate)
 - [Native admission and the C retention boundary](#native-diagnostic-and-real-c-retention-boundary-upstream-2ed132b)
+- [C recovery at the production cell-retention budget](#c-recovery-at-the-production-cell-retention-budget)
 - [Signature cost outside the commitment](#isolate-native-bend-signature-opening)
 - [Cache trade-off and activation criteria](#cache-trade-off-and-review-boundary)
 
@@ -237,9 +238,9 @@ The expected tip, combined commitment and account proof agree immediately
 and after a fresh restart using the same stored blocks. Across three runs
 past the retention window, the winning admission took 0.73–0.87 s and
 restart 2.15–3.09 s. The fixture uses empty blocks, a tiny state and
-local test difficulty. It does not reach the separate 67,108,864-cell
-budget, measure public-network recovery or claim deep-retention parity
-in Bend.
+local test difficulty. The cell-budget case below covers the separate 67,108,864-cell limit.
+Neither test measures public-network recovery or claims deep-retention
+parity in Bend.
 
 **Recommendation:** review the commitment rule and encoding now; do
 not activate this implementation. Native compilation does not remove
@@ -249,6 +250,41 @@ unchanged subtree and Book digests without changing the committed bytes.
 Then check the optimized digest against full recomputation across updates,
 rollback, and restart, and repeat native admission on larger matched
 workloads before considering activation.
+
+### C recovery at the production cell-retention budget
+
+Run `bash examples/post-state-v1/retention-cells.sh` on x86-64 Linux
+with a C compiler and Python 3. This is a separate, slow offline
+diagnostic (allow roughly 15 minutes and a few GiB of RAM). It uses
+ordinary signed NanoBend transactions to grow and rewrite a contract's
+state. It does not override either retention threshold, force eviction,
+or open sockets. The two branches share a prefix through height 128.
+The challenger has only empty blocks after that point and wins by one
+block. The separate height-window fixture above uses a different workload.
+
+| C observation | Ancestor retained | Ancestor evicted |
+| --- | ---: | ---: |
+| Incumbent tip (fork depth) | 767 (639 blocks) | 768 (640 blocks) |
+| New cells counted since the common ancestor | 67,068,249 | 67,199,360 |
+| Winning-block admission, including branch switch | 9.343 ms | 10.376 ms |
+| Restart after adopting the winner | 65.682 ms | 67.797 ms |
+| Cold replay of the original heavy incumbent alone | 227.866 s | 230.463 s |
+
+The cell budget is 67,108,864; neither branch reached the 65,536-block
+window. The test verifies that eviction is triggered by the cell budget before the height cutoff and compares
+the winning tip, post-state commitment and verified contract membership
+proof against a separate replay of the challenger alone, both on
+admission and after restart. The script exits on mismatch and prints
+`HOLD_BOUNDARY_ALL_PASS` on success.
+
+Each timing is one sample, compiled with GCC 14.2 at `-O2` on Linux
+x86-64. The node used the proposal's runtime at `4c8c12a` with the
+startup-only upstream change at `51cd87f`. The fast switch and restart
+do not include reconstructing the heavy incumbent, nor estimate
+recovery when a long common prefix or the winning branch is heavy.
+Still measure those cases and the actual Bend retention policy before
+activation. This is C correctness evidence, not a C/Bend retention
+parity result or a network latency bound.
 
 ### Isolate native Bend signature opening
 
@@ -323,7 +359,8 @@ establish a memory win for the tip-only design.
 accepted header must bind the same post-execution account map and Book,
 and an incorrect claim must fail before state installation. Then rerun
 `examples/post-state-v1/check.sh`, `native.sh`, `signatures.sh`, and the
-C `retention.sh` under the commands above. Separately test proof serving
+C `retention.sh` and `retention-cells.sh` under the commands above.
+Separately test proof serving
 and branch selection assumptions. Before enabling the profile, require
 native C/Bend parity on relevant workloads, account and Book costs
 measured separately, and memory and cold recovery measured for the
