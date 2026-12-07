@@ -512,8 +512,10 @@ enum {
 // passes it ends the process (machine_die).
 #define CODE_SIZE ((u32)1 << 31)
 #define CODE_MOST (CODE_SIZE - (1 << 27))
-#define HEAP_SIZE ((u64)1 << 32) // words: 32 GB (a value's number reaches 2^41)
-#define HEAP_RUN  (HEAP_SIZE / 2) // where the runs' cells start (Keep)
+// The heap's words (a value's number reaches 2^41): the kept cells', which
+// memory bounds (Room), then the runs', 16 GB.
+#define HEAP_RUN  ((u64)1 << 38) // where the runs' cells start (Keep)
+#define HEAP_SIZE (HEAP_RUN + ((u64)1 << 31))
 
 // The words past a stack's cap that no frame reaches over.
 #ifndef GUARD
@@ -709,7 +711,7 @@ static u64  READS[5];            // a build that tells (TELL): reads, by kind
 #define BORN ((BUMP - HEAP_RUN) / 2)
 // The cells that the kept values gave back (Keep): a keep takes them
 // before fresh ones. The command keeps nothing, and has none.
-static u32* FREE;
+static u64* FREE;
 static u64  FREE_LEN;
 // The cells of the tree under each cell, once counted (0: not yet).
 static u64* SIZE;
@@ -885,19 +887,18 @@ static inline Val val_wrap(Val v, u32 n, u32 w) {
   return (v & HIGH) | ((v & ~HIGH) << n) | w;
 }
 
-static inline Val val_cell(u32 loc) {
+static inline Val val_cell(u64 loc) {
   return (Val)(loc + 2 * WINDOW) << ROW | UNIT;
 }
 
 // The number of v's cell in the heap (0: it has none).
-static inline u32 val_loc(Val v) {
-  return v & HIGH && !(v & ROW2) ? (u32)((v >> ROW) / 2 - WINDOW)
-                                 : 0;
+static inline u64 val_loc(Val v) {
+  return v & HIGH && !(v & ROW2) ? (v >> ROW) / 2 - WINDOW : 0;
 }
 
 // The cell of the heap that v refers to.
 static inline Val* val_at(Val v) {
-  return HEAP + 2 * (u64)val_loc(v);
+  return HEAP + 2 * val_loc(v);
 }
 
 // The chain that the box v holds: its cell's first word, or the row that
@@ -1554,7 +1555,7 @@ static void file_check(void) {
 // its value's type, the values made and read by hand, and the values kept.
 //
 // An engine gives it these, on the heap between its runs:
-static u32  hand_new(void);          // a cell that nothing holds
+static u64  hand_new(void);          // a cell that nothing holds
 static Val  hand_box(Val v);         // v, a full chain, in a box
 static void heap_back(void);         // forgets every cell of the runs' part,
                                      // and the compiled one's code
@@ -1569,7 +1570,7 @@ static u32 (*OPEN_TYPE)(u64);
 // cell is: a pair's type; or, marked BOX, the sum's type whose chain goes
 // on in it; or NIL, a number's under a sign.
 #define BOX ((u32)1 << 31)
-INRUN u32 val_in(Val v, u32 t, u32* k) {
+INRUN u64 val_in(Val v, u32 t, u32* k) {
   Type T = TYPES[t];
   if (T.tag < SUM || !val_loc(v)) {
     return 0;
@@ -1599,7 +1600,7 @@ INRUN u32 word_type(u32 k, Val* cell, u32 i) {
 // A value is made and read by its type. A number is its 64 bits, and needs
 // no call.
 static Val val_pair(Val a, Val b) {
-  u32 loc = hand_new();
+  u64 loc = hand_new();
   HEAP[loc + 0] = a;
   HEAP[loc + 1] = b;
   return val_cell(loc);
@@ -1670,14 +1671,17 @@ static void val_text(Val v, u32 t, char* text, u64 room) {
 #define WORD(i)   ((u64)1 << (62 + (i)))
 
 // The kept part's next fresh cell: a keep takes it when no kept cell is
-// free.
+// free. KEEPS counts the cells that keeps took.
 static u64 KEPT_BUMP = 2;
-// The cells that a walk has yet to see; val_keep's, each under what it is.
-static u32* WALK;
+static u64 KEEPS;
+// The cells that a walk has yet to see; val_keep's, each under what it is,
+// a copy marked COPY.
+#define COPY ((u64)1 << 63)
+static u64* WALK;
 static u64  WALK_LEN;
 static u64  WALK_ROOM;
 
-static void walk_push(u32 cell) {
+static void walk_push(u64 cell) {
   if (WALK_LEN == WALK_ROOM) {
     WALK_ROOM = WALK_ROOM ? 2 * WALK_ROOM : 1024;
     WALK      = realloc(WALK, WALK_ROOM * sizeof *WALK);
@@ -1686,7 +1690,7 @@ static void walk_push(u32 cell) {
 }
 
 // The count of a cell: the counts follow the heap.
-static u32* cell_refs(u32 cell) {
+static u32* cell_refs(u64 cell) {
   return (u32*)(HEAP + HEAP_SIZE) + cell;
 }
 
@@ -1707,7 +1711,7 @@ static Val val_hold(Val v) {
 // holds is free as it is: it holds its parts until a keep takes it again,
 // so no loss is a walk. A cell that waits so is under a free one: when
 // FREE is empty, every kept cell is in use.
-static void cell_lose(u32 at) {
+static void cell_lose(u64 at) {
   if (at && --*cell_refs(at) == KEPT) {
     FREE[FREE_LEN++] = 2 * at;
   }
@@ -1732,9 +1736,9 @@ static int val_pay(Val v, u32 t) {
   walk_push(val_in(v, t, &k));
   walk_push(k);
   while (WALK_LEN) {
-    u32  k    = WALK[--WALK_LEN];
-    u32  at   = WALK[--WALK_LEN];
-    Val* cell = HEAP + 2 * (u64)at;
+    u32  k    = (u32)WALK[--WALK_LEN];
+    u64  at   = WALK[--WALK_LEN];
+    Val* cell = HEAP + 2 * at;
     if (at >= HEAP_RUN / 2) {
       if (FUEL < KEEP_WORK) {
         WALK_LEN = 0;
@@ -1774,11 +1778,11 @@ static u64 val_keep(Val* v, u32 t) {
   walk_push(0);
   walk_push(t);
   while (WALK_LEN) {
-    u32 t   = WALK[--WALK_LEN];
-    u32 at  = WALK[--WALK_LEN];
-    u32 old = at & KEPT ? 0 : val_in(HEAP[at], t, &k);
-    if (at & KEPT) {
-      Val* cell = HEAP + 2 * (u64)(at &= ~KEPT);
+    u32 t   = (u32)WALK[--WALK_LEN];
+    u64 at  = WALK[--WALK_LEN];
+    u64 old = at & COPY ? 0 : val_in(HEAP[at], t, &k);
+    if (at & COPY) {
+      Val* cell = HEAP + 2 * (at &= ~COPY);
       u64  size = 1;
       for (u32 i = 0; i < 2; i++) {
         size += SIZE[at] & WORD(i) ? val_size(cell[i]) : 0;
@@ -1791,15 +1795,16 @@ static u64 val_keep(Val* v, u32 t) {
         machine_die("out of memory");
       }
       u64  loc  = FREE_LEN ? FREE[--FREE_LEN] : (KEPT_BUMP += 2) - 2;
+      KEEPS++;
       Val* cell = HEAP + loc;
       for (u32 i = 0; i < 2; i++) {
         cell_lose(SIZE[loc / 2] & WORD(i) ? val_loc(cell[i]) : 0);
       }
-      memcpy(cell, HEAP + 2 * (u64)old, 2 * sizeof *cell);
-      HEAP[at] = (val_cell((u32)loc) ^ UNIT) | (HEAP[at] & ~HIGH);
+      memcpy(cell, HEAP + 2 * old, 2 * sizeof *cell);
+      HEAP[at] = (val_cell(loc) ^ UNIT) | (HEAP[at] & ~HIGH);
       *cell_refs(loc / 2) = KEPT | 1;
       SIZE[loc / 2]       = 0;
-      walk_push(loc / 2 | KEPT);
+      walk_push(loc / 2 | COPY);
       walk_push(NIL);
       for (u32 i = 0; i < 2; i++) {
         u32 w = word_type(k, cell, i);
@@ -1830,9 +1835,9 @@ static Val cell_seen(Val v) {
 // which no run under its cap takes past the heap (Room), and none is given
 // back: heap_back forgets them all. A box's second word is 0. A cell made
 // by hand is born as a run's: it has the next number.
-static u32 hand_new(void) {
+static u64 hand_new(void) {
   BUMP += 2;
-  return (u32)(BUMP - 2);
+  return BUMP - 2;
 }
 
 // A chain with no number is its own first box: its full row goes up in its
@@ -1985,6 +1990,7 @@ static void asm_state(void (*move)(u32, u32, u32), u32 fuel);
 enum { A0 = 0, A1 = 1, A2 = 2, T0 = 16, T1 = 17, FP = 19, HP = 20, FL = 21 };
 enum { BP = 23, ZR = 31, REGS = 15 };
 enum { REACH = 30000, MOST = 480, LONG = 12 };
+_Static_assert(REACH + 2 * MOST + 1800 < 1 << 15, "code_far's bound");
 enum { EQ, NE, HS, LO, GE = 10, FB = 22 };
 
 static const u8 SR[REGS] = {9, 10, 11, 12, 13, 14, 15, 24, 25, 26, 3, 4, 5, 6, 7};
@@ -2101,7 +2107,7 @@ static void asm_patch(u32 site, u32 to) {
   u32 mask = (((u32)1 << bits) - 1) << (wide ? 0 : 5);
   int n    = (int)(to - site) / 4;
   if (n >> (bits - 1) != 0 && n >> (bits - 1) != -1) {
-    fail(NULL, "a jump past its reach: code_far's bound is wrong");
+    machine_die("a jump past its reach");
   }
   w = (w & ~mask) | ((u32)n << (wide ? 0 : 5) & mask);
   memcpy(CODE + site, &w, 4);
@@ -3195,13 +3201,14 @@ static void calls_pool(void) {
 }
 
 // Jumps and stubs whose sites would no longer REACH the end of an island
-// written after one more template (at most a jump, 2 stubs and 1,700
-// bytes: less than a jump reaches past REACH) get an island here, which
-// the code jumps over: a jump goes on from it, by LONG bytes kept for a
-// jump as far as its target will be, and the stubs are in it. So do the
-// calls that the code has gone a POOL from: their slots are in it. `far`
-// counts all that the island would hold, and every template comes after
-// a call of this one: no site is ever left past its reach.
+// written after one more template (at most a jump, 2 stubs and 1,800
+// bytes, an arm's first read in them: less than a jump reaches past REACH)
+// get an island here, which the code jumps over: a jump goes on from it,
+// by LONG bytes kept for a jump as far as its target will be, and the
+// stubs are in it. So do the calls that the code has gone a POOL from:
+// their slots are in it. `far` counts all that the island would hold, and
+// every template comes after a call of this one: no site is ever left past
+// its reach.
 static void code_far(void) {
   u32 pool = CALLS_POOLED < CALLS_LEN && HERE - CALLS[CALLS_POOLED].site > POOL;
   u32 kept = JUMPS_LEN - JUMPS_NEAR + (pool ? CALLS_LEN - CALLS_POOLED : 0);
@@ -3227,8 +3234,8 @@ static void code_far(void) {
 
 // Emits the instruction op of the path p: its machine code. No slot is
 // GUARD - 1 words up its frame, or more: test/guard-*.nb. And the room's
-// code is under CODE_MOST bytes: they are the processor's, so that limit
-// is the machine's.
+// code is under CODE_MOST bytes, and an instruction's under 1,700: they
+// are the processor's, so those limits are the machine's.
 static void code_emit(u32 op, u32 a, u32 b, u32 c, u32 d, u32 e) {
   u32 code[5] = {op, a, b, c, d};
   u32 form    = op < OP_ADD ? 0 : (op - OP_ADD) % 3;
@@ -3357,6 +3364,9 @@ static void code_emit(u32 op, u32 a, u32 b, u32 c, u32 d, u32 e) {
       }
       break;
     }
+  }
+  if (HERE - LAST_AT > 1700) {
+    machine_die("an instruction's code is too long");
   }
 }
 
@@ -3942,14 +3952,6 @@ static void file_emit(void) {
   }
 }
 
-// Runs the function or constant whose code is at `code`, on the value in
-// the stack's word 1, to its end: its value; or, if FUEL, the interactions
-// left, ends first, no value, and FUEL all ones. The heap stays between
-// runs: BUMP is its next fresh cell.
-static Val code_run(u8* code) {
-  return ((Val (*)(u8*))ENTRY)(code);
-}
-
 // Room
 // ====
 
@@ -3978,7 +3980,7 @@ static Val code_run(u8* code) {
 // bump never passes the runs' part, and a run's memory ends by its cap
 // alone.
 #ifndef CAP_MOST
-#define CAP_MOST (HEAP_SIZE / 2 * 8 - 16 * WINDOW - 16384)
+#define CAP_MOST ((HEAP_SIZE - HEAP_RUN) * 8 - 16 * WINDOW - 16384)
 #endif
 _Static_assert(CAP_MOST / 8 < HEAP_SIZE - HEAP_RUN,
                "no run under the largest cap fills its part of the heap");
@@ -4000,8 +4002,8 @@ static void (*OVER)(void);
 static void room_fault(int sig, siginfo_t* info, void* context) {
   char* room[6] = {(char*)(HEAP + HEAP_RUN), (char*)FLOW, (char*)HEAP,
                    (char*)cell_refs(0), (char*)FREE, (char*)SIZE};
-  u64   size[6] = {HEAP_RUN * 8, CAP + GUARD * 8, HEAP_RUN * 8, HEAP_RUN * 2,
-                   HEAP_RUN * 2, HEAP_RUN * 4};
+  u64   size[6] = {(HEAP_SIZE - HEAP_RUN) * 8, CAP + GUARD * 8, HEAP_RUN * 8,
+                   HEAP_RUN * 2, HEAP_RUN * 4, HEAP_RUN * 4};
   (void)context;
   if ((u64)((char*)info->si_addr - DEEP) < DEEP_SIZE) {
     machine_die("load stack");
@@ -4043,7 +4045,7 @@ static void rooms(void (*full)(void), u64 flow) {
   STEP = (CAP >> 24 ?: 1) << 14;
   OVER = full;
   FLOW_CAP = flow;
-  HEAP = mmap(NULL, 8 * (HEAP_SIZE + HEAP_RUN + CAP / 8 + GUARD)
+  HEAP = mmap(NULL, 8 * (HEAP_SIZE + CAP / 8 + GUARD) + 10 * HEAP_RUN
                     + DEEP_SIZE + STACK_SIZE,
               PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, MAP_FD, 0);
   if (HEAP == MAP_FAILED) {
@@ -4053,8 +4055,8 @@ static void rooms(void (*full)(void), u64 flow) {
   if (FLAGS == MAP_FAILED) {
     machine_die("out of memory");
   }
-  FREE = (u32*)(HEAP + HEAP_SIZE + HEAP_RUN / 4);
-  SIZE = (u64*)FREE + HEAP_RUN / 4;
+  FREE = HEAP + HEAP_SIZE + HEAP_RUN / 4;
+  SIZE = FREE + HEAP_RUN / 2;
   DEEP = (char*)(SIZE + HEAP_RUN / 2);
   FLOW = (Val*)(DEEP + DEEP_SIZE + STACK_SIZE);
   mprotect(DEEP + DEEP_SIZE, STACK_SIZE, PROT_READ | PROT_WRITE);
@@ -4279,8 +4281,10 @@ static int fun_call(u8* code, Val arg, Val* out) {
   snprintf(WHY, sizeof WHY, "out of work");
   TRAPPED = 1;
   if (!sigsetjmp(TRAP, 1)) {
+    // ENTRY runs it on the stack's word 1: a FUEL all ones is out of work.
+    // The heap stays between runs: BUMP is its next fresh cell.
     FLOW[1] = arg;
-    *out    = code_run(code);
+    *out    = ((Val (*)(u8*))ENTRY)(code);
     ok      = FUEL <= fuel;
   }
   FUEL    = ok ? FUEL : 0;

@@ -15,7 +15,7 @@ rel = lab.relative_to(repo)
 bend = Path(shutil.which(os.environ.get("BEND", "bend")) or "").resolve()
 if not bend.is_file():
     sys.exit("Set BEND to the Bend 2.0.40 executable")
-sha = "f89f979df146494a4e1cc1b2b8ec164ebb366bae"
+sha = "62dbe3f1a923b122ef625798a515e7dc30d3e32a"
 
 def run(args,cwd,**kwargs):
     return subprocess.run([str(a) for a in args],cwd=cwd,check=True,**kwargs)

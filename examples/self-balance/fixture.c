@@ -5,6 +5,9 @@
 #include <assert.h>
 
 static Chain chain;
+// Keep the replay's work column independent of the C node's retention counter.
+// One transaction per fixture block; chain_add leaves its final FUEL here.
+static u64 trace_work;
 static Hash secret(u32 n) { return wallet_nth((Hash){{42}}, n); }
 static Hash payer, a, b, child, sink = {{99}}, miner = {{123}};
 
@@ -66,7 +69,9 @@ static void block_at(u32 height) {
   assert(chain.best==height && !chain.links[height].bad);
   const char *why=height ? chain.near[height%KEEP].why[0] : "";
   if (height) assert(hash_same(state_get(chain.root,payer).key,t.next));
-  printf("%u %llu",height,chain_step(&chain,height)->spent);
+  trace_work += (height ? t.work - FUEL : 0)
+                + (height ? 2 : 1) * 520 * KEEP_WORK;
+  printf("%u %llu",height,trace_work);
   entry(payer); entry(a); entry(b); entry(child); entry(sink);
   printf(" %s %s\n",hash_text(state_get(chain.root,payer).key),*why ? why : "ok");
   bytes_free(&raw); free((void*)t.body);

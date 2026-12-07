@@ -163,20 +163,14 @@ static Val map_set(Val map, u32 split, Hash addr, Val body, Val* old) {
                                : map_node(split, one, whole);
 }
 
-// The body at addr, borrowed (0: none). The map stays whole.
-static Val map_get(Val map, Hash addr) {
-  Val leaf = map_near(map, addr);
-  return leaf && hash_same(val_see_hash(val_fst(leaf)), addr) ? val_snd(leaf)
-                                                              : 0;
-}
-
 // State
 // -----
 
 // The entry at addr, read: a NONE if there is none.
 static Entry state_get(Val root, Hash addr) {
-  Val body = map_get(root, addr);
-  return body ? val_see_entry(body) : (Entry){0};
+  Val leaf = map_near(root, addr);
+  return leaf && hash_same(val_see_hash(val_fst(leaf)), addr)
+       ? val_see_entry(val_snd(leaf)) : (Entry){0};
 }
 
 // Puts e at addr: in *old, the body that was there (0: none).
