@@ -107,8 +107,7 @@ A secret signs once. Two signatures by one key leave a forgery at about
 - A contract's address is `H(maker | salt)`, 40 bytes hashed: `maker` is
   the address of the main that asked for it, `salt : U64` a field of Inst
   [T: Addr = Hash for both; U: the salt]. It is known before mining and
-  stable in a reorg. An account made there before it (by a Send) becomes
-  the contract (section 8).
+  stable in a reorg.
 - `main` is a Book number. `stat` is one NanoBend value of the main's state
   type `S` [T: one value, no storage slots].
 - The Book is the list of every definition kept, numbered from 0 [T].
@@ -274,8 +273,7 @@ pure step, at its worst for the rest. These prices miss the 0.2 s bar
 - A pair or a sign in a call's argument counts, and so does a number that
   is an operation's operand.
 - A call is its body's last when its value is the body's. A constant's
-  mention is a call: 0 when last, 1 when not; its body's own counts are
-  paid at each mention.
+  mention is a call; its body's own counts are paid at each mention.
 
 A run that would count past its limit ends: "out of work". Every cell is
 made by something that counts, and a run takes no freed cell again [U]: a
@@ -285,9 +283,6 @@ run's cells are at most its work, of 2^4 bytes each. So a node needs
 and 2^31 - 2^27 of machine code (gap 25), beside its state and the older
 states that it holds (gap 8).
 A run that touches byte 2^33 of its stack ends: "out of stack" [U].
-The three verdicts (no
-arm, out of work, out of stack) hang on the run alone, never on the node
-or its processor.
 
 The order in which a term's parts run is not stated. A run can only give
 a value or fail, so that order never changes whether it fails, only which
@@ -326,9 +321,8 @@ out of work.
 After the body the Tx pays 2^8 work, of what the body left, for each new
 cell of what it leaves, counted as the size counts cells (section 5), an
 old part counting 0: for each address that the body set, what its set
-writes anew (section 5, The map), a node counted once. A new cell that
-two places hold counts in each: it is new for the whole of this count,
-and old only after it.
+writes anew (section 5, The map). A new cell that two places hold counts
+in each: it is new for the whole of this count, and old only after it.
 
 A body **sets** an address at: each Send that the body's own main asks,
 the Tx's account (of 0 coin too, and to itself); each Send to an account
@@ -353,7 +347,7 @@ Inst, its address. A contract that sends is not set by the sending [M].
   Each file costs 2^12 work and 2^6 per byte of its text the first time a
   Tx reaches it, paid before anything of it runs, and nothing after in
   that Tx; the body's own load costs no work. With less work left, the Tx
-  is out of work. The next Tx pays again.
+  is out of work.
 
 ## 7. Transaction
 
@@ -391,11 +385,9 @@ nothing on `next`. With `next` the current key, a Tx sent once lands in
 every block while the coin pays its fee; back at an old key, every Tx
 that key signed can land again.
 
-Then the body runs (section 8): what loads is `body` up to its first zero
-byte (section 6), though every byte of it is the Tx's. If it **fails**, all
-it did is undone; the fee and the new key stay [T]. A body that is no
-program fails too: a key signs once, so what it signed must be able to
-land [T].
+Then the body runs (section 8). If it **fails**, all it did is undone; the
+fee and the new key stay [T]. A body that is no program fails too: a key
+signs once, so what it signed must be able to land [T].
 
 No block rule floors the fee [T]: how a miner fills a block is the miner's
 matter. A stuck Tx is never re-signed. A second Tx, signed by `next` with
@@ -442,9 +434,8 @@ The node knows a main and an init by their types [T; U: the shape]:
 `stat` and `retr` are dropped. Every call of a main, this first one too,
 costs 2^10 work, paid before it runs.
 
-**Defn(code).** Costs what a reach of its file costs: 2^12, then 2^9 per
-number. The file's bytes are the numbers, 8 each, the low byte first. It
-is loaded and kept. It costs size for what the Book keeps: 1 cell per 2
+**Defn(code).** The file's bytes are the numbers, 8 each, the low byte first.
+It is loaded and kept. It costs size for what the Book keeps: 1 cell per 2
 numbers, rounded up; 2 per entry; and 1 per `⊤`, `⊥`, `μ`, `&` and `|`
 written in its types (`T = ⊤ | ⊤;` is 2 numbers: 1 + 2 + 3 cells). A file
 that adds no entry is not kept, and pays for its numbers alone. A Defn
@@ -457,7 +448,7 @@ entries and 42 type marks fits at 3,647 bytes, 314 cells, size 16,321 of
 Book's length, the number that the next entry takes). The body that asked
 was loaded before: it cannot name them, but may pass their numbers to Inst.
 
-**Inst(main, init, salt, argm).** Costs 2^13. Fails unless both numbers are
+**Inst(main, init, salt, argm).** Fails unless both numbers are
 Book entries, `main` a main of some `S`, and `init : Data → S`. The address
 is `H(maker | salt)`; fails if a contract is there. Runs `init(argm)` on the
 work left. The new contract has the coin of the account that was there, if
@@ -470,7 +461,7 @@ it), which is public once its Inst waits in a pool. Were any entry there to
 fail the Inst, a Send of 0 coin would kill a contract before it is made, and
 coin sent ahead would be burnt [M].
 
-**Send(addr, coin, argm).** Costs 2^12. Fails if the sender (the account of
+**Send(addr, coin, argm).** Fails if the sender (the account of
 the Tx, or the contract whose main asked) has less than `coin`. Moves it.
 
 - No entry at `addr`: an account is made there, `key = addr` (any 32 bytes,
@@ -482,7 +473,7 @@ the Tx, or the contract whose main asked) has less than `coin`. Moves it.
   at once. While its main waits on an Exec the contract is **busy**.
 - A busy contract: fails. So no contract runs inside itself [T].
 
-**Hash(data).** Costs 2^8 per number. Answer: the 4 numbers of H of the
+**Hash(data).** Answer: the 4 numbers of H of the
 numbers' bytes, 8 each [T].
 
 **The map.** A read of an entry walks the map once, a write twice. A Send
@@ -580,8 +571,6 @@ The chain and the state each grow at most 2^14 bytes a second, 517 GB a
 year, and so does their sum [T: up to 1 TB a year is acceptable].
 
 ## 10. Not consensus: how our nodes talk
-
-A client may differ in all of this section and stay on the chain.
 
 **Packets.** UDP, at most 1,024 bytes:
 
