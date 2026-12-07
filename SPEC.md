@@ -971,3 +971,5 @@ What the client does not do yet, and what is not decided.
     makes at most 156 bytes of code on arm64 and 111 on x86-64 (counted
     by hand), under the 458 that fill it at 2^28 work. That Tx is not
     rerun.
+26. A number with a leading zero is read differently by macOS and Linux;
+    write addresses without one [M].

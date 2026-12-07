@@ -152,14 +152,14 @@ static u32 addr_read(const char* text, Addr* addr) {
   }
   memcpy(host, text, (size_t)(colon - text));
   host[colon - text] = 0;
-  struct hostent* found = gethostbyname(host);
-  if (!found || found->h_addrtype != AF_INET) {
+  struct addrinfo  want = {.ai_family = AF_INET};
+  struct addrinfo* found;
+  if (getaddrinfo(host, NULL, &want, &found)) {
     return 0;
   }
-  memset(addr, 0, sizeof *addr);
-  addr->sin_family = AF_INET;
-  addr->sin_port   = htons((uint16_t)port_read(colon + 1));
-  memcpy(&addr->sin_addr, found->h_addr_list[0], 4);
+  memcpy(addr, found->ai_addr, sizeof *addr);
+  freeaddrinfo(found);
+  addr->sin_port = htons((uint16_t)port_read(colon + 1));
   return 1;
 }
 
