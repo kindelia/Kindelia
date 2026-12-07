@@ -423,7 +423,8 @@ static void pool_drop(Node* n, u32 place) {
 // pay least of those that are the last of their account's (the latest
 // come, of two that pay the same), least first. A Tx that pays more than
 // the first, or than the second if the first is of its account, takes its
-// place: so a refusal costs one comparison.
+// place: so a refusal costs one comparison. Whatever changes the pool calls
+// this after: the Tx at the first place is read with no check of the place.
 static void pool_least(Node* n) {
   u32* l = n->least;
   l[0] = l[1] = POOL_SIZE;
