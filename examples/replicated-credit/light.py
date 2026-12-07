@@ -278,7 +278,7 @@ def experiment(mode, args):
     def trial():
         c = Client(mode, anchor)
         results = []
-        for peers, label, name, amount in ((boot, "A1", "claimant", 100),
+        for peers, label, name, amount in ((boot, "A1", "claimant", 10000),
                                             (resume, "A3", "marker", 1)):
             begin = time.perf_counter_ns()
             data, checks, ok = c.sync(peers)
@@ -298,7 +298,7 @@ def experiment(mode, args):
 
     # Optional application check: the wallet holds each signed single-Tx order.
     # Compare the complete list commitment, then check the intended account effect.
-    for label, name, amount in (("A1", "claimant", 100), ("A2", "payout", 93),
+    for label, name, amount in (("A1", "claimant", 10000), ("A2", "payout", 7952),
                                 ("A3", "marker", 1)):
         ident, addr = ids[label], who[name]
         proof = current[2][ident, addr]
@@ -315,7 +315,7 @@ def experiment(mode, args):
         assert txroot == sha(u64(1) + orders[label])
 
     assert c.points[ids["B4"]].work == 22 and c.best.work == 32
-    assert c.query(resume, ids["A2"], who["payout"])[:2] == ("historical", (93, who["payout"]))
+    assert c.query(resume, ids["A2"], who["payout"])[:2] == ("historical", (7952, who["payout"]))
     assert c.query(resume, ids["A3"], who["claimant"])[1] == (0, who["claimant/1"])
     assert c.query(resume, ids["B4"], who["claimant"])[:2] == ("historical", None)
     assert c.query(boot, ids["A1"], who["claimant"])[0] == "historical"
@@ -328,7 +328,7 @@ def experiment(mode, args):
     assert c.query([rival, (current[0], current[1], {})], ids["A3"], who["marker"])[0] == "unavailable"
     saved = paid[2][ids["A1"], who["claimant"]]
     assert c.sync([None, None]) == (0, 0, False)
-    assert c.verify(ids["A1"], who["claimant"], saved)[0] == (100, who["claimant"])
+    assert c.verify(ids["A1"], who["claimant"], saved)[0] == (10000, who["claimant"])
     fresh = Client(mode, anchor)
     broken = [(p[0], {p[0]: p[1][p[0]]}, {}) for p in resume]
     partial_bytes, checks, complete = fresh.sync(broken)
@@ -345,7 +345,7 @@ def experiment(mode, args):
     assert sleeper.sync(boot)[2]
     assert sleeper.sync([None, None]) == (0, 0, False)
     assert sleeper.query([paid], ids["A1"], who["claimant"])[:2] == (
-        "stale", (100, who["claimant"]))
+        "stale", (10000, who["claimant"]))
     assert not sleeper.sync([broken[1], None])[2]
     assert sleeper.query([paid], ids["A1"], who["claimant"])[0] == "stale"
     header_only = (current[0], current[1], {})

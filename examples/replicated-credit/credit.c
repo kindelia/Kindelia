@@ -16,14 +16,17 @@ static void copy_out(const void *data, size_t size) {
   if (fwrite(data, 1, size, stdout) != size) die("cannot write fixture output");
 }
 
+enum { CREDIT_FEE = 2048, CREDIT_AMOUNT = 10000 };
+
 static void pay(const char *from, const char *next, Hash to, u64 amount) {
   Bytes action = {0}, raw = {0};
   bytes_print(&action, "++-(");
   wallet_addr(&action, hash_text(to));
   bytes_print(&action, ",%llu,-$)", amount);
   char *body = wallet_body(&action);
-  Tx t = {.from = address(from), .next = address(next), .fees = 7,
+  Tx t = {.from = address(from), .next = address(next), .fees = CREDIT_FEE,
           .size = 2048, .work = 4194304, .body = (const u8 *)body, .body_size = strlen(body)};
+  assert(t.fees >= fee_least(&t));
   tx_sign(&t, seed(from));
   tx_push(&raw, &t);
   copy_out(raw.data, raw.size);
@@ -124,8 +127,8 @@ int main(int argc, char **argv) {
   LEVEL = getenv("CREDIT_LEVEL") ? strtoul(getenv("CREDIT_LEVEL"), NULL, 10) : 0;
   vm_init();
   const char *op = argv[1];
-  if (!strcmp(op, "voucher")) { pay("issuer", "issuer/1", address("claimant"), 100); return 0; }
-  if (!strcmp(op, "spend")) { pay("claimant", "claimant/1", address("payout"), 93); return 0; }
+  if (!strcmp(op, "voucher")) { pay("issuer", "issuer/1", address("claimant"), CREDIT_AMOUNT); return 0; }
+  if (!strcmp(op, "spend")) { pay("claimant", "claimant/1", address("payout"), CREDIT_AMOUNT - CREDIT_FEE); return 0; }
   if (!strcmp(op, "address") && argc == 3) { copy_out(address(argv[2]).byte, 32); return 0; }
   if (!strcmp(op, "verify") && argc == 6)
     return verify(argv[2], address(argv[3]), argv[4], address(argv[5]));

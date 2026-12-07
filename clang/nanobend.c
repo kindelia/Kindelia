@@ -1671,8 +1671,9 @@ static void val_text(Val v, u32 t, char* text, u64 room) {
 #define WORD(i)   ((u64)1 << (62 + (i)))
 
 // The kept part's next fresh cell: a keep takes it when no kept cell is
-// free.
+// free. KEEPS counts the cells that keeps took.
 static u64 KEPT_BUMP = 2;
+static u64 KEEPS;
 // The cells that a walk has yet to see; val_keep's, each under what it is,
 // a copy marked COPY.
 #define COPY ((u64)1 << 63)
@@ -1799,6 +1800,7 @@ static u64 val_keep(Val* v, u32 t) {
         machine_die("out of memory");
       }
       u64  loc  = FREE_LEN ? FREE[--FREE_LEN] : (KEPT_BUMP += 2) - 2;
+      KEEPS++;
 #ifdef KIND_POST_STATE_V1
       state_hash_recycled(loc / 2);
 #endif
@@ -3958,14 +3960,6 @@ static void file_emit(void) {
   }
 }
 
-// Runs the function or constant whose code is at `code`, on the value in
-// the stack's word 1, to its end: its value; or, if FUEL, the interactions
-// left, ends first, no value, and FUEL all ones. The heap stays between
-// runs: BUMP is its next fresh cell.
-static Val code_run(u8* code) {
-  return ((Val (*)(u8*))ENTRY)(code);
-}
-
 // Room
 // ====
 
@@ -4302,8 +4296,10 @@ static int fun_call(u8* code, Val arg, Val* out) {
   snprintf(WHY, sizeof WHY, "out of work");
   TRAPPED = 1;
   if (!sigsetjmp(TRAP, 1)) {
+    // ENTRY runs it on the stack's word 1: a FUEL all ones is out of work.
+    // The heap stays between runs: BUMP is its next fresh cell.
     FLOW[1] = arg;
-    *out    = code_run(code);
+    *out    = ((Val (*)(u8*))ENTRY)(code);
     ok      = FUEL <= fuel;
   }
   FUEL    = ok ? FUEL : 0;

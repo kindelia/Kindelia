@@ -340,9 +340,22 @@ static u32 wait_more(const Wait* a, const Wait* b) {
        > (u128)b->tx.fees * wait_share(a->tx.work, a->tx.size);
 }
 
-// Whether the Tx w can land after the best block and the first `size` Txs
-// of the pool: its account has the coin for their fees and its own, and
-// its key is the account's after them. If not, n->why says.
+// The least fee that a pool takes of a Tx: FLOOR units a byte of the share
+// of a block that it asks. The pools' rule, not the chain's: a block may
+// hold a Tx that pays less.
+#ifndef FLOOR
+#define FLOOR 1
+#endif
+
+static u128 fee_least(const Tx* tx) {
+  u128 asks = (u128)FLOOR * wait_share(tx->work, tx->size);
+  return (asks + BLOCK_WORK - 1) / BLOCK_WORK;
+}
+
+// Whether the Tx w pays the least fee, and can land after the best block
+// and the first `size` Txs of the pool: its account has the coin for their
+// fees and its own, and its key is the account's after them. If not,
+// n->why says.
 static u32 pool_takes(Node* n, const Wait* w, u32 size) {
   Entry from = state_get(chain_root(&n->chain), w->tx.from);
   Hash  key  = from.key;
@@ -356,8 +369,9 @@ static u32 pool_takes(Node* n, const Wait* w, u32 size) {
       coin -= ok ? before->tx.fees : 0;
     }
   }
-  if (!ok || coin < w->tx.fees) {
-    snprintf(n->why, sizeof n->why, "the account cannot pay the fee");
+  if (!ok || coin < w->tx.fees || w->tx.fees < fee_least(&w->tx)) {
+    snprintf(n->why, sizeof n->why, "the fee is under the least, or more "
+             "than the account has");
     return 0;
   }
   if (!hash_same(key, w->key)) {
@@ -505,7 +519,7 @@ static void node_pack(Node* n) {
 
 // After the best block changed, from the one at `was`: the state stands
 // after it; the Txs of the blocks that left the best line go back to the
-// pool, before the others, as they came before them, while it has room
+// pool if it takes them, before the others, as they came, while it has room
 // (walked back with each `prev` turned to the block after, then forth with
 // it turned back); the Txs that can no longer land leave it; and a node
 // that mines builds its block again: no other runs a Tx that no block
@@ -528,7 +542,11 @@ static void node_fill(Node* n, u32 was) {
       tx_push(&tx, &b.txns[i]);
       Wait w = {tx.data, tx.size, b.txns[i], chain_key(c, left, i)};
       w.tx.body = tx.data + tx.size - w.tx.body_size - sizeof w.tx.sign.byte;
-      pool_put(n, w, at++);
+      if (pool_takes(n, &w, at)) {
+        pool_put(n, w, at++);
+      } else {
+        free(tx.data);
+      }
     }
     block_free(&b);
     u32 next = c->links[left].prev;

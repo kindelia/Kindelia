@@ -17,7 +17,7 @@ legacy and candidate profiles.
 ## Scenario
 
 An issuer earns the genesis reward and signs a NanoBend payment order for
-100 base units to a fixed claimant. The harness replicates only the genesis
+10,000 base units to a fixed claimant. The harness replicates only the genesis
 block and signed order to another process's storage. The issuer processes
 exit and their directory is removed before the replica starts serving. The
 client starts in an empty directory with the mirror URL, SHA3-256 pins for
@@ -26,15 +26,15 @@ the genesis body and order, and its own synthetic wallet identity.
 1. The client fetches the order by content ID over loopback HTTP, checks
    its digest and submits the same bytes. The replica's C node admits the
    signature to its pool, constructs A1 and validates it. A second
-   submission must be refused. The issuer pays the fee of 7.
-2. The claimant signs a second transaction paying 93 to the payout address.
-   A2 credits the payout, charges 7 to the claimant and rotates its signing
+   submission must be refused. The issuer pays the pool fee of 2,048.
+2. The claimant signs a second transaction paying 7,952 to the payout address.
+   A2 credits the payout, charges 2,048 to the claimant and rotates its signing
    key. The claimant now has a *present* account with balance zero.
 3. A second C miner builds B1, B2 and B3 from the common genesis. A1/A2
    remain selected through the tie at B2. B3 has more cumulative work.
    Both accounts are now absent. The harness checks the replica's header
    against the rival miner's B3 header.
-4. The A1 opening still authenticates 100 under A1. Under B3, the C
+4. The A1 opening still authenticates 10,000 under A1. Under B3, the C
    verifier rejects both the saved A1 credit and the saved A2 payout
    openings. Replaying the old header alongside its old opening fails the
    current tip-ID check. Asking the valid A1 opening to prove 101 fails.

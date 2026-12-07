@@ -22,18 +22,16 @@
 // after it (a state shares all but what changed since), and the mark of
 // the Book; and so does an older one, thinner with age: the block at a
 // height that 2^j divides, 2^j times as far back (2^8 at most); but only
-// while the blocks after it spent no more work than HOLD cells kept anew
-// cost (the newest 127 never did), or if 2^15 divides its height. A cell
-// is kept anew by a Tx's work alone, or for a fee's entry or a reward's,
-// which count as 520 cells a Tx and a block: so what the states held take
-// beside their own is bounded by memory, not only by a count, whatever
-// the blocks wrote, and no node need measure it. To stand elsewhere, the
-// state goes back to the last block of the new line whose state is held,
-// and the blocks from there are applied again. A block is applied whole
-// or not at all: if one of its Txs is not valid, the state is the one
-// before the block again, and the block is bad, with all that follow it.
-// The last KEEP blocks applied are held read, with why each of their Txs'
-// bodies failed.
+// while the blocks after it kept no more than HOLD cells anew (the newest
+// 127 never did), or if 2^15 divides its height. The cells are counted as
+// they are kept (KEEPS): so what the states held take beside their own is
+// bounded by memory, not only by a count, whatever the blocks wrote or
+// asked. To stand elsewhere, the state goes back to the last block of the
+// new line whose state is held, and the blocks from there are applied
+// again. A block is applied whole or not at all: if one of its Txs is not
+// valid, the state is the one before the block again, and the block is
+// bad, with all that follow it. The last KEEP blocks applied are held
+// read, with why each of their Txs' bodies failed.
 //
 // The blocks are kept in one file, in the order they were taken, each
 // after its length and before its Txs' keys (what each signature opened
@@ -72,8 +70,8 @@ typedef struct {
 } Link;
 
 // A block applied: its place, whether the state and the Book after it are
-// kept, the work that its line spent up to it, the height from which
-// that work still holds its line's states, and those.
+// kept, the cells that its line kept anew up to it, the height from which
+// those still hold its line's states, and those.
 typedef struct {
   u32  place;
   u32  kept;
@@ -135,11 +133,9 @@ enum { TOOK, HAVE, LONE, WAIT, SOON, VOID };
 // clocks wander, and a block held is a block lost to its miner.
 #define LEAD 8
 
-// The cells that the blocks after a state may keep anew, by the work that
-// their Txs spent and 520 for each Tx and block (the unpaid path of a fee
-// or reward), while it is held: the states of the newest 127 blocks are
-// held whatever those wrote, and those at the heights that 2^15 divides,
-// for a deep change of line.
+// The cells that the blocks after a state may keep anew while it is held:
+// the states of the newest 127 blocks are held whatever those wrote, and
+// those at the heights that 2^15 divides, for a deep change of line.
 #ifndef HOLD
 #define HOLD ((u64)1 << 27)
 #endif
@@ -307,6 +303,7 @@ static u32 chain_apply(Chain* c, u32 place) {
   u64    fees  = 0;
   u64    spent = l->prev == NOWHERE ? 0 : chain_step(c, l->prev)->spent;
   u64    since = l->prev == NOWHERE ? 0 : chain_step(c, l->prev)->since;
+  u64    keeps = KEEPS;
   block_free(b);
   *b       = chain_block(c, place);
   n->place = place;
@@ -318,10 +315,8 @@ static u32 chain_apply(Chain* c, u32 place) {
       vm_undo(mark);
       return 0;
     }
-    fees  += b->txns[i].fees;
-    spent += b->txns[i].work - FUEL;
+    fees += b->txns[i].fees;
   }
-  spent += (b->count + 1) * 520 * KEEP_WORK;
   Val next = chain_credit_miner(c->root, b->mine, l->height, fees);
 #ifdef KIND_POST_STATE_V1
   if (!hash_same(state_commit(next), b->post_state)) {
@@ -341,6 +336,7 @@ static u32 chain_apply(Chain* c, u32 place) {
   if (s->kept) {
     val_lose(s->root);
   }
+  spent += KEEPS - keeps;
   *s = (Step){place, 1, spent, since, val_hold(c->root), book_mark()};
   for (u32 j = 0; j < 8 && l->height >= (u64)KEEP << j; j++) {
     u64 back = l->height - ((u64)KEEP << j);
@@ -350,7 +346,7 @@ static u32 chain_apply(Chain* c, u32 place) {
   }
   for (;; s->since++) {
     Step* o = chain_step(c, c->line[s->since]);
-    if (o && spent - o->spent <= HOLD * KEEP_WORK) {
+    if (o && spent - o->spent <= HOLD) {
       break;
     }
     if (s->since % (KEEP << 7)) {

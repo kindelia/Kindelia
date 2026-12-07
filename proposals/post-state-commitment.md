@@ -169,3 +169,22 @@ performance gate is native Bend admission under matched workloads, with
 signature, execution, map and Book costs separated at realistic state
 sizes. No claim about hitting the one-second target follows from this
 diagnostic.
+
+
+### Refresh on upstream 62dbe3f
+
+C preserves upstream's newly kept-cell retention accounting, including the
+counter at allocation and the post-retention step update. The commitment
+cache still invalidates each reused cell before hashing it again. Wrong
+commitments still return before installing the candidate state. Bend
+retains upstream's own unchanged retention policy; the commitment encoding
+and the disabled-by-default activation policy are unchanged.
+
+Reran legacy byte parity, the 11-block admission and restart fixture
+(including two rejected roots), the 11- and 39-block matched traces,
+32,000 cache-churn mutations, and the two credit and wallet fixtures. The
+published credit fixture now pays the C pool's minimum for a 2,048-byte
+reservation, rather than disabling the pool rule. It matches the Bend
+replay and still detects duplicates, a replaced branch and stale proofs.
+These runs are not a native Bend throughput or deep-retention equivalence
+claim. The previous admission timing table is pinned to its measured base.
