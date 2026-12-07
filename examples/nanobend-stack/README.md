@@ -33,13 +33,7 @@ helper stacks, far branches, other widths, argument moves or every access.
 
 ## Current upstream check
 
-On Linux x86-64 (GCC 14.2.0), all six fixtures passed against the pinned
-`62dbe3f` emitter. The native results and work counts were unchanged.
-Both emitter selections passed 19 decoded transfers each (five calls,
-five tail transfers and nine returns). The AArch64 output was checked
-on x86-64, not executed. Both Bend files passed `--check-only` on
-Bend 2.0.40. The native AArch64 and independent-verdict results below
-are historical, not reruns of this pin.
+The [current native CI](https://github.com/jhvaranda/Kindelia/actions/runs/47734419395) ran the exact fixture code from `57b292d` against the pinned `62dbe3f` emitter. All six fixtures passed on both [Linux x86-64](https://github.com/jhvaranda/Kindelia/actions/runs/47734419395/job/146351002088) and [Linux AArch64](https://github.com/jhvaranda/Kindelia/actions/runs/47734419395/job/146351001846), with identical values and work counts, including both inputs to the sixth case. Each emitter selection passed 19 linked transfer checks (five calls, five tail transfers, nine returns). Both Bend files passed `--check-only` on Bend 2.0.40 under the current pin; the independent verdict below is historical. This is conformance evidence for the exercised paths, not a general stack proof.
 
 ## Historical CI for the original five fixtures
 
@@ -53,4 +47,4 @@ Upstream: `f26054d`. [One CI run with all three jobs](https://github.com/jhvaran
 
 The first ARM64 run found an issue in the test harness: the foreign x86 build was still conditional on the host preprocessor macro. The harness now selects both backends explicitly without changing the upstream emitter. Native code is only executed on the matching host. The ARM64 result and the BendTT verdict are regression evidence; neither proves `LoweringFits` for both actual backends over all accepted programs.
 
-The optional `actions-native.yml.example` illustrates a two-runner matrix; it does not enable a workflow in this PR. The evidence above came from a branch-filtered workflow in the fork.
+The optional `actions-native.yml.example` illustrates a two-runner matrix; it does not enable a workflow in this PR. The native CI evidence comes from branch-filtered workflows in the fork.
