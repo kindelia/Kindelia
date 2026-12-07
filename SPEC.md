@@ -167,7 +167,7 @@ which files load, what a run returns, and what it counts.
     Alias ::= Name "=" Type ";"
     Def   ::= Name ":" Type ("→" Type)? "=" Fun ";"
 
-    Type  ::= "⊥" | "⊤" | Type "&" Type | Type "|" Type
+    Type  ::= "⊥" | "⊤" | Type "&" Type | Type "|" Type   ⊥ has no value
             | "μ" Name "." Type | Name | "(" Type ")"
 
     Fun   ::= "λ" Name "." Fun        names the next value, used once
@@ -181,7 +181,8 @@ which files load, what a run returns, and what it counts.
 
     Exp   ::= Name                    a variable, or else a constant
             | "$"                     : ⊤
-            | "-" Exp | "+" Exp       : A | B
+            | "-" Exp | "+" Exp       : A | B; -x has x : A, +x has x : B
+            | "(" Exp ")"             (x) is x
             | "(" Exp "," Exp ")"     : A & B; (x, y, z) is (x, (y, z))
             | Name "(" Exp ")"        a call; f(x, y) calls f on a pair
             | Dec | "0x" Hex          : U64; 2^64 or more is refused
@@ -189,7 +190,7 @@ which files load, what a run returns, and what it counts.
     Op    ::= "+" | "-" | "*^" | "*" | "/" | "%" | "&" | "|" | "^"
             | "<<" | ">>" | "==" | "<"
 
-    Name  ::= [a-zA-Z_][a-zA-Z0-9_]*      Dec ::= [0-9]+      Hex ::= hex+
+    Name  ::= [a-zA-Z_][a-zA-Z0-9_]*   Dec ::= [0-9]+   Hex ::= [0-9a-fA-F]+
 
 The text is UTF-8. Between tokens come spaces (C's `isspace`) and comments
 (`//` to the line's end). `&` binds tighter than `|`; both associate to the
@@ -232,9 +233,10 @@ A file **loads** when all of this holds:
   variable occurs once in the body, a `λ-x.` never, a `λ+x.` any number of
   times.
 
-Numbers are unsigned, modulo 2^64, and total. `*^` is the high 64 bits of
-the 128-bit product. `/` and `%` by 0 give 0. `<<` and `>>` by 64 or more
-give 0. `==` and `<` give `+$` if it holds, `-$` if not. Calls are strict.
+Numbers are unsigned, modulo 2^64, and total. An operation's operands are
+`U64`. `&`, `|` and `^` are bit by bit. `*^` is the high 64 bits of the
+128-bit product. `/` and `%` by 0 give 0. `<<` and `>>` by 64 or more give
+0. `==` and `<` give `+$` if it holds, `-$` if not. Calls are strict.
 
 ### Work
 
