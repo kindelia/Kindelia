@@ -201,11 +201,12 @@ static u32 network_read(const char* text, u64 size, const char* end,
   return length == size && !memcmp(same, text, size);
 }
 
-// The network of a directory: the one its `net` file names, or the one
-// asked for, or else a new test network that starts now. A new directory's
-// file is written from the two numbers. The file is a network and a line's
-// end, whole; a file or a --net that is not a network, or a --net that is
-// not the file's, ends the process, and no message says a byte of either.
+// The network of a directory, made if new: the one its `net` file names,
+// or the one asked for, or else a new test network that starts now. Only
+// a file that is not there is written, from the two numbers. The file is
+// a network and a line's end, whole; a file or a --net that is not a
+// network, or a --net that is not the file's, ends the process, and no
+// message says a byte of either.
 static void node_network(void) {
   const char* dir = opt_text("--dir");
   const char* net = opt_text("--net");
@@ -216,7 +217,8 @@ static void node_network(void) {
   if (net && !network_read(net, strlen(net), "", &start, &level)) {
     die("--net takes a network: START:LEVEL");
   }
-  snprintf(path, sizeof path, "%s/net", dir);
+  dir_path(path, dir, "net");
+  mkdir(dir, 0755);
   FILE* f = fopen(path, "r");
   if (f) {
     u64 size = fread(text, 1, sizeof text - 1, f);
@@ -228,11 +230,12 @@ static void node_network(void) {
       die("the directory is of the network %llu:%u", START, LEVEL);
     }
   } else {
-    START = start;
-    LEVEL = level;
-    f     = fopen(path, "w");
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0644);
+    START  = start;
+    LEVEL  = level;
+    f      = fd < 0 ? NULL : fdopen(fd, "w");
     if (!f) {
-      die("cannot write %s", path);
+      die("cannot read or make the directory's net file");
     }
     fprintf(f, "%llu:%u\n", START, LEVEL);
     fclose(f);
@@ -248,7 +251,6 @@ static int node_run(Args* a) {
   u32  port = port_read(opt_text("--port"));
   Addr addr = {0};
   int  yes  = 1;
-  mkdir(dir, 0755);
   node_network();
   vm_init();
   chain_init(&n.chain, dir);
