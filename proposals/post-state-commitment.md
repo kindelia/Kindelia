@@ -240,3 +240,28 @@ unchanged subtree and Book digests without changing the committed bytes.
 Then check the optimized digest against full recomputation across updates,
 rollback, and restart, and repeat native admission on larger matched
 workloads before considering activation.
+
+### Isolate native Bend signature opening
+
+Run `BEND=/path/to/bend bash examples/post-state-v1/signatures.sh`
+with the same compiler settings as `native.sh`. The fixture generator
+writes the same signed block used in the matched admission test. The
+Bend runner selects its 38th record, requires eight stored 32-byte keys,
+recomputes them through `chain.Txns.keys`, and checks all bytes against
+the C fixture before stopping the clock. The stored keys are a reference,
+not inputs to the opening. The timed interval includes transaction
+digests, opening, and result comparison; it does not execute contracts
+or compute the account or Book commitments.
+
+The eight well-formed Winternitz openings perform 32,640 SHA3-256
+hashes of 32-byte chain links, plus the digest and chain-top hashing.
+The three native x86-64 samples were 9,435, 9,436 and 9,940 ms
+(median 9,436 ms; Bend 2.0.40, Clang 19.1.7 via Zig 0.14.1, `-O2`).
+This work is not introduced by the post-state profile. See
+`bend/sign.bend` and `bend/chain.bend` for the reference path.
+
+**Interpretation:** measure state-root cost and signature-opening cost
+separately. Do not subtract these runs from the admission median or
+treat either result as a consensus execution bound. A faster map cache
+cannot, on its own, address signature opening. No cache or SHA3 changes
+are part of this diagnostic.
