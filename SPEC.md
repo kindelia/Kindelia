@@ -607,12 +607,14 @@ Any other hello is answered with a hello, never with more than it sent. A
 question says the token and needs no place: a peer is whom a node tells
 and hears unasked. At most 64 peers; one that speaks is never put out; one
 quiet for 30 s is not spoken to. One given by hand is followed with no
-place. Each hello names in `who` a peer of its sender that speaks (IP,
-port; 0: none). While fewer than 8 of its peers spoke within 30 s, a node
-says hello each second to one of them, in turn, and then to the one that
-the answer names: one name an asking, at its own pace; a lost
-peer is replaced [U]. It drops its own hello (`mine` is its token for the
-sender).
+place. A port given by hand is 1 to 5 decimal digits, at most 65,535, and
+an address (`--peer`, `--node`) `host:port`, the host an IPv4 address or a
+name; no other text is taken [M]. Each hello names in `who` a peer of its
+sender that speaks (IP, port; 0: none). While fewer than 8 of its peers
+spoke within 30 s, a node says hello each second to one of them, in turn,
+and then to the one that the answer names: one name an asking, at its own
+pace; a lost peer is replaced [U]. It drops its own hello (`mine` is its
+token for the sender).
 
 **Sync** [U]. The law: a node spends memory or disk on a block only when
 work pays for it. The tree holds whole blocks alone. A block from the

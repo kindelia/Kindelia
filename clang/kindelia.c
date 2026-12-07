@@ -226,13 +226,14 @@ static int node_run(Args* a) {
   const char* dir  = opt_text("--dir");
   const char* mine = opt_text("--mine");
   u64  http = port_read(opt_text("--http"));
+  u32  port = port_read(opt_text("--port"));
   Addr addr = {0};
   int  yes  = 1;
   mkdir(dir, 0755);
   node_network();
   vm_init();
   chain_init(&n.chain, dir);
-  net_init(&n.net, port_read(opt_text("--port")));
+  net_init(&n.net, port);
   for (u32 i = 0; i < a->peers; i++) {
     if (!addr_read(a->peer[i], &addr)) {
       die("no such peer: %s", a->peer[i]);
@@ -268,8 +269,8 @@ static int node_run(Args* a) {
     }
   }
   signal(SIGPIPE, SIG_IGN);
-  printf("network %llu:%u, %llu blocks, UDP %llu, explorer http://%s:%llu/\n",
-         START, LEVEL, node_height(&n), opt_numb("--port"), "127.0.0.1", http);
+  printf("network %llu:%u, %llu blocks, UDP %u, explorer http://%s:%llu/\n",
+         START, LEVEL, node_height(&n), port, "127.0.0.1", http);
   fflush(stdout);
   node_fill(&n, n.chain.best);
   for (u64 last = 0, left = 0;;) {
