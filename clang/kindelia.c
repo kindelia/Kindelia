@@ -30,6 +30,7 @@
 #define _GNU_SOURCE
 #include <arpa/inet.h>
 #include <fcntl.h>
+#include <libgen.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <pthread.h>
@@ -176,6 +177,12 @@ static Args args_read(int argc, char** argv) {
   }
   a.work = opt_numb("--work");
   return a;
+}
+
+// Puts on disk the name of the file at path, which its own fsync does not.
+static u32 dir_sync(const char* path) {
+  int fd = open(dirname(strdup(path)), O_RDONLY);
+  return fd >= 0 && !fsync(fd) && !close(fd);
 }
 
 // Node
@@ -463,7 +470,8 @@ static int wallet_give(const char* hex, Hash hash) {
 // anew, and shown. One of this body is this Tx: nothing is signed, so a
 // command given twice pays once. Else the new Tx takes the secret after
 // the last kept one's: the key is looked for from that one down, then up.
-// A last line that does not end is none: the next takes its place.
+// Each kept line ends with the hash of all of the file before it: a file
+// whose last one does not stops the wallet.
 static int wallet_send(Args* a, const char* body) {
   Hash  wallet = wallet_read(opt_text("--wallet"));
   Hash  addr   = sign_key(wallet_nth(wallet, 0));
@@ -478,8 +486,10 @@ static int wallet_send(Args* a, const char* body) {
   snprintf(path, sizeof path, "%s.%llu.%u.sent", opt_text("--wallet"), START,
            LEVEL);
   Bytes old  = bytes_load(path);
-  while (old.size && old.data[old.size - 1] != '\n') {
-    old.data[--old.size] = 0;
+  u64   seal = old.size - 65;
+  if (old.size && (old.size < 65 || old.data[old.size - 1] != '\n'
+      || memcmp(old.data + seal, hash_text(hash_of(old.data, seal)), 64))) {
+    die("%s is not as it was written: nothing was signed", path);
   }
   u64   last = old.size;
   while (last && (last == old.size || old.data[last - 1] != '\n')) {
@@ -500,12 +510,15 @@ static int wallet_send(Args* a, const char* body) {
     char* hex;
     u64   was = strtoull(line, &hex, 10);
     if (was >= seen && *hex++ == ' ') {
-      u64 size = strlen(hex) / 2;
-      u8* data = malloc(size);
-      Tx  tx = {0};
-      hex_read(hex, data, size);
-      same |= tx_read(&(Reader){data, size, 0}, &tx)
-           && tx.body_size == strlen(body)
+      u64    size = strlen(hex) / 2;
+      u8*    data = malloc(size);
+      Tx     tx;
+      Reader r    = {data, size, 0};
+      if (!hex_read(hex, data, size) || (tx_read(&r, &tx), r.size != 32)) {
+        die("%s is not as it was written: nothing was signed", path);
+      }
+      hex[2 * size - 64] = 0;
+      same |= tx.body_size == strlen(body)
            && !memcmp(tx.body, body, tx.body_size);
       wallet_give(hex, tx.hash);
     }
@@ -526,8 +539,13 @@ static int wallet_send(Args* a, const char* body) {
   tx_push(&bytes, &tx);
   char* hex = malloc(2 * bytes.size + 1);
   hex_show(bytes.data, bytes.size, hex);
-  FILE* f = old.data && truncate(path, old.size) ? NULL : fopen(path, "a");
-  if (!f || fprintf(f, "%llu %s\n", nth, hex) < 0 || fclose(f)) {
+  old = bytes_load(path);
+  bytes_print(&old, "%llu ", nth);
+  bytes_push(&old, hex, strlen(hex));
+  FILE* f = fopen(path, "a");
+  if (!f || fprintf(f, "%llu %s%s\n", nth, hex,
+                    hash_text(hash_of(old.data, old.size))) < 0 || fflush(f)
+      || fsync(fileno(f)) || fclose(f) || !dir_sync(path)) {
     die("cannot write %s: nothing was sent", path);
   }
   return wallet_give(hex, hash_of(bytes.data, bytes.size));

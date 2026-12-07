@@ -716,9 +716,14 @@ Each command gives the node again, as it is and in order, every kept Tx
 whose secret the chain does not show used; a new Tx takes the secret after
 the last kept one's [M]. A command whose body is that of a kept Tx in no
 block yet signs nothing, at any fee: given twice it pays once, and a stuck
-payment cannot be re-priced by typing it again [U]. A last line that does
-not end was cut as it was written: it is no line, and the next is written
-in its place [M].
+payment cannot be re-priced by typing it again [U]. Each kept line ends
+with the hash of all of the file before it: a file whose last byte is not a
+line end, or whose last hash is not that, stops the wallet, and nothing is
+signed [M]. The hash has no key: it finds damage, not a file written again
+with its hashes. Of such a file, the lines to give before a bad one are
+given before the wallet stops, and a changed number or a 0 byte can make it
+sign a second Tx with a secret it used [M]. A file that lost its last lines
+signs again the secrets of the Txs it gave that no block holds [M].
 `deploy` asks `/check` first and signs nothing
 if the file is refused: a refused file would cost its fee; a file whose
 bytes alone no block can hold is not asked about. It asks for the size of
