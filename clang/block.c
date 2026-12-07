@@ -200,9 +200,7 @@ static u64 head_time(const u8* head) {
 }
 
 static Hash head_hash(const u8* head) {
-  u64 nonc = 0;
-  for (u32 i = 0; i < 8; i++) {
-    nonc |= (u64)head[40 + i] << 8 * i;
-  }
+  u64 nonc;
+  memcpy(&nonc, head + 40, 8);
   return core_hash(head_core(head), nonc);
 }

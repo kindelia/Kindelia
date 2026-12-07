@@ -163,27 +163,17 @@ static Val hash_val(Hash h) {
   return v;
 }
 
-// Takes a Hash apart.
-static Hash val_hash(Val v) {
-  u64 numb[4];
-  u32 t = TYPE_HASH;
-  for (u32 i = 0; i < 3; i++) {
-    val_open(v, t, &numb[i], &v);
-    t = TYPES[t].b;
-  }
-  numb[3] = v;
-  return hash_from(numb);
-}
-
 // Reads a Hash, which stays whole.
 static Hash val_see_hash(Val v) {
-  u64 numb[4];
+  Hash h;
+  u64  numb[4];
   for (u32 i = 0; i < 3; i++) {
     numb[i] = val_fst(v);
     v       = val_snd(v);
   }
   numb[3] = v;
-  return hash_from(numb);
+  memcpy(h.byte, numb, 32);
+  return h;
 }
 
 // Data
