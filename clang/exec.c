@@ -161,7 +161,7 @@ static u32 exec_data(Exec* e, Val v, Bytes* b, u64 price) {
     if (!exec_pay(e, price)) {
       return 0;
     }
-    val_open(v, TYPES[TYPE_DATA].b, &n, &v);
+    val_open(v, &n, &v);
     bytes_push_u64(b, n);
   }
   return 1;
@@ -187,17 +187,16 @@ static u32 exec_defn(Exec* e, Val code, Val* answer) {
   return ANSWER;
 }
 
-// Inst: (main, init, salt, argm), of type t. An account at the address
+// Inst: (main, init, salt, argm). An account at the address
 // is of no wallet: it came of Sends to the address before its contract,
 // which takes its coin.
-static u32 exec_inst(Exec* e, Val v, u32 t, Val* answer) {
+static u32 exec_inst(Exec* e, Val v, Val* answer) {
   Call* c = &e->calls[e->depth - 1];
   u64   numb[3];
   u32   stat;
   Val   first;
   for (u32 i = 0; i < 3; i++) {
-    val_open(v, t, &numb[i], &v);
-    t = TYPES[t].b;
+    val_open(v, &numb[i], &v);
   }
   if (!exec_pay(e, WORK_INST)) {
     return FAIL;
@@ -218,22 +217,20 @@ static u32 exec_inst(Exec* e, Val v, u32 t, Val* answer) {
   }
   state_put(e->root, addr, (Entry){CONT, {{0}}, at.coin, numb[0], first});
   u64 numbers[4];
-  for (u32 i = 0; i < 4; i++) {
-    numbers[i] = hash_numb(addr, i);
-  }
+  memcpy(numbers, addr.byte, 32);
   *answer = data_val(numbers, 4);
   return ANSWER;
 }
 
-// Send: (addr, coin, argm), of type t. To a contract, its main is called:
+// Send: (addr, coin, argm). To a contract, its main is called:
 // its IO goes in *out, and the answer comes when it is Done.
-static u32 exec_send(Exec* e, Val v, u32 t, Val* out) {
+static u32 exec_send(Exec* e, Val v, Val* out) {
   Call* c = &e->calls[e->depth - 1];
   Val   a;
   u64   coin;
-  val_open(v, t, &a, &v);
-  val_open(v, TYPES[t].b, &coin, &v);
-  Hash addr = val_hash(a);
+  val_open(v, &a, &v);
+  val_open(v, &coin, &v);
+  Hash addr = val_see_hash(a);
   if (!exec_pay(e, WORK_SEND)) {
     return FAIL;
   }
@@ -285,9 +282,7 @@ static u32 exec_hash(Exec* e, Val data, Val* answer) {
   Hash h = hash_of(b.data, b.size);
   bytes_free(&b);
   u64 numbers[4];
-  for (u32 i = 0; i < 4; i++) {
-    numbers[i] = hash_numb(h, i);
-  }
+  memcpy(numbers, h.byte, 32);
   *answer = data_val(numbers, 4);
   return ANSWER;
 }
@@ -301,11 +296,11 @@ static u32 exec_actn(Exec* e, Val actn, Val* out) {
   }
   t = TYPES[t].b;
   if (!val_side(&actn, t)) {
-    return exec_inst(e, actn, TYPES[t].a, out);
+    return exec_inst(e, actn, out);
   }
   t = TYPES[t].b;
   if (!val_side(&actn, t)) {
-    return exec_send(e, actn, TYPES[t].a, out);
+    return exec_send(e, actn, out);
   }
   return exec_hash(e, actn, out);
 }
@@ -315,12 +310,11 @@ static u32 exec_actn(Exec* e, Val actn, Val* out) {
 static u32 exec_loop(Exec* e, Val io) {
   for (;;) {
     Call* c    = &e->calls[e->depth - 1];
-    u32   done = TYPES[c->retn].a;
     Val   actn;
     Val   stat;
     Val   answer;
     if (val_side(&io, c->retn)) {
-      val_open(io, TYPES[c->retn].b, &actn, &c->stat);
+      val_open(io, &actn, &c->stat);
       u32 way = exec_actn(e, actn, &answer);
       if (way == FAIL) {
         return 0;
@@ -330,7 +324,7 @@ static u32 exec_loop(Exec* e, Val io) {
         continue;
       }
     } else {
-      val_open(io, done, &stat, &answer);
+      val_open(io, &stat, &answer);
       if (e->depth == 1) {
         return 1;
       }
@@ -346,11 +340,6 @@ static u32 exec_loop(Exec* e, Val io) {
 
 // Tx
 // --
-
-// Whether S is a body's state: ⊤ | K, to start from -$.
-static u32 type_body(u32 stat) {
-  return TYPES[stat].tag == SUM && TYPES[TYPES[stat].a].tag == TOP;
-}
 
 // Applies tx to the state at *root, a kept value that the caller holds,
 // in a block of this height. Returns 0 if tx is not valid there, with why:
@@ -406,7 +395,8 @@ static u32 tx_apply(Val* root, const Tx* tx, Hash kept, u64 height,
   e.work = FUEL;
   if (!ok) {
     exec_fail(&e, "body: %s", WHY);
-  } else if (!entry || !def_main(last, &stat) || !type_body(stat)) {
+  } else if (!entry || !def_main(last, &stat) || TYPES[stat].tag != SUM
+             || TYPES[TYPES[stat].a].tag != TOP) {
     ok = 0;
     exec_fail(&e, "body: its last definition is not a main");
   }

@@ -3,7 +3,8 @@
 //
 // A string of bytes that grows at its end (Bytes), and one that is read
 // from its start (Reader). On the chain every number is 8 bytes, the low
-// byte first, and so they are pushed and read here.
+// byte first: as it lies in the memory of the machines this client is
+// built on, arm64 and x86-64, so a number's bytes are copied as they are.
 
 // Types
 // -----
@@ -23,6 +24,9 @@ typedef struct {
 
 // Prelude
 // -------
+
+_Static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ && sizeof(void*) == 8,
+               "kindelia is for 64-bit machines that keep the low byte first");
 
 // Ends the process, saying why.
 static _Noreturn void die(const char* fmt, ...) {
@@ -61,11 +65,7 @@ static void bytes_push(Bytes* b, const void* data, u64 size) {
 }
 
 static void bytes_push_u64(Bytes* b, u64 n) {
-  u8 le[8];
-  for (u32 i = 0; i < 8; i++) {
-    le[i] = (u8)(n >> 8 * i);
-  }
-  bytes_push(b, le, 8);
+  bytes_push(b, &n, 8);
 }
 
 // Pushes text, written as printf writes it.
@@ -134,11 +134,8 @@ static const u8* reader_take(Reader* r, u64 size) {
 }
 
 static u64 reader_u64(Reader* r) {
-  const u8* le = reader_take(r, 8);
-  u64 n = 0;
-  for (u32 i = 0; i < 8; i++) {
-    n |= (u64)le[i] << 8 * i;
-  }
+  u64 n;
+  memcpy(&n, reader_take(r, 8), 8);
   return n;
 }
 

@@ -44,8 +44,8 @@
 // with a hello, never with more than it sent. A question says the token
 // too, and no other is answered; all else is heard of a peer alone. A
 // hello names in `who` a peer of its sender that speaks (0: none), so that
-// a node finds peers. There are 64 peers at the most: one that speaks is
-// never put out, and one quiet for 30 s is told nothing but a hello.
+// a node finds peers. There are 64 peers at the most, and no IP holds
+// them all (net_gives); one quiet for 30 s is told nothing but a hello.
 
 // Types
 // -----
@@ -62,22 +62,24 @@ typedef struct {
   u8   data[32 * 1017];
 } Part;
 
-// A peer: where it is, when it last spoke (ms), whether it was given by
-// hand (such a peer is never forgotten), whether it proved its address,
-// its token for this node, whether it was asked for a name that it did
-// not give yet, the Txs that it said and that wait to be taken (each after
-// its size), when it was last asked for its line (ms), the parts of
-// its messages (for one more, the least lately seen goes: no peer's
-// packets put out another's), and its walk (Node): the hashes of the heads
-// that it showed, in their order after the block of the tree at `base`
-// (NOWHERE: before the first block), how many of the first of them the
-// tree has, how many blocks its line has up to the last, that one's time,
-// the line's summed difficulty, and whether the peer's last answer of
-// heads was full, and all taken: its line goes on after the walk; and, of
-// a line longer than a walk, its marks, their count, the one that the
-// walk must end at, and what the line was proved to be worth (0: not yet).
+// A peer: where it is, its count as it came, when it last spoke (ms),
+// whether it was given by hand (such a peer is never forgotten), whether
+// it proved its address, its token for this node, whether it was asked
+// for a name that it did not give yet, the Txs that it said and that wait
+// to be taken (each after its size), when it was last asked for its line
+// (ms), the parts of its messages (for one more, the least lately seen
+// goes: no peer's packets put out another's), and its walk (Node): the
+// hashes of the heads that it showed, in their order after the block of
+// the tree at `base` (NOWHERE: before the first block), how many of the
+// first of them the tree has, how many blocks its line has up to the
+// last, that one's time, the line's summed difficulty, and whether the
+// peer's last answer of heads was full, and all taken: its line goes on
+// after the walk; and, of a line longer than a walk, its marks, their
+// count, the one that the walk must end at, and what the line was proved
+// to be worth (0: not yet).
 typedef struct {
   Addr  addr;
+  u64   came;
   u64   seen;
   u32   fixed;
   u32   known;
@@ -100,15 +102,17 @@ typedef struct {
   u128  goal;
 } Peer;
 
-// The peers are those that are told. `seen` counts the packets put in
-// parts. `owed` is the bytes of blocks that a place, or after the places
-// the addresses of one share of the IPs, may still be sent, as of `paid`.
+// The peers are those that are told. `came` counts the places taken,
+// `seen` the packets put in parts. `owed` is the bytes of blocks that a
+// place, or after the places the addresses of one share of the IPs, may
+// still be sent, as of `paid`.
 typedef struct {
   int  sock;
   u32  name;
   Hash secret;
   Peer peers[64];
   u32  size;
+  u64  came;
   u64  seen;
   u64  owed[128];
   u64  paid[128];
@@ -199,9 +203,36 @@ static Peer* net_find(Net* net, Addr addr) {
   return NULL;
 }
 
+// The places that the IP of addr holds.
+static u32 net_held(Net* net, Addr addr) {
+  u32 held = 0;
+  for (u32 i = 0; i < net->size; i++) {
+    held += net->peers[i].addr.sin_addr.s_addr == addr.sin_addr.s_addr;
+  }
+  return held;
+}
+
+// The place that a full table gives to addr, or NULL: the last come, not
+// given by hand, of the IP that holds most, if that is two more than the
+// IP of addr holds. Each take evens two IPs: the takes end.
+static Peer* net_gives(Net* net, Addr addr) {
+  Peer* last = NULL;
+  u32   most = net_held(net, addr) + 1;
+  for (u32 i = 0; i < net->size; i++) {
+    Peer* p    = &net->peers[i];
+    u32   held = net_held(net, p->addr);
+    if (!p->fixed
+        && (held > most || (last && held == most && p->came > last->came))) {
+      last = p;
+      most = held;
+    }
+  }
+  return last;
+}
+
 // The peer at addr, who just spoke. A new one takes a free place, or else
-// that of a peer, not given by hand, that said nothing for QUIET; if there
-// is none, it is no peer (NULL): one that speaks is never put out.
+// that of a peer, not given by hand, that said nothing for QUIET, or else
+// what a full table gives, or it is no peer (NULL).
 static Peer* net_peer(Net* net, Addr addr, u32 fixed) {
   u64   now  = time_ms();
   Peer* peer = net_find(net, addr);
@@ -210,12 +241,15 @@ static Peer* net_peer(Net* net, Addr addr, u32 fixed) {
     peer->fixed |= fixed;
     return peer;
   }
+  if (net->size < 64) {
+    peer = &net->peers[net->size++];
+  }
   for (u32 i = 0; i < net->size && !peer; i++) {
     Peer* p = &net->peers[i];
     peer = !p->fixed && now - p->seen >= QUIET ? p : NULL;
   }
-  if (!peer && net->size < 64) {
-    peer = &net->peers[net->size++];
+  if (!peer) {
+    peer = net_gives(net, addr);
   }
   if (peer) {
     free(peer->line);
@@ -223,6 +257,7 @@ static Peer* net_peer(Net* net, Addr addr, u32 fixed) {
     bytes_free(&peer->waits);
     memset(peer, 0, sizeof *peer);
     peer->addr  = addr;
+    peer->came  = ++net->came;
     peer->seen  = now;
     peer->fixed = fixed;
   }

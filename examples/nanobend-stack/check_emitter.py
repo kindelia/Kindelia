@@ -7,7 +7,7 @@ import subprocess
 import sys
 import tempfile
 
-BLOB = "b2fe9e3372d868eb906ce209aff82d2d51c4e8bc"
+BLOB = "2ea418e599f145546d2cdc2574c171f81fe3e570"
 
 DRIVER = r'''
 #include "emitter.c"

@@ -1,6 +1,6 @@
 # NanoBend stack: standalone review fixtures
 
-Run from the top of this checkout on Linux. The last argument is a Git checkout containing the pinned official Kindelia commit `f89f979df146494a4e1cc1b2b8ec164ebb366bae` (fetch main into the upstream checkout first). The runner extracts the reference C file from Git and verifies its blob ID. It only builds temporary copies.
+Run from the top of this checkout on Linux. The last argument is a Git checkout containing the pinned official Kindelia commit `62dbe3f1a923b122ef625798a515e7dc30d3e32a` (fetch main into the upstream checkout first). The runner extracts the reference C file from Git and verifies its blob ID. It only builds temporary copies.
 
 ```sh
 # Choose the architecture of this machine or VM.
@@ -30,6 +30,16 @@ the machine debit branches, certify the full control-flow graph, or cover
 helper stacks, far branches, other widths, argument moves or every access.
 
 `StackLaws.bend` declares `LoweringFits`, a proof obligation to instantiate with concrete backend semantics, and proves two finite arithmetic laws. `PROOF.bend` checks six positive and negative inputs to the abstract predicate, including the end of a local access. These are not tests of an out-of-bounds native program. The C harness observes selected emission events and explicit load/save indexes, not an exhaustive dynamic trace or a proof of the compiler. An emitted slot index is not a measured stack peak.
+
+## Current upstream check
+
+On Linux x86-64 (GCC 14.2.0), all six fixtures passed against the pinned
+`62dbe3f` emitter. The native results and work counts were unchanged.
+Both emitter selections passed 19 decoded transfers each (five calls,
+five tail transfers and nine returns). The AArch64 output was checked
+on x86-64, not executed. Both Bend files passed `--check-only` on
+Bend 2.0.40. The native AArch64 and independent-verdict results below
+are historical, not reruns of this pin.
 
 ## Historical CI for the original five fixtures
 
