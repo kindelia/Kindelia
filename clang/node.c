@@ -110,6 +110,7 @@ typedef struct {
   Wait* pool;
   u32   pool_size;
   u32   pool_room;
+  u32   least[2];
   Held  held[64];
   u32   held_next;
   Hash  mine;
@@ -418,23 +419,27 @@ static void pool_drop(Node* n, u32 place) {
   memmove(at, at + 1, (--n->pool_size - place) * sizeof *at);
 }
 
-// The place of the Tx that a full pool gives up for w: of those that are
-// the last of their account's, the one that pays least, if w pays more
-// (the latest come, of two that pay the same). pool_size if there is none.
-static u32 pool_least(Node* n, const Wait* w) {
-  u32 least = n->pool_size;
-  for (u32 i = n->pool_size; i--;) {
+// After the pool changed, if it is full: the places of the two Txs that
+// pay least of those that are the last of their account's (the latest
+// come, of two that pay the same), least first. A Tx that pays more than
+// the first, or than the second if the first is of its account, takes its
+// place: so a refusal costs one comparison.
+static void pool_least(Node* n) {
+  u32* l = n->least;
+  l[0] = l[1] = POOL_SIZE;
+  for (u32 i = n->pool_size; n->pool_size == POOL_SIZE && i--;) {
     Wait* at   = &n->pool[i];
-    u32   last = !hash_same(at->tx.from, w->tx.from);
+    u32   last = 1;
     for (u32 k = i + 1; last && k < n->pool_size; k++) {
       last = !hash_same(n->pool[k].tx.from, at->tx.from);
     }
-    if (last && wait_more(w, at)
-        && (least == n->pool_size || wait_more(&n->pool[least], at))) {
-      least = i;
+    if (last && (l[0] == POOL_SIZE || wait_more(&n->pool[l[0]], at))) {
+      l[1] = l[0];
+      l[0] = i;
+    } else if (last && (l[1] == POOL_SIZE || wait_more(&n->pool[l[1]], at))) {
+      l[1] = i;
     }
   }
-  return least;
 }
 
 // Puts in the block being built the units of the pool, while one fits
@@ -556,6 +561,7 @@ static void node_fill(Node* n, u32 was) {
     }
   }
   n->pool_size  = kept;
+  pool_least(n);
   n->block_work = 0;
   n->block_size = 0;
   n->block_txns = 0;
@@ -582,8 +588,8 @@ static u32 node_tx(Node* n, const u8* data, u64 size, Addr* from) {
   } else {
     u32 ok = pool_takes(n, &w, n->pool_size);
     if (ok && n->pool_size == POOL_SIZE) {
-      u32 least = pool_least(n, &w);
-      ok = least < n->pool_size;
+      u32 least = n->least[hash_same(n->pool[n->least[0]].tx.from, w.tx.from)];
+      ok = least < POOL_SIZE && wait_more(&w, &n->pool[least]);
       if (ok) {
         pool_drop(n, least);
       }
@@ -595,6 +601,7 @@ static u32 node_tx(Node* n, const u8* data, u64 size, Addr* from) {
     }
     w.told = time_now();
     pool_put(n, w, n->pool_size);
+    pool_least(n);
     n->stale = 1;
   }
   net_tell(&n->net, from, 't', data, size);

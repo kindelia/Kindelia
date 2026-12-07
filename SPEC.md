@@ -661,17 +661,16 @@ once; so is a keyed 64th of the IPs with no place, where who asks most
 starves the rest.
 
 **Pool.** It holds only Txs that can land: each signed by the key its
-account has after the pool's earlier Txs of it, fees covered. A full pool
-gives way to a Tx that pays more for the share of a block it asks. A
-block is filled with the best-paying first. Txs of blocks that left the
-best line go back first while it has room: one with none
-lands only when its sender tells it again [M]. A Tx that comes builds no
-block: a
-miner builds its block at the second's tick or at a new best block, and
-no other runs a body that no block holds [M]. A Tx that a peer says waits
-at that peer, 16 blocks' bytes at most; a node takes each peer's first
-between two readings of its socket, so no peer's Txs keep it from the
-blocks that come [M].
+account has after the pool's earlier Txs of it, fees covered. Full, it
+gives way only to a Tx that pays more for its share of a block, found
+without a walk [M]. Blocks fill best-paying first. Txs of blocks that
+left the best line go back first while it has room: one with none lands
+only when its sender tells it again [M]. A Tx that comes builds no block:
+a miner builds at the second's tick or at a new best block, and no other
+runs a body that no block holds [M]. A Tx that a peer says waits at that
+peer, 16 blocks' bytes at most; a node takes each peer's first between
+two readings of its socket, so no peer's Txs keep it from the blocks
+that come [M].
 
 **Storage.** Blocks go to one file (`DIR/blocks`), each after its length
 and before its Txs' keys: what each signature opened to, so it is opened
