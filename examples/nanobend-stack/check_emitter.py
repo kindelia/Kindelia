@@ -7,7 +7,8 @@ import subprocess
 import sys
 import tempfile
 
-BLOB = "2ea418e599f145546d2cdc2574c171f81fe3e570"
+BLOB = "348757ccc3d5e4feb2a35838b958eec95f0f19ba"
+HISTORICAL_BLOB = "2ea418e599f145546d2cdc2574c171f81fe3e570"
 
 DRIVER = r'''
 #include "emitter.c"
@@ -42,7 +43,8 @@ static void dump_frames(void) {
 }
 
 int main(int argc, char **argv) {
-  if (argc != 2 && !(argc == 3 && !strcmp(argv[2], "42"))) return 2;
+  if (argc < 2 || argc > 3) return 2;
+  const char *mode = argc == 3 ? argv[2] : "";
   const char *programs[] = {
     "inc : U64 → U64 = λx. [x + 1]; f : U64 → U64 = λx. inc(x);",
     "id : U64 → U64 = λx. x; f : U64 → U64 = λx. [id(x) + 1];",
@@ -67,7 +69,15 @@ int main(int argc, char **argv) {
   if (i >= sizeof programs / sizeof *programs) return 2;
   u8 *entry = NULL;
   Def last = {0};
-  FUEL = LEFT = 64;
+  FUEL = 512;
+#if REVIEW_HISTORICAL
+  LEFT = FUEL;
+#else
+  // Fixture 0: inc weighs 75 (addition) + 64 (end). Place f's entry
+  // just below or exactly at the far-code threshold with the same tiny file.
+  if (!strcmp(mode, "below")) AT = (1u << 17) - 139 - 1;
+  if (!strcmp(mode, "edge"))  AT = (1u << 17) - 139;
+#endif
   // Invoke the host C loader directly. Its normal stack-switch thunk would
   // execute target instructions. These files have no Book references.
   TYPES_LEN = 1;
@@ -84,8 +94,8 @@ int main(int argc, char **argv) {
   printf("max_explicit_slot=%u\n", review_peak);
 #if REVIEW_NATIVE
   Val result;
-  if (!fun_call(entry, argc == 2 ? 41 : 42, &result)) return 1;
-  printf("value=%llu work=%llu\n", result, 64 - FUEL);
+  if (!fun_call(entry, !strcmp(mode, "42") ? 42 : 41, &result)) return 1;
+  printf("value=%llu work=%llu\n", result, 512 - FUEL);
 #endif
   return 0;
 }
@@ -99,31 +109,26 @@ EXPECTED = {
                 "7e0240f9c0035fd6"],
 }
 TRACE = r'''
-  if (op == OP_PAY) {
-    // Only successful fallthrough reaches the next emitted instruction.
-    NOW.review_paid += a;
-    printf("pay=%u\n", a);
-  }
-  if (op == OP_CAL) {
-    if ((u64)c > 3 * NOW.review_paid) {
-      fprintf(stderr, "review: retained slots exceed the candidate credit\n");
-      exit(1);
-    }
-    printf("call_up=%u/paid=%llu\n", c, NOW.review_paid);
-  }
+  if (op == OP_PAY) printf("pay=%u\n", a);
+  if (op == OP_CAL) printf("call_up=%u\n", c);
   if (op == OP_TCL) printf("tail_pay=%u\n", c);
   if (op == OP_RET) printf("ret_pay=%u\n", b);
 '''
 
 
-def instrument(source, selectors, hook, backend):
+def instrument(source, selectors, hook, backend, historical):
     arm, x86 = selectors
     source = (source.replace(arm, f"#if {int(backend == 'aarch64')}")
                     .replace(x86, f"#elif {int(backend == 'x86_64')}")
                     .replace(hook, TRACE + hook))
-    field = "  u32 held[16];"
-    require(source.count(field) == 1, "path snapshot changed")
-    source = source.replace(field, "  u64 review_paid;\n" + field)
+    if not historical:
+        deep = "static u32 asm_deep(int64_t k) {"
+        require(source.count(deep) == 2, "stack page test signature changed")
+        source = source.replace(deep, deep + r' printf("page_test=%lld\n", (long long)k);')
+        arm_order = "        u32 tag = TERMS[arm[i]].tag;"
+        require(source.count(arm_order) == 1, "arm layout changed")
+        source = source.replace(arm_order, arm_order + r'''
+        printf("arm=%u weight=%u\n", i, AT);''')
     source = "static unsigned review_peak;\n" + source
     for function, reg in (("asm_load", "d"), ("asm_save", "s")):
         signature = f"static void {function}(u32 {reg}, u32 b, u32 i) {{"
@@ -219,6 +224,7 @@ def main():
     ident = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
     expected_blob = sys.argv[2] if len(sys.argv) > 2 else BLOB
     require(ident == expected_blob, f"unexpected source blob {ident}; expected {expected_blob}")
+    historical = ident == HISTORICAL_BLOB
     source = data.decode()
     selectors = ("#if defined(__aarch64__)", "#elif defined(__x86_64__)")
     hook = "  u32 code[5] = {op, a, b, c, d};"
@@ -231,9 +237,10 @@ def main():
         driver.write_text(DRIVER)
         for backend, expected in EXPECTED.items():
             native = int(backend == host)
-            variant = instrument(source, selectors, hook, backend)
+            variant = instrument(source, selectors, hook, backend, historical)
             (wd / "emitter.c").write_text(variant)
             subprocess.run(["cc", "-std=gnu11", "-O2", f"-DREVIEW_NATIVE={native}",
+                            f"-DREVIEW_HISTORICAL={int(historical)}",
                             str(driver), "-o", str(exe)], check=True)
             actual = run(exe, "bytes")
             require(actual == [f"{name}={value}" for name, value in
@@ -241,23 +248,37 @@ def main():
             print(f"{backend} frame bytes OK (up=3)")
             traces[backend] = []
             observed = []
-            for index, cost in enumerate((4, 5, 7, 7, 47, 14)):
+            costs = (4, 5, 7, 7, 47, 14) if historical else (4, 12, 8, 21, 56, 25)
+            offsets = ((), (2,), (), (2, 3), (), (4, 4)) if historical else (
+                (), (2,), (), (2, 4), (), (4, 5))
+            for index, cost in enumerate(costs):
                 rows = run(exe, str(index))
                 transfers = [r for r in rows if r.startswith("frame ")]
                 require(transfers, f"no linked frame records in fixture {index}")
                 frames = [linked_frame(backend, r) for r in transfers]
                 observed.extend(frames)
                 rows = [r for r in rows if not r.startswith("frame ")]
+                calls = tuple(up for kind, up, _ in frames if kind == "C")
+                require(calls == offsets[index], f"fixture {index} frame offsets: {calls}")
+                if not historical:
+                    # Each non-tail call in these files hands zero pairs.
+                    ends = [int(r.split("=")[1]) for r in rows if r.startswith("page_test=")]
+                    require(ends == [8 * (up + 2) for up in offsets[index]],
+                            f"fixture {index} stack page test offsets: {ends}")
                 if index == 5:
-                    calls = [r for r in rows if r.startswith("call_up=")]
-                    require(calls == ["call_up=4/paid=7"] * 2, "arm-local credit differs")
+                    if not historical:
+                        # id ends at 64; branch entry hands one pair (+307);
+                        # match weighs 533. The minus arm adds 460 + 75 + 64.
+                        arms = [r for r in rows if r.startswith("arm=")]
+                        require(arms == ["arm=0 weight=904", "arm=1 weight=1503"],
+                                f"arm order or weight differs: {arms}")
                     if backend == "aarch64":
                         # Both arms inherit the same unsaved LR from their parent.
-                        require([f for f in frames if f[0] == "C"] == [("C", 4, 0)] * 2,
+                        require([link for kind, _, link in frames if kind == "C"] == [0, 0],
                                 "one arm inherited the sibling's LR state")
                     if native:
                         other = run(exe, str(index), "42")[-1]
-                        require(other == "value=44 work=13", other)
+                        require(other == f"value=44 work={13 if historical else 24}", other)
                         print("  branch input 42:", other)
                 if native:
                     require(rows[-1] == f"value=42 work={cost}", str(rows))
@@ -269,6 +290,15 @@ def main():
                     print(f"  ten-term sum: max emitted explicit FP slot {value}")
                 traces[backend].append(rows)
                 print(f"  emission {index}: {', '.join(rows)}")
+            if not historical:
+                for mode, expected_work in (("below", 4), ("edge", 311)):
+                    rows = run(exe, "0", mode)
+                    # Both emitters report one unit for f, plus 307 at the edge.
+                    require(f"tail_pay={expected_work - 3}" in rows, str(rows))
+                    if native:
+                        require(rows[-1] == f"value=42 work={expected_work}", str(rows))
+                    print(f"  synthetic entry {mode}: tail debit {expected_work - 3}" +
+                          (f", native work {expected_work}" if native else " (emission)"))
             counts = {kind: sum(f[0] == kind for f in observed) for kind in "CTR"}
             print(f"{backend}: {len(observed)} linked transfers {counts}")
 

@@ -1,6 +1,6 @@
 # NanoBend stack: standalone review fixtures
 
-Run from the top of this checkout on Linux. Pass a Git checkout containing the pinned official Kindelia commit `62dbe3f1a923b122ef625798a515e7dc30d3e32a`, or opt in to another commit with the optional third argument. Use a trusted upstream ref: the harness compiles and executes code from that checkout. The runner prints the resolved commit and emitter blob IDs, verifies the extracted file, and only builds temporary copies. Without a ref, it still checks the original fixed emitter blob.
+Run from the top of this checkout on Linux. Pass a Git checkout containing the pinned official Kindelia commit `aaab3885fac667a4f2606f9607d361f1d379633d`, or opt in to another commit with the optional third argument. Use a trusted upstream ref: the harness compiles and executes code from that checkout. The runner prints the resolved commit and emitter blob IDs, verifies the extracted file, and only builds temporary copies. Without a ref, it checks the fixed aaab388 emitter blob (fetch it into the upstream checkout first).
 
 ```sh
 # Choose the architecture of this machine or VM.
@@ -14,28 +14,28 @@ bend examples/nanobend-stack/StackLaws.bend --check-only
 bend examples/nanobend-stack/PROOF.bend --check-only
 ```
 
-The first five small programs are embedded in `check_emitter.py`: a tail call, a non-tail call, pair decomposition, two sibling calls, and a ten-argument sum. All should return 42 with respective work counts 4, 5, 7, 7 and 47. The harness also checks the respective call/tail/return instruction bytes for one fixed displacement and compares emitter records across backend selections. Only the host-matching backend is executed. These examples do not connect to a node or submit transactions.
+Six small programs cover a tail call, a non-tail call, pair decomposition, sibling calls, a ten-argument sum and a two-arm branch. Input 41 returns 42 in each. Work expectations are specific to the emitter revision.
 
-A sixth program chooses between two arms. Each suspends a frame by four words
-after a seven-unit debit on its own path. One arm returns after its call;
-the other makes a tail transfer after its call. Input 41 returns 42 for 14
-work, and input 42 returns 44 for 13 work. On AArch64 both arms must start
-with the parent's unsaved link register, independent of emission order.
+| Emitter | Work on input 41, in fixture order | Sixth, input 42 |
+|---|---|---|
+| 62dbe3f (historical) | 4, 5, 7, 7, 47, 14 | value 44, work 13 |
+| aaab388 | 4, 12, 8, 21, 56, 25 | value 44, work 24 |
 
-For these six programs the harness records the actual code_emit transfers,
-reads the instruction bytes after local relocation and checks the destination,
-frame adjustment, link save/restore and return against small, direct ISA
-forms. On x86-64, CALL implicitly pushes eight bytes and RET pops them. On
-AArch64, BL writes LR and a linked frame uses its first eight-byte slot.
-The observations of payment are compiler events. This test does not decode
-the machine debit branches, certify the full control-flow graph, or cover
-helper stacks, far branches, other widths, argument moves or every access.
+Both selections check the final linked destination, frame adjustment and link save/restore for 19 direct transfers (5 calls, 5 tails and 9 returns). Only the matching host executes the code. Under aaab388, the sixth program has offsets 4 and 5 words on its two arms. The outer tail call reserves one slot before its nested argument is evaluated on the plus arm. The page-test ends are 48 and 56 bytes from the current frame base. Both non-tail calls hand zero pairs.
 
-`StackLaws.bend` declares `LoweringFits`, a proof obligation to instantiate with concrete backend semantics, and proves two finite arithmetic laws. `PROOF.bend` checks six positive and negative inputs to the abstract predicate, including the end of a local access. These are not tests of an out-of-bounds native program. The C harness observes selected emission events and explicit load/save indexes, not an exhaustive dynamic trace or a proof of the compiler. An emitted slot index is not a measured stack peak.
+The same fixture checks the minus-first layout of two non-destructuring arms at source weights 904 and 1,503. Two extra placements of the first, unchanged program set the initial source-weight counter so the second function enters at 131,071 or 131,072. Total work is 4 or 311. Only the weight is seeded: the file remains small and both native calls are direct branches. This exercises one entry threshold. Page crossings, plus-first arms, far arms/returns and all compiler paths remain outside these fixtures.
 
-## Current upstream check
+`StackLaws.bend` and `PROOF.bend` are the historical conditional certificate and its model tests. Their mathematical statements are distinct from the current protocol conformance assertions.
 
-The [current native CI](https://github.com/jhvaranda/Kindelia/actions/runs/47734419395) ran the exact fixture code from `57b292d` against the pinned `62dbe3f` emitter. All six fixtures passed on both [Linux x86-64](https://github.com/jhvaranda/Kindelia/actions/runs/47734419395/job/146351002088) and [Linux AArch64](https://github.com/jhvaranda/Kindelia/actions/runs/47734419395/job/146351001846), with identical values and work counts, including both inputs to the sixth case. Each emitter selection passed 19 linked transfer checks (five calls, five tail transfers, nine returns). Both Bend files passed `--check-only` on Bend 2.0.40 under the current pin; the independent verdict below is historical. This is conformance evidence for the exercised paths, not a general stack proof.
+## Native CI at aaab388
+
+The December 8 run checked harness `b22c819e4031f763a22ad0a7da734ac9326c74e0` against upstream `aaab3885fac667a4f2606f9607d361f1d379633d` and emitter blob `348757ccc3d5e4feb2a35838b958eec95f0f19ba`. Each runner executed its host backend and inspected the linked instructions and compiler events for both backends. [Run 48165442144](https://github.com/jhvaranda/Kindelia/actions/runs/48165442144) · [Linux x86-64](https://github.com/jhvaranda/Kindelia/actions/runs/48165442144/job/147828954625) · [Linux AArch64](https://github.com/jhvaranda/Kindelia/actions/runs/48165442144/job/147828955265)
+
+On both hosts, all six programs matched the values and work in the aaab388 row above. Each backend passed the 19 linked transfer checks. The seeded entry placements used 4 and 311 work respectively on each native host. The run covers these programs and placements. The Bend verdict below applies to the historical model.
+
+## Historical native CI for all six fixtures
+
+The [December 7 native CI](https://github.com/jhvaranda/Kindelia/actions/runs/47734419395) ran the exact fixture code from `57b292d` against the pinned `62dbe3f` emitter. All six fixtures passed on both [Linux x86-64](https://github.com/jhvaranda/Kindelia/actions/runs/47734419395/job/146351002088) and [Linux AArch64](https://github.com/jhvaranda/Kindelia/actions/runs/47734419395/job/146351001846), with identical values and work counts, including both inputs to the sixth case. Each emitter selection passed 19 linked transfer checks (five calls, five tail transfers, nine returns). Both Bend files passed `--check-only` on Bend 2.0.40 under the 62dbe3f pin; the independent verdict below is historical. This is conformance evidence for the exercised paths, not a general stack proof.
 
 ## Historical CI for the original five fixtures
 

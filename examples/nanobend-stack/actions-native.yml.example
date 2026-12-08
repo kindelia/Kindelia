@@ -25,7 +25,7 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           repository: kindelia/Kindelia
-          ref: 62dbe3f1a923b122ef625798a515e7dc30d3e32a
+          ref: aaab3885fac667a4f2606f9607d361f1d379633d
           persist-credentials: false
           path: upstream
       - name: Run pinned fixtures

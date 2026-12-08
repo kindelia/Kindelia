@@ -1,18 +1,9 @@
-# Check NanoBend frame displacements against paid work
+# NanoBend native frame conformance
 
-**Scope:** a review proposal and standalone regression fixtures for SPEC §13, gap 2. No change to transaction validity, work prices, opcodes, or production code.
+[aaab388](https://github.com/kindelia/Kindelia/commit/aaab3885fac667a4f2606f9607d361f1d379633d) moved the frame base, code weights and arm layout order into SPEC §6. Gap 2 now points to that section. The purpose of these standalone fixtures is to compare the current written rules with the two native emitters on small successful programs. See the [runner and evidence](../examples/nanobend-stack/README.md).
 
-The C backend runs generated code in a bounded FLOW region. Before freezing V1, we should establish that a valid run cannot end differently just because one backend touches beyond that region. [#334](https://github.com/kindelia/Kindelia/pull/334) gives a stack bound for an abstract trace, assuming spending rates. This proposal tests a different link: what the compiler retains and what the lowered instructions touch. Its sufficient bound below is independent of the coefficients used in #334; it neither replaces that theorem nor proves its hypotheses. [#336](https://github.com/kindelia/Kindelia/pull/336) concerns the Bend model and proof tooling, not that link to native code.
+A non-tail call starts at the slot count of its path before the call. A call handing P pairs adds 2 + 3P slots. Its page test includes those slots. The stack mark starts 16 bytes below the first frame and advances in 4 KiB steps, charged 3,072 work when the tested end is more than 2^18 bytes above the mark. Entries, arms and returns in far code count 307 work according to source weight and layout order. [Current rules](https://github.com/kindelia/Kindelia/blob/aaab3885fac667a4f2606f9607d361f1d379633d/SPEC.md#L293-L322)
 
-## Proof obligation
+The earlier three-word credit certificate in `StackLaws.bend` and `PROOF.bend` describes the previous proposal. [#334](https://github.com/kindelia/Kindelia/pull/334) derives a separate conditional bound from 16 bytes per unit of work and 72 per byte of file. Both arithmetic results retain their assumptions. Neither establishes that the current compiler implements the slot, page and code-weight rules on every path. Full conformance would also need coverage of argument moves, spills, helpers, exceptional paths and all access widths.
 
-For every reachable prefix, including a prefix before an unsuccessful debit:
-
-- A suspended non-tail caller retains at most three 8-byte words per unit of work already charged directly on that activation's successful path. Pending work and work paid by children do not count. A tail transfer preserves the frame base and starts the new activation's accounting there.
-- Every FLOW access, including implicit returns and the full width of each access, stays in the fixed root area or within the 128 MiB local interval above its active frame base. This concerns FLOW only; the host C stack has a separate obligation.
-
-Distinct suspended activations cannot reuse each other's debits. At most one displacement per suspended activation is live. Summing the displacements along the active path and reserving one local interval gives a sufficient exclusive extent of `16 + 24 × 2^28 + 2^27 = 6,576,668,688` bytes, below the 8 GiB FLOW limit. This is conditional, not a measured peak or a verified universal bound.
-
-The short Bend model states the per-step obligation, and the checked laws establish its numerical headroom. Still needed: a proof for the actual emitted control flow and both sets of lowered addresses, including implicit operands, branch joins, spills, argument moves, stubs, and helper boundaries. If the candidate invariant is too strong, improve the certificate or the emitter without changing consensus. Keep the spec gap open until the proof covers both backends.
-
-See [the examples and checks](../examples/nanobend-stack/README.md).
+At the upstream revision above, the six fixtures returned the same values and work on native Linux x86-64 and AArch64. Both backends passed checks on 19 linked transfers. Moving one synthetic function entry from source weight 131,071 to 131,072 changed native work from 4 to 311 on each host. The fixtures cover that entry boundary and one arm order. Page crossings, the other arm order and far returns remain outside this evidence. [Native run 48165442144](https://github.com/jhvaranda/Kindelia/actions/runs/48165442144)
