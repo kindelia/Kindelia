@@ -435,38 +435,331 @@ def Node.run.chain.cut(path: String, cut: Nat) -> IO(Bool):
       line = bytes.Bytes.print(bytes.BNil{}, line)
       bytes.Bytes.save("/dev/stderr", "a", line)
 
-def Node.run.chain.go(+path: String, +all: bytes.Bytes, r: chain.Chain & Nat) ->
-  IO(chain.Chain):
+# A chain as its file is read: the open file, the chain of the records
+# taken so far, and their bytes.
+def Laid() -> Type:
+  File & chain.Chain & Nat
+
+# The two files of a copy, and whether every byte went.
+def Copy() -> Type:
+  File & File & Bool
+
+# n bytes read from a file, whole: None if it gave fewer.
+def Node.run.chain.some(
+  +n: U32, read: File & Result<&1, &1, U32 & String, List<&2, U32>>
+) -> File & Maybe<&2, bytes.Bytes>:
+  match read:
+    case (file, Fail{why}):
+      (file, None{})
+    case (file, Done{+data}):
+      whole = Nat.is_eq(List.length(&2, U32, data), U32.to_nat(n))
+      b = {Some{bytes.Bytes.from_list(data)} : Maybe<&2, bytes.Bytes>}
+      (file, Bool.pick(Maybe<&2, bytes.Bytes>, whole, b, None{}))
+
+def Node.run.chain.read.if(file: File, +n: U32, none: Bool) ->
+  IO(File & Maybe<&2, bytes.Bytes>):
+  match none:
+    case True{}:
+      b = {Some{bytes.BNil{}} : Maybe<&2, bytes.Bytes>}
+      IO.pure(File & Maybe<&2, bytes.Bytes>, (file, b))
+    case False{}:
+      do IO<File & Maybe<&2, bytes.Bytes>>:
+        read : File & Result<&1, &1, U32 & String, List<&2, U32>> <-
+          File.read_bytes(file, n)
+        return Node.run.chain.some(n, read)
+
+# The file's next n bytes: None if it has fewer.
+def Node.run.chain.read(file: File, +n: U32) ->
+  IO(File & Maybe<&2, bytes.Bytes>):
+  Node.run.chain.read.if(file, n, U32.is_eq(n, 0))
+
+def Node.run.chain.many.if(file: File, n: U32, small: Bool) ->
+  IO(File & Maybe<&2, bytes.Bytes>):
+  match small:
+    case True{}:
+      Node.run.chain.read(file, n)
+    case False{}:
+      b = {None{} : Maybe<&2, bytes.Bytes>}
+      IO.pure(File & Maybe<&2, bytes.Bytes>, (file, b))
+
+# The file's next `size` bytes, of a size that was read: None if it is
+# over 2^20 (no part of a record is), or more than the file has.
+def Node.run.chain.many(file: File, size: word.U64) ->
+  IO(File & Maybe<&2, bytes.Bytes>):
+  match size:
+    case word.U64{+lo, hi}:
+      small = Bool.and(U32.is_eq(hi, 0), U32.is_lt(lo, 1048577))
+      Node.run.chain.many.if(file, lo, small)
+
+# A record that the chain takes is past, its `size` bytes after the
+# length; the first that it does not take ends the reading.
+def Node.run.chain.took(
+  whole: Nat,
+  +size: Nat,
+  file: File,
+  r: chain.Chain & chain.Took,
+  rest: chain.Chain -> Nat -> File -> IO(Laid())
+) -> IO(Laid()):
+  match r:
+    case (c, chain.Took{}):
+      rest(chain.Chain.past(c, size))(Nat.add(whole, Nat.add(8n, size)))(file)
+    case (c, took):
+      IO.pure(Laid(), (file, c, whole))
+
+# A block with its keys: a record whose keys do not end in the file is
+# none, and ends it, as one that the chain does not take.
+def Node.run.chain.keys(
+  +home: tx.Net,
+  +now: word.U64,
+  c: chain.Chain,
+  whole: Nat,
+  +data: bytes.Bytes,
+  p: File & Maybe<&2, bytes.Bytes>,
+  rest: chain.Chain -> Nat -> File -> IO(Laid())
+) -> IO(Laid()):
+  match p:
+    case (file, None{}):
+      IO.pure(Laid(), (file, c, whole))
+    case (file, Some{+keys}):
+      size = Nat.add(bytes.Bytes.size(data), bytes.Bytes.size(keys))
+      c = chain.Chain.lay(c, data, keys)
+      r = chain.Chain.take(home, c, data, True{}, now, False{})
+      Node.run.chain.took(whole, size, file, r, rest)
+
+def Node.run.chain.data(
+  +home: tx.Net,
+  +now: word.U64,
+  c: chain.Chain,
+  whole: Nat,
+  p: File & Maybe<&2, bytes.Bytes>,
+  rest: chain.Chain -> Nat -> File -> IO(Laid())
+) -> IO(Laid()):
+  match p:
+    case (file, None{}):
+      IO.pure(Laid(), (file, c, whole))
+    case (file, Some{+data}):
+      do IO<Laid()>:
+        keys : File & Maybe<&2, bytes.Bytes> <-
+          Node.run.chain.many(file, chain.Block.keys(data))
+        Node.run.chain.keys(home, now, c, whole, data, keys, rest)
+
+def Node.run.chain.size(
+  +home: tx.Net,
+  +now: word.U64,
+  c: chain.Chain,
+  whole: Nat,
+  p: File & Maybe<&2, bytes.Bytes>,
+  rest: chain.Chain -> Nat -> File -> IO(Laid())
+) -> IO(Laid()):
+  match p:
+    case (file, None{}):
+      IO.pure(Laid(), (file, c, whole))
+    case (file, Some{size}):
+      size = word.U64.from_bytes(bytes.Bytes.vec(8n, size))
+      do IO<Laid()>:
+        data : File & Maybe<&2, bytes.Bytes> <- Node.run.chain.many(file, size)
+        Node.run.chain.data(home, now, c, whole, data, rest)
+
+# The chain with the file's records, read one at a time (a length, its
+# block, its Txs' keys) and added in their order, each lying where the
+# file has it, up to the first that the file cuts short or that the chain
+# does not take again: `turns` records at the most. The file is never
+# held whole.
+def Node.run.chain.next(
+  turns: Nat,
+  +home: tx.Net,
+  +now: word.U64,
+  c: chain.Chain,
+  whole: Nat,
+  file: File
+) -> IO(Laid()):
+  match turns:
+    case 0n:
+      IO.pure(Laid(), (file, c, whole))
+    case 1n+turns:
+      do IO<Laid()>:
+        size : File & Maybe<&2, bytes.Bytes> <- Node.run.chain.read(file, 8)
+        Node.run.chain.size(
+          home,
+          now,
+          c,
+          whole,
+          size,
+          c => whole => file =>
+            Node.run.chain.next(turns, home, now, c, whole, file)
+        )
+
+def Node.run.chain.copy.wrote(
+  left: Nat,
+  from: File,
+  wrote: File & Result<&1, &1, U32 & String, Unit>,
+  rest: Nat -> File -> File -> IO(Copy())
+) -> IO(Copy()):
+  match wrote:
+    case (to, Fail{why}):
+      IO.pure(Copy(), (from, to, False{}))
+    case (to, Done{unit}):
+      rest(left)(from)(to)
+
+def Node.run.chain.copy.go(
+  left: Nat,
+  to: File,
+  p: File & Maybe<&2, bytes.Bytes>,
+  rest: Nat -> File -> File -> IO(Copy())
+) -> IO(Copy()):
+  match p:
+    case (from, None{}):
+      IO.pure(Copy(), (from, to, False{}))
+    case (from, Some{b}):
+      do IO<Copy()>:
+        wrote : File & Result<&1, &1, U32 & String, Unit> <-
+          File.write_bytes(to, bytes.Bytes.list(b))
+        Node.run.chain.copy.wrote(left, from, wrote, rest)
+
+# Copies the next `left` bytes of `from` to `to`, 65,536 at a time.
+def Node.run.chain.copy(turns: Nat, +left: Nat, from: File, to: File) ->
+  IO(Copy()):
+  match turns:
+    case 0n:
+      IO.pure(Copy(), (from, to, Nat.is_eq(left, 0n)))
+    case 1n+turns:
+      +n = Bool.pick(Nat, Nat.is_lt(left, 65536n), left, 65536n)
+      do IO<Copy()>:
+        p : File & Maybe<&2, bytes.Bytes> <-
+          Node.run.chain.read(from, U32.from_nat(n))
+        Node.run.chain.copy.go(
+          Nat.sub(left, n),
+          to,
+          p,
+          left => from => to => Node.run.chain.copy(turns, left, from, to)
+        )
+
+def Node.run.chain.move.end(c: Copy()) -> IO(Bool):
+  match c:
+    case (from, to, ok):
+      do IO<Bool>:
+        File.close(from)
+        File.close(to)
+        return ok
+
+def Node.run.chain.move.to(
+  +size: Nat, from: File, to: Result<&1, &1, U32 & String, File>
+) -> IO(Bool):
+  match to:
+    case Fail{why}:
+      do IO<Bool>:
+        File.close(from)
+        return False{}
+    case Done{to}:
+      turns = Nat.add(1n, Nat.div(size, 65536n))
+      do IO<Bool>:
+        c : Copy() <- Node.run.chain.copy(turns, size, from, to)
+        Node.run.chain.move.end(c)
+
+def Node.run.chain.move.from(
+  size: Nat, to: String, from: Result<&1, &1, U32 & String, File>
+) -> IO(Bool):
+  match from:
+    case Fail{why}:
+      IO.pure(Bool, False{})
+    case Done{from}:
+      do IO<Bool>:
+        file : Result<&1, &1, U32 & String, File> <- File.open(to, "w")
+        Node.run.chain.move.to(size, from, file)
+
+# Writes the first `size` bytes of the file at `from` as the file at `to`.
+def Node.run.chain.move(size: Nat, from: String, to: String) -> IO(Bool):
+  do IO<Bool>:
+    file : Result<&1, &1, U32 & String, File> <- File.open(from, "r")
+    Node.run.chain.move.from(size, to, file)
+
+def Node.run.chain.short.back(
+  path: String, +side: String, whole: Nat, ok: Bool
+) -> IO(Bool):
+  match ok:
+    case False{}:
+      IO.pure(Bool, False{})
+    case True{}:
+      do IO<Bool>:
+        ok : Bool <- Node.run.chain.move(whole, side, path)
+        said : Bool <- bytes.Bytes.save(side, "w", bytes.BNil{})
+        return ok
+
+# The file at path is made, if it was not there; with `cut`, it is cut to
+# its first `whole` bytes, where the C truncates it: through a copy beside
+# it (path.cut, left empty), since no effect of Base shortens a file.
+def Node.run.chain.short(+path: String, +whole: Nat, cut: Bool) -> IO(Bool):
+  match cut:
+    case False{}:
+      bytes.Bytes.save(path, "a", bytes.BNil{})
+    case True{}:
+      +side = String.append(path, ".cut")
+      do IO<Bool>:
+        ok : Bool <- Node.run.chain.move(whole, path, side)
+        Node.run.chain.short.back(path, side, whole, ok)
+
+def Node.run.chain.done(
+  +path: String, +full: Nat, r: chain.Chain & Nat
+) -> IO(chain.Chain):
   match r:
     case (c, +whole):
-      +full = bytes.Bytes.size(all)
-      +cut = Nat.is_lt(whole, full)
-      mode = Bool.pick(String, cut, "w", "a")
-      kept = bytes.Bytes.take(whole, all)
-      kept = Bool.pick(bytes.Bytes, cut, kept, bytes.BNil{})
       do IO<chain.Chain>:
         said : Bool <- Node.run.chain.cut(path, Nat.sub(full, whole))
-        ok : Bool <- bytes.Bytes.save(path, mode, kept)
+        ok : Bool <- Node.run.chain.short(path, whole, Nat.is_lt(whole, full))
         Node.run.chain.end(c, path, ok)
 
-def Node.run.chain.all(
-  +home: tx.Net, path: String, now: word.U64, +all: bytes.Bytes
+def Node.run.chain.laid(home: tx.Net, path: String, full: Nat, l: Laid()) ->
+  IO(chain.Chain):
+  match l:
+    case (file, c, whole):
+      r = chain.Chain.load.lead(home, (c, whole))
+      do IO<chain.Chain>:
+        File.close(file)
+        Node.run.chain.done(path, full, r)
+
+def Node.run.chain.sized(
+  +home: tx.Net,
+  +path: String,
+  now: word.U64,
+  size: File & Result<&1, &1, U32 & String, U32>
 ) -> IO(chain.Chain):
-  turns = Nat.add(1n, Nat.div(bytes.Bytes.size(all), 8n))
-  c = chain.Chain.init(vm.Vm.init())
-  Node.run.chain.go(path, all, chain.Chain.load(turns, home, c, all, now, 0n))
+  match size:
+    case (file, Fail{why}):
+      do IO<chain.Chain>:
+        File.close(file)
+        bytes.die(chain.Chain, String.append("cannot read ", path))
+    case (file, Done{size}):
+      +full = U32.to_nat(size)
+      turns = Nat.add(1n, Nat.div(full, 8n))
+      c = chain.Chain.init(vm.Vm.init())
+      do IO<chain.Chain>:
+        l : Laid() <- Node.run.chain.next(turns, home, now, c, 0n, file)
+        Node.run.chain.laid(home, path, full, l)
+
+def Node.run.chain.open(
+  +home: tx.Net,
+  +path: String,
+  now: word.U64,
+  file: Result<&1, &1, U32 & String, File>
+) -> IO(chain.Chain):
+  match file:
+    case Fail{why}:
+      c = chain.Chain.init(vm.Vm.init())
+      Node.run.chain.done(path, 0n, chain.Chain.load.lead(home, (c, 0n)))
+    case Done{file}:
+      do IO<chain.Chain>:
+        size : File & Result<&1, &1, U32 & String, U32> <- File.size(file)
+        Node.run.chain.sized(home, path, now, size)
 
 # The chain of a file of blocks, each after its length and before its
 # Txs' keys: the C's
-# chain_init. The file is cut, with a word, at its first record that the
-# chain does not take again: it is written again up to there, where the C
-# truncates it.
+# chain_init. The file is read a record at a time and cut, with a word, at
+# its first record that the chain does not take again.
 def Node.run.chain(home: tx.Net, +path: String, now: word.U64) ->
   IO(chain.Chain):
   do IO<chain.Chain>:
-    file : Maybe<&2, bytes.Bytes> <- bytes.Bytes.load(path)
-    all : bytes.Bytes = Maybe.default(&2, bytes.Bytes, file, bytes.BNil{})
-    Node.run.chain.all(home, path, now, all)
+    file : Result<&1, &1, U32 & String, File> <- File.open(path, "r")
+    Node.run.chain.open(home, path, now, file)
 
 def Node.run.mine.of(mine: Maybe<&2, hash.Hash>) -> IO(Maybe<&2, hash.Hash>):
   match mine:
