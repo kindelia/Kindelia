@@ -287,29 +287,29 @@ run's cells are at most its work, of 2^4 bytes each. So a node needs
 1.0 GB free for a block's worst runs: 0.43 of cells and 0.36 of stack,
 paid by the page (gap 2), and 0.2 of machine code (gap 25), beside its
 state and the older states it holds (gap 8). Cells the node makes
-between a Tx's runs (a call's argument, a set address's leaf and map
-path) are born as a run's: the Tx's next run, if any, first pays the
-pages of 256 cells they reached.
+between a Tx's runs (a set address's leaf and map path, then what it
+makes for a call) are born as a run's: the Tx's next run, if any,
+first pays the pages of 256 cells they reached.
 A run whose work pays for 2^33 bytes of stack ends at its start: "out of
 stack" [U]; no Tx's does.
 
-The order of a term's parts is not stated. A run only gives a value or
-fails, so the order changes only which failure is met first: of a
-failing body, only the failing is consensus; its text and the work it
-counted are the node's own [M].
+A term's parts run in the order written, each whole before the next,
+then its own cell is born; a function's λs run in theirs [M]. Of a
+failing body, only the failing is consensus: not why, nor the work
+counted [M].
 
-Kept memory counts too [M]. Every value is old or new. The state a
-body is given, every part of it, and the map before the body are old. A
-pair, a number under a sign or a row of 20 signs a run puts in a cell
-is new, even when it equals an old one; taking an old pair apart
-gives its two parts, old. A number alone has no cell: the cell of a
-number under a sign is made when the sign is put, new whatever
-the number was. A row of signs has its first 20 in the value itself, its
-first 40 over `$`; when one more is put, 20 go in a cell, which is new
-and belongs to that sign: so taking the one sign off an old row of 21
-over a pair gives 20 old signs, and putting it back makes a new cell.
-What the node makes for a call (the caller's address, the argument, an
-answer) is new, and counts if the body leaves it in a state.
+Kept memory counts too [M]. Every value is old or new. The state a body
+is given, every part of it, and the map before the body are old. A pair,
+a number under a sign or a row of 20 signs a run puts in a cell is new,
+even when it equals an old one; taking an old pair apart gives its two
+parts, old. A number alone has no cell: under a sign it gets one when
+the sign is put, new whatever the number was. A row of signs has its
+first 20 in the value itself, its first 40 over `$`; when one more is
+put, 20 go in a cell, which is new and belongs to that sign: so taking
+the one sign off an old row of 21 over a pair gives 20 old signs, and
+putting it back makes a new cell. What the node makes for a call (an
+answer, then the caller's address and the argument, as a term written)
+is new, and counts if the body leaves it in a state.
 
 A run pays 260 work before each read of an old cell: a pair taken apart
 (`λ!`), a number taken from under its sign, the signs of a cell that a

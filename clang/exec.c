@@ -145,9 +145,9 @@ static u32 exec_call(Exec* e, Call* c, Val stat, u64 coin, Val argm, Val* io) {
   }
   MET = 0;
   u8*  code = c == e->calls ? e->entry : exec_code(e, c->main);
-  Val  arg  = val_pair(coin, val_pair(e->height, argm));
-  arg = val_pair(stat, val_pair(hash_val(c->from), arg));
-  if (!exec_run(e, code, arg, io)) {
+  Val  arg  = hash_val(c->from);
+  arg = val_pair(arg, val_pair(coin, val_pair(e->height, argm)));
+  if (!exec_run(e, code, val_pair(stat, arg), io)) {
     return exec_fail(e, "%s", WHY);
   }
   return 1;
