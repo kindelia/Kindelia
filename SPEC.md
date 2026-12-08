@@ -245,7 +245,7 @@ The cost table holds every price the client charges. Taelin has not
 reviewed it: each row is [M] (the unit 1 of a pure step is his [T]). Its
 ns are the worst measured on one M4 core / one Ryzen 9 7900X core, Dec 7:
 to the constant's row, of a unit of work in the row's densest program
-found; below it, of the row's step on a 5.2 GB state (gap 5).
+found; below it, of the row's step on a state of up to 8.4 GB (gap 5).
 Each price is at least its ns over the unit's, 0.544 / 0.529: 0.2 s less
 a block's signatures and text, over 2^28 (gap 22).
 
@@ -258,17 +258,17 @@ a block's signatures and text, over 2^28 (gap 22).
 | `/`; `%` | 6 [M] | 0.535 / 0.496 |
 | a number, pair; a sign (on a number 1) | 1; 2 [M] | 0.113 / 0.096; 0.152 / 0.359 |
 | a `λ+x.` variable's use past the first | 0 [M] | 0.067 / 0.208 |
-| a call not its body's last; a C helper called | 8; 31 [M] | 0.533 / 0.523; 0.140 / 0.214 |
+| a call not its body's last; a C helper called | 8; 31 [M] | 0.510 / 0.462; 0.140 / 0.214 |
 | a last call, `$`, an erasure | 0 [M] | 0.225 / 0.341 |
 | a constant's last mention | 1 [M] | 0.228 / 0.256 |
-| a read of an old cell; a map node met | 260; 434 [M] | 102 / 137.5; 39 / 34 |
+| a read of an old cell; a map node met | 260; 434 [M] | 106 / 133; 39 / 34 |
 | a read of the run's own cell, not fresh, on a hot page | 46 [M] | 6.3 / 7.5 |
 | a cold read, more | 1,787 [M] | 367 / 788 |
 | a new cell a Tx leaves in the state | 2,304 [M] | 119 / 122 |
 | a number hashed by Hash | 325 [M] | 134 / 171 |
 | a main called | 2,560 [M] | 1,125 / 1,000 |
 | Send; Inst | 7,936; 2^13 [M] | 12 / 13; 17 / 20 ms a block |
-| a file reached, once a Tx; a byte of it | 2^12; 190 [M] | 458 / 477; 79.5 / 99.6 |
+| a file reached, once a Tx; a byte of it | 2^12; 190 [M] | 458 / 448; 62.5 / 81.0 |
 | Defn: its reach; a number of its code | 2^12; 1,520 [M] | 405 / 678 |
 | a signature opened (14 a block at most); a byte of a body loaded | 0 [M] | 1.9 / 2.2 ms; 46 / 108 |
 | 256 new cells; 4 KiB stack past 2^18 | 2,560; 3,072 [M] | 210 / 1,299; 313 / 1,320 |
@@ -925,7 +925,7 @@ What the client does not do yet, and what is not decided.
 19. **Stored cells lie in no order** (a contract can scramble its
     state's). Why: each read of the state is a miss of the cache, and is
     priced so (the cost table): the worst Tx found takes 0.14 s (a state
-    of 5.2 GB, the Ryzen).
+    of 8.4 GB, the Ryzen).
 20. **Anyone can deepen the map over an address.** Why: an attack on one
     account's fees. Sends of 0 coin to addresses that share its first
     bits add up to 256 nodes. A Tx that changes its entry then pays
