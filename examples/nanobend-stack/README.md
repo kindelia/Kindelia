@@ -1,12 +1,14 @@
 # NanoBend stack: standalone review fixtures
 
-Run from the top of this checkout on Linux. The last argument is a Git checkout containing the pinned official Kindelia commit `62dbe3f1a923b122ef625798a515e7dc30d3e32a` (fetch main into the upstream checkout first). The runner extracts the reference C file from Git and verifies its blob ID. It only builds temporary copies.
+Run from the top of this checkout on Linux. Pass a Git checkout containing the pinned official Kindelia commit `62dbe3f1a923b122ef625798a515e7dc30d3e32a`, or opt in to another commit with the optional third argument. Use a trusted upstream ref: the harness compiles and executes code from that checkout. The runner prints the resolved commit and emitter blob IDs, verifies the extracted file, and only builds temporary copies. Without a ref, it still checks the original fixed emitter blob.
 
 ```sh
 # Choose the architecture of this machine or VM.
 bash examples/nanobend-stack/run-native.sh x86_64 .
 # On a native ARM64 machine:
 bash examples/nanobend-stack/run-native.sh aarch64 .
+# Check a trusted updated upstream checkout; use a full commit ID in CI.
+bash examples/nanobend-stack/run-native.sh x86_64 /path/to/upstream main
 
 bend examples/nanobend-stack/StackLaws.bend --check-only
 bend examples/nanobend-stack/PROOF.bend --check-only

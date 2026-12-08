@@ -217,7 +217,8 @@ def main():
     source_path = Path(sys.argv[1])
     data = source_path.read_bytes()
     ident = hashlib.sha1(b"blob " + str(len(data)).encode() + b"\0" + data).hexdigest()
-    require(ident == BLOB, f"unexpected source blob {ident}")
+    expected_blob = sys.argv[2] if len(sys.argv) > 2 else BLOB
+    require(ident == expected_blob, f"unexpected source blob {ident}; expected {expected_blob}")
     source = data.decode()
     selectors = ("#if defined(__aarch64__)", "#elif defined(__x86_64__)")
     hook = "  u32 code[5] = {op, a, b, c, d};"
