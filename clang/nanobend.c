@@ -289,21 +289,23 @@ enum {
 // The operators', in their order: + - *^ * / % & | ^ << >> == <.
 static const u8 P_OPR[13] = {1, 1, 2, 2, 6, 6, 1, 1, 1, 1, 1, 1, 1};
 // The far zone: the code that the Tx's room holds past ZONE bytes. AT is
-// where the next operation is written, counted in the most bytes that one
-// of its kind causes on either processor (WEIGHT: its code, its stubs, its
-// arms' entries, its slots, its share of a prologue, the island's jump), so
-// it is the same number on both.
+// where the code of what is written next lies, counted by the SPEC's
+// weights of what was written before it ("Work"), in the SPEC's order,
+// which is this compiler's: each the most bytes that its instructions
+// cause on either processor (their code, stubs, arms' entries, slots,
+// share of a prologue, the island's jump; a call's with its pay and the
+// most moves that it can need), so it is the same number on both, and of
+// any compiler: the code is never past it.
 #define ZONE 131072
 static u32 AT;
-//                              MAT  GET ONE INJ TUP MOV  CAL  TCL RET RTO HLT DUP PAY LIT
-static const u32 WEIGHT[14] = {533, 307, 24, 140, 114, 29, 416, 208, 64, 60, 88, 32, 44, 32};
 static u32 asm_spend(u32 k);
 // A run pays the memory that it reaches (SPEC "Work"): P_NEWPAGE for each
 // page of 256 cells that its births start, at the path's next pay, past
 // the page mark (code_pay); P_STACKPAGE before a call
-// that is not last whose frames end more than STACK_HELD bytes over the
-// stack's mark, which rises 4,096 bytes; under the mark, it falls, for
-// nothing. The mark starts where the stack does (asm_entry).
+// that is not last whose frames, with the slots that the SPEC counts for
+// the call, end more than STACK_HELD bytes over the stack's mark, which
+// rises 4,096 bytes; under the mark, it falls, for nothing. The mark starts
+// where the stack does (asm_entry), 16 bytes under the first frame.
 #define STACK_HELD ((u64)1 << 18)
 
 // A type. NIL is no type: what a constant takes.
@@ -382,7 +384,10 @@ typedef struct {
 // before they run, and a term counts before its parts: no call, verdict or
 // waiting frame's slot comes with a count unpaid;
 // and where the frame starts of the made call whose arguments it writes,
-// the outermost such that is not last (0: none).
+// the outermost such that is not last (0: none); and the slots that the
+// SPEC counts for what the path wrote ("Work"), each when its slot is
+// taken: after its parts, and no call is written between the two. So the
+// top is never over them, and a call's frame may start there.
 typedef struct {
   u32 todo;
   u32 cell;
@@ -390,6 +395,7 @@ typedef struct {
   u32 vars;
   u32 itrs;
   u32 way;
+  u32 most;
 } Path;
 
 // Where the machine stands, at the code's end: the registers of the slots
@@ -447,8 +453,8 @@ typedef struct {
 
 // An instruction is an operation and its operands. It is no data: emitted,
 // it is machine code (code_emit).
-//   MAT s t _ w  s is -x or +x: becomes x in the arm; the w arm's code comes
-//                next, and the other sign jumps (t: tree_emit's)
+//   MAT s _ _ w  s is -x or +x: becomes x in the arm; the w arm's code comes
+//                next, and the other sign jumps
 //   GET s a b    s is (x, y): a becomes x, b becomes y
 //   ONE s w      s becomes w, a chain around $
 //   INJ s w n t  s, of type t, becomes s under the n injections of w; a
@@ -461,7 +467,6 @@ typedef struct {
 //   TCL f s k d a  d becomes s; then returns f's result, of its a first
 //                  slots; counts k interactions
 //   RET s k      returns s; counts k interactions
-//   RTO w k      RET, of w, a chain around $
 //   HLT a b n k  an error, after k interactions: the function whose name is
 //                the n / 2 bytes at the address of halves a and b has no arm
 //                for - (n even) or + (n odd)
@@ -498,7 +503,7 @@ typedef struct {
 #define X(op, text) OP_##op, OP_##op##_R, OP_##op##_L,
 enum {
   OP_MAT, OP_GET, OP_ONE, OP_INJ, OP_TUP, OP_MOV, OP_CAL, OP_TCL, OP_RET,
-  OP_RTO, OP_HLT, OP_DUP, OP_PAY, OP_LIT,
+  OP_HLT, OP_DUP, OP_PAY, OP_LIT,
   OPRS(X)
   OP_END,
 };
@@ -507,7 +512,7 @@ enum {
 // The operands of an instruction under OP_ADD that are slots (or a CAL's
 // n): bit k - 1 for operand k. An operation's are its first 3, or its
 // first 2 before a number's halves.
-static const u8 SLOTS[] = {1, 7, 1, 1, 3, 3, 14, 10, 1, 0, 0, 3, 0, 1};
+static const u8 SLOTS[] = {1, 7, 1, 1, 3, 3, 14, 10, 1, 0, 3, 0, 1};
 
 // What a stub does: it calls a helper (Evaluator), by its number, or its
 // own code is the far rule of a pair's read (END); or it leaves the run
@@ -627,10 +632,7 @@ static struct {
   u32   once;
   u32   odd;
   u32   used;
-  // How many instructions were written; the last one, and where its code
-  // is.
-  u32   code_len;
-  u32   last[5];
+  // Where the last instruction's code is.
   u32   last_at;
   // How many stubs have no code yet (STUBS).
   u32   stubs_len;
@@ -673,8 +675,6 @@ static struct {
 #define ONCE         L.once
 #define ODD          L.odd
 #define USED         L.used
-#define CODE_LEN     L.code_len
-#define LAST         L.last
 #define LAST_AT      L.last_at
 #define STUBS_LEN    L.stubs_len
 #define JUMPS        L.jumps
@@ -3346,9 +3346,6 @@ static void code_emit(u32 op, u32 a, u32 b, u32 c, u32 d, u32 e) {
   if (high >= GUARD - 1) {
     fail(P, "the program is too big");
   }
-  memcpy(LAST, code, sizeof code);
-  CODE_LEN++;
-  AT += op < OP_ADD ? WEIGHT[op] : 75;
   NOW.high   = high;
   NOW.busy   = 0;
   code_far();
@@ -3401,20 +3398,14 @@ static void code_emit(u32 op, u32 a, u32 b, u32 c, u32 d, u32 e) {
         break;
       }
       u32 test = HERE;
-      u32 high = c > NOW.high ? c : NOW.high;
-      stub_new(asm_deep(8 * (high + 1)), STUB_STACK, 0, 0, 0, 0)->load = test;
+      stub_new(asm_deep(8 * (c + 1 + e + e / 2)), STUB_STACK, 0, 0, 0, 0)->load = test;
       asm_call(c, a);
       path_enter(0);
       path_set(b, A0);
       break;
     }
-    case OP_RET:
-    case OP_RTO: {
-      if (op == OP_RTO) {
-        asm_imm(A0, a);
-      } else {
-        asm_mov(A0, path_reg(a, A0));
-      }
+    case OP_RET: {
+      asm_mov(A0, path_reg(a, A0));
       code_pay(b);
       asm_ret();
       break;
@@ -3682,6 +3673,7 @@ static u32 opr_emit(Term* m, Path* p) {
   u32 k[2] = {0, 0}; // taken: a value (1), the body's own (2)
   u32 t[2] = {m->a, m->b};
   u32 lit  = TERMS[t[1]].tag == NUM ? 1 : TERMS[t[0]].tag == NUM ? 0 : 2;
+  AT += 75;
   p->itrs += P_OPR[(m->x - OP_ADD) / 3] + (lit < 2);
   for (u32 i = 0; i < 2; i++) {
     u32 tag = TERMS[t[i]].tag;
@@ -3699,6 +3691,7 @@ static u32 opr_emit(Term* m, Path* p) {
   }
   u32 i = k[1] && (!k[0] || k[1] < k[0]);
   u32 c = m->x >= OP_EQL ? p->top++ : k[i] ? s[i] : path_slot(p);
+  p->most++;
   if (lit < 2) {
     code_emit(m->x + 2 - lit, c, s[!lit], TERMS[t[lit]].x, TERMS[t[lit]].b, 0);
   } else {
@@ -3736,6 +3729,8 @@ static u32 term_emit(u32 t, Path* p) {
   switch (m->tag) {
     case ONE: {
       code_emit(OP_ONE, p->top, w | 1 << n, 0, 0, 0);
+      p->most++;
+      AT += 24;
       return p->top++;
     }
     case TUP: {
@@ -3744,13 +3739,18 @@ static u32 term_emit(u32 t, Path* p) {
       s = term_emit(m->a, p);
       u32 d = term_emit(m->b, p);
       code_emit(OP_TUP, s, d, w | 1 << n, 0, 0);
+      AT += 114;
       return s;
     }
     case VAR: {
       s = VARS[m->x].slot;
-      if (VARS[m->x].mark == ANY && --VARS[m->x].uses) {
-        code_emit(OP_DUP, p->top, s, 0, 0, 0);
-        s = p->top++;
+      if (VARS[m->x].mark == ANY) {
+        p->most++;
+        AT += 32;
+        if (--VARS[m->x].uses) {
+          code_emit(OP_DUP, p->top, s, 0, 0, 0);
+          s = p->top++;
+        }
       }
       break;
     }
@@ -3760,6 +3760,8 @@ static u32 term_emit(u32 t, Path* p) {
     }
     case NUM: {
       s = path_slot(p);
+      p->most++;
+      AT += 32;
       code_emit(OP_LIT, s, m->x, m->b, 0, 0);
       p->itrs++;
       break;
@@ -3774,6 +3776,7 @@ static u32 term_emit(u32 t, Path* p) {
     }
   }
   if (n) {
+    AT += 140;
     code_emit(OP_INJ, s, w, n, m->type, 0);
   }
   return s;
@@ -3781,14 +3784,14 @@ static u32 term_emit(u32 t, Path* p) {
 
 // Emits the code of the tree t of f along p: each λ takes
 // the value in the next slot; a λ! of slot 0 finds its pair apart. A
-// λ{}'s "+:" arm that opens with a λ! comes first, where no jump is
-// taken. A body's last call reuses the frame. With `plus`, t is the + arm
-// of a λ{} that reads two signs.
-static void tree_emit(u32 f, u32 t, Path p, u32 plus) {
+// λ{}'s "+:" arm that is a λ! or a λ{} comes first, where no jump is
+// taken: the SPEC's order of the weights. A body's last call reuses the
+// frame.
+static void tree_emit(u32 f, u32 t, Path p) {
   Term* m;
   u32   s;
   // the λs, λ()s and λ!s that open the tree, each over the next
-  for (;; t = m->a, plus = 0) {
+  for (;; t = m->a) {
     m = &TERMS[t];
     s = LISTS[p.todo].item;
     ADDR[t] = HERE;
@@ -3820,6 +3823,8 @@ static void tree_emit(u32 f, u32 t, Path p, u32 plus) {
       p.todo = list_new(p.top, list_new(p.top + 1, p.todo));
       p.cell = list_new(s, p.cell);
       p.top += 2;
+      p.most += 2;
+      AT += 307;
     }
   }
   if (m->tag < LAM) {
@@ -3827,18 +3832,11 @@ static void tree_emit(u32 f, u32 t, Path p, u32 plus) {
   }
   switch (m->tag) {
     case MAT: {
-      Term* in     = &TERMS[m->b];
-      u32   arm[2] = {m->a, m->b};
-      u32   w      = in->tag == GET;
-      u32   jumps  = JUMPS_LEN;
-      // The + arm comes first too if it is a λ{} whose own + arm opens with
-      // no λ!, the - arm here opens with none, and this is not the + arm of
-      // such a λ{}: version A's order, kept because the code laid so is the
-      // faster one (measured: the other order was built, and lost).
-      u32   two    = TERMS[arm[w]].tag != GET && in->tag == MAT &&
-                     TERMS[in->b].tag != GET && !plus;
-      w |= two;
-      code_emit(OP_MAT, s, two, 0, w, m->type);
+      u32 arm[2] = {m->a, m->b};
+      u32 w      = TERMS[m->b].tag >= GET;
+      u32 jumps  = JUMPS_LEN;
+      code_emit(OP_MAT, s, 0, 0, w, m->type);
+      AT += 533;
       p.itrs += P_MAT;
       Regs at = NOW;
       for (u32 j = 0; j < 2; j++) {
@@ -3855,6 +3853,7 @@ static void tree_emit(u32 f, u32 t, Path p, u32 plus) {
         q.itrs += (AT >= ZONE) * P_FAR;
         if (!arm[i]) {
           u64 name = (u64)NAMES[f].text;
+          AT += 88;
           code_emit(OP_HLT, (u32)name, name >> 32, 2 * NAMES[f].size + i,
                     q.itrs, 0);
           continue;
@@ -3875,7 +3874,7 @@ static void tree_emit(u32 f, u32 t, Path p, u32 plus) {
             stub_new(asm_jbits(T0, 1, ROW, 0), HELP_BOX, r, s, 0, 0);
           }
         }
-        tree_emit(f, arm[i], q, two && !j);
+        tree_emit(f, arm[i], q);
       }
       break;
     }
@@ -3884,20 +3883,9 @@ static void tree_emit(u32 f, u32 t, Path p, u32 plus) {
       break;
     }
     default: {
-      u32  code = CODE_LEN;
-      Regs at   = NOW;
       s = term_emit(t, &p);
-      // a `$` under its signs, born by the body's last instruction, is
-      // returned by it
-      if (CODE_LEN > code && LAST[0] == OP_ONE && LAST[1] == s) {
-        CODE_LEN--;
-        HERE      = LAST_AT;
-        NOW       = at;
-        path_mark();
-        code_emit(OP_RTO, LAST[2], p.itrs, 0, 0, 0);
-      } else {
-        code_emit(OP_RET, s, p.itrs, 0, 0, 0);
-      }
+      code_emit(OP_RET, s, p.itrs, 0, 0, 0);
+      AT += 64;
       break;
     }
   }
@@ -3914,10 +3902,22 @@ static u32 call_emit(Term* m, Path* p, u32 last) {
   u32 f    = m->x;
   u32 to   = FUNS[f].tree;
   u32 mark = LISTS_LEN;
+  // A call that is not last starts its frame at the SPEC's count: a run's
+  // stack is the chain's, not this compiler's. A top over it is a wrong
+  // build. The call counts its own slot and its parts' here, then, past
+  // its parts, a constant's slot and those that the moves save aside.
+  if (!last) {
+    if (p->top > p->most) {
+      machine_die("a frame is over its count");
+    }
+    p->top = p->most;
+  }
   u32 up   = last ? 0 : p->top++;
   u32 way  = p->way;
   p->way = way ?: up;
   u32 n    = 2 * head_walk(f, m->a, 1, NULL, NULL, NULL);
+  p->most += 1 + n;
+  AT += 460 + 29 * (n + n / 2);
   u32 at[n + 1], of[n + 1], pair[n / 2 + 1], src[n + 1];
   at[0] = 1;
   of[0] = m->a;
@@ -3938,6 +3938,7 @@ static u32 call_emit(Term* m, Path* p, u32 last) {
   // the last part is born in place; a constant has none
   p->top = p->top > up + n ? p->top : up + n + 1;
   src[at[n] - 1] = m->a ? term_emit(of[n], p) : p->top++;
+  p->most += 1 + n / 2;
   to      = n ? TERMS[to].a : to;
   p->cell = last ? 0 : cells_drop(p->cell, p->way, mark);
   p->way  = way;
@@ -3966,9 +3967,10 @@ static void fun_emit(u32 x) {
   u32  t    = FUNS[x].tree;
   u32  n    = LISTS[FUNS[x].head].size - 1;
   u32  at[n + 1], of[n + 1], pair[n / 2 + 1];
-  Path p    = {0, 0, n + 2, 0, 0};
+  Path p    = {0, 0, n + 2, 0, 0, 0, n + 2};
   u32  code = HERE;
   p.itrs += (AT >= ZONE) * P_FAR;
+  AT += 307 * (n / 2);
   NOW       = (Regs){.high = 1};
   path_enter(1);
   head_walk(x, 0, 0, at, of, pair);
@@ -3987,7 +3989,7 @@ static void fun_emit(u32 x) {
   for (u32 i = n + 1; i--;) {
     p.todo = list_new(at[i], p.todo);
   }
-  tree_emit(x, t, p, 0);
+  tree_emit(x, t, p);
   ADDR[t] = code;
 }
 

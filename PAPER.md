@@ -484,8 +484,6 @@ explorer. Remaining work before launch:
 - **Formal verification:** The protocol laws, Bend and Lean proofs, and the
   Bend-to-NanoBend compilation pipeline are not built yet; the C client is
   tested, not proved.
-- **Metering:** The stack a run can use per unit of work is measured (under 16
-  bytes), not proved.
 - **Linear loading:** Loading code is measured linear in input size, not
   proved.
 - **Wire encoding:** Code currently travels as text; type-guided bit encoding
@@ -495,10 +493,9 @@ explorer. Remaining work before launch:
   at 571 million kept cells (57 million accounts) on 16 GB, 6.5 days of full
   blocks at the soonest. On a disk (a 28 GB state, 16 GB of memory) the
   worst block measured took 120 s by reads and 12.5 to 15 min by writes.
-  A run's stack is 2^33 bytes, more than a block's work opens by measure, so
-  no run ends "out of stack"; but which byte a run reaches is set by the
-  compiler's frames, not by the language: that bound must be proved before
-  launch.
+  A run's stack is 2^33 bytes; its frames are counted on what the program
+  writes and paid by the page, so a block's work opens 358 MB of it at most
+  and no run ends "out of stack".
 - **Calibration and audit:** Action work prices and mainnet launch constants
   are provisional. No external audit or open-Internet testnet has been run.
 

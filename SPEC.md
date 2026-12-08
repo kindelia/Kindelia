@@ -258,7 +258,7 @@ a block's signatures and text, over 2^28 (gap 22).
 | `/`; `%` | 6 [M] | 0.535 / 0.496 |
 | a number, pair; a sign (on a number 1) | 1; 2 [M] | 0.113 / 0.096; 0.152 / 0.359 |
 | a `λ+x.` variable's use past the first | 0 [M] | 0.067 / 0.208 |
-| a call not its body's last; a C helper called | 8; 31 [M] | 0.510 / 0.462; 0.140 / 0.214 |
+| a call not its body's last; a row of signs passed (below) | 8; 31 [M] | 0.510 / 0.462; 0.140 / 0.214 |
 | a last call, `$`, an erasure | 0 [M] | 0.225 / 0.341 |
 | a constant's last mention | 1 [M] | 0.228 / 0.256 |
 | a read of an old cell; a map node met | 260; 434 [M] | 106 / 133; 39 / 34 |
@@ -272,7 +272,7 @@ a block's signatures and text, over 2^28 (gap 22).
 | Defn: its reach; a number of its code | 2^12; 1,520 [M] | 405 / 678 |
 | a signature opened (14 a block at most); a byte of a body loaded | 0 [M] | 1.9 / 2.2 ms; 46 / 108 |
 | 256 new cells; 4 KiB stack past 2^18 | 2,560; 3,072 [M] | 210 / 1,299; 313 / 1,320 |
-| an entry, arm or return of code past 2^17 B of the Tx's code | 307 [M] | 59 / 37 |
+| an entry, arm or return of far code | 307 [M] | 59 / 37 |
 | pool's least fee a byte of max(size, work/2^14) | 1 unit [M] | payment ~1,370 |
 
 - A `λ{}` counts 5, and the λ of the arm it goes to counts its own.
@@ -285,13 +285,39 @@ A run that would count past its limit ends: "out of work". Every cell is
 made by something that counts, and a run takes no freed cell again [U]: a
 run's cells are at most its work, of 2^4 bytes each. So a node needs
 1.0 GB free for a block's worst runs: 0.43 of cells and 0.36 of stack,
-paid by the page (gap 2), and 0.2 of machine code (gap 25), beside its
+paid by the page, and 0.2 of machine code (gap 25), beside its
 state and the older states it holds (gap 8). Cells the node makes
 between a Tx's runs (a set address's leaf and map path, then what it
 makes for a call) are born as a run's: the Tx's next run, if any,
 first pays the pages of 256 cells they reached.
 A run whose work pays for 2^33 bytes of stack ends at its start: "out of
 stack" [U]; no Tx's does.
+
+What is written adds slots to its path's stack and weight to the Tx's
+code [M]:
+
+| written | slots | weight |
+|---|---|---|
+| an entry, its shape of P pairs | 2 + 2P | 307 P |
+| a `λ!` of a pair not of the shape | 2 | 307 |
+| a `λ{}`; an arm it lacks | 0 | 533; 88 |
+| a `$`; a pair not handed | 1; 0 | 24; 114 |
+| a number not its operation's last; an operation | 1 | 32; 75 |
+| a shared variable's use, no operand | 1 | 32 |
+| signs put at once: a row's outermost 16, then the next; a pair's or a `$`'s innermost: 0 | 0 | 140 |
+| a call handing P pairs | 2 + 3P | 460 + 87 P |
+| a body's end, no call | 0 | 64 |
+
+Slots count after a thing's parts, a call's first 1 + 2P before
+them. A call not last starts its frame at its path's count before its
+own, 8 bytes a slot. Before it, if the frames and its 2 + 3P slots end
+over 2^18 bytes past the stack's mark (first 16 bytes under the first frame), the run
+pays 3,072 and the mark rises 4,096; if under the mark, it falls 4,096.
+An entry, arm or return is far where the weight before it, its call's
+with it, is 2^17 or more: files weigh as a run reaches them, a file's
+definitions as first named, a `λ{}`'s `+` arm first if it is a `λ!` or a
+`λ{}`. Signs put at once past their row's 20 count 31 more, as does a
+`λ{}` whose arm takes a sum found in a cell.
 
 A term's parts run in the order written, each whole before the next,
 then its own cell is born; a function's λs run in theirs [M]. Of a
@@ -810,13 +836,8 @@ of gap 4: no other was tried. The tests are not in the repository.
 
 ## 12. Measured (one M4 core unless said; a miner ran beside)
 
-Runs were timed before births (gap 22).
-
-- A payment: 1,294 bytes (166 the body's text), checked and run in 1.88 ms.
-- A block of 2^28 work in one body: a loop that counts down 0.006 s, one
-  that adds 0.023 s, a recursion 22 million deep 0.10 s, a list of cells of
-  33 numbers built 0.20 s (a quiet M4); pairs made until its work ends 0.25
-  s in 3.6 GB (a Ryzen 1.01 s).
+- A payment: 1,294 bytes (166 the body's text); checked and run in 1.88
+  ms before the cost table.
 - Difficulty, power x 10: one block a second again after 55 min; x 0.1:
   1 h 49 min; x 0.001: 3 h 50 min. Steady: within 0.94 to 1.07 of power.
 - A signature made: 1.8 ms (before it is made, about
@@ -835,15 +856,7 @@ What the client does not do yet, and what is not decided.
    where bits would give 14. The type-guided bits (agreed in principle
    [T], linear to read) are not designed to the bit, nor built. A deploy
    takes about 2.7 bytes of Tx per byte of file.
-2. **Stack.** OPEN. Why: two clients that disagree on whether a Tx
-   failed split the chain. Which byte of its stack a run reaches is set
-   by the compiler's frames, not by the language: a second client cannot
-   match an "out of stack" from this file. So the stack is too large to
-   reach [M]: 2^33 bytes, reserved and touched as used. A run pays 3,072
-   work [M] for each 4,096 bytes of it past 2^18, so 2^28 work ends
-   first. The frames set that count, the compiler's weights of code the
-   far zone's and its calls of a C helper theirs [M]: a second client
-   cannot match the three from this file.
+2. **Stack.** Counted in section 6.
 3. **Loader.** Why: a load slower than its bytes pay is an attack.
    Linear by measure, not proved. A file is refused for what it says,
    never for a machine's limit (gap 25).
@@ -933,29 +946,23 @@ What the client does not do yet, and what is not decided.
     cells, none at the second (lab).
 22. **Work bounds time by measure alone.** OPEN. Why: a block must be
     checked in well under its second. At the cost table's prices the
-    worst block found takes 0.144 of 0.146 s on the M4 and 0.137 of 0.142
-    on the Ryzen, and none of 457 programs tried is over; that none can
-    be is not proved. The table costs the 24 benchmarks 1.7 to 8.6 times
-    the work (geomean 3.9), 0.960 / 0.966 times the time.
+    worst block found in a mining node takes 0.148 s on the M4 and 0.134
+    on the Ryzen; that none can be over is not proved.
     No cap on a Tx may cure it [T]: work must follow time, so what is
     100 times slower costs 100 times the work, a fast program pays as
     today, and a block keeps 2^28. So the far rule (section 6) prices a
     run's cells, whose shuffled walk took 3.2 / 3.5 s.
 
-    The number of a cell is the language's [M], built: the cells born
-    before it (a pair after its parts, a first sign after what is under
-    it), none written into an opened pair's cell. A function's shape:
+    A function's shape [M]:
     the pairs of its argument, none under a sign, that an arm opens with
     `λ!` and every arm written opens or erases, itself: what is under a
     pair that an arm erases is not of it. So each arm meets each pair of
     the shape with one counted λ before its body, which pays the reads
-    of a call that hands nothing and its 2 slots of stack a pair. A
+    of a call that hands nothing. A
     same-file call whose argument writes them all hands them, unborn;
     else all written are born. An `@N` call and a Tx's own hand nothing;
     a call that hands nothing reads the shape's pairs at entry, in the
-    order written. Cost (the
-    engine owner's 24 benches, arm64 / x86-64): 1.16 / 1.32x the time
-    (worst 2.1 / 3.2x), 2.1x peak memory; answers and work the same.
+    order written.
 23. **A teller names whom it likes.** Why: an attack on joiners: who
     hears only an attacker's nodes sees only his line. A share f of the
     speaking places captures about f of the joiners; a seed naming its
