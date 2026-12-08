@@ -11,6 +11,7 @@ part of this PR.
 - [Parity, rejection and restart checks](#implementation-and-merge-gate)
 - [Native admission and the C retention boundary](#native-diagnostic-and-real-c-retention-boundary-upstream-2ed132b)
 - [C recovery at the production cell-retention budget](#c-recovery-at-the-production-cell-retention-budget)
+- [C recovery with a heavy winning branch](#c-recovery-with-a-heavy-winning-branch)
 - [Signature cost outside the commitment](#isolate-native-bend-signature-opening)
 - [Cache trade-off and activation criteria](#cache-trade-off-and-review-boundary)
 
@@ -282,9 +283,52 @@ x86-64. The node used the proposal's runtime at `4c8c12a` with the
 startup-only upstream change at `51cd87f`. The fast switch and restart
 do not include reconstructing the heavy incumbent, nor estimate
 recovery when a long common prefix or the winning branch is heavy.
-Still measure those cases and the actual Bend retention policy before
-activation. This is C correctness evidence, not a C/Bend retention
+The next case measures a heavy winning branch. A longer common prefix
+and the actual Bend retention policy still need separate measurements
+before activation. This is C correctness evidence, not a C/Bend retention
 parity result or a network latency bound.
+
+### C recovery with a heavy winning branch
+
+Run `WINNER=heavy bash examples/post-state-v1/retention-cells.sh` on x86-64
+Linux to opt into the extra case. It generates two synthetic branches, with
+one heavy contract update per block after the common prefix at height
+128. The last two challenger updates use a different contract state.
+The test checks that the incumbent has discarded the common ancestor, both
+branches exceed the production HOLD budget, the challenger becomes best
+exactly once, and the winning tip, committed root and verified contract
+proof entry match the independently generated challenger before and after
+restart. The incumbent's proof entry must differ.
+
+At GitHub's test merge `6316e2e` (upstream `a617363`, proposal `e7054bf`),
+C x86-64/GCC 14.2 replayed the incumbent through height 768 from the
+published fixture's block store instead of regenerating it in the same
+command. The independently validated challenger
+reached height 769. The two tails allocated **67,199,360**
+and **67,268,779** kept cells cumulatively, respectively, against
+**67,108,864** HOLD; the incumbent's oldest retained height was 147.
+The winning tip `81ad2b4b0bed`, root `e958ffad49a0` and proof entry
+`439040ce37f2` matched the isolated run and restart.
+
+| Phase in this one offline run | Wall time |
+| --- | ---: |
+| Replaying the incumbent from its store | 301.440 s |
+| Whole challenger feed, excluding final proof verification | 257.562 s |
+| Feed outside the final `chain_add` call | 5.320 s |
+| Final `chain_add` call, including branch switch **and replay** | 252.242 s |
+| Restarting from the combined block store, before proving the recovered state | 253.336 s |
+
+The feed outside the final call includes scanning/skipping prefix records,
+lateral block admission and transaction-key opening, plus harness overhead.
+It is not a signature-only measurement. The final call admits the last
+block and reconstructs the winning state; it is not a pointer swap.
+Peak RSS for the incumbent-to-challenger process was 1,858,920 KiB, not
+the incremental memory cost of the commitment. These are single wall-clock
+samples from a shared host, with no peer transport. The earlier light-winner
+times do not apply. This supports correctness in the scoped C case only.
+The test discards old in-memory state, not block bodies. It does not
+establish Bend retention parity or production latency. The proposal
+was not deployed; the profile stays disabled by default.
 
 ### Isolate native Bend signature opening
 

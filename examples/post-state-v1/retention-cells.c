@@ -149,6 +149,8 @@ static void final(Hash payer) {
   block_free(&b);
 }
 
+static double switch_ms;
+static u64 switches;
 static void feed(FILE *f,u64 h,u64 tip) {
   u64 n;
   u8 b[BLOCK_SIZE+HEAD_BYTES+128];
@@ -165,7 +167,8 @@ static void feed(FILE *f,u64 h,u64 tip) {
     u32 old_best=ch.best;
     assert(chain_add(&ch,b,n,1)==TOOK);
     if (old_best != ch.best) {
-      printf("switch_ms %.3f\n",nowms()-t);
+      switch_ms=nowms()-t; switches++;
+      printf("switch_ms %.3f\n",switch_ms);
     }
   }
 }
@@ -193,14 +196,21 @@ int main(int argc,char **argv) {
     assert(ch.links[ch.best].height==old && old-CP<BACK);
     assert(kept==atoi(argv[5]));
     assert(kept == (top->spent-cp->spent<=HOLD));
+    printf("incumbent "); final(payer);
     FILE *f=fopen(argv[3],"rb"); assert(f);
+    double start_feed=nowms();
     for(u64 h=0;h<=old+1;h++) feed(f,h,CP);
     fclose(f);
+    const double total=nowms()-start_feed;
+    assert(switches==1);
+    printf("challenger_total_ms %.3f preswitch_ms %.3f\n",total,total-switch_ms);
+    if(getrusage(RUSAGE_SELF,&ru)==0) printf("combined_peak_rss_kib %ld\n",ru.ru_maxrss);
     assert(ch.links[ch.best].height==old+1);
     final(payer); return 0;
   }
   assert(argc>=4);
   int resume = !strcmp(argv[1],"resume");
+  int challenge = !strcmp(argv[1],"challenge");
   Hash tip;
   u64 start_k=0;
   if(resume) {
@@ -225,18 +235,23 @@ int main(int argc,char **argv) {
   for(u64 k=start_k;k<max;k++) {
     u64 h=CP+1+k, leaves=256+256*k;
     if(leaves>65536) leaves=65536;
+    if(challenge && (k+1==max || k+2==max)) leaves=leaves*3/4;
     char action[220];
     snprintf(action,sizeof action,"++-((%llu,%llu,%llu,%llu),0,+(%llu,-$))",
       words[0],words[1],words[2],words[3],leaves);
     Tx tx=order(payer,k+2,action);
-    tip=make(tip,h,miner,0,&tx);
+    tip=make(tip,h,challenge?winner:miner,challenge?1:0,&tx);
     free((void*)tx.body);
     Step *last=chain_step(&ch,ch.best);
     if (k<3 || h%64==0 || last->spent-start_spent>HOLD) printf("grow height=%llu leaves=%llu cells=%llu since=%llu elapsed_ms=%.3f\n",h,leaves,last->spent-start_spent,last->since,nowms()-t);
     assert(ch.links[ch.best].height-CP < BACK);
-    if(last->spent-start_spent>HOLD) {
+    if(!challenge && last->spent-start_spent>HOLD) {
       printf("crossed height=%llu\n",h); return 0;
     }
   }
-  puts("did_not_cross");
+  if(challenge) {
+    Step *last=chain_step(&ch,ch.best);
+    printf("challenger_cells %llu\n",last->spent-start_spent);
+    final(payer);
+  } else puts("did_not_cross");
 }
