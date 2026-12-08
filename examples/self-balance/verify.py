@@ -1,4 +1,5 @@
 """Verify a candidate against the exact upstream commit underlying the checkout."""
+import argparse
 import hashlib
 import os
 import shutil
@@ -12,10 +13,19 @@ from pathlib import Path
 lab = Path(__file__).resolve().parent
 repo = lab.parents[1]
 rel = lab.relative_to(repo)
+parser = argparse.ArgumentParser(description="Verify SelfBalance against a Kindelia upstream commit.")
+parser.add_argument("output", nargs="?", type=Path, help="new directory for traces and fixtures (default: temporary)")
+parser.add_argument("--upstream-ref", default="62dbe3f1a923b122ef625798a515e7dc30d3e32a",
+                    help="local Git commit or ref for the unmodified baseline (default: %(default)s)")
+args = parser.parse_args()
 bend = Path(shutil.which(os.environ.get("BEND", "bend")) or "").resolve()
 if not bend.is_file():
     sys.exit("Set BEND to the Bend 2.0.40 executable")
-sha = "62dbe3f1a923b122ef625798a515e7dc30d3e32a"
+ref = subprocess.run(["git", "rev-parse", "--verify", "--end-of-options", f"{args.upstream_ref}^{{commit}}"],
+                     cwd=repo, text=True, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+if ref.returncode:
+    parser.error(f"upstream ref not found: {args.upstream_ref!r} (fetch it before running)")
+sha = ref.stdout.strip()
 
 def run(args,cwd,**kwargs):
     return subprocess.run([str(a) for a in args],cwd=cwd,check=True,**kwargs)
@@ -89,8 +99,8 @@ def check(out):
                 assert (old/"c.trace").read_bytes()==(dest/"c.trace").read_bytes()
         print(family,last+1,"blocks verified",flush=True)
     run([bend,repo/"bend/PROOF.bend","--check-only"],repo)
-if len(sys.argv)==2:
-    output=Path(sys.argv[1]).resolve()
+if args.output is not None:
+    output=args.output.resolve()
     output.mkdir()
     check(output)
 else:
