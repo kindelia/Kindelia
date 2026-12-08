@@ -309,7 +309,7 @@ code [M]:
 | a body's end, no call | 0 | 64 |
 
 Slots count after a thing's parts, a call's first 1 + 2P before
-them. A call not last starts its frame at its path's count before its
+them; weight before them, a pair's and a sign row's after. A call not last starts its frame at its path's count before its
 own, 8 bytes a slot. Before it, if the frames and its 2 + 3P slots end
 over 2^18 bytes past the stack's mark (first 16 bytes under the first frame), the run
 pays 3,072 and the mark rises 4,096; if under the mark, it falls 4,096.
@@ -946,8 +946,9 @@ What the client does not do yet, and what is not decided.
     cells, none at the second (lab).
 22. **Work bounds time by measure alone.** OPEN. Why: a block must be
     checked in well under its second. At the cost table's prices the
-    worst block found in a mining node takes 0.148 s on the M4 and 0.134
-    on the Ryzen; that none can be over is not proved.
+    worst block found in a mining node takes 0.152 s on the M4 and 0.131
+    on the Ryzen, and up to 0.22 s on an M4 that does not mine; that
+    none can be over is not proved.
     No cap on a Tx may cure it [T]: work must follow time, so what is
     100 times slower costs 100 times the work, a fast program pays as
     today, and a block keeps 2^28. So the far rule (section 6) prices a
@@ -978,14 +979,12 @@ What the client does not do yet, and what is not decided.
     A chain comes a block a round trip, a full block one answer: 12 a
     second from a peer while answers come; a year of full blocks in a
     month (computed).
-25. **One Tx can end a node.** OPEN. Why: an attack on every node. The
+25. **One Tx could end a node.** Why: an attack on every node. The
     machine code of the files that a Tx names has 2^31 - 2^27 bytes of
     memory, and a load that passes it, or its own stack, ends the
-    process, with no verdict.
-    A Tx naming 226 copies of a file of 15,164 bytes did on x86-64. The
-    cure [M], built: no call is inlined, for good, so a byte of file
-    makes at most 156 bytes of code on arm64 and 111 on x86-64 (counted
-    by hand), under the 1,408 that fill it at 2^28 work. That Tx is not
-    rerun.
+    process, with no verdict. The cure [M]: no call is inlined, so a
+    byte of file makes at most 156 bytes of code on arm64 and 111 on
+    x86-64 (counted by hand), and a block's work reaches 21 files of
+    65,535 bytes: a tenth of that memory.
 26. A number with a leading zero is read differently by macOS and Linux;
     write addresses without one [M].
