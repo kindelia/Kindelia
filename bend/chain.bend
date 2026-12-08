@@ -36,9 +36,9 @@
 # and of each block's keys, by where they lie (after the block); and
 # `end` is the file's length. The real file is not here: Chain.add
 # says Took, and who called it writes the block and its keys at the
-# file's end; Chain.load takes the file's bytes, so the C's `full` (the
-# file's length at start) is no field: the chain is given no record whose
-# keys do not end in those bytes. A height is under 2^32, and so is the
+# file's end; who reads the file at a start (kindelia.bend) gives its
+# records one at a time, so the C's `full` (the file's length at start) is
+# no field: the chain is given no record whose keys do not end in the file. A height is under 2^32, and so is the
 # file's length. Each loop takes the most turns it may make.
 
 import Base
@@ -1318,103 +1318,24 @@ def Chain.init(+book: vm.Vm) -> Chain:
     word.U64.zero()
   }
 
-# A record of the file that the chain takes is past, its `size` bytes
-# after the length; the first that it does not take ends the file.
-def Chain.load.took(
-  r: Chain & Took,
-  +size: Nat,
-  whole: Nat,
-  left: bytes.Bytes,
-  rest: Chain -> bytes.Bytes -> Nat -> Chain & Nat
-) -> Chain & Nat:
-  match r:
-    case (c, Took{}):
-      rest(Chain.past(c, size))(left)(Nat.add(whole, Nat.add(8n, size)))
-    case (c, took):
-      (c, whole)
-
 # How many bytes of keys the file has after a block's bytes: 32 for each
 # Tx that the block says it holds.
 def Block.keys(data: bytes.Bytes) -> word.U64:
   many = bytes.Bytes.vec(8n, bytes.Bytes.drop(wire.Count.offset(), data))
   word.U64.shln(word.U64.from_bytes(many), 5n)
 
-# A block of the file, with its keys: a record whose keys do not end in
-# the file is none, and ends it, as one that the chain does not take.
-def Chain.load.keys(
-  +net: tx.Net,
-  c: Chain,
-  +now: word.U64,
-  whole: Nat,
-  +data: bytes.Bytes,
-  p: bytes.Bytes & bytes.Reader,
-  rest: Chain -> bytes.Bytes -> Nat -> Chain & Nat
-) -> Chain & Nat:
-  match p:
-    case (keys, bytes.Over{}):
-      (c, whole)
-    case (+keys, bytes.Left{left}):
-      size = Nat.add(bytes.Bytes.size(data), bytes.Bytes.size(keys))
-      c = Chain.lay(c, data, keys)
-      r = Chain.take(net, c, data, True{}, now, False{})
-      Chain.load.took(r, size, whole, left, rest)
-
-def Chain.load.go(
-  +net: tx.Net,
-  c: Chain,
-  +now: word.U64,
-  whole: Nat,
-  p: bytes.Bytes & bytes.Reader,
-  rest: Chain -> bytes.Bytes -> Nat -> Chain & Nat
-) -> Chain & Nat:
-  match p:
-    case (data, bytes.Over{}):
-      (c, whole)
-    case (+data, bytes.Left{left}):
-      keys = bytes.Reader.take_many(bytes.Left{left}, Block.keys(data))
-      Chain.load.keys(net, c, now, whole, data, keys, rest)
-
+# Reads one length-prefixed block from an in-memory fixture.
 def Chain.load.size(p: word.U64 & bytes.Reader) -> bytes.Bytes & bytes.Reader:
   match p:
     case (size, r):
       bytes.Reader.take_many(r, size)
 
-# The chain with the blocks of its file, each after its length and
-# before its keys, added in
-# their order, each lying where the file has it, up to the first record
-# that the chain does not take again, and how many of the file's bytes
-# came before it (the chain's `end`): the file holds only blocks taken, in
-# the order they were (a node that died while it wrote left one cut
-# short).
-def Chain.load.all(
-  turns: Nat, +net: tx.Net, c: Chain, all: bytes.Bytes, +now: word.U64,
-  whole: Nat
-) -> Chain & Nat:
-  match turns:
-    case 0n:
-      (c, whole)
-    case 1n+turns:
-      p = Chain.load.size(bytes.Reader.u64(bytes.Left{all}))
-      Chain.load.go(
-        net,
-        c,
-        now,
-        whole,
-        p,
-        c => all => whole => Chain.load.all(turns, net, c, all, now, whole)
-      )
-
+# The chain whose file's blocks joined the tree (kindelia.bend reads them, a
+# record at a time): the state stands once, after the best block of the
+# valid: a best that is found not valid is marked with all that follow it,
+# and the next is tried.
 def Chain.load.lead(net: tx.Net, r: Chain & Nat) -> Chain & Nat:
   match r:
     case (+c, whole):
       turns = Nat.add(1n, U32.to_nat(Chain.size(c)))
       (Chain.lead(turns, net, c), whole)
-
-# The chain of a file: its blocks join the tree (Chain.load.all), then the
-# state stands once, after the best block of the valid: a best that is
-# found not valid is marked with all that follow it, and the next is tried.
-def Chain.load(
-  turns: Nat, +net: tx.Net, c: Chain, all: bytes.Bytes, now: word.U64,
-  whole: Nat
-) -> Chain & Nat:
-  Chain.load.lead(net, Chain.load.all(turns, net, c, all, now, whole))

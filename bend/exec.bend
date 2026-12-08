@@ -471,7 +471,7 @@ def Exec.put(+e: Exec, +addr: hash.Hash, +entry: state.Entry) -> Exec:
   e = Exec.born(e, state.State.set.cells(root, addr, entry))
   Exec.root(e, state.State.set(root, addr, entry))
 
-# e with the contract at addr taken out, a Busy left (the C's state_take):
+# e with the contract at addr taken out, a Busy left (the C's send puts a Busy):
 # as a put of the Busy.
 def Exec.take(e: Exec, addr: hash.Hash) -> Exec:
   Exec.put(e, addr, state.Busy{})

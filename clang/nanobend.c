@@ -115,20 +115,19 @@
 //   e[x ← w ..]
 //
 // Calls are strict: an argument is a value before its function runs. A run
-// counts its work, the interactions:
+// counts its work, the interactions, each by its price (the P_ numbers
+// below, where it is not 1):
 //
-//   1  a λ that takes a value: λx., λ-x., λ+x., λ$, λ!
-//   1  a λ{}; the λ of the arm it goes to counts its own
-//   1  an operation on numbers
-//   1  each pair, each sign and each number written: a pair of a call's
+//   1  a λ that takes a value: λx., λ-x., λ+x., λ$; P_GET a λ!
+//   P_MAT  a λ{}; the λ of the arm it goes to counts its own
+//   P_OPR  an operation on numbers
+//   1  each pair and each number written, P_INJ a sign: a pair of a call's
 //      argument too, though the call hands its parts, and a number that is
 //      an operation's operand
-//   1  a call that is not its body's last
-//   0  a call that is its body's last, a `$`, an erasure
+//   P_CAL  a call that is not its body's last
+//   0  a call that is its body's last, a `$`, an erasure, a variable's use
 //
-// Every use of a `λ+x.` variable but one counts 1, operand or not: on each
-// path that runs, a variable used k times counts k - 1 (0 for k = 0). A
-// constant's mention is a call: 0 when it is its body's last, 1 when not.
+// A constant's mention is a call: 1 when it is its body's last.
 // Its body is paid at each mention either way. A path's counts are paid
 // together (Path): before its call that is not last, and at its return,
 // its last call or its missing arm.
@@ -136,10 +135,9 @@
 // A run with a limit of work (FUEL) that would count past it ends, "out of
 // work". Every cell is made by something that counts, so a run's cells
 // are no more than its work; and each call counts, by itself or by its
-// function's λ: no run goes on without end and counts nothing. A run that
-// touches byte FLOW_MOST of its stack ends, "out of stack": the stack is
-// thought to stay under 16 bytes a count, and 72 a byte of its files; that
-// is measured, not proved.
+// function's λ: no run goes on without end and counts nothing. A run whose
+// work could pay for FLOW_MOST bytes of stack ends, "out of stack", before
+// it starts (Room).
 //
 // SPEC.md (section 6) says the language, its law, its numbers and what a
 // run counts as the chain's rule. Here is what the compiled one does with
@@ -196,12 +194,9 @@
 // of a page of CELL_PAGE cells, by its number of birth: its read is free if
 // the page is hot, one of the last HOT that
 // entered; else it is a cold read: the page enters, in the place of the one
-// that entered HOT pages before it, COLD_WORK less is LEFT, and the page's
-// cells are read, so that what is hot is in the processor's reach. A hot
-// read moves nothing, and no birth is tested. LEFT is the user's: set to
-// the work that a transaction may spend, and never by the engine, it makes
-// the transaction pay the larger of its work and COLD_WORK a cold read; a
-// cold read that finds less than that LEFT ends the run, out of work. A
+// that entered HOT pages before it, the run pays COLD_WORK, and the page's
+// lines are fetched, so that what is hot is in the processor's reach. A hot
+// read of a cell that is not fresh pays P_MISS, and no birth is tested. A
 // kept cell's read is no cold one: it spends KEPT_WORK.
 //
 // The layout makes the test of a fresh cell one comparison. A value's bits
@@ -277,6 +272,41 @@ typedef uint32_t u32;
 typedef unsigned long long u64;
 
 typedef u64 Val;
+
+// What each kind of work counts, where it is not 1 (SPEC "Work"): the worst
+// time measured of one, on the slower machine, over the unit's.
+enum {
+  P_GET = 2,          // a λ!
+  P_MAT = 5,          // a λ{}
+  P_INJ = 2,          // a sign; over a number, with its cell, 1
+  P_CAL = 8,          // a call that is not last
+  P_MISS = 46,        // a read of a run's own cell, not fresh, on a hot page
+  P_NEWPAGE = 2560,   // a page of 256 cells that a run's births reach
+  P_STACKPAGE = 3072, // 4,096 bytes of stack that a run's calls reach
+  P_FAR = 307,        // an entry, an arm or a call's return in the far zone
+  P_HELP = 31,        // a call of a C helper by a run's code
+};
+// The operators', in their order: + - *^ * / % & | ^ << >> == <.
+static const u8 P_OPR[13] = {1, 1, 2, 2, 6, 6, 1, 1, 1, 1, 1, 1, 1};
+// The far zone: the code that the Tx's room holds past ZONE bytes. AT is
+// where the code of what is written next lies, counted by the SPEC's
+// weights of what was written before it ("Work"), in the SPEC's order,
+// which is this compiler's: each the most bytes that its instructions
+// cause on either processor (their code, stubs, arms' entries, slots,
+// share of a prologue, the island's jump; a call's with its pay and the
+// most moves that it can need), so it is the same number on both, and of
+// any compiler: the code is never past it.
+#define ZONE 131072
+static u32 AT;
+static u32 asm_spend(u32 k);
+// A run pays the memory that it reaches (SPEC "Work"): P_NEWPAGE for each
+// page of 256 cells that its births start, at the path's next pay, past
+// the page mark (code_pay); P_STACKPAGE before a call
+// that is not last whose frames, with the slots that the SPEC counts for
+// the call, end more than STACK_HELD bytes over the stack's mark, which
+// rises 4,096 bytes; under the mark, it falls, for nothing. The mark starts
+// where the stack does (asm_entry), 16 bytes under the first frame.
+#define STACK_HELD ((u64)1 << 18)
 
 // A type. NIL is no type: what a constant takes.
 enum { NIL, BOT, TOP, U64, SUM, AND };
@@ -354,7 +384,10 @@ typedef struct {
 // before they run, and a term counts before its parts: no call, verdict or
 // waiting frame's slot comes with a count unpaid;
 // and where the frame starts of the made call whose arguments it writes,
-// the outermost such that is not last (0: none).
+// the outermost such that is not last (0: none); and the slots that the
+// SPEC counts for what the path wrote ("Work"), each when its slot is
+// taken: after its parts, and no call is written between the two. So the
+// top is never over them, and a call's frame may start there.
 typedef struct {
   u32 todo;
   u32 cell;
@@ -362,14 +395,15 @@ typedef struct {
   u32 vars;
   u32 itrs;
   u32 way;
+  u32 most;
 } Path;
 
 // Where the machine stands, at the code's end: the registers of the slots
 // that are free, and for each of the others its slot (held); those whose
 // slots the frame does not have (dirty); those that the instruction at hand
 // reads or writes (busy), and where the next one to give up is looked for
-// (hand); the highest slot that the path's instructions name (high), and
-// the highest that its code touched in the frame (seen); whether the
+// (hand); the highest slot that the path's instructions name (high);
+// whether it may have made a cell since it last paid (born); whether the
 // frame's word 0 has the return address (link).
 typedef struct {
   u32 free;
@@ -377,7 +411,7 @@ typedef struct {
   u32 busy;
   u32 hand;
   u32 high;
-  u32 seen;
+  u32 born;
   u32 link;
   u32 held[16];
 } Regs;
@@ -386,9 +420,8 @@ typedef struct {
 // `site`, and where the stub goes `back`; what it does (`kind`), to the
 // value in the register r; the slot s that takes the result (0: none); a
 // and b, a chain's signs and how many; whether its path's frame has the
-// return address; how `high` it named the stack; and where the written
-// code's read of a cell is (`load`). A scratch register, as r, says that
-// its slot is in the frame.
+// return address; and where the written code's read of a cell is
+// (`load`). A scratch register, as r, says that its slot is in the frame.
 typedef struct {
   u32 site;
   u32 back;
@@ -398,7 +431,6 @@ typedef struct {
   u32 a;
   u32 b;
   u32 link;
-  u32 high;
   u32 load;
 } Stub;
 
@@ -421,8 +453,8 @@ typedef struct {
 
 // An instruction is an operation and its operands. It is no data: emitted,
 // it is machine code (code_emit).
-//   MAT s t _ w  s is -x or +x: becomes x in the arm; the w arm's code comes
-//                next, and the other sign jumps (t: tree_emit's)
+//   MAT s _ _ w  s is -x or +x: becomes x in the arm; the w arm's code comes
+//                next, and the other sign jumps
 //   GET s a b    s is (x, y): a becomes x, b becomes y
 //   ONE s w      s becomes w, a chain around $
 //   INJ s w n t  s, of type t, becomes s under the n injections of w; a
@@ -435,7 +467,6 @@ typedef struct {
 //   TCL f s k d a  d becomes s; then returns f's result, of its a first
 //                  slots; counts k interactions
 //   RET s k      returns s; counts k interactions
-//   RTO w k      RET, of w, a chain around $
 //   HLT a b n k  an error, after k interactions: the function whose name is
 //                the n / 2 bytes at the address of halves a and b has no arm
 //                for - (n even) or + (n odd)
@@ -472,7 +503,7 @@ typedef struct {
 #define X(op, text) OP_##op, OP_##op##_R, OP_##op##_L,
 enum {
   OP_MAT, OP_GET, OP_ONE, OP_INJ, OP_TUP, OP_MOV, OP_CAL, OP_TCL, OP_RET,
-  OP_RTO, OP_HLT, OP_DUP, OP_PAY, OP_LIT,
+  OP_HLT, OP_DUP, OP_PAY, OP_LIT,
   OPRS(X)
   OP_END,
 };
@@ -481,14 +512,14 @@ enum {
 // The operands of an instruction under OP_ADD that are slots (or a CAL's
 // n): bit k - 1 for operand k. An operation's are its first 3, or its
 // first 2 before a number's halves.
-static const u8 SLOTS[] = {1, 7, 1, 1, 3, 3, 14, 10, 1, 0, 0, 3, 0, 1};
+static const u8 SLOTS[] = {1, 7, 1, 1, 3, 3, 14, 10, 1, 0, 3, 0, 1};
 
 // What a stub does: it calls a helper (Evaluator), by its number, or its
 // own code is the far rule of a pair's read (END); or it leaves the run
 // (OUT).
 enum {
   HELP_BOX, HELP_SIGN, HELP_HALT, HELPS,
-  STUB_END = HELPS, STUB_OUT,
+  STUB_END = HELPS, STUB_OUT, STUB_PAGE, STUB_STACK,
 };
 
 // Globals
@@ -534,20 +565,20 @@ enum {
 #define HIGH  (~(u64)0 << ROW)
 #define UNIT  ((Val)1)
 #define ROW2  ((Val)1 << 62)
-// The far rule's numbers, each a power of 2: a cell is fresh while the
+// The far rule's numbers, each but the work a power of 2: a cell is fresh while the
 // cells born less its number are under WINDOW; then it is of a page of
 // CELL_PAGE cells, hot while among the last HOT entered; a cold read counts
 // COLD_WORK.
-#define WINDOW    ((u64)1 << 18)
+#define WINDOW    ((u64)1 << 11)
 #define CELL_PAGE 1024
 #define HOT       256
-#define COLD_WORK 256
+#define COLD_WORK 1787
 // In a cell's count: the cell is of a kept value (Keep), and no run writes
 // it or its count. It is under HEAP_RUN, and the kept cells end WINDOW cells
 // before it: HEAP_RUN's bit of its value's number is clear. A run spends
-// KEPT_WORK, a power of 2, before it reads one.
+// KEPT_WORK before it reads one.
 #define KEPT  ((u32)1 << 31)
-#define KEPT_WORK 128
+#define KEPT_WORK 260
 #define ANY   2
 
 // Whether a value of type t may have a cell: a pair has, a sum may.
@@ -601,10 +632,7 @@ static struct {
   u32   once;
   u32   odd;
   u32   used;
-  // How many instructions were written; the last one, and where its code
-  // is.
-  u32   code_len;
-  u32   last[5];
+  // Where the last instruction's code is.
   u32   last_at;
   // How many stubs have no code yet (STUBS).
   u32   stubs_len;
@@ -647,8 +675,6 @@ static struct {
 #define ONCE         L.once
 #define ODD          L.odd
 #define USED         L.used
-#define CODE_LEN     L.code_len
-#define LAST         L.last
 #define LAST_AT      L.last_at
 #define STUBS_LEN    L.stubs_len
 #define JUMPS        L.jumps
@@ -702,7 +728,6 @@ static Stub STUBS[MAX_STUBS];
 static Val* HEAP;
 static Val* FLOW;
 static u64  BUMP = HEAP_RUN;     // the word of the next fresh cell
-static u64  LEFT = ~(u64)0;      // what the cold reads may still count
 static u8*  FLAGS;               // a byte a page: 1 if hot
 static u32  RING[HOT + 1];       // the hot pages (0: none); how many entered
 static u32  ENTER;               // the code of a cold read's entry
@@ -1729,7 +1754,7 @@ static void val_lose(Val v) {
 // The work is taken from FUEL: 1; or 0 when FUEL does not last, out of
 // work (WHY says): the walk ends there, no FUEL is left, and nothing was
 // written.
-#define KEEP_WORK 256
+#define KEEP_WORK 2304
 static int val_pay(Val v, u32 t) {
   u32 k = NIL;
   walk_push(val_in(v, t, &k));
@@ -1834,6 +1859,7 @@ static u64 val_keep(Val* v, u32 t) {
 // which no run under its cap takes past the heap (Room), and none is given
 // back: heap_back forgets them all. A box's second word is 0. A cell made
 // by hand is born as a run's: it has the next number.
+static u64 PAID = HEAP_RUN; // the bump when the last run ended
 static u64 hand_new(void) {
   BUMP += 2;
   return BUMP - 2;
@@ -1848,6 +1874,7 @@ static Val hand_box(Val v) {
 // The next run's cells are numbered from 0, its code is made again, and no
 // page is hot.
 static void heap_back(void) {
+  PAID      = HEAP_RUN;
   BUMP      = HEAP_RUN;
   for (u32 i = 0; i <= HOT; i++) {
     FLAGS[i < HOT ? RING[i] : 0] = 0;
@@ -1855,17 +1882,43 @@ static void heap_back(void) {
   }
   MADE++;
   HERE      = FROM;
+  AT        = 0;
   WAITS_LEN = 0;
 }
 
+// What a helper does for a run, it pays as the written code would, before
+// it does it: `work` from the fuel that its door handed over, or the run
+// is out of work. Its call is P_HELP, the worst time measured of one over
+// the unit's.
+static void help_pay(u64 work) {
+  if (FUEL < work) {
+    fail(NULL, "out of work");
+  }
+  FUEL -= work;
+}
+
 // v under the n injections of w, which do not fit its word: innermost
-// first, each full word boxed into a cell, taken as a pair's is.
+// first, each full word boxed into a cell, taken as a pair's is. A run's
+// helper, and the one way that a run's cell is born by hand: it walks no
+// cell, and its box pays what a pair of the written code pays (1; its
+// page, at the path's next pay).
 static Val val_signs(Val v, u32 w, u32 n) {
+  help_pay(P_HELP);
   do {
     n--;
+    if (v & FULL && v & HIGH) {
+      help_pay(1);
+    }
     v = val_wrap(v & FULL ? hand_box(v) : v, 1, w >> n & 1);
   } while (n);
   return v;
+}
+
+// The chain in the box v, a cell (the helper of a λ{} on a boxed sum): the
+// one cell that it reads pays what a read pays.
+static Val box_rest(Val v) {
+  help_pay(P_HELP + P_GET);
+  return val_rest(v);
 }
 
 // The run's end at a value that the function whose name is at `name` has no
@@ -1876,7 +1929,7 @@ static void fun_halt(const char* name, u32 n) {
 
 // The helpers, by number: plain C functions, as a door keeps the registers
 // that C's functions do not.
-static void* const HELPERS[HELPS] = {val_rest, val_signs, fun_halt};
+static void* const HELPERS[HELPS] = {box_rest, val_signs, fun_halt};
 
 // Assembler
 // =========
@@ -1987,7 +2040,7 @@ static void asm_state(void (*move)(u32, u32, u32), u32 fuel);
 #if defined(__aarch64__)
 
 enum { A0 = 0, A1 = 1, A2 = 2, T0 = 16, T1 = 17, FP = 19, HP = 20, FL = 21 };
-enum { BP = 23, ZR = 31, REGS = 15 };
+enum { BP = 23, NX = 27, MK = 28, ZR = 31, REGS = 15 };
 enum { REACH = 30000, MOST = 480, LONG = 12 };
 _Static_assert(REACH + 2 * MOST + 1800 < 1 << 15, "code_far's bound");
 enum { EQ, NE, HS, LO, GE = 10, FB = 22 };
@@ -1996,7 +2049,7 @@ static const u8 SR[REGS] = {9, 10, 11, 12, 13, 14, 15, 24, 25, 26, 3, 4, 5, 6, 7
 
 // x8 is the assembler's own: an offset or a number too big for its field,
 // and where a far jump goes.
-// x27 keeps the return address across a helper's call, x30.
+// x27 is the page mark (NX), x28 the stack's mark (MK).
 
 static u32 asm_word(u32 w) {
   memcpy(CODE + HERE, &w, 4);
@@ -2169,17 +2222,14 @@ static u32 asm_here(void) {
   return asm_word(0x10000000 | T1);
 }
 
-// LEFT is COLD_WORK less, or the run is out of work (OUT); the page takes
+// The run pays COLD_WORK, or is out of work (OUT); the page takes
 // the place of the ring's oldest, whose byte goes (byte 0, if none); its
-// own byte is set; and its cells are read, a word a line of 64 bytes. HOT
-// is 256: the ring's count is at its word 256.
+// own byte is set; and each of its lines of 128 bytes (an M4's) is
+// fetched into the processor's second cache, which leaves the first as it
+// is. HOT is 256: the ring's count is at its word 256.
 static u32 asm_enter(void) {
   u32 at = HERE;
-  asm_imm(A1, (u64)&LEFT);
-  asm_load(A2, A1, 0);
-  asm_word(0xF1000042 | COLD_WORK << 10);
-  asm_save(A2, A1, 0);
-  asm_patch(asm_jcc(LO), OUT);
+  asm_patch(asm_spend(COLD_WORK), OUT);
   asm_shr(T0, T0, __builtin_ctz(2 * CELL_PAGE));
   asm_imm(A1, (u64)RING);
   asm_word(0xB9400000 | HOT << 10 | A1 << 5 | A2);
@@ -2192,10 +2242,9 @@ static u32 asm_enter(void) {
   asm_imm(8, 1);
   asm_word(0x38206800 | T0 << 16 | FB << 5 | 8);
   asm_word(0x8B003800 | T0 << 16 | HP << 5 | A1);
-  asm_imm(A2, 2 * CELL_PAGE / 8);
-  u32 loop = asm_word(0xF8440400 | A1 << 5 | 8);
-  asm_word(0x71000400 | A2 << 5 | A2);
-  asm_patch(asm_jcc(NE), loop);
+  for (u32 i = 0; i < 2 * CELL_PAGE / 16; i++) {
+    asm_word(0xF9800002 | 16 * i << 10 | A1 << 5);
+  }
   asm_word(0xD61F0000 | T1 << 5);
   return at;
 }
@@ -2226,6 +2275,26 @@ static u32 asm_spend(u32 k) {
   return asm_jcc(LO);
 }
 
+// T0 <- how far over the mark the frames end, k bytes over FP; and a jump,
+// if that is under it or past STACK_HELD.
+static u32 asm_deep(int64_t k) {
+  asm_add(T0, FP, k);
+  asm_rrr(0xCB000000, T0, T0, MK);
+  asm_word(0xF140001F | (u32)(STACK_HELD >> 12) << 10 | T0 << 5);
+  return asm_jcc(8);
+}
+
+// The mark m (MK, NX) moves k bytes.
+static void asm_mark(u32 m, int64_t k) {
+  asm_add(m, m, k);
+}
+
+// A jump, if the bump is at the page mark or past it.
+static u32 asm_page(void) {
+  asm_cmp(BP, NX, 0);
+  return asm_jcc(HS);
+}
+
 // The processor's own division by 0 gives 0; a remainder by 0 and a shift
 // by 64 or more are chosen to. A number written is part of the instruction
 // of a sum, a difference, a shift, and a mask of one run of 1s.
@@ -2240,7 +2309,7 @@ static void asm_num(u32 n, u32 d, u32 x, u32 y, u64 k) {
   u32 low  = k ? (u32)__builtin_ctzll(k) : 0;
   u64 run  = k >> low;
   if (y == LIT && n < 2) {
-    asm_add(d, x, n ? -(int64_t)k : (int64_t)k);
+    asm_add(d, x, (int64_t)(n ? -k : k));
   } else if (y == LIT && wide && k > 63) {
     asm_imm(d, 0);
   } else if (y == LIT && wide && !k) {
@@ -2301,10 +2370,11 @@ static void asm_tail(u32 tree) {
   asm_go(tree, 0);
 }
 
-// x27 keeps the return address around the call, if the frame has it not.
+// The frame's word 0 keeps the return address around the call, if it has
+// it not.
 static void asm_help(u32 k, u32 link) {
   if (!link) {
-    asm_mov(27, 30);
+    asm_save(30, FP, 0);
   }
   if (asm_reach(HERE, DOOR[k])) {
     asm_patch(asm_word(0x94000000), DOOR[k]);
@@ -2312,13 +2382,13 @@ static void asm_help(u32 k, u32 link) {
     asm_far(DOOR[k], 1);
   }
   if (!link) {
-    asm_mov(30, 27);
+    asm_load(30, FP, 0);
   }
 }
 
 // Each door loads its helper's address, and goes to the trampoline, which
 // keeps the return address, the comparison and the slots' registers on C's
-// stack, hands the bump over in BUMP, and takes it back.
+// stack, hands the bump and the fuel over (BUMP, FUEL), and takes them back.
 static void asm_doors(void) {
   u32 door = HERE;
   asm_word(0xD53B4200 | T1);
@@ -2326,9 +2396,9 @@ static void asm_doors(void) {
   for (u32 i = 0; i < REGS; i++) {
     asm_save(SR[i], 31, 2 + i);
   }
-  asm_state(asm_save, 0);
+  asm_state(asm_save, 1);
   asm_word(0xD63F0000 | T0 << 5);
-  asm_state(asm_load, 0);
+  asm_state(asm_load, 1);
   for (u32 i = 0; i < REGS; i++) {
     asm_load(SR[i], 31, 2 + i);
   }
@@ -2351,9 +2421,12 @@ static u32 asm_entry(void) {
     asm_word(0xA9000000 | (i + 1) << 16 | (20 + 2 * i) << 10 | 31 << 5 | (19 + 2 * i));
   }
   asm_imm(FP, (u64)FLOW);
+  asm_mov(MK, FP);
   asm_imm(HP, (u64)HEAP - 16 * WINDOW);
   asm_imm(FB, (u64)FLAGS);
   asm_state(asm_load, 1);
+  asm_num(7, NX, BP, LIT, 511);
+  asm_add(NX, NX, 1);
   asm_load(SR[0], FP, 1);
   asm_add(FP, FP, 16);
   asm_word(0xD63F0000);
@@ -2386,14 +2459,16 @@ static u32 asm_leap(void) {
 // is no frame's, and a signal on its own (rooms). A0, T0 and T1 are rax,
 // rdx and rcx, which the processor's own products, divisions and shifts
 // take; A1 and A2 are rsi and rdi; the slots have the six left: rbx, rbp
-// and r8 to r11 (no register is the assembler's own). A
+// and r8 to r11 (no register is the assembler's own, and none is left for
+// the marks: the stack's is the word after the pages' bytes, at FB + MK,
+// and the page mark the next, at FB + NX). A
 // jump's site is where its code ends, and each reaches the whole
 // room: no stub is too far (MOST), no island is made, no slot is kept
 // (LONG), and asm_far is never called. An instruction's `op` is its last
 // byte, and says whether 0x0F comes before it (ESC), and whether it is of
 // low halves (LOW).
 enum { A0 = 0, T1 = 1, T0 = 2, FP = 4, A1 = 6, A2 = 7, HP = 12, FL = 13 };
-enum { BP = 15, ZR = 16, REGS = 6 };
+enum { BP = 15, ZR = 16, REGS = 6, MK = HEAP_SIZE / CELL_PAGE / 2, NX = MK + 8 };
 enum { REACH = INT32_MAX, MOST = 0, LONG = 0 };
 enum { LO = 2, HS, EQ, NE, GE = 13, FB = 14 };
 enum { ESC = 0x100, LOW = 0x200 };
@@ -2576,15 +2651,14 @@ static u32 asm_here(void) {
   return asm_raw(0x0D8D48, 7);
 }
 
-// LEFT is COLD_WORK less, or the run is out of work (OUT); the page takes
+// The run pays COLD_WORK, or is out of work (OUT); the page takes
 // the place of the ring's oldest, whose byte goes (byte 0, if none); its
-// own byte is set; and its cells are read, a word a line of 64 bytes. HOT
-// is 256: the ring's count is at its word 256.
+// own byte is set; and each of its lines of 64 bytes is fetched into the
+// processor's second cache, which leaves the first as it is. HOT is 256:
+// the ring's count is at its word 256.
 static u32 asm_enter(void) {
   u32 at = HERE;
-  asm_imm(A1, (u64)&LEFT);
-  asm_raw(0x000001002E8148, 7);
-  asm_patch(asm_jcc(LO), OUT);
+  asm_patch(asm_spend(COLD_WORK), OUT);
   asm_rrk(0xC1, 5, T0, __builtin_ctz(2 * CELL_PAGE), 1);
   asm_imm(A1, (u64)RING);
   asm_raw(0x00000400BE8B, 6);
@@ -2597,12 +2671,9 @@ static u32 asm_enter(void) {
   asm_raw(0x011604C641, 5);
   asm_rrk(0xC1, 4, T0, 14, 1);
   asm_rm(0x8D, A1, HP, T0, 0, 0);
-  asm_imm(A2, 2 * CELL_PAGE / 8);
-  u32 loop = HERE;
-  asm_raw(0x0006F6, 3);
-  asm_add(A1, A1, 64);
-  asm_raw(0xCFFF, 2);
-  asm_patch(asm_jcc(NE), loop);
+  for (u32 i = 0; i < 2 * CELL_PAGE / 8; i++) {
+    asm_rm(ESC | 0x18, 2, A1, 4, 0, 64 * (int32_t)i);
+  }
   asm_raw(0xE1FF, 2);
   return at;
 }
@@ -2646,6 +2717,27 @@ static void asm_sum(u32 d, u32 cond) {
 static u32 asm_spend(u32 k) {
   asm_alu(5, FL, k);
   return asm_jcc(LO);
+}
+
+// T0 <- how far over the mark the frames end, k bytes over FP; and a jump,
+// if that is under it or past STACK_HELD.
+static u32 asm_deep(int64_t k) {
+  asm_add(T0, FP, k);
+  asm_rm(0x2B, T0, FB, 4, 0, MK);
+  asm_alu(7, T0, STACK_HELD);
+  return asm_jcc(7);
+}
+
+// The mark m (MK, NX) moves k bytes.
+static void asm_mark(u32 m, int64_t k) {
+  asm_rm(0x81, 0, FB, 4, 0, m);
+  asm_raw((u32)k, 4);
+}
+
+// A jump, if the bump is at the page mark or past it.
+static u32 asm_page(void) {
+  asm_rm(0x3B, BP, FB, 4, 0, NX);
+  return asm_jcc(HS);
 }
 
 // A k that fits goes in its instruction, but a product's high half's and a
@@ -2737,7 +2829,7 @@ static void asm_help(u32 k, u32 link) {
 // Each door takes C's stack for the frame, which it keeps there with the
 // address to come back to and the slots' registers that C does not keep
 // (r8 to r11: six words, and C's stack is whole 16 bytes at a call), hands
-// the bump over in BUMP, calls its helper, and takes all back.
+// the bump and the fuel over (BUMP, FUEL), calls its helper, and takes all back.
 static void asm_doors(void) {
   for (u32 k = 0; k < HELPS; k++) {
     DOOR[k] = HERE;
@@ -2748,10 +2840,10 @@ static void asm_doors(void) {
     asm_raw(0x5341, 2);
     asm_mov(T0, A2);
     asm_mov(A2, A0);
-    asm_state(asm_save, 0);
+    asm_state(asm_save, 1);
     asm_imm(A0, (u64)HELPERS[k]);
     asm_rr(0xFF, 2, A0);
-    asm_state(asm_load, 0);
+    asm_state(asm_load, 1);
     asm_raw(0x584159415A415B41, 8);
     asm_raw(0xE1FF5C59, 4);
   }
@@ -2769,7 +2861,11 @@ static u32 asm_entry(void) {
   asm_mov(FP, T0);
   asm_imm(HP, (u64)HEAP - 16 * WINDOW);
   asm_imm(FB, (u64)FLAGS);
+  asm_save(FP, FB, MK / 8);
   asm_state(asm_load, 1);
+  asm_num(7, T0, BP, LIT, 511);
+  asm_add(T0, T0, 1);
+  asm_save(T0, FB, NX / 8);
   asm_load(SR[0], FP, 1);
   asm_add(FP, FP, 24);
   asm_rr(0xFF, 2, A2);
@@ -2850,7 +2946,6 @@ static u32 path_take(u32 s) {
     NOW.hand = (i + 1) % REGS;
     if (NOW.dirty >> i & 1) {
       asm_save(SR[i], FP, NOW.held[i]);
-      NOW.seen = NOW.held[i] > NOW.seen ? NOW.held[i] : NOW.seen;
     }
   }
   NOW.dirty &= ~(1 << i);
@@ -2883,7 +2978,6 @@ static u32 path_reg(u32 s, u32 tmp) {
   u32 r   = path_dst(s, tmp);
   if (!had) {
     asm_load(r, FP, s);
-    NOW.seen = s > NOW.seen ? s : NOW.seen;
   }
   return r;
 }
@@ -2897,7 +2991,6 @@ static void path_put(u32 s, u32 r) {
     NOW.dirty |= 1 << i;
   } else {
     asm_save(r, FP, s);
-    NOW.seen = s > NOW.seen ? s : NOW.seen;
   }
 }
 
@@ -2980,18 +3073,6 @@ static void path_args(u32 up, u32 n) {
   }
 }
 
-// Reads the stack as far as the path named it. A processor's code touches
-// no slot but one that its path named, and comes here before each spend of
-// work, call, return and halt: so, whichever slots its registers keep off
-// the stack, a run that is out of stack is so on every processor, before
-// it can end another way.
-static void path_sync(void) {
-  if (NOW.high > NOW.seen) {
-    asm_load(T0, FP, NOW.high);
-    NOW.seen = NOW.high;
-  }
-}
-
 // A jump to `to`, however far.
 static void code_go(u32 to) {
   if (asm_reach(HERE, to)) {
@@ -3014,7 +3095,7 @@ static void code_land(u32 at, u32 to) {
 static Stub* stub_new(u32 site, u32 kind, u32 r, u32 s, u32 a, u32 b) {
   Stub* u = &STUBS[STUBS_LEN++];
   u32   i = path_find(s);
-  *u = (Stub){site, HERE, kind, r, s, a, b, NOW.link, NOW.high};
+  *u = (Stub){site, HERE, kind, r, s, a, b, NOW.link};
   NOW.dirty |= i < REGS ? 1 << i : 0;
   return u;
 }
@@ -3024,6 +3105,20 @@ static Stub* stub_new(u32 site, u32 kind, u32 r, u32 s, u32 a, u32 b) {
 static void path_new(void) {
   asm_add(T1, BP, 2 * WINDOW);
   asm_add(BP, BP, 2);
+  NOW.born = 1;
+}
+
+// The path pays its work, and before it, if it may have made a cell since
+// it last paid, the pages that the bump reached: past the page mark, a
+// stub pays each and moves the mark on. A pay of nothing writes no spend.
+static void code_pay(u32 work) {
+  if (NOW.born) {
+    stub_new(asm_page(), STUB_PAGE, 0, 0, 0, 0);
+    NOW.born = 0;
+  }
+  if (work) {
+    stub_new(asm_spend(work), STUB_OUT, 0, 0, 0, 0);
+  }
 }
 
 // A call of the helper k on the value in r, which its result takes.
@@ -3033,21 +3128,9 @@ static void code_help(u32 k, u32 r, u32 link) {
   asm_mov(r, A0);
 }
 
-// The run of the stub u spends KEPT_WORK, or is out of work: the stack read
-// first, as path_sync does.
-static void stub_pay(Stub* u) {
-  asm_load(T0, FP, u->high);
-  asm_shr(T0, FL, __builtin_ctz(KEPT_WORK));
-  u32 paid = asm_jz(T0, 1);
-  code_go(OUT);
-  asm_patch(paid, HERE);
-  asm_add(FL, FL, -KEPT_WORK);
-}
-
-// A cold read of the cell of the stub's value: the stack read first, then
-// the page enters (asm_enter), which comes back here by T1.
+// A cold read of the cell of the stub's value: the page enters
+// (asm_enter), which comes back here by T1.
 static void code_cold(Stub* u) {
-  asm_load(T0, FP, u->high);
   asm_loc(T0, u->r);
   u32 site = asm_here();
   code_go(ENTER);
@@ -3068,13 +3151,34 @@ static void stub_back(Stub* u) {
 // fresh, the cell's page's byte says: hot, the read goes on, the pair's in
 // the written code (`load`), with the cell's number in T0. Else it is a kept
 // cell, whose byte is never set, read by a run that spends first; or a
-// cold read: the page enters, and the byte is asked again. Both read the
-// stack first, as path_sync does.
+// cold read: the page enters, and the byte is asked again.
 static void stub_emit(Stub* u) {
   u32 r    = u->r;
   u32 read = u->load;
   asm_patch(u->site, HERE);
   if (u->kind == STUB_OUT) {
+    code_go(OUT);
+    return;
+  }
+  if (u->kind == STUB_PAGE || u->kind == STUB_STACK) {
+    u32 out;
+    if (u->kind == STUB_PAGE) {
+      u32 page = HERE;
+      out = asm_spend(P_NEWPAGE);
+      asm_mark(NX, 512);
+      asm_patch(asm_page(), page);
+      asm_patch(asm_jump(), u->back);
+    } else {
+      // asm_deep's T0: under the mark, it falls; else it rises, paid
+      u32 under = asm_jbit(T0, 63, 1);
+      out = asm_spend(P_STACKPAGE);
+      asm_mark(MK, 4096);
+      asm_patch(asm_jump(), read);
+      asm_patch(under, HERE);
+      asm_mark(MK, -4096);
+      asm_patch(asm_jump(), read);
+    }
+    asm_patch(out, HERE);
     code_go(OUT);
     return;
   }
@@ -3099,6 +3203,7 @@ static void stub_emit(Stub* u) {
     u32 hot  = HERE;
     asm_shr(T1, T0, __builtin_ctz(2 * CELL_PAGE));
     u32 cold = asm_cold(T1);
+    u32 out  = asm_spend(P_MISS);
     asm_patch(asm_jump(), read);
     // a kept cell, whose byte is never set; or a cold read
     asm_patch(cold, HERE);
@@ -3107,9 +3212,12 @@ static void stub_emit(Stub* u) {
     asm_loc(T0, r);
     asm_patch(asm_jump(), hot);
     asm_patch(kept, HERE);
-    stub_pay(u);
+    u32 owed = asm_spend(KEPT_WORK);
     asm_loc(T0, r);
     asm_patch(asm_jump(), read);
+    asm_patch(out, HERE);
+    asm_patch(owed, HERE);
+    code_go(OUT);
     return;
   }
   asm_mov(A0, r);
@@ -3246,8 +3354,6 @@ static void code_emit(u32 op, u32 a, u32 b, u32 c, u32 d, u32 e) {
   if (high >= GUARD - 1) {
     fail(P, "the program is too big");
   }
-  memcpy(LAST, code, sizeof code);
-  CODE_LEN++;
   NOW.high   = high;
   NOW.busy   = 0;
   code_far();
@@ -3278,6 +3384,7 @@ static void code_emit(u32 op, u32 a, u32 b, u32 c, u32 d, u32 e) {
       asm_half(r, T0);
       path_put(a, r);
       stub_new(full, HELP_SIGN, r, a, b, c);
+      NOW.born = 1;
       break;
     }
     case OP_TUP: {
@@ -3293,37 +3400,30 @@ static void code_emit(u32 op, u32 a, u32 b, u32 c, u32 d, u32 e) {
     case OP_TCL: {
       path_move(d, b);
       path_args(op == OP_CAL ? c : 0, e);
-      path_sync();
       if (op == OP_TCL) {
-        stub_new(asm_spend(c), STUB_OUT, 0, 0, 0, 0);
+        code_pay(c);
         asm_tail(a);
         break;
       }
+      u32 test = HERE;
+      stub_new(asm_deep(8 * (c + 1 + e + e / 2)), STUB_STACK, 0, 0, 0, 0)->load = test;
       asm_call(c, a);
       path_enter(0);
       path_set(b, A0);
       break;
     }
-    case OP_RET:
-    case OP_RTO: {
-      if (op == OP_RTO) {
-        asm_imm(A0, a);
-      } else {
-        asm_mov(A0, path_reg(a, A0));
-      }
-      path_sync();
-      stub_new(asm_spend(b), STUB_OUT, 0, 0, 0, 0);
+    case OP_RET: {
+      asm_mov(A0, path_reg(a, A0));
+      code_pay(b);
       asm_ret();
       break;
     }
     case OP_PAY: {
-      path_sync();
-      stub_new(asm_spend(a), STUB_OUT, 0, 0, 0, 0);
+      code_pay(a);
       break;
     }
     case OP_HLT: {
-      path_sync();
-      stub_new(asm_spend(d), STUB_OUT, 0, 0, 0, 0);
+      code_pay(d);
       asm_imm(A0, a | (u64)b << 32);
       asm_imm(A1, c);
       asm_help(HELP_HALT, NOW.link);
@@ -3581,7 +3681,8 @@ static u32 opr_emit(Term* m, Path* p) {
   u32 k[2] = {0, 0}; // taken: a value (1), the body's own (2)
   u32 t[2] = {m->a, m->b};
   u32 lit  = TERMS[t[1]].tag == NUM ? 1 : TERMS[t[0]].tag == NUM ? 0 : 2;
-  p->itrs += 1 + (lit < 2);
+  AT += 75;
+  p->itrs += P_OPR[(m->x - OP_ADD) / 3] + (lit < 2);
   for (u32 i = 0; i < 2; i++) {
     u32 tag = TERMS[t[i]].tag;
     if (i != lit && tag != VAR) {
@@ -3594,11 +3695,11 @@ static u32 opr_emit(Term* m, Path* p) {
       Var* v = &VARS[TERMS[t[i]].x];
       s[i] = v->slot;
       k[i] = v->mark != ANY || !--v->uses;
-      p->itrs += !k[i];
     }
   }
   u32 i = k[1] && (!k[0] || k[1] < k[0]);
   u32 c = m->x >= OP_EQL ? p->top++ : k[i] ? s[i] : path_slot(p);
+  p->most++;
   if (lit < 2) {
     code_emit(m->x + 2 - lit, c, s[!lit], TERMS[t[lit]].x, TERMS[t[lit]].b, 0);
   } else {
@@ -3629,10 +3730,15 @@ static u32 term_emit(u32 t, Path* p) {
   for (; m->tag == INJ && n < 16; m = &TERMS[m->a]) {
     w |= m->x << n++;
   }
-  p->itrs += n;
+  p->itrs += n * P_INJ;
+  if (n && m->tag != INJ && TYPES[m->type].tag == U64) {
+    p->itrs -= P_INJ - 1;
+  }
   switch (m->tag) {
     case ONE: {
       code_emit(OP_ONE, p->top, w | 1 << n, 0, 0, 0);
+      p->most++;
+      AT += 24;
       return p->top++;
     }
     case TUP: {
@@ -3641,14 +3747,18 @@ static u32 term_emit(u32 t, Path* p) {
       s = term_emit(m->a, p);
       u32 d = term_emit(m->b, p);
       code_emit(OP_TUP, s, d, w | 1 << n, 0, 0);
+      AT += 114;
       return s;
     }
     case VAR: {
       s = VARS[m->x].slot;
-      if (VARS[m->x].mark == ANY && --VARS[m->x].uses) {
-        code_emit(OP_DUP, p->top, s, 0, 0, 0);
-        p->itrs++;
-        s = p->top++;
+      if (VARS[m->x].mark == ANY) {
+        p->most++;
+        AT += 32;
+        if (--VARS[m->x].uses) {
+          code_emit(OP_DUP, p->top, s, 0, 0, 0);
+          s = p->top++;
+        }
       }
       break;
     }
@@ -3658,6 +3768,8 @@ static u32 term_emit(u32 t, Path* p) {
     }
     case NUM: {
       s = path_slot(p);
+      p->most++;
+      AT += 32;
       code_emit(OP_LIT, s, m->x, m->b, 0, 0);
       p->itrs++;
       break;
@@ -3672,6 +3784,7 @@ static u32 term_emit(u32 t, Path* p) {
     }
   }
   if (n) {
+    AT += 140;
     code_emit(OP_INJ, s, w, n, m->type, 0);
   }
   return s;
@@ -3679,14 +3792,14 @@ static u32 term_emit(u32 t, Path* p) {
 
 // Emits the code of the tree t of f along p: each λ takes
 // the value in the next slot; a λ! of slot 0 finds its pair apart. A
-// λ{}'s "+:" arm that opens with a λ! comes first, where no jump is
-// taken. A body's last call reuses the frame. With `plus`, t is the + arm
-// of a λ{} that reads two signs.
-static void tree_emit(u32 f, u32 t, Path p, u32 plus) {
+// λ{}'s "+:" arm that is a λ! or a λ{} comes first, where no jump is
+// taken: the SPEC's order of the weights. A body's last call reuses the
+// frame.
+static void tree_emit(u32 f, u32 t, Path p) {
   Term* m;
   u32   s;
   // the λs, λ()s and λ!s that open the tree, each over the next
-  for (;; t = m->a, plus = 0) {
+  for (;; t = m->a) {
     m = &TERMS[t];
     s = LISTS[p.todo].item;
     ADDR[t] = HERE;
@@ -3694,7 +3807,7 @@ static void tree_emit(u32 f, u32 t, Path p, u32 plus) {
       break;
     }
     p.todo = LISTS[p.todo].rest;
-    p.itrs++;
+    p.itrs += m->tag == GET ? P_GET : 1;
     if (m->tag == LAM) {
       VARS[p.vars++] = (Var){m->x, m->type, m->b, 0, s, 0};
     }
@@ -3718,6 +3831,8 @@ static void tree_emit(u32 f, u32 t, Path p, u32 plus) {
       p.todo = list_new(p.top, list_new(p.top + 1, p.todo));
       p.cell = list_new(s, p.cell);
       p.top += 2;
+      p.most += 2;
+      AT += 307;
     }
   }
   if (m->tag < LAM) {
@@ -3725,19 +3840,12 @@ static void tree_emit(u32 f, u32 t, Path p, u32 plus) {
   }
   switch (m->tag) {
     case MAT: {
-      Term* in     = &TERMS[m->b];
-      u32   arm[2] = {m->a, m->b};
-      u32   w      = in->tag == GET;
-      u32   jumps  = JUMPS_LEN;
-      // The + arm comes first too if it is a λ{} whose own + arm opens with
-      // no λ!, the - arm here opens with none, and this is not the + arm of
-      // such a λ{}: version A's order, kept because the code laid so is the
-      // faster one (measured: the other order was built, and lost).
-      u32   two    = TERMS[arm[w]].tag != GET && in->tag == MAT &&
-                     TERMS[in->b].tag != GET && !plus;
-      w |= two;
-      code_emit(OP_MAT, s, two, 0, w, m->type);
-      p.itrs++;
+      u32 arm[2] = {m->a, m->b};
+      u32 w      = TERMS[m->b].tag >= GET;
+      u32 jumps  = JUMPS_LEN;
+      code_emit(OP_MAT, s, 0, 0, w, m->type);
+      AT += 533;
+      p.itrs += P_MAT;
       Regs at = NOW;
       for (u32 j = 0; j < 2; j++) {
         u32 i   = j ^ w;
@@ -3749,10 +3857,13 @@ static void tree_emit(u32 f, u32 t, Path p, u32 plus) {
         if (j && JUMPS_LEN > jumps) {
           jump_land();
         }
+        Path q = p;
+        q.itrs += (AT >= ZONE) * P_FAR;
         if (!arm[i]) {
           u64 name = (u64)NAMES[f].text;
+          AT += 88;
           code_emit(OP_HLT, (u32)name, name >> 32, 2 * NAMES[f].size + i,
-                    p.itrs, 0);
+                    q.itrs, 0);
           continue;
         }
         // An arm that uses the value whole takes it without its sign: the
@@ -3771,7 +3882,7 @@ static void tree_emit(u32 f, u32 t, Path p, u32 plus) {
             stub_new(asm_jbits(T0, 1, ROW, 0), HELP_BOX, r, s, 0, 0);
           }
         }
-        tree_emit(f, arm[i], p, two && !j);
+        tree_emit(f, arm[i], q);
       }
       break;
     }
@@ -3780,20 +3891,9 @@ static void tree_emit(u32 f, u32 t, Path p, u32 plus) {
       break;
     }
     default: {
-      u32  code = CODE_LEN;
-      Regs at   = NOW;
       s = term_emit(t, &p);
-      // a `$` under its signs, born by the body's last instruction, is
-      // returned by it
-      if (CODE_LEN > code && LAST[0] == OP_ONE && LAST[1] == s) {
-        CODE_LEN--;
-        HERE      = LAST_AT;
-        NOW       = at;
-        path_mark();
-        code_emit(OP_RTO, LAST[2], p.itrs, 0, 0, 0);
-      } else {
-        code_emit(OP_RET, s, p.itrs, 0, 0, 0);
-      }
+      code_emit(OP_RET, s, p.itrs, 0, 0, 0);
+      AT += 64;
       break;
     }
   }
@@ -3810,10 +3910,22 @@ static u32 call_emit(Term* m, Path* p, u32 last) {
   u32 f    = m->x;
   u32 to   = FUNS[f].tree;
   u32 mark = LISTS_LEN;
+  // A call that is not last starts its frame at the SPEC's count: a run's
+  // stack is the chain's, not this compiler's. A top over it is a wrong
+  // build. The call counts its own slot and its parts' here, then, past
+  // its parts, a constant's slot and those that the moves save aside.
+  if (!last) {
+    if (p->top > p->most) {
+      machine_die("a frame is over its count");
+    }
+    p->top = p->most;
+  }
   u32 up   = last ? 0 : p->top++;
   u32 way  = p->way;
   p->way = way ?: up;
   u32 n    = 2 * head_walk(f, m->a, 1, NULL, NULL, NULL);
+  p->most += 1 + n;
+  AT += 460 + 29 * (n + n / 2);
   u32 at[n + 1], of[n + 1], pair[n / 2 + 1], src[n + 1];
   at[0] = 1;
   of[0] = m->a;
@@ -3821,7 +3933,7 @@ static u32 call_emit(Term* m, Path* p, u32 last) {
     head_walk(f, m->a, 1, at, of, pair);
   }
   // the pairs handed, the call itself
-  p->itrs += n / 2 + !last;
+  p->itrs += n / 2 + !last * P_CAL;
   // a part goes to its slot of the frame; a slot that no part has stays
   for (u32 i = 0; i < n; i++) {
     src[i] = up + 1 + i;
@@ -3834,13 +3946,16 @@ static u32 call_emit(Term* m, Path* p, u32 last) {
   // the last part is born in place; a constant has none
   p->top = p->top > up + n ? p->top : up + n + 1;
   src[at[n] - 1] = m->a ? term_emit(of[n], p) : p->top++;
+  p->most += 1 + n / 2;
   to      = n ? TERMS[to].a : to;
   p->cell = last ? 0 : cells_drop(p->cell, p->way, mark);
   p->way  = way;
   u32 d = moves_emit(up + 1, src, n + 1, p);
   // The call is paid after its moves: by then the path named every slot
   // that the call's frame is under.
+  p->itrs += last && !m->a;
   if (!last) {
+    p->itrs += (AT >= ZONE) * P_FAR;
     code_emit(OP_PAY, p->itrs, 0, 0, 0, 0);
     p->itrs = 0;
   }
@@ -3854,16 +3969,17 @@ static u32 call_emit(Term* m, Path* p, u32 last) {
 // Emits the code of the function or constant x: the GETs of its shape, in
 // the order written, then its tree's. The tree's address is that of the
 // GETs; its first λ!'s tree is past them. It starts with its argument in
-// slot 1's register, and no more of the stack touched; past the GETs, a
-// call that hands the parts finds what the GETs leave: each part in its
-// slot's register, and the stack touched up to the last.
+// slot 1's register; past the GETs, a call that hands the parts finds what
+// the GETs leave: each part in its slot's register.
 static void fun_emit(u32 x) {
   u32  t    = FUNS[x].tree;
   u32  n    = LISTS[FUNS[x].head].size - 1;
   u32  at[n + 1], of[n + 1], pair[n / 2 + 1];
-  Path p    = {0, 0, n + 2, 0, 0};
+  Path p    = {0, 0, n + 2, 0, 0, 0, n + 2};
   u32  code = HERE;
-  NOW       = (Regs){.high = 1, .seen = 1};
+  p.itrs += (AT >= ZONE) * P_FAR;
+  AT += 307 * (n / 2);
+  NOW       = (Regs){.high = 1};
   path_enter(1);
   head_walk(x, 0, 0, at, of, pair);
   for (u32 i = 0, k = 0; i < n; i++) {
@@ -3878,11 +3994,10 @@ static void fun_emit(u32 x) {
   }
   path_args(0, n + 1);
   path_enter(n + 1);
-  path_sync();
   for (u32 i = n + 1; i--;) {
     p.todo = list_new(at[i], p.todo);
   }
-  tree_emit(x, t, p, 0);
+  tree_emit(x, t, p);
   ADDR[t] = code;
 }
 
@@ -3951,103 +4066,52 @@ static void file_emit(void) {
 // Room
 // ====
 
-// A touch of memory that cannot be touched comes here. In a room of the
-// run (its part of the heap, its stack), past what is open: the room opens
-// up to the touch, by whole STEPs, for good, and the touch happens again.
-// The stack never opens past FLOW_CAP bytes: a run's first touch of
-// that byte, or past it, is the run out of stack, a verdict that hangs on
-// the run alone: every processor's code has touched the stack as far as
-// the path named it (path_sync) before it spends work, calls, returns or
-// halts, and touches no further. If the rooms' open
-// bytes would pass CAP, OVER says so: for the command, the run's end; for a
-// library, whose rooms hold what its runs before left, the process's,
-// since no run's verdict may hang on those. Anywhere else, the touch
-// happens again, and the process crashes.
+// The rooms are plain memory, one span, open: the heap (the kept cells'
+// part, then the runs'), the kept cells' counts, the free cells, the sizes;
+// the loads' stack, over a closed span; and the runs' stack, FLOW_MOST
+// bytes and the GUARD words that one frame may name over what its run paid.
+// The pages' bytes are a span of their own. Nothing opens a room and no
+// touch is caught: the system gives a page at its first touch, and the
+// process holds it from then on.
 //
-// The rooms of the kept cells (their part of the heap, their counts, the
-// sizes, the free ones) open the same way, and are under no cap: they
-// hold what the node kept, which is no run's.
+// What a run reaches of its rooms, it pays: P_NEWPAGE for a page of 256
+// cells, but the one that it starts in; P_STACKPAGE for 4,096 bytes of
+// stack over its first STACK_HELD. A path pays its pages at its end, and
+// makes fewer cells than half its file's bytes: so a run stays in its
+// rooms if its FUEL pays for less than they hold, less FILE_MOST / 512
+// pages. fun_call asks before the run, and that is its verdict, of the
+// count alone: "out of stack" for the run; "out of memory" for the
+// process, since the cells left hang on what the runs before it made by
+// hand.
 //
-// CAP_MOST is the most that a cap can be, and `nanobend FILE`'s: the room
-// of the runs' part of the heap, less a page. Under a cap of C bytes,
-// that part's open words, h, and the stack's, s, share it: h + s <= C / 8.
-// A cell given was written, before the next one is given (code_fresh), and
-// is whole in the part's open words: so the words given are h at most, the
-// bump never passes the runs' part, and a run's memory ends by its cap
-// alone.
-#ifndef CAP_MOST
-#define CAP_MOST ((HEAP_SIZE - HEAP_RUN) * 8 - 16 * WINDOW - 16384)
-#endif
-_Static_assert(CAP_MOST / 8 < HEAP_SIZE - HEAP_RUN,
-               "no run under the largest cap fills its part of the heap");
-// The most bytes of stack that a library's run may open: 2^33, so a run
-// that touches word 2^30 of its stack is out of stack, before the rooms'
-// cap: its cells take 16 bytes a unit of work at most, and so does its
-// stack, and 72 a byte of its files (measured, not proved); a run of 2^28
-// work reaches neither. FLOW_CAP is the most that the runs of this process may: the
-// command's has no cap of its own.
+// No memory is given back: the next run uses it. What a process holds for
+// good is what the largest block could pay for, in three pools, each by its
+// price under 2^28 of work: cells, 104,857 pages (430 MB); stack, 87,381
+// pages (358 MB) and STACK_HELD; code, the 21 files of FILE_MOST bytes that
+// REACH_WORK and REACH_BYTE a byte let a block reach (197 MB of code
+// measured, 143 to 145 bytes a byte of text). The cells made by hand
+// between a Tx's runs (a call's argument, a set's leaf and map path) are
+// cells too: the Tx's next run pays the pages they reached (fun_call).
+// What no price counts: those after its last run, one frame's slots, by
+// its file's bytes, and a load's own tables, by FILE_MOST (measured,
+// 21 MB for a file dense in code; not proved).
+//
+// The closed span under the loads' stack is longer than any one frame
+// (DEEP_SIZE): a touch of it is of a build that test/stack.py fails, and
+// the system ends the process.
 #ifndef FLOW_MOST
 #define FLOW_MOST ((u64)1 << 33)
 #endif
-static u64  FLOW_CAP;
-static u64  CAP;
-static u64  STEP;
-static u64  OPEN[6];
-static void (*OVER)(void);
 
-static void room_fault(int sig, siginfo_t* info, void* context) {
-  char* room[6] = {(char*)(HEAP + HEAP_RUN), (char*)FLOW, (char*)HEAP,
-                   (char*)cell_refs(0), (char*)FREE, (char*)SIZE};
-  u64   size[6] = {(HEAP_SIZE - HEAP_RUN) * 8, CAP + GUARD * 8, HEAP_RUN * 8,
-                   HEAP_RUN * 2, HEAP_RUN * 4, HEAP_RUN * 4};
-  (void)context;
-  if ((u64)((char*)info->si_addr - DEEP) < DEEP_SIZE) {
-    machine_die("load stack");
-  }
-  for (int i = 0; i < 6; i++) {
-    u64 at = (u64)((char*)info->si_addr - room[i]);
-    if (at >= OPEN[i] && at < size[i]) {
-      u64 open = (at / STEP + 1) * STEP;
-      u64 all = OPEN[0] + OPEN[1];
-      if (i == 1 && at >= FLOW_CAP) {
-        fail(NULL, "out of stack");
-      }
-      open = i == 1 && open > FLOW_CAP ? FLOW_CAP : open;
-      if (i < 2 && open - OPEN[i] + all > CAP) {
-        OVER();
-      }
-      mprotect(room[i] + OPEN[i], open - OPEN[i], PROT_READ | PROT_WRITE);
-      OPEN[i] = open;
-      return;
-    }
-  }
-  signal(sig, SIG_DFL);
-}
-
-// The rooms of a run, closed, under the cap (a step is its 1024th, in whole
-// pages): `full` ends the run whose touch would pass it, or whose stack
-// would pass `flow` bytes. They are one span of memory: the heap, the kept
-// cells' counts, the free cells, the sizes; the loads' stack, open, over its
-// closed span; and the runs' stack. The pages' bytes are a span of their
-// own, open. A fault of the thread that runs is
-// taken on a stack of its own: on x86-64 the processor's stack is the
-// run's frame.
-static void rooms(void (*full)(void), u64 flow) {
-  static char      alt[1 << 16];
-  struct sigaction act = {.sa_sigaction = room_fault,
-                          .sa_flags     = SA_SIGINFO | SA_ONSTACK};
-  sigaltstack(&(stack_t){.ss_sp = alt, .ss_size = sizeof alt}, NULL);
-  CAP  = CAP_MOST & ~(u64)16383;
-  STEP = (CAP >> 24 ?: 1) << 14;
-  OVER = full;
-  FLOW_CAP = flow;
-  HEAP = mmap(NULL, 8 * (HEAP_SIZE + CAP / 8 + GUARD) + 10 * HEAP_RUN
+static void rooms(void) {
+  HEAP = mmap(NULL, 8 * (HEAP_SIZE + FLOW_MOST / 8 + GUARD) + 10 * HEAP_RUN
                     + DEEP_SIZE + STACK_SIZE,
-              PROT_NONE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, MAP_FD, 0);
+              PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE,
+              MAP_FD, 0);
   if (HEAP == MAP_FAILED) {
     machine_die("out of memory");
   }
-  FLAGS = mmap(NULL, HEAP_SIZE / CELL_PAGE / 2, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, MAP_FD, 0);
+  FLAGS = mmap(NULL, HEAP_SIZE / CELL_PAGE / 2 + 16, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, MAP_FD, 0);
   if (FLAGS == MAP_FAILED) {
     machine_die("out of memory");
   }
@@ -4055,14 +4119,11 @@ static void rooms(void (*full)(void), u64 flow) {
   SIZE = FREE + HEAP_RUN / 2;
   DEEP = (char*)(SIZE + HEAP_RUN / 2);
   FLOW = (Val*)(DEEP + DEEP_SIZE + STACK_SIZE);
-  mprotect(DEEP + DEEP_SIZE, STACK_SIZE, PROT_READ | PROT_WRITE);
-  sigaction(SIGSEGV, &act, NULL);
-  sigaction(SIGBUS, &act, NULL);
+  mprotect(DEEP, DEEP_SIZE, PROT_NONE);
 }
 
 // Runs work(arg) on the loads' stack: the same thread leaps there (LEAP: a
-// room of code is mapped) and back. A fault there is taken on yet another
-// stack (rooms' SA_ONSTACK): the load's own may have none left.
+// room of code is mapped) and back.
 static void stack_run(void (*work)(void*), void* arg) {
   ((void (*)(void*, void (*)(void*), Val*))LEAP)(arg, work, FLOW);
 }
@@ -4074,12 +4135,6 @@ static void stack_run(void (*work)(void*), void* arg) {
 // back (Mark), a body, a run under a count of work (fun_call), and, in
 // keep.c, values made and read by hand, and values that outlive the runs,
 // sized.
-
-// The rooms passed their cap: the machine's limit, and no run's verdict.
-// The process says so, and ends.
-static void run_full(void) {
-  machine_die("out of memory");
-}
 
 // A file kept: its text, where its entries and its types start, and the
 // room that its code was last made in (MADE).
@@ -4124,7 +4179,7 @@ static void book_init(void) {
 #ifdef KIND_POST_STATE_V1
   state_hash_reset();
 #endif
-  rooms(run_full, FLOW_MOST);
+  rooms();
   TYPES_LEN = FILE_MOST + 3;
   tables(TYPES_LEN + 1, 0, 0);
   type_num();
@@ -4182,8 +4237,10 @@ static int book_load(const char* text) {
   Mark m    = book_mark();
   u32  here = HERE;
   u32  wait = WAITS_LEN;
+  u32  at   = AT;
   int  ok   = load_run(text, NULL, NULL);
   HERE      = here;
+  AT        = at;
   WAITS_LEN = wait;
   if (!ok) {
     book_undo(m);
@@ -4199,7 +4256,7 @@ static int book_load(const char* text) {
 // file loads again where its entries and types stand, the same ones.
 // Returns 1; or 0, out of work (WHY), and no FUEL.
 #define REACH_WORK ((u64)1 << 12)
-#define REACH_BYTE ((u64)1 << 6)
+#define REACH_BYTE 190
 static int file_reach(u32 n) {
   u32 lo = 0;
   for (u32 hi = FILES_LEN; hi - lo > 1;) {
@@ -4279,9 +4336,26 @@ static u8* def_code(u32 n) {
 // on the run alone. After a 0 the heap is not sound until heap_back forgets
 // the run's cells.
 static int fun_call(u8* code, Val arg, Val* out) {
-  volatile int ok   = 0;
-  u64          fuel = FUEL;
+  volatile int ok    = 0;
+  u64          fuel  = FUEL;
+  u64          pages = FUEL / P_NEWPAGE + FILE_MOST / 512;
+  if (pages >= (HEAP_SIZE - 2 * WINDOW - BUMP) / 512 - 1) {
+    machine_die("out of memory");
+  }
+  if (FUEL / P_STACKPAGE >= (FLOW_MOST - STACK_HELD) / 4096) {
+    snprintf(WHY, sizeof WHY, "out of stack");
+    FUEL = 0;
+    return 0;
+  }
+  // The pages that cells made by hand reached since the last run: this run
+  // pays them, before it reaches them.
+  u64 hand = (BUMP / 512 - PAID / 512) * P_NEWPAGE;
   snprintf(WHY, sizeof WHY, "out of work");
+  if (FUEL < hand) {
+    FUEL = 0;
+    return 0;
+  }
+  FUEL   -= hand;
   TRAPPED = 1;
   if (!sigsetjmp(TRAP, 1)) {
     // ENTRY runs it on the stack's word 1: a FUEL all ones is out of work.
@@ -4290,6 +4364,7 @@ static int fun_call(u8* code, Val arg, Val* out) {
     *out    = ((Val (*)(u8*))ENTRY)(code);
     ok      = FUEL <= fuel;
   }
+  PAID    = BUMP;
   FUEL    = ok ? FUEL : 0;
   TRAPPED = 0;
   return ok;

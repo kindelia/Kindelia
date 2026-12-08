@@ -1,4 +1,5 @@
 import Base
+import ../../bend/kindelia.bend as kindelia
 import ../../bend/bytes.bend as bytes
 import ../../bend/block.bend as block
 import ../../bend/net.bend as net
@@ -116,19 +117,23 @@ def Live.run(turns: Nat, c: chain.Chain, all: bytes.Bytes) -> IO(Unit):
     case _ _:
       bytes.die(Unit, "too many fixture blocks")
 
-def Restart.end(r: chain.Chain & Nat) -> IO(Unit):
-  match r:
-    case (c, whole):
-      trace("restart", c)
-
-def Replay.run(data: Maybe<&2, bytes.Bytes>, restart: Bool) -> IO(Unit):
-  match data restart:
-    case Some{all} False{}:
+def Replay.run(data: Maybe<&2, bytes.Bytes>) -> IO(Unit):
+  match data:
+    case Some{all}:
       Live.run(32n, chain.Chain.init(vm.Vm.init()), all)
-    case Some{all} True{}:
-      Restart.end(chain.Chain.load(32n, Home(), chain.Chain.init(vm.Vm.init()), all, Now(), 0n))
-    case _ _:
+    case None{}:
       bytes.die(Unit, "cannot read fixture blocks")
+
+def Replay.start(restart: Bool) -> IO(Unit):
+  match restart:
+    case True{}:
+      do IO<Unit>:
+        c : chain.Chain <- kindelia.Node.run.chain(Home(), "blocks", Now())
+        trace("restart", c)
+    case False{}:
+      do IO<Unit>:
+        data : Maybe<&2, bytes.Bytes> <- bytes.Bytes.load("blocks")
+        Replay.run(data)
 
 def Args.restart(argv: List<List<&2, U32>>) -> Bool:
   match argv:
@@ -139,6 +144,5 @@ def Args.restart(argv: List<List<&2, U32>>) -> Bool:
 
 def main() -> IO(Unit):
   do IO<Unit>:
-    data : Maybe<&2, bytes.Bytes> <- bytes.Bytes.load("blocks")
     argv : List<List<&2, U32>> <- IO.args_bytes()
-    Replay.run(data, Args.restart(argv))
+    Replay.start(Args.restart(argv))

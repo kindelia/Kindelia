@@ -234,7 +234,9 @@ int main(int argc,char **argv) {
   u64 start_spent = chain_step(&ch,ch.line[CP])->spent;
   for(u64 k=start_k;k<max;k++) {
     u64 h=CP+1+k, leaves=256+256*k;
-    if(leaves>65536) leaves=65536;
+    // Keep each update within BLOCK_WORK under the current NanoBend costs.
+    const u64 max_leaves = 32768;
+    if (leaves > max_leaves) leaves = max_leaves;
     if(challenge && (k+1==max || k+2==max)) leaves=leaves*3/4;
     char action[220];
     snprintf(action,sizeof action,"++-((%llu,%llu,%llu,%llu),0,+(%llu,-$))",

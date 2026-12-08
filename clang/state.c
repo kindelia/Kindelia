@@ -140,9 +140,7 @@ static Val map_set(Val map, u32 split, Hash addr, Val body, Val* old) {
   }
   u32 leaf = !val_side(&map, TYPES[TYPE_MAP].b);
   if (!leaf && val_fst(map) < split) {
-    val_side(&whole, TYPE_MAP);
-    val_side(&whole, TYPES[TYPE_MAP].b);
-    val_open(whole, &bit, &one);
+    val_open(map, &bit, &one);
     val_open(one, &zero, &one);
     MET++;
     if (hash_bit(addr, bit)) {
@@ -153,9 +151,7 @@ static Val map_set(Val map, u32 split, Hash addr, Val body, Val* old) {
     return map_node(bit, zero, one);
   }
   if (split == 256) {
-    val_side(&whole, TYPE_MAP);
-    val_side(&whole, TYPES[TYPE_MAP].b);
-    val_open(whole, &one, old);
+    val_open(map, &one, old);
     return map_leaf(hash_val(addr), body);
   }
   one = map_leaf(hash_val(addr), body);
@@ -187,24 +183,10 @@ static void state_set(Val* root, Hash addr, Entry e, Val* old) {
   *root = map_set(*root, split, addr, entry_val(e), old);
 }
 
-// Takes out the contract at addr, its body apart: a BUSY stays there.
-static Entry state_take(Val* root, Hash addr) {
-  Entry e = {.kind = CONT};
-  Val   old;
-  state_set(root, addr, (Entry){.kind = BUSY}, &old);
-  val_side(&old, TYPE_BODY);
-  val_side(&old, TYPES[TYPE_BODY].b);
-  val_open(old, &e.coin, &old);
-  val_open(old, &e.main, &e.stat);
-  return e;
-}
-
 // Puts e at addr; the entry that was there is erased.
 static void state_put(Val* root, Hash addr, Entry e) {
   Val old;
   state_set(root, addr, e, &old);
-  if (old) {
-  }
 }
 
 // Canonical hashes of logical values, independent of heap locations,

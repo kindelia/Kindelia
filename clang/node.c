@@ -104,12 +104,16 @@ typedef struct {
   int  wake[2];
 } Job;
 
+// The most Txs that wait.
+#ifndef POOL_SIZE
+#define POOL_SIZE 1024
+#endif
+
 typedef struct {
   Chain chain;
   Net   net;
-  Wait* pool;
+  Wait  pool[POOL_SIZE];
   u32   pool_size;
-  u32   pool_room;
   u32   least[2];
   Held  held[64];
   u32   held_next;
@@ -127,11 +131,6 @@ typedef struct {
 
 // Constants
 // ---------
-
-// The most Txs that wait.
-#ifndef POOL_SIZE
-#define POOL_SIZE 1024
-#endif
 
 // The bytes of blocks that a peer may be sent a second, on its asking, and
 // the most that it may be sent at once.
@@ -413,10 +412,6 @@ static u32 wait_read(Node* n, const u8* data, u64 size, Wait* w,
 
 // Puts a Tx in the pool, at a place of it.
 static void pool_put(Node* n, Wait w, u32 place) {
-  if (n->pool_size == n->pool_room) {
-    n->pool_room = n->pool_room ? 2 * n->pool_room : 64;
-    n->pool      = realloc(n->pool, n->pool_room * sizeof *n->pool);
-  }
   Wait* at = &n->pool[place];
   memmove(at + 1, at, (n->pool_size++ - place) * sizeof *at);
   *at = w;

@@ -381,8 +381,8 @@ def State.set.cells(+root: Tree, +addr: hash.Hash, e: Entry) -> Nat:
   path = Nat.add(Tree.set.met(root, split, addr), node)
   Nat.add(Entry.made(e), 4n+Nat.mul(2n, path))
 
-# Takes out the contract at addr: a Busy stays there. The C's state_take
-# gives the contract too, its body apart: here it was read (State.get).
+# Takes out the contract at addr: a Busy stays there. The C's send puts a
+# Busy too, the contract read before (State.get), as here.
 def State.take(+root: Tree, +addr: hash.Hash) -> Tree:
   State.set(root, addr, Busy{})
 

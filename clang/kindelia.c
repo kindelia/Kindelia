@@ -168,8 +168,10 @@ static Args args_read(int argc, char** argv) {
       die("unknown option %s", argv[i]);
     } else if (o->value == OFF) {
       o->value = ON;
+    } else if (++i == argc || !*argv[i]) {
+      die("%s takes a value", o->name);
     } else {
-      o->value = ++i < argc ? argv[i] : "";
+      o->value = argv[i];
     }
     if (o == opt_find("--peer")) {
       a.peer[a.peers++] = o->value;
@@ -188,36 +190,58 @@ static u32 dir_sync(const char* path) {
 // Node
 // ----
 
-// The network of a directory: the one its `net` file names, or the one
-// asked for, or else a new test network that starts now.
+// Reads a network: 1 if the size bytes at text are what its two numbers
+// print as, "START:LEVEL", and then `end`, byte for byte and no more; else
+// 0. The byte after them is 0.
+static u32 network_read(const char* text, u64 size, const char* end,
+                        u64* start, u32* level) {
+  char  same[64];
+  char* colon;
+  *start = strtoull(text, &colon, 10);
+  *level = *colon == ':' ? (u32)strtoull(colon + 1, NULL, 10) : 0;
+  u64 length = snprintf(same, sizeof same, "%llu:%u%s", *start, *level, end);
+  return length == size && !memcmp(same, text, size);
+}
+
+// The network of a directory, made if new: the one its `net` file names,
+// or the one asked for, or else a new test network that starts now. Only
+// a file that is not there is written, from the two numbers. The file is
+// a network and a line's end, whole; a file or a --net that is not a
+// network, or a --net that is not the file's, ends the process, and no
+// message says a byte of either.
 static void node_network(void) {
   const char* dir = opt_text("--dir");
   const char* net = opt_text("--net");
   char  path[1024];
   char  text[64] = "";
-  snprintf(path, sizeof path, "%s/net", dir);
+  u64   start    = time_now();
+  u32   level    = TEST_LEVEL;
+  if (net && !network_read(net, strlen(net), "", &start, &level)) {
+    die("--net takes a network: START:LEVEL");
+  }
+  dir_path(path, dir, "net");
+  mkdir(dir, 0755);
   FILE* f = fopen(path, "r");
   if (f) {
-    if (!fgets(text, sizeof text, f)) {
-      text[0] = 0;
-    }
+    u64 size = fread(text, 1, sizeof text - 1, f);
     fclose(f);
+    if (!network_read(text, size, "\n", &START, &LEVEL)) {
+      die("the directory's net file is not a network");
+    }
+    if (net && (START != start || LEVEL != level)) {
+      die("the directory is of the network %llu:%u", START, LEVEL);
+    }
   } else {
-    snprintf(text, sizeof text, "%llu:%u", time_now(), TEST_LEVEL);
-    snprintf(text, sizeof text, "%s", net ? net : text);
-    f = fopen(path, "w");
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0644);
+    START  = start;
+    LEVEL  = level;
+    f      = fd < 0 ? NULL : fdopen(fd, "w");
     if (!f) {
-      die("cannot write %s", path);
+      die("cannot read or make the directory's net file");
     }
-    fprintf(f, "%s\n", text);
+    fprintf(f, "%llu:%u\n", START, LEVEL);
     fclose(f);
   }
-  char* colon = strchr(text, ':');
-  if (!colon || (net && strncmp(net, text, strlen(net)))) {
-    die("%s is of the network %s", dir, text);
-  }
-  START = strtoull(text, NULL, 10);
-  LEVEL = (u32)strtoull(colon + 1, NULL, 10);
 }
 
 // Runs a node: forever.
@@ -229,7 +253,6 @@ static int node_run(Args* a) {
   u32  port = port_read(opt_text("--port"));
   Addr addr = {0};
   int  yes  = 1;
-  mkdir(dir, 0755);
   node_network();
   vm_init();
   chain_init(&n.chain, dir);

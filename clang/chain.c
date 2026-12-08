@@ -145,20 +145,31 @@ enum { TOOK, HAVE, LONE, WAIT, SOON, VOID };
 // Chain
 // -----
 
+// The path of the file NAME ("net", "table", "blocks") of the node's
+// directory DIR, the one way to make one. A DIR that leaves no room for
+// the longest is refused at its first path, before a byte is written, and
+// no message says its bytes.
+static char* dir_path(char path[1024], const char* dir, const char* name) {
+  if (strlen(dir) + sizeof "/blocks" > 1024) {
+    die("--dir is too long");
+  }
+  snprintf(path, 1024, "%s/%s", dir, name);
+  return path;
+}
+
 // A table: a file of the directory, with no name there (with no directory,
 // as the blocks' file), that grows under its map: no memory of the
 // process's, and never moved. No start reads one: each makes it anew.
 static void* table_make(const char* dir, FILE** file) {
   char path[1024];
-  snprintf(path, sizeof path, "%s/table", dir ? dir : "");
-  *file = dir ? fopen(path, "w+b") : tmpfile();
+  *file = dir ? fopen(dir_path(path, dir, "table"), "w+b") : tmpfile();
   if (!*file || (dir && unlink(path))) {
-    die("cannot write %s", path);
+    die("cannot write a table");
   }
   void* map = mmap(NULL, TABLE_ROOM, PROT_READ | PROT_WRITE, MAP_SHARED,
                    fileno(*file), 0);
   if (map == MAP_FAILED) {
-    die("cannot map %s", path);
+    die("cannot map a table");
   }
   return map;
 }
@@ -492,16 +503,15 @@ static void chain_init(Chain* c, const char* dir) {
   c->line   = table_make(dir, &c->line_file);
   c->root   = map_none();
   c->origin = book_mark();
-  snprintf(path, sizeof path, "%s/blocks", dir ? dir : "");
-  FILE* file = dir ? fopen(path, "a+b") : tmpfile();
+  FILE* file = dir ? fopen(dir_path(path, dir, "blocks"), "a+b") : tmpfile();
   if (!file) {
-    die("cannot write %s", path);
+    die("cannot write the blocks file");
   }
   int fd   = fileno(file);
   u64 full = c->full = (u64)lseek(fd, 0, SEEK_END);
   c->map = mmap(NULL, BLOCKS_ROOM, PROT_READ, MAP_SHARED, fd, 0);
   if (c->map == MAP_FAILED) {
-    die("cannot map %s", path);
+    die("cannot map the blocks file");
   }
   while (c->end + 8 <= full) {
     Reader b = chain_bytes(c, c->end);
@@ -510,10 +520,11 @@ static void chain_init(Chain* c, const char* dir) {
     }
   }
   if (c->end < full) {
-    fprintf(stderr, "kindelia: %s: %llu bytes cut\n", path, full - c->end);
+    fprintf(stderr, "kindelia: the blocks file: %llu bytes cut\n",
+            full - c->end);
   }
   if (ftruncate(fd, (off_t)c->end)) {
-    die("cannot write %s", path);
+    die("cannot write the blocks file");
   }
   c->file = file;
   chain_lead(c);

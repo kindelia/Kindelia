@@ -12,6 +12,7 @@ part of this PR.
 - [Native admission and the C retention boundary](#native-diagnostic-and-real-c-retention-boundary-upstream-2ed132b)
 - [C recovery at the production cell-retention budget](#c-recovery-at-the-production-cell-retention-budget)
 - [C recovery with a heavy winning branch](#c-recovery-with-a-heavy-winning-branch)
+- [Validation against upstream 2cbf1d9](#validation-against-upstream-2cbf1d9)
 - [Signature cost outside the commitment](#isolate-native-bend-signature-opening)
 - [Cache trade-off and activation criteria](#cache-trade-off-and-review-boundary)
 
@@ -262,6 +263,8 @@ state. It does not override either retention threshold, force eviction,
 or open sockets. The two branches share a prefix through height 128.
 The challenger has only empty blocks after that point and wins by one
 block. The separate height-window fixture above uses a different workload.
+With the NanoBend costs at upstream `aaab388`, the fixture caps each
+update at 32,768 leaves. The historical runs below used a cap of 65,536.
 
 | C observation | Ancestor retained | Ancestor evicted |
 | --- | ---: | ---: |
@@ -329,6 +332,34 @@ times do not apply. This supports correctness in the scoped C case only.
 The test discards old in-memory state, not block bodies. It does not
 establish Bend retention parity or production latency. The proposal
 was not deployed; the profile stays disabled by default.
+
+### Validation against upstream `2cbf1d9`
+
+The C and Bend admission traces agreed on all 11 fixture blocks. Both
+implementations rejected the two incorrect roots and recovered the same
+tip after reading 8,397 bytes on restart. The light client accepted the
+historical credit proof at its original root and rejected it at the new
+tip after reorganization. With the profile off, the deterministic C
+genesis record matched all 96 bytes produced by upstream.
+
+The native x86-64 C retention test used the production limits of
+67,108,864 cells (`HOLD`) and 65,536 blocks (`BACK`). The common ancestor
+was at height 128. Both observations below were within the height window.
+
+| Incumbent height | New cells since the common ancestor | Common ancestor |
+| ---: | ---: | --- |
+| 1,214 | 67,052,914 | Retained |
+| 1,215 | 67,118,489 | Discarded |
+
+The light winner passed on both sides of the cell limit. The heavy winner
+reached height 1,216 with 67,157,822 new cells since the common ancestor.
+Its independently generated tip, committed root and contract proof entry
+matched the results after the branch switch and again after restart.
+
+These results cover deep retention in C and operational parity on the
+short C/Bend fixtures. General agreement on work charges remains open.
+The profile stays disabled by default. Activation requires a separate
+decision.
 
 ### Isolate native Bend signature opening
 
