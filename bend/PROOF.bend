@@ -72395,47 +72395,6 @@ def Tx.go_right(
     case Some{state.Busy{}}:
       Unit{}
 
-def laws.tx_right(
-  net,
-  book,
-  root,
-  from,
-  next,
-  fees,
-  work,
-  size,
-  salt,
-  body,
-  link,
-  name,
-  high,
-  kept,
-  left,
-  after,
-  why,
-  rest
-):
-  +hr => lands =>
-    %lands : Land.rights(_)
-    Tx.go_right(
-      net,
-      book,
-      root,
-      from,
-      next,
-      fees,
-      work,
-      size,
-      salt,
-      body,
-      sign.Sign{link},
-      name,
-      high,
-      kept,
-      state.State.get(root, from),
-      hr
-    )
-
 def laws.tx_pays(
   net,
   book,
@@ -72482,10 +72441,14 @@ def laws.tx_pays(
         Equal.twice(Out, ran, Done{land}, Both, both)(grows => covers =>
           ha = Tree.right.size(
             after,
-            laws.tx_right(
-              net, book, root, from, next, fees, work, size, salt, body, link,
-              name, high, kept, left, after, why, rest
-            )(hr)(right)
+            (
+              %right : Land.rights(_)
+              Tx.go_right(
+                net, book, root, from, next, fees, work, size, salt, body,
+                sign.Sign{link}, name, high, kept, state.State.get(root, from),
+                hr
+              )
+            )
           )
           hp = Tree.right.size(
             paid, Tree.right.put(root, from, to, hr, Unit{})
@@ -72507,6 +72470,178 @@ def laws.tx_pays(
         )
       )
     )
+
+# The marks of the state that a block leaves
+# ------------------------------------------
+
+# What a block's Txs left has right marks: its state; and what they
+# left if they were all valid.
+def After.right(d: chain.After) -> Data:
+  match d:
+    case chain.After{book, root, fees, spent, why}:
+      laws.Tree.right(root)
+
+def Afters.right(m: Maybe<&2, chain.After>) -> Data:
+  match m:
+    case None{}:
+      Unit
+    case Some{d}:
+      After.right(d)
+
+# One Tx of a block: if the state that it left has right marks, and
+# what the Txs after it leave from such a state has, then what the block
+# leaves has. A Tx that is not valid leaves nothing.
+def Txns.go_right(
+  +book: vm.Vm,
+  +root: state.Tree,
+  +sum: word.U64,
+  +spent: word.U64,
+  +whys: List<&2, String>,
+  +fees: word.U64,
+  +work: word.U64,
+  r: Result<&2, &2, String, exec.Land>,
+  -f: chain.After -> Maybe<&2, chain.After>,
+  rest: @d: chain.After -> After.right(d) -> Afters.right(f(d))
+) -> (
+  Land.rights(r) ->
+  Afters.right(
+    Maybe.bind(
+      &2,
+      chain.After,
+      chain.After,
+      chain.Txns.apply.go(
+        chain.After{book, root, sum, spent, whys}, fees, work, r
+      ),
+      f
+    )
+  )
+):
+  match r:
+    case Fail{why}:
+      hr => Unit{}
+    case Done{exec.Land{left, after, why, more}}:
+      used = word.U64.sub(work, word.U64.from_nat(more))
+      hr => rest(
+        chain.After{
+          left,
+          after,
+          word.U64.add(sum, fees),
+          word.U64.add(spent, used),
+          why <> whys
+        }
+      )(hr)
+
+# The Txs of a block, applied in order to a state whose marks are right,
+# leave one whose marks are right: each Tx keeps them (Tx.go_right).
+def Txns.right(
+  txns: List<&2, tx.Tx>,
+  +c: chain.Chain,
+  +place: U32,
+  +i: Nat,
+  +net: tx.Net,
+  +high: word.U64,
+  d: chain.After
+) -> (
+  After.right(d) ->
+  Afters.right(chain.Txns.apply(txns, c, place, i, net, high, d))
+):
+  match txns d:
+    case Nil{} chain.After{book, root, sum, spent, whys}:
+      hd => hd
+    case tx.Tx{
+      +from, +next, +fees, +work, +size, +salt, +body, +sign, +name
+    } <> txns chain.After{+book, +root, +sum, +spent, +whys}:
+      -M = Maybe<&2, chain.After>
+      +t = {tx.Tx{from, next, fees, work, size, salt, body, sign, name} : tx.Tx}
+      +kept = chain.Chain.key(c, place, i)
+      -f = {
+        d => chain.Txns.apply(txns, c, place, 1n+i, net, high, d)
+        : chain.After -> M
+      }
+      +hd => Txns.go_right(
+        book,
+        root,
+        sum,
+        spent,
+        whys,
+        fees,
+        work,
+        exec.Tx.apply(net, book, root, t, kept, high),
+        f,
+        d => h => Txns.right(txns, c, place, 1n+i, net, high, d)(h)
+      )(
+        Tx.go_right(
+          net, book, root, from, next, fees, work, size, salt, body, sign,
+          name, high, kept, state.State.get(root, from), hd
+        )
+      )
+
+# The entry that a reward is put to keeps its marks right.
+def Entry.gain_right(
+  e: Maybe<&2, state.Entry>, -addr: hash.Hash, -more: word.U64
+) -> (Got.right(e) -> laws.Entry.right(chain.Entry.gain(e, addr, more))):
+  match e:
+    case None{}:
+      h => Unit{}
+    case Some{state.User{key, coin}}:
+      h => Unit{}
+    case Some{state.Cont{coin, main, stat}}:
+      h => h
+    case Some{state.Busy{}}:
+      h => Unit{}
+
+# The reward and the fees put to the miner's entry, and the state kept,
+# as Chain.apply.end does it: the marks stay right.
+def Reward.right(
+  +root: state.Tree,
+  +mine: hash.Hash,
+  +more: word.U64,
+  +hr: laws.Tree.right(root)
+) -> laws.Tree.right(
+  state.Tree.kept(
+    state.State.set(
+      root, mine, chain.Entry.gain(state.State.get(root, mine), mine, more)
+    )
+  )
+):
+  +had = state.State.get(root, mine)
+  +to = chain.Entry.gain(had, mine, more)
+  +hb = Entry.gain_right(had, mine, more)(Tree.right.get(root, mine, hr))
+  Tree.right.kept(
+    state.State.set(root, mine, to), Tree.right.put(root, mine, to, hr, hb)
+  )
+
+def laws.block_right(
+  txns,
+  c,
+  place,
+  i,
+  net,
+  high,
+  book,
+  root,
+  sum,
+  spent,
+  whys,
+  left,
+  after,
+  fees,
+  used,
+  said,
+  mine,
+  more
+):
+  +hr => reached => Reward.right(
+    after,
+    mine,
+    more,
+    (
+      %reached : Afters.right(_)
+      Txns.right(
+        txns, c, place, i, net, high, chain.After{book, root, sum, spent, whys}
+      )(hr)
+    )
+  )
 
 # walk_grows: a head put on a walk. With the peer opened, each of the five
 # is read off the peer that the put builds.

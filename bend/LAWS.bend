@@ -757,42 +757,48 @@ def Tree.right(t: state.Tree) -> Data:
       -sides: Data = +Sigma<Tree.right(zero), _ => Tree.right(one)>
       +Sigma<Age.says(age, n), _ => sides>
 
-# A Tx keeps the marks of the state right: applied to a state whose
-# marks are right, a valid Tx leaves one whose marks are right, whether
-# its body ran or failed. Every value that the body's run holds has
-# right marks: what a step gave, the state of each main that waits, each
-# contract's state as it is read from the tree and as it is put back,
-# and the body's own; and the keep at the Tx's end counts each new leaf
-# and node as it weighs. The empty state's marks are right. It is said
-# of one Tx: that every state of a chain is right, the fold of this law
-# over a block's Txs and over the blocks, is not said here. Else a Tx
-# could leave a value, or a count, that the next Tx's size denies.
-law tx_right:
+# A block keeps the marks of the state right: applied to a state whose
+# marks are right, a block's Txs in their order (Txns.apply), each one
+# valid, whether its body ran or failed, and then the reward and the
+# fees put to the miner's entry and the state kept, as Chain.apply.end
+# does it, leave a state whose marks are right. A Tx keeps them: every
+# value that a body's run holds has right marks (what a step gave, the
+# state of each main that waits, each contract's state as it is read
+# from the tree and as it is put back, and the body's own), and the keep
+# at a Tx's end counts each new leaf and node as it weighs. A block that
+# holds a Tx that is not valid is not valid: Txns.apply gives nothing,
+# and the state stays as it was. It is said of one block from a state
+# whose marks are right: that every state of a chain is right, the fold
+# of this law over the blocks, is not said here. Else a Tx could leave a
+# value, or a count, that the next Tx's size denies.
+law block_right:
+  for +txns: List<&2, tx.Tx>
+  for +c: chain.Chain
+  for +place: U32
+  for +i: Nat
   for +net: tx.Net
+  for +high: word.U64
   for +book: vm.Vm
   for +root: state.Tree
-  for +from: hash.Hash
-  for +next: hash.Hash
-  for +fees: word.U64
-  for +work: word.U64
-  for +size: word.U64
-  for +salt: word.U64
-  for +body: bytes.Bytes
-  for +link: word.Vec(hash.Hash, 32n)
-  for +name: hash.Hash
-  for +high: word.U64
-  for +kept: hash.Hash
+  for +sum: word.U64
+  for +spent: word.U64
+  for +whys: List<&2, String>
   for +left: vm.Vm
   for +after: state.Tree
-  for +why: String
-  for +rest: Nat
-  -s: sign.Sign = sign.Sign{link}
-  -t: tx.Tx = tx.Tx{from, next, fees, work, size, salt, body, s, name}
-  -Out: Type = Result<&2, &2, String, exec.Land>
-  -land: exec.Land = exec.Land{left, after, why, rest}
-  -ran: Out = exec.Tx.apply(net, book, root, t, kept, high)
-  -lands: Type = {ran == Done{land} : Out}
-  (Tree.right(root) -> lands -> Tree.right(after))
+  for +fees: word.U64
+  for +used: word.U64
+  for +said: List<&2, String>
+  for +mine: hash.Hash
+  for +more: word.U64
+  -A: Type = Maybe<&2, chain.After>
+  -from: chain.After = chain.After{book, root, sum, spent, whys}
+  -to: chain.After = chain.After{left, after, fees, used, said}
+  -ran: A = chain.Txns.apply(txns, c, place, i, net, high, from)
+  -reached: Type = {ran == Some{to} : A}
+  -had: Maybe<&2, state.Entry> = state.State.get(after, mine)
+  -paid: state.Entry = chain.Entry.gain(had, mine, more)
+  -kept: state.Tree = state.Tree.kept(state.State.set(after, mine, paid))
+  (Tree.right(root) -> reached -> Tree.right(kept))
 
 # A Tx pays for the cells that it leaves: applied to a state whose marks
 # are right, a valid Tx leaves a state that weighs, by its shape (SPEC.md,
@@ -801,7 +807,7 @@ law tx_right:
 # or failed. The size of a valid Tx covers its own bytes, so the room is
 # what is left of the size over them, 16 bytes a cell, and never a wrap
 # of the subtraction. It is said of one Tx from a state whose marks are
-# right (tx_right), not of a chain. Else space would be had for nothing.
+# right, not of a chain. Else space would be had for nothing.
 law tx_pays:
   for +net: tx.Net
   for +book: vm.Vm
