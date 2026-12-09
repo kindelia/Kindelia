@@ -838,11 +838,15 @@ law chain_right:
 # the node counts is what the state weighs: its own walk of that state
 # within n cells (Tree.left) leaves exactly n less what the state weighs
 # by its shape, or nothing if the state weighs more; so the bound is not
-# met by counting less. It is said of a Tx whose
-# sender's entry is an account; of the chains that the steps make: that
-# a node holds no other chain is read in node.bend, and is not said
-# here; and it is a bound from above, not the exact count. Else space
-# would be had for nothing.
+# met by counting less. A Tx that lands has an account as its sender:
+# with no entry there, or one that is no account, Tx.apply fails (the
+# fee cannot be paid, and a block that holds the Tx is not valid), so no
+# Tx lands there and the law leaves none out; the state after the fee is
+# the one where that account holds its coin, read from the state, less
+# the fee, under its next key. It is said of the chains that the steps
+# make: that a node holds no other chain is read in node.bend, and is
+# not said here; and it is a bound from above, not the exact count. Else
+# space would be had for nothing.
 law chain_pays:
   for +net: tx.Net
   for +start: vm.Vm
@@ -866,8 +870,6 @@ law chain_pays:
   for +name: hash.Hash
   for +high: word.U64
   for +kept: hash.Hash
-  for +key: hash.Hash
-  for +coin: word.U64
   for +left: vm.Vm
   for +after: state.Tree
   for +why: String
@@ -884,9 +886,9 @@ law chain_pays:
   -reached: Type = {txns == Some{then} : A}
   -s: sign.Sign = sign.Sign{link}
   -t: tx.Tx = tx.Tx{from, next, fees, work, size, salt, body, s, name}
-  -Got: Type = Maybe<&2, state.Entry>
-  -user: state.Entry = state.User{key, coin}
-  -payer: Type = {state.State.get(root, from) == Some{user} : Got}
+  -got: Maybe<&2, state.Entry> = state.State.get(root, from)
+  -sender: state.Entry = Maybe.default(&2, state.Entry, got, state.Busy{})
+  -coin: word.U64 = Entry.coin(sender)
   -Out: Type = Result<&2, &2, String, exec.Land>
   -land: exec.Land = exec.Land{left, after, why, rest}
   -ran: Out = exec.Tx.apply(net, book, root, t, kept, high)
@@ -901,7 +903,7 @@ law chain_pays:
   -Left: Type = Maybe<&2, Nat>
   -walk: Left = state.Tree.left(root, n)
   -exact: Type = {walk == nanobend.Nat.left(n, Tree.weight(root)) : Left}
-  (reached -> (exact & (payer -> lands -> (covers & fits))))
+  (reached -> (exact & (lands -> (covers & fits))))
 
 # A run ends within its work: one that ends has left no more work than
 # it was given. Else a body could run past what its Tx paid.

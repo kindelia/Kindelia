@@ -72395,6 +72395,49 @@ def Tx.go_right(
     case Some{state.Busy{}}:
       Unit{}
 
+# A Tx that lands has an account as its sender: with no entry there, or
+# one that is no account, Tx.apply.go fails. So what holds of every
+# account holds of the entry that a Tx that landed read.
+def Tx.lands_payer(
+  +net: tx.Net,
+  +book: vm.Vm,
+  +root: state.Tree,
+  +t: tx.Tx,
+  +kept: hash.Hash,
+  +high: word.U64,
+  +fees: word.U64,
+  +size: word.U64,
+  got: Maybe<&2, state.Entry>,
+  -land: exec.Land,
+  -G: Maybe<&2, state.Entry> -> Type
+) -> (
+  {
+    exec.Tx.apply.go(net, book, root, t, kept, high, fees, size, got)
+    == Done{land}
+    : Result<&2, &2, String, exec.Land>
+  } ->
+  (@key: hash.Hash -> @coin: word.U64 -> G(Some{state.User{key, coin}})) ->
+  G(got)
+):
+  match got:
+    case None{}:
+      -G = G(None{})
+      -w = {"the account cannot pay the fee" : String}
+      e => k =>
+        Empty.absurd(G, Result.clash(&2, &2, String, exec.Land, w, land, e))
+    case Some{state.User{key, coin}}:
+      e => k => k(key)(coin)
+    case Some{state.Cont{coin, main, stat}}:
+      -G = G(Some{state.Cont{coin, main, stat}})
+      -w = {"the account cannot pay the fee" : String}
+      e => k =>
+        Empty.absurd(G, Result.clash(&2, &2, String, exec.Land, w, land, e))
+    case Some{state.Busy{}}:
+      -G = G(Some{state.Busy{}})
+      -w = {"the account cannot pay the fee" : String}
+      e => k =>
+        Empty.absurd(G, Result.clash(&2, &2, String, exec.Land, w, land, e))
+
 # A Tx pays for the cells that it leaves: applied to a state whose marks
 # are right, a valid Tx leaves a state that weighs no more than the
 # state after the fee and the cells that its size pays over its own
@@ -73621,8 +73664,6 @@ def laws.chain_pays(
   name,
   high,
   kept,
-  key,
-  coin,
   left,
   after,
   why,
@@ -73636,6 +73677,35 @@ def laws.chain_pays(
     : chain.After
   }
   +hs = Chain.right.state(c, Chain.made_right(net, start, moves))
+  -E = Maybe<&2, state.Entry>
+  +s = {sign.Sign{link} : sign.Sign}
+  +t = {tx.Tx{from, next, fees, work, size, salt, body, s, name} : tx.Tx}
+  -land = {exec.Land{left, after, why, rest} : exec.Land}
+  -Out = Result<&2, &2, String, exec.Land>
+  -ran = exec.Tx.apply(net, book, root, t, kept, high)
+  -bytes = word.U64.from_nat(tx.Tx.bytes(t))
+  -room = word.U64.size(word.U64.shrn(word.U64.sub(size, bytes), 4n))
+  -coin = {
+    x => laws.Entry.coin(Maybe.default(&2, state.Entry, x, state.Busy{}))
+    : E -> word.U64
+  }
+  -paid = {
+    x => state.State.set(
+      root, from, state.User{next, word.U64.sub(coin(x), fees)}
+    ) : E -> state.Tree
+  }
+  -T = {
+    x => (
+      {word.U64.is_lt(size, bytes) == False{} : Bool} &
+      {
+        Nat.is_le(
+          laws.Tree.weight(after), Nat.add(laws.Tree.weight(paid(x)), room)
+        ) == True{} : Bool
+      }
+    ) : E -> Type
+  }
+  -G = {x => ({state.State.get(root, from) == x : E} -> T(x)) : E -> Type}
+  -R = T(state.State.get(root, from))
   reached =>
     +hr = {
       (
@@ -73650,10 +73720,19 @@ def laws.chain_pays(
         }
         Tree.left_size(root, n)
       ),
-      payer => lands => Tx.pays(
-        net, book, root, from, next, fees, work, size, salt, body, link, name,
-        high, kept, key, coin, left, after, why, rest
-      )(hr)(payer)(lands)
+      lands => Equal.twice(Out, ran, Done{land}, R, lands)(
+        l => m =>
+          p = Tx.lands_payer(
+            net, book, root, t, kept, high, fees, size,
+            state.State.get(root, from), land, G
+          )(l)(
+            key => coin => payer => Tx.pays(
+              net, book, root, from, next, fees, work, size, salt, body, link,
+              name, high, kept, key, coin, left, after, why, rest
+            )(hr)(payer)(m)
+          )
+          p({==})
+      )
     )
 
 # The steps make chains past the chain of no block. From it, a stand
