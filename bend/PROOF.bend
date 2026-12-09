@@ -12641,6 +12641,28 @@ def Land.done_if(
       -G = {False{} == True{} : Bool}
       e => Empty.absurd(G, Result.clash(&2, &2, String, exec.Land, w, land, e))
 
+# A Bool.if that gave a Done, and that fails if its Bool is True, had it
+# False.
+def Land.fail_if(
+  c: Bool,
+  -w: String,
+  -yes: Unit -> Result<&2, &2, String, exec.Land>,
+  -land: exec.Land
+) -> (
+  {
+    word.Bool.if(Result<&2, &2, String, exec.Land>, c, u => Fail{w}, yes)
+    == Done{land}
+    : Result<&2, &2, String, exec.Land>
+  } ->
+  {c == False{} : Bool}
+):
+  match c:
+    case True{}:
+      -G = {True{} == False{} : Bool}
+      e => Empty.absurd(G, Result.clash(&2, &2, String, exec.Land, w, land, e))
+    case False{}:
+      e => {==}
+
 # If a Bool.if that is True on its Bool is True, the Bool is, or what it
 # gives else: what follows from each follows.
 def Bool.if_one(
@@ -12827,6 +12849,91 @@ def Tx.grows_of(
         Nat.is_le(_, most) == True{} : Bool
       }
       Tx.fits_le(root, code, paid, room)(fits)
+
+# The size of a valid Tx is no less than its own bytes: Tx.apply.go fails
+# a Tx whose size is less, so the room that the size pays over the bytes
+# is what is left of it, and no wrap.
+def Tx.covers(
+  +net: tx.Net,
+  +book: vm.Vm,
+  +root: state.Tree,
+  +from: hash.Hash,
+  +next: hash.Hash,
+  +fees: word.U64,
+  +work: word.U64,
+  +size: word.U64,
+  +salt: word.U64,
+  +body: bytes.Bytes,
+  +link: word.Vec(hash.Hash, 32n),
+  +name: hash.Hash,
+  +high: word.U64,
+  +kept: hash.Hash,
+  +key: hash.Hash,
+  +coin: word.U64,
+  -land: exec.Land
+) -> (
+  {
+    state.State.get(root, from)
+    == Some{state.User{key, coin}}
+    : Maybe<&2, state.Entry>
+  } ->
+  {
+    exec.Tx.apply(
+      net,
+      book,
+      root,
+      tx.Tx{from, next, fees, work, size, salt, body, sign.Sign{link}, name},
+      kept,
+      high
+    )
+    == Done{land}
+    : Result<&2, &2, String, exec.Land>
+  } ->
+  {
+    word.U64.is_lt(
+      size,
+      word.U64.from_nat(
+        tx.Tx.bytes(
+          tx.Tx{
+            from, next, fees, work, size, salt, body, sign.Sign{link}, name
+          }
+        )
+      )
+    ) == False{} : Bool
+  }
+):
+  -L = exec.Land
+  -R = Result<&2, &2, String, L>
+  +s = {sign.Sign{link} : sign.Sign}
+  +t = {tx.Tx{from, next, fees, work, size, salt, body, s, name} : tx.Tx}
+  +bytes = word.U64.from_nat(tx.Tx.bytes(t))
+  +small = word.U64.is_lt(size, bytes)
+  -G = {word.U64.is_lt(size, bytes) == False{} : Bool}
+  -P = {r => ({r == Done{land} : R} -> G) : R -> Type}
+  -w1 = {"the account cannot pay the fee" : String}
+  -w2 = {"size is less than the bytes of the transaction" : String}
+  -w3 = {"the signature is not of the account's key" : String}
+  -no1 = {u => Fail{w1} : Unit -> R}
+  -no3 = {u => Fail{w3} : Unit -> R}
+  -c = tx.Tx.signed(net, t, kept, key)
+  -ran = {u => Done{exec.Tx.apply.paid(book, root, t, high, coin)} : Unit -> R}
+  -sig = {u => word.Bool.if(R, c, ran, no3) : Unit -> R}
+  -fit = {u => word.Bool.if(R, small, u => Fail{w2}, sig) : Unit -> R}
+  -go = exec.Tx.apply.go(net, book, root, t, kept, high, fees, size)
+  payer => lands =>
+    p = Bool.if_both(
+      R,
+      word.U64.is_lt(coin, fees),
+      no1,
+      fit,
+      P,
+      e => Empty.absurd(G, Result.clash(&2, &2, String, L, w1, land, e)),
+      Land.fail_if(small, w2, sig, land)
+    )
+    p((
+      %payer : {go(_) == Done{land} : R}
+      lands
+    ))
 
 # A Tx grew the state by no more cells than its size pays, 16 bytes each,
 # over its own bytes, whether its body ran or failed: by the count that
@@ -72293,26 +72400,45 @@ def laws.tx_pays(
   -weight = laws.Tree.weight
   -most = Nat.add(weight(paid), room)
   -Fits = {Nat.is_le(weight(after), most) == True{} : Bool}
+  -Covers = {word.U64.is_lt(size, bytes) == False{} : Bool}
+  -Both = {Covers & Fits : Type}
+  -Got = Maybe<&2, state.Entry>
+  -user = {state.User{key, coin} : state.Entry}
+  -had = state.State.get(root, from)
   -Out = Result<&2, &2, String, exec.Land>
   -land = {exec.Land{left, after, why, rest} : exec.Land}
   -ran = exec.Tx.apply(net, book, root, t, kept, high)
-  +hr => payer => lands => Equal.twice(Out, ran, Done{land}, Fits, lands)(
-    right => grows =>
-      ha = Tree.right.size(
-        after,
-        laws.tx_right(
-          net, book, root, from, next, fees, work, size, salt, body, link,
-          name, high, kept, left, after, why, rest
-        )(hr)(right)
+  +hr => payer => lands =>
+    Equal.twice(Got, had, Some{user}, Both, payer)(p1 => p2 =>
+      Equal.twice(Out, ran, Done{land}, Both, lands)(right => both =>
+        Equal.twice(Out, ran, Done{land}, Both, both)(grows => covers =>
+          ha = Tree.right.size(
+            after,
+            laws.tx_right(
+              net, book, root, from, next, fees, work, size, salt, body, link,
+              name, high, kept, left, after, why, rest
+            )(hr)(right)
+          )
+          hp = Tree.right.size(
+            paid, Tree.right.put(root, from, to, hr, Unit{})
+          )
+          (
+            Tx.covers(
+              net, book, root, from, next, fees, work, size, salt, body, link,
+              name, high, kept, key, coin, land
+            )(p1)(covers),
+            (
+              %ha : {Nat.is_le(_, most) == True{} : Bool}
+              %hp : {Nat.is_le(cells, Nat.add(_, room)) == True{} : Bool}
+              Tx.grows(
+                net, book, root, from, next, fees, work, size, salt, body,
+                link, name, high, kept, key, coin, left, after, why, rest
+              )(p2)(grows)
+            )
+          )
+        )
       )
-      hp = Tree.right.size(paid, Tree.right.put(root, from, to, hr, Unit{}))
-      %ha : {Nat.is_le(_, most) == True{} : Bool}
-      %hp : {Nat.is_le(cells, Nat.add(_, room)) == True{} : Bool}
-      Tx.grows(
-        net, book, root, from, next, fees, work, size, salt, body, link, name,
-        high, kept, key, coin, left, after, why, rest
-      )(payer)(grows)
-  )
+    )
 
 # walk_grows: a head put on a walk. With the peer opened, each of the five
 # is read off the peer that the put builds.

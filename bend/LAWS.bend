@@ -798,8 +798,10 @@ law tx_right:
 # are right, a valid Tx leaves a state that weighs, by its shape (SPEC.md,
 # section 5), no more than the state after the fee and the cells that the
 # Tx's size pays, 16 bytes each, over its own bytes, whether its body ran
-# or failed. It is said of one Tx from a state whose marks are right
-# (tx_right), not of a chain. Else space would be had for nothing.
+# or failed. The size of a valid Tx covers its own bytes, so the room is
+# what is left of the size over them, 16 bytes a cell, and never a wrap
+# of the subtraction. It is said of one Tx from a state whose marks are
+# right (tx_right), not of a chain. Else space would be had for nothing.
 law tx_pays:
   for +net: tx.Net
   for +book: vm.Vm
@@ -835,8 +837,9 @@ law tx_pays:
   -bytes: word.U64 = word.U64.from_nat(tx.Tx.bytes(t))
   -room: Nat = word.U64.size(word.U64.shrn(word.U64.sub(size, bytes), 4n))
   -most: Nat = Nat.add(Tree.weight(paid), room)
+  -covers: Type = {word.U64.is_lt(size, bytes) == False{} : Bool}
   -fits: Type = {Nat.is_le(Tree.weight(after), most) == True{} : Bool}
-  (Tree.right(root) -> payer -> lands -> fits)
+  (Tree.right(root) -> payer -> lands -> (covers & fits))
 
 # A run ends within its work: one that ends has left no more work than
 # it was given. Else a body could run past what its Tx paid.
