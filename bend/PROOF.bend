@@ -29709,6 +29709,247 @@ def laws.tx_counts(n, data, from):
   was => q =>
     Node.read_fresh(n, data, from, node.Pend.read(n, data), was, q)
 
+# The mark after a tick
+# ---------------------
+
+# Txs counted in a block leave its mark as it was.
+def Draft.adds_stale(txs: Pool(), d: node.Draft) -> {
+  node.Draft.stale(node.Draft.adds(txs, d)) == node.Draft.stale(d) : Bool
+}:
+  match txs d:
+    case Nil{} node.Draft{b, w, z, x, o}:
+      {==}
+    case p <> txs node.Draft{b, w, z, x, o}:
+      +t = node.Pend.tx(p)
+      Draft.adds_stale(
+        txs,
+        node.Draft.add(
+          node.Draft{b, w, z, x, o}, tx.Tx.work(t), node.Tx.size(t)
+        )
+      )
+
+# A node with another pool has the block's mark; and with another reason.
+def Node.pool_unmarked(n: node.Node, -pool: Pool()) -> (
+  Node.Unmarked(n) ->
+  Node.Unmarked(node.Node.set.pool(n, pool))
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+def Node.why_unmarked(n: node.Node, -why: String) -> (
+  Node.Unmarked(n) ->
+  Node.Unmarked(node.Node.set.why(n, why))
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+# A node whose block takes a unit has the block's mark.
+def Node.landed_unmarked(
+  n: node.Node,
+  -from: hash.Hash,
+  -last: hash.Hash,
+  -book: vm.Vm,
+  -root: state.Tree,
+  txs: Pool(),
+  -why: String
+) -> (
+  Node.Unmarked(n) ->
+  Node.Unmarked(Node.landed(n, from, last, book, root, txs, why))
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, d, _, _, _, _, _}:
+      was => Equal.trans(
+        Bool,
+        node.Draft.stale(node.Draft.adds(txs, d)),
+        node.Draft.stale(d),
+        False{},
+        Draft.adds_stale(txs, d),
+        was
+      )
+
+# What Node.pack.took gives is not marked, if what follows it is not.
+def Node.took_unmarked(
+  +n: node.Node,
+  u: node.Bid,
+  +lost: word.U128,
+  -rest: node.Node -> word.U128 -> node.Node,
+  land: Result<&2, &2, hash.Hash, exec.Land>,
+  h: @m: node.Node -> @l: word.U128 -> Node.Unmarked(m) ->
+    Node.Unmarked(rest(m)(l))
+) -> (
+  Node.Unmarked(n) ->
+  Node.Unmarked(
+    node.Node.pack.took(
+      n, u, lost, rest, node.Node.pack.txs(node.Node.get.pool(n), u), land
+    )
+  )
+):
+  match u land:
+    case node.Bid{from, last, fees, work, room, +many, out, late} Fail{+name}:
+      +bit = Bool.pick(U32, many, 1, 2)
+      +pool = node.Pool.late(node.Node.get.pool(n), name, bit)
+      more = word.U128.add(lost, node.Pool.share(work, room))
+      was => h(node.Node.set.pool(n, pool))(
+        Bool.pick(word.U128, many, more, lost)
+      )(Node.pool_unmarked(n, pool)(was))
+    case node.Bid{+from, +last, _, _, _, _, _, _} Done{exec.Land{b, r, y, _}}:
+      +txs = node.Bid.txs(node.Node.get.pool(n), from, last)
+      was => h(Node.landed(n, from, last, b, r, txs, y))(lost)(
+        Node.landed_unmarked(n, from, last, b, r, txs, y)(was)
+      )
+
+# And Node.pack.put.
+def Node.best_unmarked(
+  +n: node.Node,
+  +lost: word.U128,
+  -rest: node.Node -> word.U128 -> node.Node,
+  best: Maybe<&2, node.Bid>,
+  h: @m: node.Node -> @l: word.U128 -> Node.Unmarked(m) ->
+    Node.Unmarked(rest(m)(l))
+) -> (
+  Node.Unmarked(n) ->
+  Node.Unmarked(node.Node.pack.put(n, lost, rest, best))
+):
+  match best:
+    case None{}:
+      was => was
+    case Some{+u}:
+      +c = node.Node.get.chain(n)
+      +txs = node.Node.pack.txs(node.Node.get.pool(n), u)
+      land = node.Bid.land(
+        txs,
+        node.Node.get.home(n),
+        node.Node.height(n),
+        exec.Land{chain.Chain.book(c), chain.Chain.state(c), "", 0n}
+      )
+      was => Node.took_unmarked(n, u, lost, rest, land, h)(was)
+
+# And Node.pack.go, with all the units that it takes; so Node.pack.
+def Node.pack_unmarked(turns: Nat, +n: node.Node, +lost: word.U128) -> (
+  Node.Unmarked(n) ->
+  Node.Unmarked(node.Node.pack.go(turns, n, lost))
+):
+  match turns:
+    case 0n:
+      was => was
+    case 1n+turns:
+      +d = node.Node.get.draft(n)
+      best = node.Node.pack.best(
+        node.Node.get.pool(n),
+        Nil{},
+        node.Draft.work(d),
+        node.Draft.size(d),
+        lost,
+        None{}
+      )
+      -rest = {
+        m => l => node.Node.pack.go(turns, m, l)
+        : node.Node -> word.U128 -> node.Node
+      }
+      was => Node.best_unmarked(
+        n, lost, rest, best, m => l => q => Node.pack_unmarked(turns, m, l)(q)
+      )(was)
+
+def Node.mine_unmarked(+n: node.Node, mine: Maybe<&2, hash.Hash>) -> (
+  Node.Unmarked(n) ->
+  Node.Unmarked(node.Node.fill.pack(n, mine))
+):
+  match mine:
+    case None{}:
+      was => was
+    case Some{addr}:
+      turns = List.length(&2, node.Pend, node.Node.get.pool(n))
+      was => Node.pack_unmarked(
+        1n+Nat.mul(3n, turns), n, word.U128.wide(word.U64.zero(), 0n)
+      )(was)
+
+# A node that hands the block to its miners has the block's mark.
+def Node.job_go_unmarked(
+  n: node.Node, mine: Maybe<&2, hash.Hash>, stale: Bool
+) -> (
+  Node.Unmarked(n) ->
+  Node.Unmarked(node.Node.job.go(n, mine, stale))
+):
+  match n mine stale:
+    case node.Node{_, _, _, _, _, _, node.Draft{b, w, z, x, o}, _, _, _, _,
+      _} Some{mine} False{}:
+      was => was
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _} Some{mine} True{}:
+      was => was
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _} None{} False{}:
+      was => was
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _} None{} True{}:
+      was => was
+
+def Node.job_unmarked(+n: node.Node) -> (
+  Node.Unmarked(n) ->
+  Node.Unmarked(node.Node.job(n))
+):
+  Node.job_go_unmarked(
+    n, node.Node.get.mine(n), node.Draft.stale(node.Node.get.draft(n))
+  )
+
+# A block that starts has no mark.
+def Node.none_unmarked(n: node.Node) -> Node.Unmarked(
+  node.Node.set.draft(n, node.Draft.none(node.Node.get.draft(n)))
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, node.Draft{b, w, z, x, o}, _, _, _, _,
+      _}:
+      {==}
+
+# So the block that Node.fill.end builds has none, of any node; nor the
+# one that Node.fill builds.
+def Node.end_unmarked(+n: node.Node) -> Node.Unmarked(node.Node.fill.end(n)):
+  +d = node.Draft.none(node.Node.get.draft(n))
+  +m = node.Node.set.draft(n, d)
+  +p = node.Node.fill.pack(m, node.Node.get.mine(m))
+  Node.job_unmarked(node.Node.set.why(p, ""))(
+    Node.why_unmarked(p, "")(
+      Node.mine_unmarked(m, node.Node.get.mine(m))(Node.none_unmarked(n))
+    )
+  )
+
+def Node.go_unmarked(+n: node.Node, +was: U32, stood: chain.Chain & Bool) ->
+  Node.Unmarked(node.Node.fill.go(n, was, stood)):
+  match stood:
+    case (+c, ok):
+      +turns = U32.to_nat(chain.Chain.size(c))
+      +left = node.Node.fill.left(turns, c, was, Nil{})
+      +m = node.Node.fill.back(left, node.Node.set.chain(n, c), 0n)
+      +pool = node.Node.get.pool(m)
+      Node.end_unmarked(node.Node.fill.keep(pool, node.Node.set.pool(m, Nil{})))
+
+def Node.fill_unmarked(+n: node.Node, was: U32) ->
+  Node.Unmarked(node.Node.fill(n, was)):
+  +c = node.Node.get.chain(n)
+  stood = chain.Chain.stand(node.Node.get.home(n), c, chain.Chain.tip(c))
+  Node.go_unmarked(n, was, stood)
+
+# A tick that finds the block marked builds it again; one that does not
+# hands it as it is.
+def laws.tick_fills(n):
+  +a = node.Node.tick.tell(n, chain.Chain.tip(node.Node.get.chain(n)))
+  +b = node.Node.tick.hello(node.Net.peers(node.Node.get.net(a)), a)
+  +m = node.Node.held(node.Node.tick.seek(b))
+  +best = chain.Chain.tip(node.Node.get.chain(m))
+  +stale = node.Draft.stale(node.Node.get.draft(m))
+  -N = node.Node
+  -P = {
+    s => Node.Unmarked(
+      word.Bool.if(N, s, u => node.Node.fill(m, best), u => node.Node.job(m))
+    )
+    : Bool -> Type
+  }
+  Bool.case(
+    stale,
+    P,
+    e => Node.fill_unmarked(m, best),
+    e => Node.job_unmarked(m)(Equal.sym(Bool, False{}, stale, e))
+  )
+
 # The name of a Tx read
 # ---------------------
 

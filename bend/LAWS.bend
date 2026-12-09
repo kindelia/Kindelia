@@ -1519,6 +1519,15 @@ law tx_counts:
   -given: N = Pair.fst(N, Bool, node.Node.tx(n, data, from))
   (Laws.fresh(n) -> Laws.fresh(given))
 
+# The block being built after a tick is not marked as old: a tick that
+# finds it marked builds it again (Node.fill, which starts the block with
+# no mark), and one that does not leaves the mark as it was. That the Tx
+# that marked the block is in the one built again is not said here.
+law tick_fills:
+  for +n: node.Node
+  -d: node.Draft = node.Node.get.draft(node.Node.tick(n))
+  {node.Draft.stale(d) == False{} : Bool}
+
 # A head put on a peer's walk leaves the walk with that head's hash at its
 # end, a head more, a block more, the head's time, and the head's work
 # more. The next head is checked against the walk's height and last time:
