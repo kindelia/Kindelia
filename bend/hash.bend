@@ -32,7 +32,6 @@ type Hash is Data:
 # Constants
 # ---------
 
-# The low and the high half of round i's constant.
 def KECCAK_ROUND(i: Nat) -> U32 & U32:
   match i:
     case 0n:
@@ -380,12 +379,10 @@ def Keccak.keccak(a: Array<U32>) -> Array<U32>:
     0, 0, 0, 0, 0, 0
   )
 
-# Slot i mixed with v.
 def Keccak.mix(r: Array<U32> & U32, i: U32, v: U32) -> Array<U32>:
   (a, w) = r
   a[i] <- U32.xor(w, v)
 
-# The state with v mixed into its byte i: state[i] ^= v.
 def Keccak.byte(a: Array<U32>, +i: U32, v: U32) -> Array<U32>:
   +s = (i >> 2n : U32)
   n = U32.to_nat((8 * (i .&. 3) : U32))
@@ -394,7 +391,6 @@ def Keccak.byte(a: Array<U32>, +i: U32, v: U32) -> Array<U32>:
 # Hash
 # ----
 
-# The hash of 32 zeros: the C's (Hash){0}.
 def Hash.zero() -> Hash:
   Hash{word.U64.zero(), word.U64.zero(), word.U64.zero(), word.U64.zero()}
 
@@ -413,8 +409,6 @@ def Hash.lanes(
       +j = (i - 1 : U32)
       Hash.lanes(p, j, a[j], v, b, c, d, e, f, g)
 
-# The state with the last bytes of data, under four, taken in at byte i,
-# and the pads 0x06 and 0x80; then what `out` makes of it.
 def Hash.soak.end(
   out: Array<U32> -> Hash, data: bytes.Bytes, +i: U32, a: Array<U32>
 ) -> Hash:
@@ -442,8 +436,6 @@ def Hash.soak(
     case data left:
       Hash.soak.end(out, data, (4 * i : U32), a)
 
-# The hash of a state that holds all its bytes and pads: the last
-# permutation, and its first 8 slots.
 def Hash.out(a: Array<U32>) -> Hash:
   a = Keccak.keccak(a)
   Hash.lanes(7n, 7, a[7], 0, 0, 0, 0, 0, 0, 0)
@@ -460,8 +452,6 @@ def Hash.again.lane(a: Array<U32>, +i: U32, x: word.U64) -> Array<U32>:
       a = Keccak.mix(a[i], i, lo)
       Keccak.mix(a[j], j, hi)
 
-# What `out` makes of the state of a hash's 32 bytes: its four numbers
-# mixed into the first four lanes, with no byte between, and the pads.
 def Hash.again.with(out: Array<U32> -> Hash, h: Hash) -> Hash:
   match h:
     case Hash{a, b, c, d}:
@@ -471,7 +461,6 @@ def Hash.again.with(out: Array<U32> -> Hash, h: Hash) -> Hash:
       s = Hash.again.lane(s, 6, d)
       out(Keccak.byte(Keccak.byte(s, 32, 6), 135, 128))
 
-# The hash of a hash's 32 bytes.
 def Hash.again(h: Hash) -> Hash:
   Hash.again.with(a => Hash.out(a), h)
 
@@ -482,7 +471,6 @@ def Hash.same(x: Hash, y: Hash) -> Bool:
       j = word.U64.is_eq(c, g) && word.U64.is_eq(d, h)
       i && j
 
-# The i-th of a hash's four numbers.
 def Hash.numb(h: Hash, i: Nat) -> word.U64:
   match h i:
     case Hash{a, b, c, d} 0n:
@@ -502,29 +490,41 @@ def Hash.word(h: Hash) -> Word(256n):
       w = word.Word.join(64n, 128n, word.U64.word(b), w)
       word.Word.join(64n, 192n, word.U64.word(a), w)
 
+def Hash.bit.of(x: word.U64, +j: Nat, in: Bool) -> Bool:
+  match x:
+    case word.U64{U32{lo}, U32{hi}}:
+      w = Bool.pick(Word(32n), Nat.is_lt(j, 32n), lo, hi)
+      in && word.Word.bit(32n, w, Nat.mod(j, 32n))
+
 # The i-th bit of a hash, from its first byte's low bit: False past its
-# last.
-def Hash.bit(h: Hash, i: Nat) -> Bool:
-  word.Word.bit(256n, Hash.word(h), i)
+# last. It is a bit of one of the hash's four numbers, read there: the
+# word of 256 bits (Hash.word) is not made, which is a cell a bit past
+# its first 32.
+def Hash.bit(h: Hash, +i: Nat) -> Bool:
+  match h:
+    case Hash{a, b, c, d}:
+      lo = Bool.pick(word.U64, Nat.is_lt(i, 64n), a, b)
+      hi = Bool.pick(word.U64, Nat.is_lt(i, 192n), c, d)
+      x = Bool.pick(word.U64, Nat.is_lt(i, 128n), lo, hi)
+      Hash.bit.of(x, Nat.mod(i, 64n), Nat.is_lt(i, 256n))
+
+def Bytes.put_hash(h: Hash, rest: bytes.Bytes) -> bytes.Bytes:
+  match h:
+    case Hash{a, b, c, d}:
+      rest = bytes.Bytes.put_u64(d, rest)
+      rest = bytes.Bytes.put_u64(c, rest)
+      rest = bytes.Bytes.put_u64(b, rest)
+      bytes.Bytes.put_u64(a, rest)
 
 def Bytes.push_hash(b: bytes.Bytes, h: Hash) -> bytes.Bytes:
-  match h:
-    case Hash{a, b4, c, d}:
-      b = bytes.Bytes.push_u64(b, a)
-      b = bytes.Bytes.push_u64(b, b4)
-      b = bytes.Bytes.push_u64(b, c)
-      bytes.Bytes.push_u64(b, d)
+  bytes.Bytes.push(b, Bytes.put_hash(h, bytes.BNil{}))
 
-# The hash of a hash and the number after it: 40 bytes.
 def Hash.with(h: Hash, n: word.U64) -> Hash:
   Hash.of(bytes.Bytes.push_u64(Bytes.push_hash(bytes.BNil{}, h), n))
 
-# The 32 bytes of a hash.
 def Hash.bytes(h: Hash) -> word.Vec(word.Byte, 32n):
   bytes.Bytes.vec(32n, Bytes.push_hash(bytes.BNil{}, h))
 
-# The hash that the next 32 bytes are; if there are not as many, the
-# reading is Over from then on, and the hash is 32 zeros, as the C's.
 def Reader.hash() -> bytes.Read(Hash):
   do bytes.Read<Hash>:
     a : word.U64 <- bytes.Reader.u64
@@ -534,7 +534,6 @@ def Reader.hash() -> bytes.Read(Hash):
     bad : Bool <- bytes.Reader.bad
     return Bool.pick(Hash, bad, Hash.zero(), Hash{a, b, c, d})
 
-# A hash as 64 hex digits.
 def Hash.text(h: Hash) -> String:
   bytes.Hex.show(Bytes.push_hash(bytes.BNil{}, h))
 

@@ -51,8 +51,6 @@ import ./http.bend as http
 type Opt is Data:
   Opt{name: String, value: Maybe<&2, String>}
 
-# A command's options, its words that are no option, each --peer, the
-# cells that its Tx may add to the state, and the work that it asks.
 type Args is Data:
   Args{
     opts: List<&2, Opt>,
@@ -61,6 +59,15 @@ type Args is Data:
     cells: word.U64,
     work: word.U64
   }
+
+def Laid() -> Type:
+  File & chain.Chain & Nat
+
+def Copy() -> Type:
+  File & File & Bool
+
+def Node.Web() -> Type:
+  Listener & List<&1, http.Conn>
 
 # Constants
 # ---------
@@ -96,7 +103,6 @@ def ON() -> String:
 def TEST_LEVEL() -> word.U64:
   word.U64{21, 0}
 
-# A body's type line, and its last step: Done.
 def BODY_HEAD() -> String:
   String.concat([
     "S = ",
@@ -125,7 +131,6 @@ def BODY_TAIL() -> String:
     "-x. -(-$, -$);\n};\n"
   ])
 
-# The options, as a command line with none leaves them.
 def OPTS() -> List<&2, Opt>:
   [
     Opt{"--dir", Some{".chain"}},
@@ -146,7 +151,6 @@ def OPTS() -> List<&2, Opt>:
 # Opt
 # ---
 
-# The option of a name: None if there is none.
 def Opt.find(opts: List<&2, Opt>, +name: String) -> Maybe<&2, Opt>:
   match opts:
     case Nil{}:
@@ -169,11 +173,12 @@ def Opt.value(o: Maybe<&2, Opt>) -> Maybe<&2, String>:
 def Opt.text(opts: List<&2, Opt>, name: String) -> Maybe<&2, String>:
   Opt.value(Opt.find(opts, name))
 
-def Opt.numb(opts: List<&2, Opt>, name: String) -> word.U64:
-  text = Maybe.default(&2, String, Opt.text(opts, name), "")
-  word.U64.numb(text, 10)
+def Opt.word(opts: List<&2, Opt>, name: String) -> String:
+  Maybe.default(&2, String, Opt.text(opts, name), "")
 
-# The options with this value for a name.
+def Opt.numb(opts: List<&2, Opt>, name: String) -> word.U64:
+  word.U64.numb(Opt.word(opts, name), 10)
+
 def Opt.set(opts: List<&2, Opt>, +name: String, +value: String) ->
   List<&2, Opt>:
   match opts:
@@ -212,23 +217,19 @@ def Args.work(a: Args) -> word.U64:
     case Args{opts, word, peer, cells, work}:
       work
 
-# The word i of a command: "" if it has none.
 def Args.at(a: Args, i: Nat) -> String:
   Maybe.default(&2, String, List.get(&2, String, Args.word(a), i), "")
 
-# a with the cells that its Tx may add, and the work that it asks.
 def Args.ask(a: Args, cells: word.U64, work: word.U64) -> Args:
   match a:
     case Args{opts, word, peer, _, _}:
       Args{opts, word, peer, cells, work}
 
-# a with one more word.
 def Args.read.word(a: Args, w: String) -> Args:
   match a:
     case Args{opts, word, peer, cells, work}:
       Args{opts, List.append(&2, String, word, [w]), peer, cells, work}
 
-# a with the value of an option, which is one more peer if it is --peer.
 def Args.read.set(a: Args, +name: String, +value: String) -> Args:
   match a:
     case Args{opts, word, +peer, cells, work}:
@@ -293,7 +294,6 @@ def Args.read(argv: List<&2, String>) -> Result<&2, &2, String, Args>:
 # String
 # ------
 
-# The text after the first place where `key` is in it: None if nowhere.
 def String.after(text: String, +key: String) -> Maybe<&2, String>:
   match text:
     case SNil{}:
@@ -307,26 +307,12 @@ def String.after(text: String, +key: String) -> Maybe<&2, String>:
         u => String.after(t, key)
       )
 
-# The text after a char, if it starts with it.
 def String.skip(text: String, c: U32) -> String:
   match text:
     case SNil{}:
       SNil{}
     case SCon{+h, +t}:
       Bool.pick(String, U32.is_eq(Char.to_u32(h), c), t, SCon{h, t})
-
-# A text up to its first 0, as the C reads one.
-def String.cut(text: String) -> String:
-  match text:
-    case SNil{}:
-      SNil{}
-    case SCon{Chr{+n}, t}:
-      word.Bool.if(
-        String,
-        U32.is_eq(n, 0),
-        u => SNil{},
-        u => SCon{Chr{n}, String.cut(t)}
-      )
 
 # Node
 # ----
@@ -406,7 +392,7 @@ def Node.network.file(
 # asked for, or else a new test network that starts now.
 def Node.network(a: Args, zero: word.U64) -> IO(tx.Net):
   +opts = Args.opts(a)
-  +dir = Maybe.default(&2, String, Opt.text(opts, "--dir"), "")
+  +dir = Opt.word(opts, "--dir")
   +path = String.append(dir, "/net")
   do IO<tx.Net>:
     file : Maybe<&2, bytes.Bytes> <- bytes.Bytes.load(path)
@@ -420,7 +406,6 @@ def Node.run.chain.end(c: chain.Chain, path: String, ok: Bool) ->
     case True{}:
       IO.pure(chain.Chain, c)
 
-# Says, on /dev/stderr, how many bytes a start cuts off the file, if any.
 def Node.run.chain.cut(path: String, cut: Nat) -> IO(Bool):
   match cut:
     case 0n:
@@ -431,16 +416,6 @@ def Node.run.chain.cut(path: String, cut: Nat) -> IO(Bool):
       line = bytes.Bytes.print(bytes.BNil{}, line)
       bytes.Bytes.save("/dev/stderr", "a", line)
 
-# A chain as its file is read: the open file, the chain of the records
-# taken so far, and their bytes.
-def Laid() -> Type:
-  File & chain.Chain & Nat
-
-# The two files of a copy, and whether every byte went.
-def Copy() -> Type:
-  File & File & Bool
-
-# n bytes read from a file, whole: None if it gave fewer.
 def Node.run.chain.some(
   +n: U32, read: File & Result<&1, &1, U32 & String, List<&2, U32>>
 ) -> File & Maybe<&2, bytes.Bytes>:
@@ -464,7 +439,6 @@ def Node.run.chain.read.if(file: File, +n: U32, none: Bool) ->
           File.read_bytes(file, n)
         return Node.run.chain.some(n, read)
 
-# The file's next n bytes: None if it has fewer.
 def Node.run.chain.read(file: File, +n: U32) ->
   IO(File & Maybe<&2, bytes.Bytes>):
   Node.run.chain.read.if(file, n, U32.is_eq(n, 0))
@@ -612,7 +586,6 @@ def Node.run.chain.copy.go(
           File.write_bytes(to, bytes.Bytes.list(b))
         Node.run.chain.copy.wrote(left, from, wrote, rest)
 
-# Copies the next `left` bytes of `from` to `to`, 65,536 at a time.
 def Node.run.chain.copy(turns: Nat, +left: Nat, from: File, to: File) ->
   IO(Copy()):
   match turns:
@@ -663,7 +636,6 @@ def Node.run.chain.move.from(
         file : Result<&1, &1, U32 & String, File> <- File.open(to, "w")
         Node.run.chain.move.to(size, from, file)
 
-# Writes the first `size` bytes of the file at `from` as the file at `to`.
 def Node.run.chain.move(size: Nat, from: String, to: String) -> IO(Bool):
   do IO<Bool>:
     file : Result<&1, &1, U32 & String, File> <- File.open(from, "r")
@@ -760,12 +732,10 @@ def Node.run.chain(home: tx.Net, +path: String, now: word.U64) ->
 def Node.run.mine.of(mine: Maybe<&2, hash.Hash>) -> IO(Maybe<&2, hash.Hash>):
   match mine:
     case None{}:
-      why = String.append("--mine takes an address: ", "64 hex digits")
-      bytes.die(Maybe<&2, hash.Hash>, why)
+      bytes.die(Maybe<&2, hash.Hash>, "--mine takes an address: 64 hex digits")
     case Some{mine}:
       IO.pure(Maybe<&2, hash.Hash>, Some{mine})
 
-# The address that --mine says, if it is given.
 def Node.run.mine(mine: Maybe<&2, String>) -> IO(Maybe<&2, hash.Hash>):
   match mine:
     case None{}:
@@ -776,7 +746,6 @@ def Node.run.mine(mine: Maybe<&2, String>) -> IO(Maybe<&2, hash.Hash>):
 def Node.run.peer.put(
   n: node.Node,
   text: String,
-  rest: node.Node -> IO(node.Node),
   addr: net.Addr,
   put: net.Net & Maybe<&2, net.Peer>
 ) -> IO(node.Node):
@@ -785,13 +754,10 @@ def Node.run.peer.put(
       bytes.die(node.Node, String.append("no place for the peer ", text))
     case (nets, Some{p}):
       n = node.Node.set.net(n, nets)
-      rest(node.Node.hello(n, addr, word.U64.zero(), True{}))
+      IO.pure(node.Node, node.Node.hello(n, addr, word.U64.zero(), True{}))
 
 def Node.run.peer(
-  +n: node.Node,
-  text: String,
-  rest: node.Node -> IO(node.Node),
-  addr: Result<&2, &2, String, Maybe<&2, net.Addr>>
+  +n: node.Node, text: String, addr: Result<&2, &2, String, Maybe<&2, net.Addr>>
 ) -> IO(node.Node):
   match addr:
     case Fail{why}:
@@ -801,20 +767,16 @@ def Node.run.peer(
     case Done{Some{+addr}}:
       nets = node.Node.get.net(n)
       put = net.Net.peer(nets, node.Node.get.now(n), addr, True{})
-      Node.run.peer.put(n, text, rest, addr, put)
+      Node.run.peer.put(n, text, addr, put)
 
-# Takes each --peer as a peer given by hand, and says hello to it.
 def Node.run.peers(peers: List<&2, String>, n: node.Node) -> IO(node.Node):
   match peers:
     case Nil{}:
       IO.pure(node.Node, n)
     case +text <> peers:
-      Node.run.peer(
-        n,
-        text,
-        n => Node.run.peers(peers, n),
-        net.Addr.read(text)
-      )
+      do IO<node.Node>:
+        n : node.Node <- Node.run.peer(n, text, net.Addr.read(text))
+        Node.run.peers(peers, n)
 
 # How many nonces a miner tries between two looks of the loop at its
 # socket.
@@ -849,25 +811,16 @@ def Node.run.pump.one(
       r = net.Net.recv(nets, from, packet)
       rest(sock, Node.run.hear(n, from, r))
 
-# Takes the packets that wait on the socket, `left` at the most, and the
-# node hears the messages that they make whole: the first is waited for
-# `ms`.
 def Node.run.pump(left: Nat, sock: Socket, n: node.Node, ms: U32) ->
   IO(Socket & node.Node):
   match left:
     case 0n:
       IO.pure(Socket & node.Node, (sock, n))
     case 1n+left:
-      IO.bind(
-        Socket & Maybe<&1, net.Addr & bytes.Bytes>,
-        Socket & node.Node,
-        net.Net.take(sock, ms),
-        took => Node.run.pump.one(
-          n,
-          took,
-          s => n => Node.run.pump(left, s, n, 0)
-        )
-      )
+      do IO<Socket & node.Node>:
+        took : Socket & Maybe<&1, net.Addr & bytes.Bytes> <-
+          net.Net.take(sock, ms)
+        Node.run.pump.one(n, took, s => n => Node.run.pump(left, s, n, 0))
 
 def Node.run.mined(+n: node.Node, found: Maybe<&2, word.U64>) -> node.Node:
   match found:
@@ -876,7 +829,6 @@ def Node.run.mined(+n: node.Node, found: Maybe<&2, word.U64>) -> node.Node:
     case Some{nonc}:
       node.Node.mined(n, nonc)
 
-# Whether the node has a block to mine.
 def Node.run.mines(+n: node.Node) -> Bool:
   open = node.Job.open(node.Node.get.job(n))
   open && Maybe.is_some(&2, hash.Hash, node.Node.get.mine(n))
@@ -925,8 +877,9 @@ def Node.run.acts(acts: List<&2, node.Act>, +path: String, sock: Socket) ->
         sock : Socket <- net.Net.post([s], sock)
         Node.run.acts(acts, path, sock)
 
-def Node.run.flush.go(path: String, sock: Socket, n: node.Node, t: node.Todo)
-  -> IO(Socket & node.Node):
+def Node.run.flush.go(
+  path: String, sock: Socket, n: node.Node, t: node.Todo
+) -> IO(Socket & node.Node):
   match t:
     case node.Todo{acts, +dead}:
       n = node.Node.set.todo(n, node.Todo{Nil{}, ""})
@@ -943,10 +896,6 @@ def Node.run.flush(path: String, sock: Socket, n: node.Node) ->
   IO(Socket & node.Node):
   +n = node.Node.drain(n)
   Node.run.flush.go(path, sock, n, node.Node.get.todo(n))
-
-# The HTTP side of a node: its listener, and its connections.
-def Node.Web() -> Type:
-  Listener & List<&1, http.Conn>
 
 def Node.run.turn.end(
   web: Node.Web(),
@@ -967,19 +916,16 @@ def Node.run.turn.tick(
 ) -> IO(Unit):
   match served:
     case (web, +n):
-      +secs = word.U64.div(node.Node.get.now(n), word.U64{1000, 0})
+      +secs = node.Node.clock(n)
       n = word.Bool.if(
         node.Node,
         word.U64.is_eq(secs, last),
         u => n,
         u => node.Node.tick(n)
       )
-      IO.bind(
-        Socket & node.Node,
-        Unit,
-        Node.run.flush(path, sock, n),
-        flushed => Node.run.turn.end(web, secs, rest, flushed)
-      )
+      do IO<Unit>:
+        flushed : Socket & node.Node <- Node.run.flush(path, sock, n)
+        Node.run.turn.end(web, secs, rest, flushed)
 
 def Node.run.serve(web: Node.Web(), n: node.Node) ->
   IO(Node.Web() & node.Node):
@@ -996,12 +942,10 @@ def Node.run.turn.web(
 ) -> IO(Unit):
   match pumped:
     case (sock, n):
-      IO.bind(
-        Node.Web() & node.Node,
-        Unit,
-        Node.run.serve(web, node.Node.turn(n)),
-        served => Node.run.turn.tick(path, sock, last, rest, served)
-      )
+      do IO<Unit>:
+        served : Node.Web() & node.Node <-
+          Node.run.serve(web, node.Node.turn(n))
+        Node.run.turn.tick(path, sock, last, rest, served)
 
 # One turn of the loop, at the clock's `now`, in the C's order: a slice of
 # mining (the C: the nonce that a miner found), the packets that came, the
@@ -1021,12 +965,9 @@ def Node.run.turn(
 ) -> IO(Unit):
   +n = Node.run.mine.go(depth, node.Node.set.now(n, now), nonc)
   wait = Bool.pick(U32, Node.run.mines(n) || node.Node.left(n), 0, 20)
-  IO.bind(
-    Socket & node.Node,
-    Unit,
-    Node.run.pump(256n, sock, n, wait),
-    pumped => Node.run.turn.web(path, web, last, rest, pumped)
-  )
+  do IO<Unit>:
+    pumped : Socket & node.Node <- Node.run.pump(256n, sock, n, wait)
+    Node.run.turn.web(path, web, last, rest, pumped)
 
 # The node's loop: `turns` turns, which no node lives through.
 def Node.run.loop(
@@ -1121,8 +1062,8 @@ def Node.run.open(
     case (sock, nets):
       +opts = Args.opts(a)
       n = node.Node.set.now(node.Node.init(home, c, nets, None{}), now)
-      open = Maybe.default(&2, String, Opt.text(opts, "--open"), "")
-      host = Bool.pick(String, String.eq(open, ON()), "0.0.0.0", "127.0.0.1")
+      open = String.eq(Opt.word(opts, "--open"), ON())
+      host = Bool.pick(String, open, "0.0.0.0", "127.0.0.1")
       do IO<U32>:
         n : node.Node <- Node.run.peers(Args.peer(a), n)
         door : Result<&1, &1, U32 & String, Listener> <- TCP.listen(host, port)
@@ -1130,7 +1071,6 @@ def Node.run.open(
         mine : Maybe<&2, hash.Hash> <- Node.run.mine(Opt.text(opts, "--mine"))
         Node.run.start(a, zero, path, sock, door, node.Node.set.mine(n, mine))
 
-# The port that an option says: none is past 65,535.
 def Node.run.port.of(port: Result<&2, &2, String, U32>) -> IO(U32):
   match port:
     case Fail{why}:
@@ -1139,52 +1079,30 @@ def Node.run.port.of(port: Result<&2, &2, String, U32>) -> IO(U32):
       IO.pure(U32, port)
 
 def Node.run.port(opts: List<&2, Opt>, name: String) -> IO(U32):
-  text = Maybe.default(&2, String, Opt.text(opts, name), "")
-  Node.run.port.of(net.Port.read(text))
+  Node.run.port.of(net.Port.read(Opt.word(opts, name)))
 
-def Node.run.now(
-  +a: Args,
-  zero: word.U64,
-  +path: String,
-  +home: tx.Net,
-  +now: word.U64,
-  http: U32
-) -> IO(U32):
-  secs = word.U64.div(now, word.U64{1000, 0})
-  do IO<U32>:
-    c : chain.Chain <- Node.run.chain(home, path, secs)
-    port : U32 <- Node.run.port(Args.opts(a), "--port")
-    opened : Socket & net.Net <- net.Net.open(port)
-    Node.run.open(a, zero, path, home, now, http, c, opened)
-
-def Node.run.home(
-  +a: Args, +zero: word.U64, dir: String, http: U32, home: tx.Net
-) -> IO(U32):
-  do IO<U32>:
-    now : word.U64 <- bytes.Time.ms(zero)
-    Node.run.now(a, zero, String.append(dir, "/blocks"), home, now, http)
-
+# Runs a node: forever.
 # The start reads --http before all else, as the C's.
-def Node.run.zero(+a: Args, +zero: word.U64) -> IO(U32):
-  +opts = Args.opts(a)
-  +dir = Maybe.default(&2, String, Opt.text(opts, "--dir"), "")
+def Node.run(+a: Args) -> IO(U32):
   do IO<U32>:
+    +zero : word.U64 <- bytes.Time.zero()
+    +opts : List<&2, Opt> = Args.opts(a)
+    +dir : String = Opt.word(opts, "--dir")
     http : U32 <- Node.run.port(opts, "--http")
     made : Result<&1, &1, U32 & String, U32 & (String & String)> <-
       Process.run("mkdir", [dir], "", 64, 1000)
-    home : tx.Net <- Node.network(a, zero)
-    Node.run.home(a, zero, dir, http, home)
-
-# Runs a node: forever.
-def Node.run(a: Args) -> IO(U32):
-  do IO<U32>:
-    zero : word.U64 <- bytes.Time.zero()
-    Node.run.zero(a, zero)
+    +home : tx.Net <- Node.network(a, zero)
+    +now : word.U64 <- bytes.Time.ms(zero)
+    +path : String = String.append(dir, "/blocks")
+    secs : word.U64 = word.U64.div(now, word.U64{1000, 0})
+    c : chain.Chain <- Node.run.chain(home, path, secs)
+    port : U32 <- Node.run.port(opts, "--port")
+    opened : Socket & net.Net <- net.Net.open(port)
+    Node.run.open(a, zero, path, home, now, http, c, opened)
 
 # Wallet
 # ------
 
-# A result, or death of what it failed of.
 def Wallet.must(-A: Data, r: Result<&2, &2, String, A>) -> IO(A):
   match r:
     case Fail{why}:
@@ -1200,13 +1118,11 @@ def Wallet.file.go(path: String, file: Maybe<&2, bytes.Bytes>) ->
     case Some{file}:
       IO.pure(bytes.Bytes, file)
 
-# The whole file at path.
 def Wallet.file(+path: String) -> IO(bytes.Bytes):
   do IO<bytes.Bytes>:
     file : Maybe<&2, bytes.Bytes> <- bytes.Bytes.load(path)
     Wallet.file.go(path, file)
 
-# The request that asks the node for a path, or gives it a body.
 def Wallet.ask.text(path: String, post: Maybe<&2, String>) -> String:
   match post:
     case None{}:
@@ -1225,7 +1141,6 @@ def Wallet.ask.text(path: String, post: Maybe<&2, String>) -> String:
         post
       ])
 
-# The bytes that came, joined: `got` has the last that came first.
 def Wallet.ask.join(got: List<&2, List<&2, U32>>, all: List<&2, U32>) ->
   List<&2, U32>:
   match got:
@@ -1241,10 +1156,9 @@ def Wallet.ask.body(body: Maybe<&2, String>) -> IO(String):
     case Some{body}:
       IO.pure(String, body)
 
-# After the node hung up: the body of what it said.
 def Wallet.ask.end(sock: Socket, got: List<&2, List<&2, U32>>) -> IO(String):
   said = bytes.Bytes.from_list(Wallet.ask.join(got, Nil{}))
-  said = String.cut(exec.Bytes.text(said))
+  said = nanobend.String.cut(exec.Bytes.text(said))
   do IO<String>:
     Socket.close(sock)
     Wallet.ask.body(String.after(said, "\r\n\r\n"))
@@ -1262,19 +1176,16 @@ def Wallet.ask.more(
     case (sock, Fail{why}):
       Wallet.ask.end(sock, got)
 
-# Reads what the node says until it hangs up, `turns` reads at the most.
 def Wallet.ask.read(turns: Nat, sock: Socket, got: List<&2, List<&2, U32>>) ->
   IO(String):
   match turns:
     case 0n:
       Wallet.ask.end(sock, got)
     case 1n+turns:
-      IO.bind(
-        Socket & Result<&1, &1, U32 & String, Maybe<&1, List<&2, U32>>>,
-        String,
-        TCP.recv_bytes(sock, 4096),
-        Wallet.ask.more(got, s => g => Wallet.ask.read(turns, s, g))
-      )
+      do IO<String>:
+        r : Socket & Result<&1, &1, U32 & String, Maybe<&1, List<&2, U32>>> <-
+          TCP.recv_bytes(sock, 4096)
+        Wallet.ask.more(got, s => g => Wallet.ask.read(turns, s, g), r)
 
 def Wallet.ask.sent(
   sent: Socket & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>
@@ -1316,10 +1227,8 @@ def Wallet.ask.go(
         sock : Result<&1, &1, U32 & String, Socket> <- TCP.connect(host, port)
         Wallet.ask.to(node, text, sock)
 
-# Asks the node: sends an HTTP request, and returns the answer's body.
 def Wallet.ask(a: Args, path: String, post: Maybe<&2, String>) -> IO(String):
-  node = Opt.text(Args.opts(a), "--node")
-  +node = Maybe.default(&2, String, node, "")
+  +node = Opt.word(Args.opts(a), "--node")
   Wallet.ask.go(node, Wallet.ask.text(path, post), net.Addr.read(node))
 
 def Wallet.field.con(c: Char, r: String & String) -> String & String:
@@ -1327,7 +1236,6 @@ def Wallet.field.con(c: Char, r: String & String) -> String & String:
     case (text, rest):
       (SCon{c, text}, rest)
 
-# A number's digits, and the text after them.
 def Wallet.field.digits(at: String) -> String & String:
   match at:
     case SNil{}:
@@ -1340,8 +1248,6 @@ def Wallet.field.digits(at: String) -> String & String:
         u => (SNil{}, SCon{c, t})
       )
 
-# A string's char at an escape: the char that it stands for, and how many
-# chars after the "\" are its own.
 def Wallet.field.code(+t: String) -> U32 & Nat:
   u = U32.is_eq(word.String.at(t, 0n), 117)
   hex = U32.is_lt(word.Char.digit(Chr{word.String.at(t, 1n)}), 16)
@@ -1370,8 +1276,6 @@ def Wallet.field.chars.if(
     case False{} True{}:
       Wallet.field.esc(rest, Wallet.field.code(t))
 
-# A string's chars up to its end quote, with its escapes undone, and the
-# text from that quote on: the first `skip` chars are passed over.
 def Wallet.field.chars(at: String, skip: Nat) -> String & String:
   match at skip:
     case SNil{} _:
@@ -1398,8 +1302,6 @@ def Wallet.field.numb(r: String & String) -> Maybe<&2, String> & String:
     case (text, rest):
       (Some{text}, String.skip(rest, 44))
 
-# One value, a number's digits or a string, and the text after it and its
-# comma: None if `at` starts with neither.
 def Wallet.field.one(+at: String) -> Maybe<&2, String> & String:
   +c = word.String.at(at, 0n)
   word.Bool.if(
@@ -1453,7 +1355,6 @@ def Wallet.said.go(said: String, text: Maybe<&2, String>) -> IO(String):
     case Some{text}:
       IO.pure(String, text)
 
-# The value of a field in what the node said, or death of its lack.
 def Wallet.said(+said: String, name: String) -> IO(String):
   do IO<String>:
     text : Maybe<&2, String> <-
@@ -1505,21 +1406,17 @@ def Wallet.read.end(net: tx.Net, +path: String, file: Maybe<&2, bytes.Bytes>) ->
       hex = exec.Bytes.text(bytes.Bytes.take(64n, file))
       Wallet.read.hex(net, path, hash.Hash.read(hex))
 
-def Wallet.read.go(+path: String, +info: String) -> IO(tx.Net & hash.Hash):
+# The secret in a wallet's file: 64 hex digits. A file that is not there
+# is made, of 32 bytes from the system. The node says which network the
+# wallet is on: its secrets are of that network alone.
+def Wallet.read(a: Args, +path: String) -> IO(tx.Net & hash.Hash):
   do IO<tx.Net & hash.Hash>:
+    +info : String <- Wallet.ask(a, "/info", None{})
     start : String <- Wallet.said(info, "start")
     level : String <- Wallet.said(info, "level")
     level : word.U64 = word.U64.from_u32(word.U64.lo(word.U64.numb(level, 10)))
     file : Maybe<&2, bytes.Bytes> <- bytes.Bytes.load(path)
     Wallet.read.end(tx.Net{word.U64.numb(start, 10), level}, path, file)
-
-# The secret in a wallet's file: 64 hex digits. A file that is not there
-# is made, of 32 bytes from the system. The node says which network the
-# wallet is on: its secrets are of that network alone.
-def Wallet.read(a: Args, path: String) -> IO(tx.Net & hash.Hash):
-  do IO<tx.Net & hash.Hash>:
-    info : String <- Wallet.ask(a, "/info", None{})
-    Wallet.read.go(path, info)
 
 # The n-th secret of a wallet on its network: each signs one Tx. The
 # network is in it, so that one file never signs twice with one secret
@@ -1531,6 +1428,9 @@ def Wallet.nth(net: tx.Net, wallet: hash.Hash, n: word.U64) -> hash.Hash:
       b = bytes.Bytes.push_u64(b, start)
       b = bytes.Bytes.push_u64(b, level)
       hash.Hash.of(bytes.Bytes.push_u64(b, n))
+
+def Wallet.account(net: tx.Net, wallet: hash.Hash) -> hash.Hash:
+  sign.Sign.key(Wallet.nth(net, wallet, word.U64.zero()))
 
 def Wallet.size.end(+bytes: word.U64, +size: word.U64, +work: word.U64) ->
   Result<&2, &2, String, word.U64>:
@@ -1576,12 +1476,6 @@ def Wallet.send.end(said: String, +why: String, ok: Bool) -> IO(U32):
         bytes.say(String.concat(["sent ", name, " (", why, ")"]))
         return 0
 
-def Wallet.send.said(+said: String) -> IO(U32):
-  do IO<U32>:
-    ok : String <- Wallet.said(said, "ok")
-    why : String <- Wallet.said(said, "why")
-    Wallet.send.end(said, why, U32.is_eq(word.String.at(ok, 0n), 49))
-
 def Wallet.send.wrote(a: Args, sent: String, hex: String, ok: Bool) ->
   IO(U32):
   match ok:
@@ -1590,8 +1484,10 @@ def Wallet.send.wrote(a: Args, sent: String, hex: String, ok: Bool) ->
       bytes.die(U32, why)
     case True{}:
       do IO<U32>:
-        said : String <- Wallet.ask(a, "/tx", Some{hex})
-        Wallet.send.said(said)
+        +said : String <- Wallet.ask(a, "/tx", Some{hex})
+        ok : String <- Wallet.said(said, "ok")
+        why : String <- Wallet.said(said, "why")
+        Wallet.send.end(said, why, U32.is_eq(word.String.at(ok, 0n), 49))
 
 # Writes the new line of the wallet's file, then gives the Tx to the
 # node. `kept` is the file's text if its last line did not end: that line
@@ -1617,8 +1513,6 @@ def Wallet.send.post(
           bytes.Bytes.save(sent, mode, bytes.Bytes.print(bytes.BNil{}, text))
         Wallet.send.wrote(a, sent, hex, ok)
 
-# A Tx of a body, signed with the wallet's secret `nth`: None if no salt
-# is found.
 def Wallet.send.sign(
   +a: Args,
   body: String,
@@ -1664,25 +1558,22 @@ def Wallet.send.make(
       Wallet.send.sign(a, body, net, wallet, addr, nth, size)
     Wallet.send.post(a, sent, nth, kept, signed)
 
-def Wallet.kept.if(
-  +a: Args, hex: String, rest: Unit -> IO(Unit), kept: Bool
-) -> IO(Unit):
+def Wallet.kept.if(a: Args, hex: String, kept: Bool) -> IO(Unit):
   match kept:
     case False{}:
-      rest(Unit{})
+      IO.pure(Unit, Unit{})
     case True{}:
       do IO<Unit>:
         said : String <- Wallet.ask(a, "/tx", Some{String.drop(hex, 1n)})
-        rest(Unit{})
+        return Unit{}
 
-def Wallet.kept.one(
-  a: Args, seen: word.U64, rest: Unit -> IO(Unit), line: word.U64 & String
-) -> IO(Unit):
+def Wallet.kept.one(a: Args, seen: word.U64, line: word.U64 & String) ->
+  IO(Unit):
   match line:
     case (was, +hex):
       later = Bool.not(word.U64.is_lt(was, seen))
       kept = later && U32.is_eq(word.String.at(hex, 0n), 32)
-      Wallet.kept.if(a, hex, rest, kept)
+      Wallet.kept.if(a, hex, kept)
 
 # Gives to the node again each Tx that the wallet kept, of a secret that
 # no block has seen: the lines "number hex" of its file whose number is
@@ -1693,12 +1584,9 @@ def Wallet.kept(lines: List<&2, String>, +a: Args, +seen: word.U64) ->
     case Nil{}:
       IO.pure(Unit, Unit{})
     case line <> lines:
-      Wallet.kept.one(
-        a,
-        seen,
-        u => Wallet.kept(lines, a, seen),
-        word.U64.read(line, 10)
-      )
+      do IO<Unit>:
+        Wallet.kept.one(a, seen, word.U64.read(line, 10))
+        Wallet.kept(lines, a, seen)
 
 def Wallet.kept.con(line: String, r: List<&2, String> & Bool) ->
   List<&2, String> & Bool:
@@ -1706,7 +1594,6 @@ def Wallet.kept.con(line: String, r: List<&2, String> & Bool) ->
     case (lines, cut):
       (line <> lines, cut)
 
-# The lines that end, and whether the text goes on after the last of them.
 def Wallet.kept.whole(lines: List<&2, String>) -> List<&2, String> & Bool:
   match lines:
     case Nil{}:
@@ -1723,10 +1610,9 @@ def Wallet.kept.lines(old: Maybe<&2, bytes.Bytes>) -> List<&2, String> & Bool:
     case None{}:
       (Nil{}, False{})
     case Some{old}:
-      text = String.cut(exec.Bytes.text(old))
+      text = nanobend.String.cut(exec.Bytes.text(old))
       Wallet.kept.whole(String.split(text, '\n'))
 
-# The text of lines, each with its end.
 def Lines.text(lines: List<&2, String>) -> String:
   match lines:
     case Nil{}:
@@ -1734,7 +1620,6 @@ def Lines.text(lines: List<&2, String>) -> String:
     case line <> lines:
       String.concat([line, "\n", Lines.text(lines)])
 
-# The number of the secret after the last kept Tx's: 0 if none is kept.
 def Wallet.kept.next(last: Maybe<&2, String>) -> word.U64:
   match last:
     case None{}:
@@ -1758,12 +1643,12 @@ def Wallet.seen(
       None{}
     case 1n+turns:
       mine = sign.Sign.key(Wallet.nth(net, wallet, n))
-      one = word.U64.from_u32(1)
+      +one = word.U64.from_u32(1)
       down = Bool.pick(
         word.U64,
         word.U64.is_zero(n),
-        word.U64.add(nth, word.U64.from_u32(1)),
-        word.U64.sub(n, word.U64.from_u32(1))
+        word.U64.add(nth, one),
+        word.U64.sub(n, one)
       )
       up = word.U64.is_lt(nth, n)
       +next = Bool.pick(word.U64, up, word.U64.add(n, one), down)
@@ -1852,30 +1737,18 @@ def Wallet.send.kind(
           a, body, sent, net, wallet, addr, key, Wallet.kept.lines(old)
         )
 
-def Wallet.send.entry(
-  a: Args,
-  body: String,
-  path: String,
-  net: tx.Net,
-  wallet: hash.Hash,
-  addr: hash.Hash,
-  +entry: String
-) -> IO(U32):
-  do IO<U32>:
-    kind : String <- Wallet.said(entry, "kind")
-    account : Bool = String.eq(kind, "account")
-    Wallet.send.kind(a, body, path, net, wallet, addr, entry, account)
-
 def Wallet.send.read(
   +a: Args, body: String, path: String, read: tx.Net & hash.Hash
 ) -> IO(U32):
   match read:
     case (+net, +wallet):
-      +addr = sign.Sign.key(Wallet.nth(net, wallet, word.U64.zero()))
+      +addr = Wallet.account(net, wallet)
       ask = String.append("/entry/", hash.Hash.text(addr))
       do IO<U32>:
-        entry : String <- Wallet.ask(a, ask, None{})
-        Wallet.send.entry(a, body, path, net, wallet, addr, entry)
+        +entry : String <- Wallet.ask(a, ask, None{})
+        kind : String <- Wallet.said(entry, "kind")
+        account : Bool = String.eq(kind, "account")
+        Wallet.send.kind(a, body, path, net, wallet, addr, entry, account)
 
 # Signs a Tx of this body with the wallet's next secret, gives it to the
 # node, and prints what became of it: 0 if it joined the node's pool. A
@@ -1887,8 +1760,7 @@ def Wallet.send.read(
 # the last kept one's: the key is looked for from that one down, then up.
 # A last line that does not end is none: the next takes its place.
 def Wallet.send(+a: Args, body: String) -> IO(U32):
-  path = Opt.text(Args.opts(a), "--wallet")
-  +path = Maybe.default(&2, String, path, "")
+  +path = Opt.word(Args.opts(a), "--wallet")
   do IO<U32>:
     read : tx.Net & hash.Hash <- Wallet.read(a, path)
     Wallet.send.read(a, body, path, read)
@@ -1901,7 +1773,6 @@ def Wallet.room.of(a: Args, +kind: String) -> word.U64:
   cells = Bool.pick(word.U64, String.eq(kind, "none"), user, Args.cells(a))
   Bool.pick(word.U64, String.eq(kind, "account"), word.U64.zero(), cells)
 
-# The cells that a payment to this address may add to the state.
 def Wallet.room(+a: Args, hex: String) -> IO(word.U64):
   do IO<word.U64>:
     entry : String <-
@@ -1909,8 +1780,6 @@ def Wallet.room(+a: Args, hex: String) -> IO(word.U64):
     kind : String <- Wallet.said(entry, "kind")
     return Wallet.room.of(a, kind)
 
-# The units of the digits after a number's dot: the first is worth
-# `place`, each next a tenth of the one before.
 def Wallet.units.go(text: String, +units: word.U64, +place: word.U64) ->
   word.U64:
   match text:
@@ -1949,7 +1818,6 @@ def Wallet.addr.go(hex: String, addr: Maybe<&2, hash.Hash>) ->
       d = word.U64.show(d)
       Done{String.concat(["(", a, ", ", b, ", ", c, ", ", d, ")"])}
 
-# An address as a program writes it: its four numbers.
 def Wallet.addr(+hex: String) -> Result<&2, &2, String, String>:
   Wallet.addr.go(hex, hash.Hash.read(hex))
 
@@ -1961,7 +1829,6 @@ def Wallet.data.numbs.of(text: String, addr: Maybe<&2, hash.Hash>) ->
     case Some{hash.Hash{a, b, c, d}}:
       [a, b, c, d]
 
-# The numbers of words: a word of 64 hex digits is an address, its four.
 def Wallet.data.numbs(words: List<&2, String>) -> List<&2, word.U64>:
   match words:
     case Nil{}:
@@ -1994,8 +1861,6 @@ def Wallet.check.name(
         bytes.say(String.concat(["@", word.U64.show(from), " ", name]))
         rest(word.U64.add(from, word.U64{1, 0}))
 
-# Prints the names of what the node said from the i-th on, each with its
-# number, `turns` of them at the most.
 def Wallet.check.names(turns: Nat, +said: String, from: word.U64, +i: Nat) ->
   IO(Bool):
   match turns:
@@ -2021,8 +1886,12 @@ def Wallet.check.ok(+said: String, from: word.U64, ok: Bool) -> IO(Bool):
     case True{}:
       Wallet.check.names(65536n, said, from, 0n)
 
-def Wallet.check.go(+said: String) -> IO(Maybe<&2, word.U64>):
+# Asks the node which numbers the Book would give a file's definitions
+# now, and prints each with its name: the cells that its Defn pays; or
+# None if the Book would refuse the file (and why is printed).
+def Wallet.check(a: Args, text: String) -> IO(Maybe<&2, word.U64>):
   do IO<Maybe<&2, word.U64>>:
+    +said : String <- Wallet.ask(a, "/check", Some{text})
     cells : String <- Wallet.said(said, "cells")
     from : String <- Wallet.said(said, "from")
     ok : String <- Wallet.said(said, "ok")
@@ -2031,15 +1900,6 @@ def Wallet.check.go(+said: String) -> IO(Maybe<&2, word.U64>):
     cells : word.U64 = word.U64.numb(cells, 10)
     return Bool.pick(Maybe<&2, word.U64>, ok, Some{cells}, None{})
 
-# Asks the node which numbers the Book would give a file's definitions
-# now, and prints each with its name: the cells that its Defn pays; or
-# None if the Book would refuse the file (and why is printed).
-def Wallet.check(a: Args, text: String) -> IO(Maybe<&2, word.U64>):
-  do IO<Maybe<&2, word.U64>>:
-    said : String <- Wallet.ask(a, "/check", Some{text})
-    Wallet.check.go(said)
-
-# The body that does one action, then is Done.
 def Wallet.body(actn: String) -> String:
   String.concat([BODY_HEAD(), actn, BODY_TAIL()])
 
@@ -2058,7 +1918,6 @@ def Actn.inst(main: word.U64, init: word.U64, salt: word.U64, argm: String) ->
   salt = word.U64.show(salt)
   String.concat(["+-(", main, ", ", init, ", ", salt, ", ", argm, ")"])
 
-# A file's numbers, 8 bytes each, as a list: zeros after its end.
 def Actn.defn.go(numbers: Nat, +file: bytes.Bytes) -> String:
   match numbers:
     case 0n:
@@ -2075,7 +1934,6 @@ def Actn.defn(numbers: Nat, file: bytes.Bytes) -> String:
 # Main
 # ----
 
-# A command line's words, each a text of its bytes.
 def Main.argv(args: List<List<&2, U32>>) -> List<&2, String>:
   match args:
     case Nil{}:
@@ -2090,15 +1948,14 @@ def Main.node(a: Args) -> IO(U32):
 def Main.key.end(read: tx.Net & hash.Hash) -> IO(U32):
   match read:
     case (net, wallet):
-      addr = sign.Sign.key(Wallet.nth(net, wallet, word.U64.zero()))
+      addr = Wallet.account(net, wallet)
       do IO<U32>:
         bytes.say(hash.Hash.text(addr))
         return 0
 
 # kindelia key [FILE]
 def Main.key(+a: Args) -> IO(U32):
-  path = Opt.text(Args.opts(a), "--wallet")
-  path = Maybe.default(&2, String, path, "")
+  path = Opt.word(Args.opts(a), "--wallet")
   path = Maybe.default(&2, String, List.head(&2, String, Args.word(a)), path)
   do IO<U32>:
     read : tx.Net & hash.Hash <- Wallet.read(a, path)
@@ -2109,8 +1966,7 @@ def Main.key(+a: Args) -> IO(U32):
 def Main.call.room(+a: Args, send: Bool) -> IO(word.U64):
   match send:
     case False{}:
-      do IO<word.U64>:
-        return Args.cells(a)
+      IO.pure(word.U64, Args.cells(a))
     case True{}:
       Wallet.room(a, Args.at(a, 0n))
 
@@ -2130,8 +1986,7 @@ def Main.make.end(+a: Args, read: tx.Net & hash.Hash) -> IO(U32):
       main = word.U64.numb(Args.at(a, 0n), 0)
       init = word.U64.numb(Args.at(a, 1n), 0)
       +salt = word.U64.numb(Args.at(a, 2n), 0)
-      key = sign.Sign.key(Wallet.nth(net, wallet, word.U64.zero()))
-      addr = hash.Hash.with(key, salt)
+      addr = hash.Hash.with(Wallet.account(net, wallet), salt)
       actn = Actn.inst(main, init, salt, Wallet.data(a, 3n))
       do IO<U32>:
         bytes.say(String.append("contract ", hash.Hash.text(addr)))
@@ -2139,8 +1994,7 @@ def Main.make.end(+a: Args, read: tx.Net & hash.Hash) -> IO(U32):
 
 # kindelia make MAIN INIT SALT [NUMBER]..
 def Main.make(+a: Args) -> IO(U32):
-  path = Opt.text(Args.opts(a), "--wallet")
-  path = Maybe.default(&2, String, path, "")
+  path = Opt.word(Args.opts(a), "--wallet")
   do IO<U32>:
     read : tx.Net & hash.Hash <- Wallet.read(a, path)
     Main.make.end(a, read)
@@ -2167,7 +2021,7 @@ def Main.deploy.go(+a: Args, +file: bytes.Bytes) -> IO(U32):
   +asks = Args.work(a)
   +work = Bool.pick(word.U64, word.U64.is_lt(work, asks), asks, work)
   +body = Wallet.body(Actn.defn(numbers, file))
-  text = String.cut(exec.Bytes.text(file))
+  text = nanobend.String.cut(exec.Bytes.text(file))
   bare = Args.ask(a, word.U64.zero(), work)
   do IO<U32>:
     size : word.U64 <- Wallet.must(word.U64, Wallet.size(bare, body))
@@ -2184,7 +2038,7 @@ def Main.deploy(+a: Args) -> IO(U32):
 def Main.run(+a: Args) -> IO(U32):
   do IO<U32>:
     file : bytes.Bytes <- Wallet.file(Args.at(a, 0n))
-    Wallet.send(a, String.cut(exec.Bytes.text(file)))
+    Wallet.send(a, nanobend.String.cut(exec.Bytes.text(file)))
 
 def Main.usage() -> IO(U32):
   usage = bytes.Bytes.print(bytes.BNil{}, USAGE())
@@ -2208,11 +2062,9 @@ def Main.code.go(verbs: List<&2, String>, +verb: String) -> Nat:
 def Main.verbs() -> List<&2, String>:
   ["node", "key", "send", "deploy", "make", "call", "run"]
 
-# The number of a verb, in USAGE's order: 7 if it is none.
 def Main.code(verb: String) -> Nat:
   Main.code.go(Main.verbs(), verb)
 
-# Whether a verb takes this many words.
 def Main.fits(code: Nat, size: Nat) -> Bool:
   match code:
     case 0n:

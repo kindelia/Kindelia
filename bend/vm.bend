@@ -43,7 +43,21 @@ type Kept is Data:
   Kept{text: String, book: U32, made: Bool}
 
 type Vm is Data:
-  Vm{book: nanobend.Book, files: List<&2, Kept>}
+  Vm{
+    book: nanobend.Book,
+    files: List<&2, Kept>,
+    at: Nat,
+    code: word.Tab<nanobend.Coded>
+  }
+
+type Took is Data:
+  Took{files: List<&2, Kept>, file: Maybe<&2, Kept>, end: U32}
+
+type Reach is Data:
+  Reach{vm: Vm, work: Nat}
+
+type Round is Data:
+  Round{vm: Vm, work: Nat, next: List<&2, U32>}
 
 # Constants
 # ---------
@@ -62,18 +76,22 @@ def GENESIS() -> String:
 # Book
 # ----
 
-# The Book's own.
 def Vm.book(vm: Vm) -> nanobend.Book:
   match vm:
-    case Vm{book, files}:
+    case Vm{book, files, at, code}:
       book
+
+def Vm.code(vm: Vm) -> word.Tab<nanobend.Coded>:
+  match vm:
+    case Vm{book, files, at, code}:
+      code
 
 def Vm.keep.if(vm: Vm, +text: String, +book: nanobend.Book, same: Bool) -> Vm:
   match vm same:
     case vm True{}:
       vm
-    case Vm{old, files} False{}:
-      Vm{book, Kept{text, nanobend.Book.size(old), False{}} <> files}
+    case Vm{old, files, at, code} False{}:
+      Vm{book, Kept{text, nanobend.Book.size(old), False{}} <> files, at, code}
 
 def Vm.keep.go(
   +vm: Vm, text: String, r: Result<&2, &2, String, nanobend.Book>
@@ -81,14 +99,14 @@ def Vm.keep.go(
   match vm r:
     case vm Fail{why}:
       Fail{why}
-    case Vm{old, files} Done{+book}:
+    case Vm{old, files, at, code} Done{+book}:
       a = nanobend.Book.size(old)
       b = nanobend.Book.size(book)
       Done{Vm.keep.if(vm, text, book, U32.is_eq(a, b))}
 
 def Vm.keep.cut(+vm: Vm, +text: String) -> Result<&2, &2, String, Vm>:
   match vm:
-    case Vm{book, files}:
+    case Vm{book, files, at, code}:
       Vm.keep.go(vm, text, nanobend.Book.load(book, text))
 
 # Loads a file and adds its definitions to the Book, with its text, which
@@ -97,25 +115,6 @@ def Vm.keep.cut(+vm: Vm, +text: String) -> Result<&2, &2, String, Vm>:
 # adds no entry is not kept. Fail, with why, if it does not load.
 def Vm.keep(vm: Vm, text: String) -> Result<&2, &2, String, Vm>:
   Vm.keep.cut(vm, nanobend.String.cut(text))
-
-def Vm.undo.go(files: List<&2, Kept>, +book: U32) -> List<&2, Kept>:
-  match files:
-    case Nil{}:
-      Nil{}
-    case Kept{text, +from, made} <> +files:
-      word.Bool.if(
-        List<&2, Kept>,
-        U32.is_ge(from, book),
-        u => Vm.undo.go(files, book),
-        u => Kept{text, from, made} <> files
-      )
-
-# Goes back to a mark of the Book: the files kept since are forgotten.
-def Vm.undo(vm: Vm, m: nanobend.Mark) -> Vm:
-  match vm m:
-    case Vm{book, files} nanobend.Mark{types, +entries}:
-      book = nanobend.Book.undo(book, nanobend.Mark{types, entries})
-      Vm{book, Vm.undo.go(files, entries)}
 
 # The number after the last entry of a file: where the file kept after it
 # starts, or the Book's length, `size`, if none was (the C's file_end(i),
@@ -148,7 +147,6 @@ def Defn.cells(numbers: Nat, +was: nanobend.Book, +now: nanobend.Book) -> Nat:
 # reaches, once (the C's file_reach, reach and def_reach, NanoBend's
 # there, where the code is made: here none is, and the files are these).
 
-# No file reached: what a Tx starts from.
 def Files.fresh(files: List<&2, Kept>) -> List<&2, Kept>:
   match files:
     case Nil{}:
@@ -156,11 +154,13 @@ def Files.fresh(files: List<&2, Kept>) -> List<&2, Kept>:
     case Kept{text, book, _} <> files:
       Kept{text, book, False{}} <> Files.fresh(files)
 
-# What a take leaves: the files, the file taken, and where its entries end.
-type Took is Data:
-  Took{files: List<&2, Kept>, file: Maybe<&2, Kept>, end: U32}
+# A Tx starts: no file is reached, and its body's code weighs first
+# (laid: nanobend's Lay.body), with the Book as the body's load left it.
+def Vm.start(vm: Vm, book: nanobend.Book, laid: nanobend.Booked) -> Vm:
+  match vm laid:
+    case Vm{old, files, _, _} nanobend.Booked{at, code, waits}:
+      Vm{book, Files.fresh(files), at, code}
 
-# What was taken of the files after k, with k before them.
 def Took.after(k: Kept, t: Took) -> Took:
   match t:
     case Took{files, file, end}:
@@ -204,75 +204,82 @@ def Files.take(files: List<&2, Kept>, +n: U32, end: U32) -> Took:
         U32.is_le(book, n)
       )
 
-# What a file's code costs a Tx that reaches it.
+def Kept.from(k: Kept) -> U32:
+  match k:
+    case Kept{text, book, made}:
+      book
+
 def Kept.work(k: Kept) -> Nat:
   match k:
     case Kept{text, book, made}:
       bytes = Nat.mul(nanobend.REACH_BYTE(), String.length(text))
       Nat.add(nanobend.REACH_WORK(), bytes)
 
-# The Book's entries that the code of a file, whose entries end at `end`,
-# calls into.
 def Kept.calls(+book: nanobend.Book, k: Kept, end: U32) -> List<&2, U32>:
   match k:
     case Kept{text, from, made}:
       nanobend.Book.calls(book, from, end)
 
-# What a reach leaves: the Vm with the files reached, and the work left.
-type Reach is Data:
-  Reach{vm: Vm, work: Nat}
-
-# A round of a reach: `work` left.
-type Round is Data:
-  Round{vm: Vm, work: Nat, next: List<&2, U32>}
+def Vm.reach.laid(
+  book: nanobend.Book,
+  files: List<&2, Kept>,
+  work: Nat,
+  next: List<&2, U32>,
+  l: nanobend.Booked
+) -> Round:
+  match l:
+    case nanobend.Booked{at, code, waits}:
+      Round{Vm{book, files, at, code}, work, List.append(&2, U32, next, waits)}
 
 def Vm.reach.pay(
   +book: nanobend.Book,
-  files: List<&2, Kept>,
+  +files: List<&2, Kept>,
+  +at: Nat,
+  +code: word.Tab<nanobend.Coded>,
   +work: Nat,
-  next: List<&2, U32>,
-  rest: Round -> Maybe<&2, Round>,
+  +next: List<&2, U32>,
   file: Maybe<&2, Kept>,
-  end: U32
+  +end: U32
 ) -> Maybe<&2, Round>:
   match file:
     case None{}:
-      rest(Round{Vm{book, files}, work, next})
+      Some{Round{Vm{book, files, at, code}, work, next}}
     case Some{+k}:
       +cost = Kept.work(k)
-      next = List.append(&2, U32, Kept.calls(book, k, end), next)
       word.Bool.if(
         Maybe<&2, Round>,
         Nat.is_le(cost, work),
-        u => rest(Round{Vm{book, files}, Nat.sub(work, cost), next}),
+        u => Some{Vm.reach.laid(
+          book,
+          files,
+          Nat.sub(work, cost),
+          next,
+          nanobend.Lay.book(book, Kept.from(k), end, at, code)
+        )},
         u => None{}
       )
 
 def Vm.reach.took(
   +book: nanobend.Book,
+  at: Nat,
+  code: word.Tab<nanobend.Coded>,
   work: Nat,
   next: List<&2, U32>,
-  rest: Round -> Maybe<&2, Round>,
   t: Took
 ) -> Maybe<&2, Round>:
   match t:
     case Took{files, file, end}:
-      Vm.reach.pay(book, files, work, next, rest, file, end)
+      Vm.reach.pay(book, files, at, code, work, next, file, end)
 
-# Reaches the file of each entry of `todo`, paid from `work`: None if it
-# does not last. `next` are the entries that the files reached call into.
 def Vm.reach.each(todo: List<&2, U32>, r: Round) -> Maybe<&2, Round>:
   match todo r:
     case Nil{} r:
       Some{r}
-    case n <> todo Round{Vm{+book, files}, work, next}:
-      Vm.reach.took(
-        book,
-        work,
-        next,
-        r => Vm.reach.each(todo, r),
-        Files.take(files, n, nanobend.Book.size(book))
-      )
+    case n <> todo Round{Vm{+book, files, at, code}, work, next}:
+      took = Files.take(files, n, nanobend.Book.size(book))
+      do Maybe<&2, Round>:
+        r : Round <- Vm.reach.took(book, at, code, work, next, took)
+        Vm.reach.each(todo, r)
 
 def Vm.reach.end(
   r: Maybe<&2, Round>,
@@ -304,26 +311,29 @@ def Vm.reach.go(gas: Nat, vm: Vm, todo: List<&2, U32>, work: Nat) ->
 # their code calls into, and so on: each file that it had not reached is
 # paid from `work`, REACH_WORK and REACH_BYTE a byte of its text. The Vm
 # with those files reached, and the work left: None if it does not last
-# (out of work). No order of the payments shows: work is one count.
+# (out of work). The files are reached in the C's order (nanobend.c,
+# reach): those of `todo`, then those that each file reached calls into,
+# in the order they were reached: a file's code weighs after all that the
+# Tx reached before it (nanobend's Lay.book), and a file is reached
+# once.
 def Vm.reach(+vm: Vm, todo: List<&2, U32>, work: Nat) ->
   Maybe<&2, Reach>:
   match vm:
-    case Vm{book, files}:
+    case Vm{book, files, at, code}:
       gas = Nat.add(2n, List.length(&2, Kept, files))
       Vm.reach.go(gas, vm, todo, work)
 
 def Vm.init.go(r: Result<&2, &2, String, Vm>) -> Vm:
   match r:
     case Fail{why}:
-      Vm{nanobend.Book.init(), Nil{}}
+      Vm{nanobend.Book.init(), Nil{}, 0n, word.Tip{}}
     case Done{vm}:
       vm
 
-# Opens NanoBend and loads the Book's first entries.
 def Vm.init() -> Vm:
-  Vm.init.go(Vm.keep(Vm{nanobend.Book.init(), Nil{}}, GENESIS()))
+  vm = {Vm{nanobend.Book.init(), Nil{}, 0n, word.Tip{}} : Vm}
+  Vm.init.go(Vm.keep(vm, GENESIS()))
 
-# The types of the Book's first three entries.
 def Typ.hash(book: nanobend.Book) -> U32:
   nanobend.Def.typ(nanobend.Book.def(book, 0))
 
@@ -333,7 +343,6 @@ def Typ.data(book: nanobend.Book) -> U32:
 def Typ.actn(book: nanobend.Book) -> U32:
   nanobend.Def.typ(nanobend.Book.def(book, 2))
 
-# The two parts of a type, if it is a sum (`sum`) or a pair: else none.
 def Typ.parts(t: nanobend.Typ, sum: Bool) -> List<&2, U32>:
   match t sum:
     case nanobend.TSum{a, b} True{}:
@@ -351,8 +360,6 @@ def Typ.spine.go(parts: List<&2, U32>, rest: U32 -> List<&2, U32>) ->
     case _:
       []
 
-# The firsts of the n pairs that the type t starts with, then what they
-# leave: fewer things if it starts with fewer pairs.
 def Typ.spine(+book: nanobend.Book, n: Nat, t: U32) -> List<&2, U32>:
   match n:
     case 0n:
@@ -360,16 +367,6 @@ def Typ.spine(+book: nanobend.Book, n: Nat, t: U32) -> List<&2, U32>:
     case 1n+n:
       parts = Typ.parts(nanobend.Book.type(book, t), False{})
       Typ.spine.go(parts, b => Typ.spine(book, n, b))
-
-def Def.arg(d: nanobend.Def) -> U32:
-  match d:
-    case nanobend.Def{name, typ, arg, ret, code}:
-      arg
-
-# The type S of the states of the main numbered `main`.
-def Typ.stat(+book: nanobend.Book, main: U32) -> U32:
-  arg = Def.arg(nanobend.Book.def(book, main))
-  nanobend.Typ.a(nanobend.Book.type(book, arg))
 
 # Whether types a and b are one: the same node, or both ⊤, or both U64. A
 # program names the Book's types by their numbers, and a type that it
@@ -453,8 +450,6 @@ def Hash.val(h: hash.Hash, +at: Nat) -> nanobend.Val:
       v = Val.pair(1n+at, nanobend.VNum{b}, v)
       Val.pair(2n+at, nanobend.VNum{a}, v)
 
-# The numbers of the n pairs that v starts with, then the number that they
-# leave: none if v is not that.
 def Val.numbs(n: Nat, v: nanobend.Val) -> List<&2, word.U64>:
   match n v:
     case 0n nanobend.VNum{x}:
@@ -469,8 +464,7 @@ def Val.hash.go(numbs: List<&2, word.U64>) -> hash.Hash:
     case a <> b <> c <> d <> Nil{}:
       hash.Hash{a, b, c, d}
     case _:
-      +z = word.U64.zero()
-      hash.Hash{z, z, z, z}
+      hash.Hash.zero()
 
 # Takes a Hash apart: of a value that is none, 32 zeros.
 def Val.hash(v: nanobend.Val) -> hash.Hash:

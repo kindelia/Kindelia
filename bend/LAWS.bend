@@ -700,32 +700,50 @@ law size_signs_tup:
   -n: Nat = Nat.add(nanobend.Val.size(a), nanobend.Val.size(b))
   {nanobend.Val.size(v) == 1n+Nat.add(Nat.div(k, 20n), n) : Nat}
 
-# The bounded walk gives what the size says: the room left after v's
-# cells, exactly when v's cells are no more than the room. A node weighs
-# a state by this walk, so that a value that shares its parts without end
-# costs it no more than what the Tx paid: a walk that said otherwise
-# would take or refuse a Tx against the size.
-law left_size:
+# The bounded walk gives what the cells say: the room left after v's
+# cells (Val.cells: a pair's cell, a sign's cell, a kept cell's count),
+# exactly when they are no more than the room. A node weighs a state by
+# this walk, so that a value that shares its parts without end costs it
+# no more than what the Tx paid: a walk that said otherwise would take
+# or refuse a Tx against the count.
+law left_cells:
   for +v: nanobend.Val
   for +n: Nat
-  {nanobend.Val.left(v, n) == nanobend.Nat.left(n, nanobend.Val.size(v))
+  {nanobend.Val.left(v, n) == nanobend.Nat.left(n, nanobend.Val.cells(v))
     : Maybe<&2, Nat>}
+
+# The bounded walk gives what the size says, of a value whose marks are
+# right: one whose cells, counted by its cells themselves, are its size
+# (SPEC.md, section 5). It holds for values whose marks are right; that
+# every value a run, a hand or a keep makes is one is NOT proved (open
+# law marks_right).
+law left_size_if_marks_right:
+  for +v: nanobend.Val
+  for +n: Nat
+  -right: Type = {nanobend.Val.cells(v) == nanobend.Val.size(v) : Nat}
+  right ->
+    {nanobend.Val.left(v, n) == nanobend.Nat.left(n, nanobend.Val.size(v))
+      : Maybe<&2, Nat>}
 
 # A run ends within its work: one that ends has left no more work than
 # it was given. Else a body could run past what its Tx paid.
 law work_bound:
   for +f: nanobend.Fun
+  for +n: nanobend.Lain
+  for +lays: word.Tab<nanobend.Lain>
+  for +code: word.Tab<nanobend.Coded>
   for +arg: nanobend.Val
   for +heat: nanobend.Heat
-  Run.within(nanobend.Fun.call(f, arg, heat), nanobend.Heat.left(heat))
+  -call: Ran() = nanobend.Fun.call(f, n, lays, code, arg, heat)
+  Run.within(call, nanobend.Heat.left(heat))
 
 # What a run has at hand, with `more` more work to spend: that much more
-# work left, and that much more spare; the cells born and the hot pages
-# as they are.
+# work left; the cells born, the hot pages, the cells paid and the
+# stack's mark as they are.
 def Heat.more(h: nanobend.Heat, +more: Nat) -> nanobend.Heat:
   match h:
-    case nanobend.Heat{left, cells, hot, spare}:
-      nanobend.Heat{Nat.add(left, more), cells, hot, Nat.add(spare, more)}
+    case nanobend.Heat{left, cells, hot, paid, mark}:
+      nanobend.Heat{Nat.add(left, more), cells, hot, paid, mark}
 
 # The work a run counts is its own: with more work to spend, a run that
 # ended ends with the same value, and has that much more left. So "out of
@@ -733,6 +751,9 @@ def Heat.more(h: nanobend.Heat, +more: Nat) -> nanobend.Heat:
 # the limit that a sender writes would change what a body answers.
 law work_own:
   for +f: nanobend.Fun
+  for +n: nanobend.Lain
+  for +lays: word.Tab<nanobend.Lain>
+  for +code: word.Tab<nanobend.Coded>
   for +arg: nanobend.Val
   for +heat: nanobend.Heat
   for +more: Nat
@@ -740,26 +761,39 @@ law work_own:
   for last: nanobend.Heat
   -ran: Ran() = Done{nanobend.Run{gave, last}}
   -got: Ran() = Done{nanobend.Run{gave, Heat.more(last, more)}}
-  -ends: Type = {nanobend.Fun.call(f, arg, heat) == ran : Ran()}
-  -call: Ran() = nanobend.Fun.call(f, arg, Heat.more(heat, more))
+  -ends: Type = {nanobend.Fun.call(f, n, lays, code, arg, heat) == ran : Ran()}
+  -heat: nanobend.Heat = Heat.more(heat, more)
+  -call: Ran() = nanobend.Fun.call(f, n, lays, code, arg, heat)
   ends -> {call == got : Ran()}
 
-# A run that bears few cells pays no far price: one that ends with under
-# 2^18 cells born in its Tx leaves its spare work as it found it. Else a
-# Tx that read nothing old could be charged, or refused, for cold reads
-# it never made.
-law far_free:
+# The hot pages that a run has at hand.
+def Heat.hot(h: nanobend.Heat) -> nanobend.Hot():
+  match h:
+    case nanobend.Heat{left, cells, hot, paid, mark}:
+      hot
+
+# A run that bears few cells enters no page: one that ends with under
+# 2^11 cells born in its Tx (the far rule's window: a cell is fresh while
+# fewer cells than that were born after it) leaves the hot pages as it
+# found them. So no cold read was made. It does NOT say that no read was
+# charged on a hot page, nor that the run pays no far price: that law,
+# far_free (the same work left as the run with both far prices at 0), is
+# not proved here.
+law far_hot_pages:
   for +f: nanobend.Fun
+  for +n: nanobend.Lain
+  for +lays: word.Tab<nanobend.Lain>
+  for +code: word.Tab<nanobend.Coded>
   for +arg: nanobend.Val
   for +heat: nanobend.Heat
   for gave: nanobend.Val
   for last: nanobend.Heat
   -ran: Ran() = Done{nanobend.Run{gave, last}}
-  -ends: Type = {nanobend.Fun.call(f, arg, heat) == ran : Ran()}
+  -ends: Type = {nanobend.Fun.call(f, n, lays, code, arg, heat) == ran : Ran()}
   -born: Nat = nanobend.Heat.cells(last)
   -near: Type = {Nat.is_lt(born, nanobend.WINDOW()) == True{} : Bool}
   ends -> near ->
-    {nanobend.Heat.spare(last) == nanobend.Heat.spare(heat) : Nat}
+    {Heat.hot(last) == Heat.hot(heat) : nanobend.Hot()}
 
 # A checked program's value has its type: the function of an entry of a
 # Book made of kept files, run on a value of its argument's type, gives,
@@ -769,13 +803,17 @@ law value_typed:
   for texts: List<&2, String>
   for book: nanobend.Book
   for n: U32
+  for lain: nanobend.Lain
+  for lays: word.Tab<nanobend.Lain>
+  for code: word.Tab<nanobend.Coded>
   for arg: nanobend.Val
   for heat: nanobend.Heat
   for gave: nanobend.Val
   for last: nanobend.Heat
   -d: nanobend.Def = nanobend.Book.def(book, n)
   -ran: Ran() = Done{nanobend.Run{gave, last}}
-  -call: Ran() = nanobend.Fun.call(nanobend.Def.fun(d), arg, heat)
+  -f: nanobend.Fun = nanobend.Def.fun(d)
+  -call: Ran() = nanobend.Fun.call(f, lain, lays, code, arg, heat)
   -kept: Type = {Book.kept(texts, nanobend.Book.init()) == Some{book} : Kept()}
   -fits: Type = {Val.has(book, arg, Def.arg(d)) == True{} : Bool}
   -ends: Type = {call == ran : Ran()}

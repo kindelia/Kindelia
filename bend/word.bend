@@ -53,7 +53,6 @@ def Bool.if(-A: Type, c: Bool, yes: Unit -> A, no: Unit -> A) -> A:
 # Word
 # ----
 
-# The n bits of a, then the m bits of b.
 def Word.join(n: Nat, -m: Nat, a: Word(n), b: Word(m)) -> Word(Nat.add(n, m)):
   match n:
     case 0n:
@@ -63,7 +62,6 @@ def Word.join(n: Nat, -m: Nat, a: Word(n), b: Word(m)) -> Word(Nat.add(n, m)):
         case WCon{h, t}:
           WCon{h, Word.join(p, m, t, b)}
 
-# The first n bits of w.
 def Word.head(n: Nat, -m: Nat, w: Word(Nat.add(n, m))) -> Word(n):
   match n:
     case 0n:
@@ -73,7 +71,6 @@ def Word.head(n: Nat, -m: Nat, w: Word(Nat.add(n, m))) -> Word(n):
         case WCon{h, t}:
           WCon{h, Word.head(p, m, t)}
 
-# The bits of w after its first n.
 def Word.tail(n: Nat, -m: Nat, w: Word(Nat.add(n, m))) -> Word(m):
   match n:
     case 0n:
@@ -83,7 +80,6 @@ def Word.tail(n: Nat, -m: Nat, w: Word(Nat.add(n, m))) -> Word(m):
         case WCon{h, t}:
           Word.tail(p, m, t)
 
-# The i-th bit of w, from its low one: False past its last.
 def Word.bit(n: Nat, w: Word(n), i: Nat) -> Bool:
   match n:
     case 0n:
@@ -95,8 +91,6 @@ def Word.bit(n: Nat, w: Word(n), i: Nat) -> Bool:
         case WCon{b, t} 1n+j:
           Word.bit(p, t, j)
 
-# The first bit at which a and b differ, from the low one: n if they are
-# one.
 def Word.split(n: Nat, a: Word(n), b: Word(n)) -> Nat:
   match n:
     case 0n:
@@ -106,7 +100,6 @@ def Word.split(n: Nat, a: Word(n), b: Word(n)) -> Nat:
         case WCon{x, s} WCon{y, t}:
           Bool.if(Nat, Bool.xor(x, y), u => 0n, u => 1n+Word.split(p, s, t))
 
-# The n bytes of a word of 8 n bits, the low one first.
 def Word.bytes(n: Nat, +w: Word(Nat.mul(n, 8n))) -> Vec(Byte, n):
   match n:
     case 0n:
@@ -116,7 +109,6 @@ def Word.bytes(n: Nat, +w: Word(Nat.mul(n, 8n))) -> Vec(Byte, n):
       t = Word.tail(8n, Nat.mul(p, 8n), w)
       (Byte{h}, Word.bytes(p, t))
 
-# The word of n bytes, the low one first.
 def Word.from_bytes(n: Nat, v: Vec(Byte, n)) -> Word(Nat.mul(n, 8n)):
   match n:
     case 0n:
@@ -142,7 +134,6 @@ def Byte.from_u32(x: U32) -> Byte:
     case U32{w}:
       Byte{Word.head(8n, 24n, w)}
 
-# b with each bit turned: 255 - b.
 def Byte.not(b: Byte) -> Byte:
   match b:
     case Byte{w}:
@@ -210,7 +201,6 @@ def U64.zero() -> U64:
 def U64.from_u32(x: U32) -> U64:
   U64{x, 0}
 
-# The 64 bits of x, the low one first.
 def U64.word(x: U64) -> Word(64n):
   match x:
     case U64{U32{a}, U32{b}}:
@@ -243,11 +233,6 @@ def U64.from_bytes(+v: Vec(Byte, 8n)) -> U64:
   b = U32.from_bytes(Vec.tail(Byte, 4n, 4n, v))
   U64{a, b}
 
-def U64.not(x: U64) -> U64:
-  match x:
-    case U64{a, b}:
-      U64{U32.not(a), U32.not(b)}
-
 def U64.and(x: U64, y: U64) -> U64:
   match x y:
     case U64{a, b} U64{c, d}:
@@ -276,7 +261,6 @@ def U64.is_lt(x: U64, y: U64) -> Bool:
 def U64.is_le(x: U64, y: U64) -> Bool:
   Bool.not(U64.is_lt(y, x))
 
-# x + y, less 2^64 if it is as much.
 def U64.add(x: U64, y: U64) -> U64:
   match x y:
     case U64{+a, b} U64{c, d}:
@@ -284,7 +268,6 @@ def U64.add(x: U64, y: U64) -> U64:
       carry = Bool.to_u32(U32.is_lt(e, a))
       U64{e, (b + d + carry : U32)}
 
-# x - y, plus 2^64 if y is more.
 def U64.sub(x: U64, y: U64) -> U64:
   match x y:
     case U64{+a, b} U64{+c, d}:
@@ -306,7 +289,6 @@ def U64.is_zero(x: U64) -> Bool:
     case U64{a, b}:
       U32.is_zero(a) && U32.is_zero(b)
 
-# The whole product of two U32, by their halves of 16 bits.
 def U32.wide(+x: U32, +y: U32) -> U64:
   +a = (x .&. 65535 : U32)
   +b = (x >> 16n : U32)
@@ -321,20 +303,17 @@ def U32.wide(+x: U32, +y: U32) -> U64:
   hi = (s + (q >> 16n : U32) + (r >> 16n : U32) + (m >> 16n : U32) : U32)
   U64{lo, hi}
 
-# x + k * 2^32, modulo 2^64.
 def U64.bump(x: U64, k: U32) -> U64:
   match x:
     case U64{a, b}:
       U64{a, (b + k : U32)}
 
-# x * y, modulo 2^64.
 def U64.mul(x: U64, y: U64) -> U64:
   match x y:
     case U64{+a, b} U64{+c, d}:
       k = ((a * d : U32) + (b * c : U32) : U32)
       U64.bump(U32.wide(a, c), k)
 
-# The high 64 bits of x * y, which has 128.
 def U64.mulh(x: U64, y: U64) -> U64:
   match x y:
     case U64{+a, +b} U64{+c, +d}:
@@ -402,29 +381,15 @@ def U64.divmod.go(+n: Nat, +x: U64, +d: U64, qr: U64 & U64) -> U64 & U64:
 def U64.divmod(x: U64, d: U64) -> U64 & U64:
   U64.divmod.go(64n, x, d, (U64.zero(), U64.zero()))
 
-def U64.div.if(zero: Bool, qr: U64 & U64) -> U64:
-  match zero:
-    case True{}:
-      U64.zero()
-    case False{}:
-      (q, r) = qr
-      q
-
 # x / y, rounded down; 0 if y is 0.
 def U64.div(x: U64, +y: U64) -> U64:
-  U64.div.if(U64.is_zero(y), U64.divmod(x, y))
-
-def U64.mod.if(zero: Bool, qr: U64 & U64) -> U64:
-  match zero:
-    case True{}:
-      U64.zero()
-    case False{}:
-      (q, r) = qr
-      r
+  q = Pair.fst(U64, U64, U64.divmod(x, y))
+  Bool.pick(U64, U64.is_zero(y), U64.zero(), q)
 
 # The rest of x / y; 0 if y is 0.
 def U64.mod(x: U64, +y: U64) -> U64:
-  U64.mod.if(U64.is_zero(y), U64.divmod(x, y))
+  r = Pair.snd(U64, U64, U64.divmod(x, y))
+  Bool.pick(U64, U64.is_zero(y), U64.zero(), r)
 
 # x as a Nat: a compiled Nat holds less than 2^48.
 def U64.to_nat(x: U64) -> Nat:
@@ -451,24 +416,20 @@ def U64.show.if(x: U64, z: Bool) -> String:
     case False{}:
       U64.show.go(20n, x, "", False{})
 
-# x in decimal.
 def U64.show(+x: U64) -> String:
   U64.show.if(x, U64.is_zero(x))
 
-# Whether x, as an int64, is under 0.
 def U64.is_neg(x: U64) -> Bool:
   match x:
     case U64{a, b}:
       U32.is_ge(b, 2147483648)
 
-# 0 - x: as an int64, x with its sign turned.
 def U64.neg(x: U64) -> U64:
   U64.sub(U64.zero(), x)
 
 # U128
 # ----
 
-# x shifted left by n bits, n < 128, as a number of 128 bits.
 def U128.wide(+x: U64, n: Nat) -> U128:
   match n:
     case 64n+n:
@@ -483,7 +444,6 @@ def U128.is_lt(x: U128, y: U128) -> Bool:
     case U128{a, +b} U128{c, +d}:
       U64.is_lt(b, d) || (U64.is_eq(b, d) && U64.is_lt(a, c))
 
-# x + y, less 2^128 if it is as much.
 def U128.add(x: U128, y: U128) -> U128:
   match x y:
     case U128{+a, b} U128{c, d}:
@@ -491,11 +451,9 @@ def U128.add(x: U128, y: U128) -> U128:
       carry = U64.from_u32(Bool.to_u32(U64.is_lt(e, a)))
       U128{e, U64.add(U64.add(b, d), carry)}
 
-# x * y, which has 128 bits.
 def U128.mul(+x: U64, +y: U64) -> U128:
   U128{U64.mul(x, y), U64.mulh(x, y)}
 
-# x * y, modulo 2^128.
 def U128.scale(+x: U64, y: U128) -> U128:
   match y:
     case U128{+a, b}:
@@ -525,7 +483,6 @@ def Tab.get.go(-A: Data, n: Nat, t: Tab<A>, i: U32, d: A, k: Nat) -> A:
 def Tab.get(-A: Data, d: A, t: Tab<A>, +i: U32) -> A:
   Tab.get.go(A, 33n, t, i, d, U32.turn(i))
 
-# t with x as the entry of i.
 def Tab.set.go(-A: Data, n: Nat, t: Tab<A>, i: U32, x: A, k: Nat) -> Tab<A>:
   match n t k:
     case 0n t _:
@@ -564,7 +521,6 @@ def Char.digit(c: Char) -> U32:
   d = (1 - a - b - c : U32)
   (a * (n - 48) + b * (n - 87) + c * (n - 55) + d * 99 : U32)
 
-# The char i of a text, as a number: 0 if it has none.
 def String.at(text: String, i: Nat) -> U32:
   match text i:
     case SNil{} _:
@@ -578,6 +534,10 @@ def String.at(text: String, i: Nat) -> U32:
 def Nat.u64(+n: Nat) -> U64:
   U64{U32.from_nat(n), U32.from_nat(Nat.div(n, Nat.mul(65536n, 65536n)))}
 
+def Hex.digit(+n: U32) -> Char:
+  high = Bool.to_u32(U32.is_ge(n, 10))
+  Char.from_u32((n + 48 + 39 * high : U32))
+
 def U64.hex.go(n: Nat, +x: U64, acc: String, z: Bool) -> String:
   match n z:
     case 0n _:
@@ -586,9 +546,7 @@ def U64.hex.go(n: Nat, +x: U64, acc: String, z: Bool) -> String:
       acc
     case 1n+p False{}:
       +q = U64.shrn(x, 4n)
-      +d = (U64.lo(x) .&. 15 : U32)
-      high = Bool.to_u32(U32.is_ge(d, 10))
-      c = Char.from_u32((d + 48 + 39 * high : U32))
+      c = Hex.digit((U64.lo(x) .&. 15 : U32))
       U64.hex.go(p, q, SCon{c, acc}, U64.is_zero(q))
 
 # x in hex, as printf's %llx writes it.
@@ -608,12 +566,10 @@ def U64.read.end(
     case True{} False{} False{}:
       (n, rest)
 
-# Whether n * base + d is 2^64 or more.
 def U64.read.over(+n: U64, +base: U64, +d: U64) -> Bool:
   high = Bool.not(U64.is_zero(U64.mulh(n, base)))
   high || U64.is_lt(U64.add(U64.mul(n, base), d), d)
 
-# Reads the digits of a number in a base, after n.
 def U64.read.go(
   text: String,
   +base: U32,
@@ -667,7 +623,6 @@ def U64.read.base(+text: String, +base: U32) -> U32 & String:
   hex = zero && x && digit && free
   U64.read.base.if(text, base, hex, zero && U32.is_eq(base, 0))
 
-# Whether a number is under 0, and the text after its sign.
 def U64.read.sign(text: String) -> Bool & String:
   match text:
     case SNil{}:
@@ -696,6 +651,5 @@ def U64.read.one(p: Bool & String, base: U32, whole: String) -> U64 & String:
 def U64.read(+text: String, base: U32) -> U64 & String:
   U64.read.one(U64.read.sign(String.trim_start(text)), base, text)
 
-# The number that a text starts with (strtoull's, the rest unasked).
 def U64.numb(text: String, base: U32) -> U64:
   Pair.fst(U64, String, U64.read(text, base))

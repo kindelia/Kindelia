@@ -2609,20 +2609,28 @@ def Bytes.push_hash_after(+b: bytes.Bytes, h: hash.Hash) -> {
   == hash.Bytes.push_hash(b, h)
   : bytes.Bytes
 }:
+  {==}
+
+# A hash's bytes, then more, are the hash put before them.
+def Bytes.put_hash_after(h: hash.Hash, -rest: bytes.Bytes) -> {
+  bytes.Bytes.push(hash.Bytes.put_hash(h, bytes.BNil{}), rest)
+  == hash.Bytes.put_hash(h, rest)
+  : bytes.Bytes
+}:
   match h:
     case hash.Hash{i, j, k, l}:
       -B = bytes.Bytes
-      -x = bytes.Bytes.push_u64(bytes.BNil{}, i)
-      -y = bytes.Bytes.push_u64(bytes.BNil{}, j)
-      -z = bytes.Bytes.push_u64(bytes.BNil{}, k)
-      -w = bytes.Bytes.push_u64(bytes.BNil{}, l)
-      -u = bytes.Bytes.push(x, y)
-      -v = bytes.Bytes.push(u, z)
-      -a = bytes.Bytes.push(b, bytes.Bytes.push(v, w))
       -c = bytes.Bytes.push
-      %Bytes.push_assoc(b, x, y) : {a == c(c(_, z), w) : B}
-      %Bytes.push_assoc(b, u, z) : {a == c(_, w) : B}
-      %Bytes.push_assoc(b, v, w) : {a == _ : B}
+      -n = {bytes.BNil{} : B}
+      +x = bytes.Bytes.from_vec(8n, word.U64.bytes(i))
+      +y = bytes.Bytes.from_vec(8n, word.U64.bytes(j))
+      +z = bytes.Bytes.from_vec(8n, word.U64.bytes(k))
+      +w = bytes.Bytes.from_vec(8n, word.U64.bytes(l))
+      -a = c(x, c(y, c(z, c(w, rest))))
+      %Bytes.push_assoc(x, c(y, c(z, c(w, n))), rest) : {_ == a : B}
+      %Bytes.push_assoc(y, c(z, c(w, n)), rest) : {c(x, _) == a : B}
+      %Bytes.push_assoc(z, c(w, n), rest) : {c(x, c(y, _)) == a : B}
+      %Bytes.push_assoc(w, n, rest) : {c(x, c(y, c(z, _))) == a : B}
       {==}
 
 # The hash that 32 bytes are: its four numbers, of 8 bytes each.
@@ -3136,23 +3144,34 @@ def Bytes.push_hashes_after(
   == sign.Bytes.push_hashes(n, b, v)
   : bytes.Bytes
 }:
+  {==}
+
+# n hashes' bytes, then more, are the hashes put before them.
+def Bytes.put_hashes_after(
+  +n: Nat,
+  +v: word.Vec(hash.Hash, n),
+  -rest: bytes.Bytes
+) -> {
+  bytes.Bytes.push(sign.Bytes.put_hashes(n, v, bytes.BNil{}), rest)
+  == sign.Bytes.put_hashes(n, v, rest)
+  : bytes.Bytes
+}:
   match n:
     case 0n:
-      Bytes.push_nil(b)
+      {==}
     case 1n+p:
       (h, t) = v
       -B = bytes.Bytes
-      +x = hash.Bytes.push_hash(bytes.BNil{}, h)
-      -y = sign.Bytes.push_hashes(p, bytes.BNil{}, t)
-      -z = sign.Bytes.push_hashes(p, x, t)
-      -a = bytes.Bytes.push(b, z)
       -c = bytes.Bytes.push
-      i = Bytes.push_hashes_after(p, hash.Bytes.push_hash(b, h), t)
-      j = Bytes.push_hashes_after(p, x, t)
-      %i : {a == _ : B}
-      %Bytes.push_hash_after(b, h) : {a == c(_, y) : B}
-      %Bytes.push_assoc(b, x, y) : {a == _ : B}
-      %j : {c(b, _) == c(b, c(x, y)) : B}
+      +x = hash.Bytes.put_hash(h, bytes.BNil{})
+      -y = sign.Bytes.put_hashes(p, t, bytes.BNil{})
+      -a = c(x, c(y, rest))
+      -put = hash.Bytes.put_hash
+      -r = put(h, sign.Bytes.put_hashes(p, t, rest))
+      %Bytes.put_hash_after(h, y) : {c(_, rest) == r : B}
+      %Bytes.push_assoc(x, y, rest) : {_ == r : B}
+      %Bytes.put_hashes_after(p, t, rest) : {a == put(h, _) : B}
+      %Bytes.put_hash_after(h, c(y, rest)) : {a == _ : B}
       {==}
 
 # n hashes pushed are the n hashes read, and what came after them is left
@@ -3193,7 +3212,7 @@ def Reader.hashes_push(
       -j = {bytes.Left{z} : bytes.Reader}
       -k = {bytes.Left{rest} : bytes.Reader}
       e = Reader.hashes_push(p, t, rest)
-      %Bytes.push_hashes_after(p, x, t) : {m(bytes.Left{c(_, rest)}) == r : T}
+      %Bytes.put_hash_after(h, y) : {m(bytes.Left{c(_, rest)}) == r : T}
       %Bytes.push_assoc(x, y, rest) : {m(bytes.Left{_}) == r : T}
       %Read.hash_bind(W, g, h, z) : {_ == r : T}
       %Read.bind_back(V, W, n, f(h), j, t, k, e) : {_ == r : T}
@@ -3261,7 +3280,7 @@ def Reader.hashes_one(
               l = Reader.hashes_one(p, q, b, t, rest)(e2)(l)
               l = Reader.hash_one(r, a, q, c(z, rest))(e1)(l)
               %i : {r == o(c(hs(_), rest)) : Q}
-              %Bytes.push_hashes_after(p, x, b) : {r == o(c(_, rest)) : Q}
+              %Bytes.put_hash_after(a, z) : {r == o(c(_, rest)) : Q}
               %Bytes.push_assoc(x, z, rest) : {r == o(_) : Q}
               l
           )
@@ -3521,6 +3540,57 @@ def Tx.push_parts(+b: bytes.Bytes, +t: tx.Tx, +rest: bytes.Bytes) -> {
   : bytes.Bytes
 }:
   match t:
+    case tx.Tx{
+      +from, +next, fees, work, size, salt, +body, sign.Sign{link}, _
+    }:
+      -B = bytes.Bytes
+      -c = bytes.Bytes.push
+      +many = word.U64.from_nat(bytes.Bytes.size(body))
+      -h = sign.Bytes.push_hashes(32n, bytes.BNil{}, link)
+      +hf = hash.Bytes.push_hash(bytes.BNil{}, from)
+      +hn = hash.Bytes.push_hash(bytes.BNil{}, next)
+      +uf = bytes.Bytes.push_u64(bytes.BNil{}, fees)
+      +uw = bytes.Bytes.push_u64(bytes.BNil{}, work)
+      +uz = bytes.Bytes.push_u64(bytes.BNil{}, size)
+      +us = bytes.Bytes.push_u64(bytes.BNil{}, salt)
+      +um = bytes.Bytes.push_u64(bytes.BNil{}, many)
+      -y = c(body, h)
+      -m = c(um, y)
+      -s = c(us, m)
+      -z = c(uz, s)
+      -w = c(uw, z)
+      -f = c(uf, w)
+      -n = hash.Bytes.put_hash(next, f)
+      -g = {x => c(b, c(hf, c(hn, x))) : B -> B}
+      -k = {x => g(c(uf, c(uw, c(uz, x)))) : B -> B}
+      -a = k(c(us, c(um, c(body, c(h, rest)))))
+      %Bytes.push_assoc(b, hash.Bytes.put_hash(from, n), rest) : {a == _ : B}
+      %Bytes.put_hash_after(from, n) : {a == c(b, c(_, rest)) : B}
+      %Bytes.push_assoc(hf, n, rest) : {a == c(b, _) : B}
+      %Bytes.put_hash_after(next, f) : {a == c(b, c(hf, c(_, rest))) : B}
+      %Bytes.push_assoc(hn, f, rest) : {a == c(b, c(hf, _)) : B}
+      %Bytes.push_assoc(uf, w, rest) : {a == g(_) : B}
+      %Bytes.push_assoc(uw, z, rest) : {a == g(c(uf, _)) : B}
+      %Bytes.push_assoc(uz, s, rest) : {a == g(c(uf, c(uw, _))) : B}
+      %Bytes.push_assoc(us, m, rest) : {a == k(_) : B}
+      %Bytes.push_assoc(um, y, rest) : {a == k(c(us, _)) : B}
+      %Bytes.push_assoc(body, h, rest) : {a == k(c(us, c(um, _))) : B}
+      {==}
+
+# A Tx pushed after bytes is those bytes, then the Tx's own.
+def Tx.push_after(+b: bytes.Bytes, +t: tx.Tx) -> {
+  bytes.Bytes.push(b, tx.Tx.push(bytes.BNil{}, t))
+  == tx.Tx.push(b, t)
+  : bytes.Bytes
+}:
+  {==}
+
+# The fields' bytes of a Tx one after another, then `rest`, are the Tx put
+# before `rest`.
+def Tx.put_parts(+t: tx.Tx, +rest: bytes.Bytes) -> {
+  Tx.parts(t, rest) == tx.Tx.put(t, rest) : bytes.Bytes
+}:
+  match t:
     case tx.Tx{from, next, fees, work, size, salt, body, sign.Sign{link}, _}:
       -B = bytes.Bytes
       -c = bytes.Bytes.push
@@ -3533,52 +3603,30 @@ def Tx.push_parts(+b: bytes.Bytes, +t: tx.Tx, +rest: bytes.Bytes) -> {
       -uz = bytes.Bytes.push_u64(bytes.BNil{}, size)
       -us = bytes.Bytes.push_u64(bytes.BNil{}, salt)
       -um = bytes.Bytes.push_u64(bytes.BNil{}, many)
-      -l = c(h, rest)
-      -y = c(body, l)
-      -m = c(um, y)
-      -s = c(us, m)
-      -z = c(uz, s)
-      -w = c(uw, z)
-      -f = c(uf, w)
-      -n = c(hn, f)
-      +p1 = hash.Bytes.push_hash(b, from)
-      +p2 = hash.Bytes.push_hash(p1, next)
-      +p3 = bytes.Bytes.push_u64(p2, fees)
-      +p4 = bytes.Bytes.push_u64(p3, work)
-      +p5 = bytes.Bytes.push_u64(p4, size)
-      +p6 = bytes.Bytes.push_u64(p5, salt)
-      +p7 = bytes.Bytes.push_u64(p6, many)
-      +p8 = bytes.Bytes.push(p7, body)
-      -a = c(b, c(hf, n))
-      %Bytes.push_hashes_after(32n, p8, link) : {a == c(_, rest) : B}
-      %Bytes.push_assoc(p8, h, rest) : {a == _ : B}
-      %Bytes.push_assoc(p7, body, l) : {a == _ : B}
-      %Bytes.push_assoc(p6, um, y) : {a == _ : B}
-      %Bytes.push_assoc(p5, us, m) : {a == _ : B}
-      %Bytes.push_assoc(p4, uz, s) : {a == _ : B}
-      %Bytes.push_assoc(p3, uw, z) : {a == _ : B}
-      %Bytes.push_assoc(p2, uf, w) : {a == _ : B}
-      %Bytes.push_hash_after(p1, next) : {a == c(_, f) : B}
-      %Bytes.push_assoc(p1, hn, f) : {a == _ : B}
-      %Bytes.push_hash_after(b, from) : {a == c(_, n) : B}
-      %Bytes.push_assoc(b, hf, n) : {a == _ : B}
+      -k = {x => c(uf, c(uw, c(uz, c(us, c(um, c(body, x)))))) : B -> B}
+      -l = sign.Bytes.put_hashes(32n, link, rest)
+      -a = c(hf, c(hn, k(c(h, rest))))
+      %Bytes.put_hash_after(
+        from, hash.Bytes.put_hash(next, k(l))
+      ) : {a == _ : B}
+      %Bytes.put_hash_after(next, k(l)) : {a == c(hf, _) : B}
+      %Bytes.put_hashes_after(32n, link, rest) : {a == c(hf, c(hn, k(_))) : B}
       {==}
 
-# A Tx pushed after bytes is those bytes, then the Tx's own.
-def Tx.push_after(+b: bytes.Bytes, +t: tx.Tx) -> {
-  bytes.Bytes.push(b, tx.Tx.push(bytes.BNil{}, t))
-  == tx.Tx.push(b, t)
+# A Tx's bytes, then more, are the Tx put before them.
+def Tx.put_after(+t: tx.Tx, +rest: bytes.Bytes) -> {
+  bytes.Bytes.push(tx.Tx.put(t, bytes.BNil{}), rest) == tx.Tx.put(t, rest)
   : bytes.Bytes
 }:
   -B = bytes.Bytes
   -c = bytes.Bytes.push
-  +x = tx.Tx.push(bytes.BNil{}, t)
-  -y = Tx.parts(t, bytes.BNil{})
-  %Bytes.push_nil(tx.Tx.push(b, t)) : {c(b, x) == _ : B}
-  %Tx.push_parts(b, t, bytes.BNil{}) : {c(b, x) == _ : B}
-  %Bytes.push_nil(x) : {c(b, _) == c(b, y) : B}
-  %Tx.push_parts(bytes.BNil{}, t, bytes.BNil{}) : {c(b, _) == c(b, y) : B}
-  {==}
+  -x = tx.Tx.put(t, bytes.BNil{})
+  e = Tx.push_parts(bytes.BNil{}, t, rest)
+  f = Tx.put_parts(t, rest)
+  -p = Tx.parts(t, rest)
+  Equal.trans(
+    B, c(x, rest), p, tx.Tx.put(t, rest), Equal.sym(B, p, c(x, rest), e), f
+  )
 
 # 1,024 after m is m after 1,024.
 def Nat.add_1024(m: Nat) -> {Nat.add(m, 1024n) == Nat.add(1024n, m) : Nat}:
@@ -3628,15 +3676,17 @@ def Bytes.size_hash(h: hash.Hash) -> {
       +b = bytes.Bytes.from_vec(8n, word.U64.bytes(j))
       +c = bytes.Bytes.from_vec(8n, word.U64.bytes(k))
       +d = bytes.Bytes.from_vec(8n, word.U64.bytes(l))
-      +x = bytes.Bytes.push(a, b)
-      +y = bytes.Bytes.push(x, c)
-      e = Bytes.size_vec(8n, word.U64.bytes(i))
-      f = Bytes.size_vec(8n, word.U64.bytes(j))
-      e = Bytes.size_after(a, 8n, b, 8n)(e)(f)
+      +x = bytes.Bytes.push(d, bytes.BNil{})
+      +y = bytes.Bytes.push(c, x)
+      +z = bytes.Bytes.push(b, y)
+      e = Bytes.size_vec(8n, word.U64.bytes(l))
+      e = Bytes.size_after(d, 8n, bytes.BNil{}, 0n)(e)({==})
       f = Bytes.size_vec(8n, word.U64.bytes(k))
-      e = Bytes.size_after(x, 16n, c, 8n)(e)(f)
-      f = Bytes.size_vec(8n, word.U64.bytes(l))
-      Bytes.size_after(y, 24n, d, 8n)(e)(f)
+      e = Bytes.size_after(c, 8n, x, 8n)(f)(e)
+      f = Bytes.size_vec(8n, word.U64.bytes(j))
+      e = Bytes.size_after(b, 8n, y, 16n)(f)(e)
+      f = Bytes.size_vec(8n, word.U64.bytes(i))
+      Bytes.size_after(a, 8n, z, 24n)(f)(e)
 
 # The bytes of n hashes are 32 each.
 def Bytes.size_hashes(+n: Nat, +v: word.Vec(hash.Hash, n)) -> {
@@ -3656,7 +3706,7 @@ def Bytes.size_hashes(+n: Nat, +v: word.Vec(hash.Hash, n)) -> {
       e = Bytes.size_after(x, 32n, y, m)(Bytes.size_hash(h))(
         Bytes.size_hashes(p, t)
       )
-      %Bytes.push_hashes_after(p, x, t) : {z(_) == Nat.add(32n, m) : Nat}
+      %Bytes.put_hash_after(h, y) : {z(_) == Nat.add(32n, m) : Nat}
       e
 
 # A Tx's bytes are as many as Tx.bytes says.
@@ -3997,22 +4047,7 @@ def Txns.push_after(+txns: List<&2, tx.Tx>, +b: bytes.Bytes) -> {
   == block.Txns.push(txns, b)
   : bytes.Bytes
 }:
-  match txns:
-    case Nil{}:
-      Bytes.push_nil(b)
-    case +t <> txns:
-      -B = bytes.Bytes
-      -c = bytes.Bytes.push
-      +x = tx.Tx.push(bytes.BNil{}, t)
-      -y = block.Txns.push(txns, bytes.BNil{})
-      -a = c(b, block.Txns.push(txns, x))
-      i = Txns.push_after(txns, tx.Tx.push(b, t))
-      j = Txns.push_after(txns, x)
-      %i : {a == _ : B}
-      %Tx.push_after(b, t) : {a == c(_, y) : B}
-      %Bytes.push_assoc(b, x, y) : {a == _ : B}
-      %j : {c(b, _) == c(b, c(x, y)) : B}
-      {==}
+  {==}
 
 def laws.head_hash(prev, time, nonc, mine, txns):
   match prev time nonc mine:
@@ -4095,7 +4130,7 @@ def Reader.txs_push(+txns: List<&2, tx.Tx>, +rest: bytes.Bytes) -> (
       +s = {sign.Sign{link} : sign.Sign}
       +t = {tx.Tx{from, next, fees, work, size, salt, body, s, name} : tx.Tx}
       +x = tx.Tx.push(bytes.BNil{}, t)
-      -y = block.Txns.push(ts, bytes.BNil{})
+      +y = block.Txns.push(ts, bytes.BNil{})
       +z = bytes.Bytes.push(block.Txns.push(ts, bytes.BNil{}), rest)
       -m = block.Reader.txs(1n+List.length(&2, tx.Tx, ts))
       -n = block.Reader.txs(List.length(&2, tx.Tx, ts))
@@ -4109,7 +4144,7 @@ def Reader.txs_push(+txns: List<&2, tx.Tx>, +rest: bytes.Bytes) -> (
       -r = {(Some{nt <> ns}, bytes.Left{rest}) : T}
       +many = bytes.Bytes.size(body)
       +back = U32.to_nat(U32.from_nat(many))
-      -G = {m(o(c(block.Txns.push(ts, x), rest))) == r : T}
+      -G = {m(o(c(tx.Tx.put(t, y), rest))) == r : T}
       e => Bool.and_both(Nat.is_eq(back, many), laws.Txns.small(ts), G)(e)(
         i => j =>
           a = laws.tx_read(
@@ -4119,7 +4154,7 @@ def Reader.txs_push(+txns: List<&2, tx.Tx>, +rest: bytes.Bytes) -> (
           a = Read.bind_back(M, R, q, g, o(c(x, z)), Some{nt}, o(z), a)
           b = Reader.txs_push(ts, rest)(j)
           b = Read.bind_back(R, R, n, f(Some{nt}), o(z), Some{ns}, o(rest), b)
-          %Txns.push_after(ts, x) : {m(o(c(_, rest))) == r : T}
+          %Tx.put_after(t, y) : {m(o(c(_, rest))) == r : T}
           %Bytes.push_assoc(x, y, rest) : {m(o(_)) == r : T}
           %a : {_ == r : T}
           %b : {_ == r : T}
@@ -4266,29 +4301,18 @@ def Block.push_parts(+b: block.Block) -> {
       -B = bytes.Bytes
       -c = bytes.Bytes.push
       +many = word.U64.from_nat(List.length(&2, tx.Tx, txns))
+      -hp = hash.Bytes.push_hash(bytes.BNil{}, prev)
       -hm = hash.Bytes.push_hash(bytes.BNil{}, mine)
       -ut = bytes.Bytes.push_u64(bytes.BNil{}, time)
       -un = bytes.Bytes.push_u64(bytes.BNil{}, nonc)
       -um = bytes.Bytes.push_u64(bytes.BNil{}, many)
       +tt = block.Txns.push(txns, bytes.BNil{})
-      -z5 = c(tt, bytes.BNil{})
-      -z4 = c(um, z5)
-      -z3 = c(hm, z4)
-      -z2 = c(un, z3)
-      -z1 = c(ut, z2)
-      +x1 = hash.Bytes.push_hash(bytes.BNil{}, prev)
-      +x2 = bytes.Bytes.push_u64(x1, time)
-      +x3 = bytes.Bytes.push_u64(x2, nonc)
-      +x4 = hash.Bytes.push_hash(x3, mine)
-      +x5 = bytes.Bytes.push_u64(x4, many)
-      -a = c(x1, z1)
-      %Txns.push_after(txns, x5) : {a == _ : B}
-      %Bytes.push_nil(tt) : {a == c(x5, _) : B}
-      %Bytes.push_assoc(x4, um, z5) : {a == _ : B}
-      %Bytes.push_hash_after(x3, mine) : {a == c(_, z4) : B}
-      %Bytes.push_assoc(x3, hm, z4) : {a == _ : B}
-      %Bytes.push_assoc(x2, un, z3) : {a == _ : B}
-      %Bytes.push_assoc(x1, ut, z2) : {a == _ : B}
+      -z = hash.Bytes.put_hash(mine, c(um, tt))
+      -g = {x => c(hp, c(ut, c(un, x))) : B -> B}
+      -a = g(c(hm, c(um, c(tt, bytes.BNil{}))))
+      %Bytes.put_hash_after(prev, c(ut, c(un, z))) : {a == _ : B}
+      %Bytes.put_hash_after(mine, c(um, tt)) : {a == g(_) : B}
+      %Bytes.push_nil(tt) : {a == g(c(hm, c(um, _))) : B}
       {==}
 
 # Txs with their names are within a block's limits as they are without.
@@ -4473,7 +4497,7 @@ def then(m: Room(), f: Nat -> Room()) -> Room():
   Maybe.bind(&2, Nat, Nat, m, f)
 
 def walk(v: nanobend.Val) -> Nat -> Room():
-  r => nanobend.Val.left.go(v, 0n, r)
+  r => nanobend.Val.left(v, r)
 
 def take(n: Nat) -> Nat -> Room():
   r => nanobend.Nat.left(r, n)
@@ -4515,63 +4539,98 @@ def Maybe.bind.ext(
     case Some{x}:
       h(x)
 
-# What the walk of v gives is what v's size says, from every room.
+# What the walk of v gives is what v's cells say, from every room.
 def Val.left.says(v: nanobend.Val) -> Type:
-  @r: Nat -> {walk(v)(r) == take(cells(v, 0n))(r) : Room()}
+  @r: Nat -> {walk(v)(r) == take(nanobend.Val.cells(v))(r) : Room()}
 
-# A pair that takes c cells of its own leaves what its cells and its
-# parts' leave, if each part's walk gives what its size says.
+# Two parts' walks, one after the other, leave what their cells leave, if
+# each part's walk gives what its cells say.
+def Val.left.two(
+  +a: nanobend.Val,
+  +b: nanobend.Val,
+  +r: Nat,
+  ha: Val.left.says(a),
+  hb: Val.left.says(b)
+) -> {
+  then(walk(a)(r), walk(b))
+  == take(Nat.add(nanobend.Val.cells(a), nanobend.Val.cells(b)))(r)
+  : Room()
+}:
+  +x = nanobend.Val.cells(a)
+  +y = nanobend.Val.cells(b)
+  -all = then(walk(a)(r), walk(b))
+  %Nat.left.add(x, r, y) : {all == _ : Room()}
+  %Maybe.bind.ext(nanobend.Nat.left(r, x), walk(b), take(y), hb) : {
+    all == _ : Room()
+  }
+  %ha(r) : {all == then(_, walk(b)) : Room()}
+  {==}
+
+# A pair that is a cell of its own leaves what its cell and its parts'
+# leave, if each part's walk gives what its cells say.
 def Val.left.tup(
   +a: nanobend.Val,
   +b: nanobend.Val,
-  +c: Nat,
   +n: Nat,
   ha: Val.left.says(a),
   hb: Val.left.says(b)
 ) -> {
-  then(then(nanobend.Nat.left(n, c), walk(a)), walk(b))
-  == nanobend.Nat.left(n, Nat.add(c, Nat.add(cells(a, 0n), cells(b, 0n))))
+  then(nanobend.Nat.left(n, 1n), r => then(walk(a)(r), walk(b)))
+  == nanobend.Nat.left(
+    n, 1n+Nat.add(nanobend.Val.cells(a), nanobend.Val.cells(b))
+  )
   : Room()
 }:
-  +x = cells(a, 0n)
-  +y = cells(b, 0n)
-  -all = then(then(nanobend.Nat.left(n, c), walk(a)), walk(b))
-  mid = nanobend.Nat.left(n, Nat.add(c, x))
-  %Nat.add.assoc(c, x, y) : {all == nanobend.Nat.left(n, _) : Room()}
-  %Nat.left.add(Nat.add(c, x), n, y) : {all == _ : Room()}
-  %Maybe.bind.ext(mid, walk(b), take(y), hb) : {all == _ : Room()}
-  %Nat.left.add(c, n, x) : {all == then(_, walk(b)) : Room()}
-  %Maybe.bind.ext(nanobend.Nat.left(n, c), walk(a), take(x), ha) : {
-    all == then(_, walk(b)) : Room()
+  +x = nanobend.Val.cells(a)
+  +y = nanobend.Val.cells(b)
+  -in = {r => then(walk(a)(r), walk(b)) : Nat -> Room()}
+  -all = then(nanobend.Nat.left(n, 1n), in)
+  g = {
+    r => Val.left.two(a, b, r, ha, hb)
+    : @r: Nat -> {in(r) == take(Nat.add(x, y))(r) : Room()}
   }
-  {==}
+  %Nat.left.add(1n, n, Nat.add(x, y)) : {all == _ : Room()}
+  Maybe.bind.ext(nanobend.Nat.left(n, 1n), in, take(Nat.add(x, y)), g)
 
-# The walk of v under k signs gives what its size there says.
-def Val.left.is(+v: nanobend.Val, +k: Nat, +n: Nat) -> {
-  nanobend.Val.left.go(v, k, n) == nanobend.Nat.left(n, cells(v, k)) : Room()
+# The walk of v gives what its cells say.
+def Val.left.is(+v: nanobend.Val, +n: Nat) -> {
+  nanobend.Val.left(v, n) == nanobend.Nat.left(n, nanobend.Val.cells(v))
+  : Room()
 }:
-  match v k:
-    case nanobend.VOne{} 0n:
+  match v:
+    case nanobend.VOne{}:
       Equal.sym(Room(), nanobend.Nat.left(n, 0n), Some{n}, Nat.left.zero(n))
-    case nanobend.VOne{} 1n+p:
-      {==}
-    case nanobend.VNum{m} 0n:
+    case nanobend.VNum{m}:
       Equal.sym(Room(), nanobend.Nat.left(n, 0n), Some{n}, Nat.left.zero(n))
-    case nanobend.VNum{m} 1n+p:
+    case nanobend.VTup{nanobend.CKept{k}, a, b}:
       {==}
-    case nanobend.VTup{c, a, b} 0n:
-      ha = {r => Val.left.is(a, 0n, r) : Val.left.says(a)}
-      hb = {r => Val.left.is(b, 0n, r) : Val.left.says(b)}
-      Val.left.tup(a, b, 1n, n, ha, hb)
-    case nanobend.VTup{c, a, b} 1n+p:
-      ha = {r => Val.left.is(a, 0n, r) : Val.left.says(a)}
-      hb = {r => Val.left.is(b, 0n, r) : Val.left.says(b)}
-      Val.left.tup(a, b, 1n+Nat.div(p, 20n), n, ha, hb)
-    case nanobend.VInj{c, x, a} k:
-      Val.left.is(a, 1n+k, n)
+    case nanobend.VTup{nanobend.CBare{}, a, b}:
+      ha = {r => Val.left.is(a, r) : Val.left.says(a)}
+      hb = {r => Val.left.is(b, r) : Val.left.says(b)}
+      Val.left.tup(a, b, n, ha, hb)
+    case nanobend.VTup{nanobend.CBorn{at}, a, b}:
+      ha = {r => Val.left.is(a, r) : Val.left.says(a)}
+      hb = {r => Val.left.is(b, r) : Val.left.says(b)}
+      Val.left.tup(a, b, n, ha, hb)
+    case nanobend.VInj{nanobend.CKept{k}, x, a}:
+      {==}
+    case nanobend.VInj{nanobend.CBare{}, x, a}:
+      Val.left.is(a, n)
+    case nanobend.VInj{nanobend.CBorn{at}, x, a}:
+      +y = nanobend.Val.cells(a)
+      -all = then(nanobend.Nat.left(n, 1n), walk(a))
+      ha = {r => Val.left.is(a, r) : Val.left.says(a)}
+      %Nat.left.add(1n, n, y) : {all == _ : Room()}
+      Maybe.bind.ext(nanobend.Nat.left(n, 1n), walk(a), take(y), ha)
 
-def laws.left_size(v, n):
-  Val.left.is(v, 0n, n)
+def laws.left_cells(v, n):
+  Val.left.is(v, n)
+
+def laws.left_size_if_marks_right(v, n):
+  -left = nanobend.Val.left(v, n)
+  e =>
+    %e : {left == nanobend.Nat.left(n, _) : Room()}
+    Val.left.is(v, n)
 
 # The work bound
 # --------------
@@ -4687,11 +4746,12 @@ def R.pay.if.down(
   +left: Nat,
   -cells: Nat,
   -hot: nanobend.Hot(),
-  -spare: Nat,
+  -paid: Nat,
+  -mark: Nat,
   short: Bool
 ) -> Ran.within(
   Unit,
-  nanobend.R.pay.if(k, left, cells, hot, spare, short),
+  nanobend.R.pay.if(k, left, cells, hot, paid, mark, short),
   left
 ):
   match short:
@@ -4703,70 +4763,92 @@ def R.pay.if.down(
 def R.pay.go.down(+k: Nat, h: nanobend.Heat) ->
   Ran.within(Unit, nanobend.R.pay.go(k, h), nanobend.Heat.left(h)):
   match h:
-    case nanobend.Heat{+left, cells, hot, spare}:
-      R.pay.if.down(k, left, cells, hot, spare, Nat.is_lt(left, k))
+    case nanobend.Heat{+left, cells, hot, paid, mark}:
+      R.pay.if.down(k, left, cells, hot, paid, mark, Nat.is_lt(left, k))
 
 def R.pay.down(+k: Nat) -> R.down(Unit, nanobend.R.pay(k)):
   +h => R.pay.go.down(k, h)
 
-# A cell's birth leaves the work as it was.
-def R.born.go.down(h: nanobend.Heat) ->
-  Ran.within(Nat, nanobend.R.born.go(h), nanobend.Heat.left(h)):
-  match h:
-    case nanobend.Heat{left, cells, hot, spare}:
-      Nat.le.refl(left)
-
-def R.born.down() -> R.down(Nat, nanobend.R.born()):
-  +h => R.born.go.down(h)
-
-# A far read leaves the work as it was: a cold one counts of the spare.
-def R.far.cold.down(
+# A cell's birth leaves no more work than there was: the cell that fills
+# a page counts.
+def R.born.if.down(
   +left: Nat,
   -cells: Nat,
   -hot: nanobend.Hot(),
-  -spare: Nat,
-  -page: Nat,
+  -paid: Nat,
+  -mark: Nat,
+  +cost: Nat,
   short: Bool
 ) -> Ran.within(
-  Unit,
-  nanobend.R.far.cold(left, cells, hot, spare, page, short),
+  Nat,
+  nanobend.R.born.if(left, cells, hot, paid, mark, cost, short),
   left
 ):
   match short:
     case True{}:
       Nat.le.zero(left)
     case False{}:
-      Nat.le.refl(left)
+      Nat.sub.le(left, cost)
+
+def R.born.go.down(h: nanobend.Heat) ->
+  Ran.within(Nat, nanobend.R.born.go(h), nanobend.Heat.left(h)):
+  match h:
+    case nanobend.Heat{+left, +cells, hot, paid, mark}:
+      full = Nat.is_eq(Nat.mod(1n+cells, nanobend.PAGE_CELLS()), 0n)
+      +cost = Bool.pick(Nat, full, nanobend.PAGE_WORK(), 0n)
+      short = Nat.is_lt(left, cost)
+      R.born.if.down(left, cells, hot, paid, mark, cost, short)
+
+def R.born.down() -> R.down(Nat, nanobend.R.born()):
+  +h => R.born.go.down(h)
+
+# A far read leaves no more work than there was.
+def R.far.pay.down(
+  +left: Nat,
+  -cells: Nat,
+  -hot: nanobend.Hot(),
+  -paid: Nat,
+  -mark: Nat,
+  +cost: Nat
+) -> Ran.within(
+  Unit,
+  nanobend.R.far.pay(left, cells, hot, paid, mark, cost),
+  left
+):
+  R.pay.if.down(cost, left, cells, hot, paid, mark, Nat.is_lt(left, cost))
 
 def R.far.old.down(
   +left: Nat,
   -cells: Nat,
   -hot: nanobend.Hot(),
-  +spare: Nat,
+  -paid: Nat,
+  -mark: Nat,
   -page: Nat,
   warm: Bool
 ) -> Ran.within(
   Unit,
-  nanobend.R.far.old(left, cells, hot, spare, page, warm),
+  nanobend.R.far.old(left, cells, hot, paid, mark, page, warm),
   left
 ):
   match warm:
     case True{}:
-      Nat.le.refl(left)
+      R.far.pay.down(left, cells, hot, paid, mark, nanobend.MISS_WORK())
     case False{}:
-      short = Nat.is_lt(spare, nanobend.COLD_WORK())
-      R.far.cold.down(left, cells, hot, spare, page, short)
+      -new = nanobend.Hot.first(nanobend.HOT(), Con{page, hot})
+      cost = Nat.add(nanobend.MISS_WORK(), nanobend.COLD_WORK())
+      R.far.pay.down(left, cells, new, paid, mark, cost)
 
 def R.far.new.down(
   +left: Nat,
   -cells: Nat,
   +hot: nanobend.Hot(),
-  +spare: Nat,
+  -paid: Nat,
+  -mark: Nat,
   +at: Nat,
   fresh: Bool
 ) -> Ran.within(
   Unit,
-  nanobend.R.far.new(left, cells, hot, spare, at, fresh),
+  nanobend.R.far.new(left, cells, hot, paid, mark, at, fresh),
   left
 ):
   match fresh:
@@ -4775,23 +4857,68 @@ def R.far.new.down(
     case False{}:
       +page = Nat.div(at, nanobend.CELL_PAGE())
       warm = nanobend.Hot.has(page, hot)
-      R.far.old.down(left, cells, hot, spare, page, warm)
+      R.far.old.down(left, cells, hot, paid, mark, page, warm)
 
 def R.far.go.down(+at: Nat, h: nanobend.Heat) ->
   Ran.within(Unit, nanobend.R.far.go(at, h), nanobend.Heat.left(h)):
   match h:
-    case nanobend.Heat{+left, +cells, hot, spare}:
+    case nanobend.Heat{+left, +cells, +hot, paid, mark}:
       fresh = Nat.is_lt(Nat.sub(cells, at), nanobend.WINDOW())
-      R.far.new.down(left, cells, hot, spare, at, fresh)
+      R.far.new.down(left, cells, hot, paid, mark, at, fresh)
 
 def R.far.down(c: nanobend.Cell) -> R.down(Unit, nanobend.R.far(c)):
   match c:
     case nanobend.CBare{}:
       R.pure.down(Unit, Unit{})
-    case nanobend.CKept{}:
+    case nanobend.CKept{n}:
       R.pure.down(Unit, Unit{})
     case nanobend.CBorn{+at}:
       +h => R.far.go.down(at, h)
+
+# The stack's test leaves no more work than there was, and the mark's
+# start leaves it as it was.
+def R.deep.go.down(+ends: Nat, h: nanobend.Heat) ->
+  Ran.within(Unit, nanobend.R.deep.go(ends, h), nanobend.Heat.left(h)):
+  match h:
+    case nanobend.Heat{+left, cells, hot, paid, +mark}:
+      +base = Nat.mul(nanobend.STACK_PAGE(), mark)
+      over = Nat.sub(ends, nanobend.STACK_HELD())
+      over = Nat.add(over, Nat.sub(nanobend.STACK_PAGE(), 1n))
+      +up = Nat.div(over, nanobend.STACK_PAGE())
+      +rise = Nat.is_lt(Nat.add(base, nanobend.STACK_HELD()), ends)
+      fall = Nat.is_lt(ends, base)
+      down = Bool.pick(Nat, fall, Nat.div(ends, nanobend.STACK_PAGE()), mark)
+      +to = Bool.pick(Nat, rise, up, down)
+      more = Nat.mul(nanobend.STACK_WORK(), Nat.sub(to, mark))
+      +cost = Bool.pick(Nat, rise, more, 0n)
+      R.pay.if.down(cost, left, cells, hot, paid, to, Nat.is_lt(left, cost))
+
+def R.deep.down(+ends: Nat) -> R.down(Unit, nanobend.R.deep(ends)):
+  +h => R.deep.go.down(ends, h)
+
+def R.mark.go.down(h: nanobend.Heat) ->
+  Ran.within(Unit, nanobend.R.mark.go(h), nanobend.Heat.left(h)):
+  match h:
+    case nanobend.Heat{left, cells, hot, paid, mark}:
+      Nat.le.refl(left)
+
+def R.mark.down() -> R.down(Unit, nanobend.R.mark()):
+  +h => R.mark.go.down(h)
+
+# One of two steps never ends with more work left, if neither does.
+def R.pick.down(
+  -A: Data,
+  c: Bool,
+  -m: nanobend.R(A),
+  -n: nanobend.R(A),
+  hm: R.down(A, m),
+  hn: R.down(A, n)
+) -> R.down(A, Bool.pick(nanobend.R(A), c, m, n)):
+  match c:
+    case True{}:
+      hm
+    case False{}:
+      hn
 
 # Nor do the reads of a function's entry.
 def R.enter.down(v: nanobend.Val, m: nanobend.Mask) ->
@@ -4857,15 +4984,22 @@ def either(c: Bool, m: Step(), n: Step()) -> Step():
 def any() -> nanobend.Mask:
   nanobend.MAny{}
 
-def later(gas: Nat, t: nanobend.Term, f: nanobend.Frame) -> Step():
+def later(
+  gas: Nat, t: nanobend.Term, l: nanobend.Lay, f: nanobend.Frame, deep: Nat
+) -> Step():
   nanobend.R.lazy(
     nanobend.Val,
-    u => nanobend.Term.run(gas, t, f, True{}, any())
+    u => nanobend.Term.run(gas, t, l, f, deep, True{}, any())
   )
 
-def arg(f: nanobend.Frame, x: U32, v: nanobend.Val) -> nanobend.Frame:
+def arg(
+  f: nanobend.Frame,
+  g: nanobend.Fun,
+  lays: word.Tab<nanobend.Lain>,
+  v: nanobend.Val
+) -> nanobend.Frame:
   pair = {nanobend.VTup{nanobend.CBare{}, v, nanobend.VOne{}} : nanobend.Val}
-  nanobend.Frame.call(f, x, pair)
+  nanobend.Frame.call(f, g, lays, pair)
 
 def apply(o: nanobend.Oper, x: nanobend.Val, y: nanobend.Val) -> nanobend.Val:
   nanobend.Oper.apply(o, nanobend.Val.numb(x), nanobend.Val.numb(y))
@@ -4921,9 +5055,11 @@ def Run.down.either(
 def Run.down.later(
   -gas: Nat,
   -t: nanobend.Term,
+  -l: nanobend.Lay,
   -f: nanobend.Frame,
-  h: Run.down(nanobend.Term.run(gas, t, f, True{}, any()))
-) -> Run.down(later(gas, t, f)):
+  -deep: Nat,
+  h: Run.down(nanobend.Term.run(gas, t, l, f, deep, True{}, any()))
+) -> Run.down(later(gas, t, l, f, deep)):
   +left => h(left)
 
 def Run.down.born(-f: Nat -> nanobend.Val) -> Run.down(born(f)):
@@ -4979,60 +5115,41 @@ def Term.run.tup.down(
     case nanobend.MTup{a, b}:
       R.pure.down(nanobend.Val, nanobend.VTup{nanobend.CBare{}, v, w})
 
-def Term.run.inj.down(-x: Bool, v: nanobend.Val) ->
-  Run.down(nanobend.Term.run.inj(x, v)):
+# A sign's making, with a cell born or none, and a row's, never end with
+# more work left.
+def Term.run.sign.down(+x: Bool, +v: nanobend.Val, +c: Nat) ->
+  Run.down(nanobend.Term.run.sign(x, v, c)):
+  +box = nanobend.Val.boxed(v)
   -cell = {n => nanobend.VInj{nanobend.CBorn{n}, x, v} : Nat -> nanobend.Val}
   -bare = {nanobend.VInj{nanobend.CBare{}, x, v} : nanobend.Val}
-  Run.down.either(
-    nanobend.Val.boxed(v),
-    born(cell),
-    give(bare),
-    Run.down.born(cell),
-    R.pure.down(nanobend.Val, bare)
+  full = Nat.is_lt(20n, Nat.add(nanobend.Val.word(v), c))
+  help = Bool.pick(Nat, full, nanobend.HELP_WORK(), 0n)
+  more = Bool.pick(Nat, nanobend.Val.is_num(v), 0n, Bool.pick(Nat, box, 2n, 1n))
+  Run.down.pay(
+    Nat.add(help, more),
+    either(box, born(cell), give(bare)),
+    Run.down.either(
+      box,
+      born(cell),
+      give(bare),
+      Run.down.born(cell),
+      R.pure.down(nanobend.Val, bare)
+    )
   )
 
-# An operation never ends with more work left, if its operands' runs do
-# not.
-def Term.run.opr.down(
-  +o: nanobend.Oper,
-  swap: Bool,
-  l: Step(),
-  r: Step(),
-  hl: Run.down(l),
-  hr: Run.down(r)
-) -> Run.down(nanobend.Term.run.opr(o, swap, l, r)):
-  match swap:
-    case False{}:
-      Run.down.pay(
-        1n,
-        seq(l, x => seq(r, y => give(apply(o, x, y)))),
-        Run.down.seq(
-          l,
-          x => seq(r, y => give(apply(o, x, y))),
-          hl,
-          x => Run.down.seq(
-            r,
-            y => give(apply(o, x, y)),
-            hr,
-            y => R.pure.down(nanobend.Val, apply(o, x, y))
-          )
-        )
-      )
-    case True{}:
-      Run.down.pay(
-        1n,
-        seq(r, y => seq(l, x => give(apply(o, x, y)))),
-        Run.down.seq(
-          r,
-          y => seq(l, x => give(apply(o, x, y))),
-          hr,
-          y => Run.down.seq(
-            l,
-            x => give(apply(o, x, y)),
-            hl,
-            x => R.pure.down(nanobend.Val, apply(o, x, y))
-          )
-        )
+def Term.run.row.down(
+  +sides: List<&2, Bool>, +j: Nat, +c0: Nat, +v: nanobend.Val
+) -> Run.down(nanobend.Term.run.row(sides, j, c0, v)):
+  match sides:
+    case Nil{}:
+      R.pure.down(nanobend.Val, v)
+    case Con{x, rest}:
+      +c = nanobend.Term.row.group(j, c0)
+      Run.down.seq(
+        nanobend.Term.run.sign(x, v, c),
+        w => nanobend.Term.run.row(rest, 1n+j, c0, w),
+        Term.run.sign.down(x, v, c),
+        w => Term.run.row.down(rest, 1n+j, c0, w)
       )
 
 # No run of a term ends with more work left than it was given: clause by
@@ -5040,104 +5157,164 @@ def Term.run.opr.down(
 def Term.run.down(
   +gas: Nat,
   +t: nanobend.Term,
+  +l: nanobend.Lay,
   +f: nanobend.Frame,
+  +deep: Nat,
   +last: Bool,
   +m: nanobend.Mask
-) -> Run.down(nanobend.Term.run(gas, t, f, last, m)):
+) -> Run.down(nanobend.Term.run(gas, t, l, f, deep, last, m)):
   match gas t:
     case 0n _:
       R.fail.down(nanobend.Val, "out of work")
     case 1n+p nanobend.Non{}:
       R.pure.down(nanobend.Val, nanobend.VOne{})
     case 1n+p nanobend.Var{at, x, b}:
-      Run.down.ret(Bool.pick(Nat, b, 1n, 0n), nanobend.Frame.var(f, x))
+      R.pure.down(nanobend.Val, nanobend.Frame.var(f, x))
     case 1n+p nanobend.One{at}:
       R.pure.down(nanobend.Val, nanobend.VOne{})
     case 1n+p nanobend.Inj{at, x, a}:
+      +k = {1n+nanobend.Term.signs(a) : Nat}
+      +c0 = Nat.sub(k, Nat.mul(16n, Nat.div(Nat.sub(k, 1n), 16n)))
+      +sides = nanobend.Term.sides(a, {[x] : List<&2, Bool>})
+      +core = nanobend.Term.core(a)
       Run.down.pay(
-        1n,
+        k,
         seq(
-          nanobend.Term.run(gas, a, f, False{}, any()),
-          v => nanobend.Term.run.inj(x, v)
+          nanobend.Term.run(p, core, l, f, deep, False{}, any()),
+          v => nanobend.Term.run.row(sides, 1n, c0, v)
         ),
         Run.down.seq(
-          nanobend.Term.run(gas, a, f, False{}, any()),
-          v => nanobend.Term.run.inj(x, v),
-          Term.run.down(gas, a, f, False{}, any()),
-          v => Term.run.inj.down(x, v)
+          nanobend.Term.run(p, core, l, f, deep, False{}, any()),
+          v => nanobend.Term.run.row(sides, 1n, c0, v),
+          Term.run.down(p, core, l, f, deep, False{}, any()),
+          v => Term.run.row.down(sides, 1n, c0, v)
         )
       )
     case 1n+p nanobend.Tup{at, a, b}:
       +ma = nanobend.Mask.a(m)
       +mb = nanobend.Mask.b(m)
+      +la = nanobend.Lay.a(l)
+      +lb = nanobend.Lay.b(l)
       Run.down.pay(
         1n,
         seq(
-          nanobend.Term.run(gas, a, f, False{}, ma),
+          nanobend.Term.run(gas, a, la, f, deep, False{}, ma),
           v => seq(
-            nanobend.Term.run(gas, b, f, False{}, mb),
+            nanobend.Term.run(gas, b, lb, f, deep, False{}, mb),
             w => nanobend.Term.run.tup(m, v, w)
           )
         ),
         Run.down.seq(
-          nanobend.Term.run(gas, a, f, False{}, ma),
+          nanobend.Term.run(gas, a, la, f, deep, False{}, ma),
           v => seq(
-            nanobend.Term.run(gas, b, f, False{}, mb),
+            nanobend.Term.run(gas, b, lb, f, deep, False{}, mb),
             w => nanobend.Term.run.tup(m, v, w)
           ),
-          Term.run.down(gas, a, f, False{}, ma),
+          Term.run.down(gas, a, la, f, deep, False{}, ma),
           v => Run.down.seq(
-            nanobend.Term.run(gas, b, f, False{}, mb),
+            nanobend.Term.run(gas, b, lb, f, deep, False{}, mb),
             w => nanobend.Term.run.tup(m, v, w),
-            Term.run.down(gas, b, f, False{}, mb),
+            Term.run.down(gas, b, lb, f, deep, False{}, mb),
             w => Term.run.tup.down(m, v, w)
           )
         )
       )
     case 1n+p nanobend.Cal{at, x, a, b}:
-      +hand = nanobend.Frame.hands(f, x, a)
-      +shape = nanobend.Frame.shape(f, x)
-      +k = Bool.pick(Nat, last, 0n, 1n)
-      +g = nanobend.Frame.call(f, x, nanobend.VOne{})
-      +t = nanobend.Frame.tree(f, x)
-      +c = nanobend.Term.is_non(a)
+      +g = nanobend.Frame.fun(f, x)
+      +c = nanobend.Frame.coded(f, g, x)
+      +n = nanobend.Coded.lain(c)
+      +hands = nanobend.Fun.hands(g, a)
+      +shape = nanobend.Fun.shape(g)
+      back = Bool.pick(Nat, nanobend.Lay.far(l), nanobend.FAR_WORK(), 0n)
+      lone = Bool.pick(Nat, nanobend.Term.is_non(a), 1n, 0n)
+      self = Bool.pick(Nat, last, lone, Nat.add(8n, back))
+      far = Bool.pick(Nat, nanobend.Lain.far(n), nanobend.FAR_WORK(), 0n)
+      slots = Nat.add(
+        nanobend.Lay.up(l), Nat.add(4n, Nat.mul(3n, nanobend.Mask.pairs(hands)))
+      )
+      +ends = Nat.add(deep, Nat.mul(8n, slots))
+      +under = Bool.pick(
+        Nat, last, deep, Nat.add(deep, Nat.mul(8n, nanobend.Lay.up(l)))
+      )
+      +lays = nanobend.Coded.lays(c)
+      +non = nanobend.Term.is_non(a)
+      +la = nanobend.Lay.a(l)
+      +lb = nanobend.Lain.lay(n)
+      +tree = nanobend.Fun.tree(g)
+      +fc = nanobend.Frame.call(f, g, lays, nanobend.VOne{})
+      -none = nanobend.R.pure(Unit, Unit{})
+      -stack = Bool.pick(nanobend.R(Unit), last, none, nanobend.R.deep(ends))
+      -body = {
+        w => reads(
+          stack,
+          either(
+            non,
+            later(gas, b, lb, fc, under),
+            later(p, tree, lb, arg(f, g, lays, w), under)
+          )
+        )
+        : nanobend.Val -> Step()
+      }
       Run.down.pay(
-        k,
+        Nat.add(self, far),
         seq(
-          nanobend.Term.run(gas, a, f, False{}, hand),
+          nanobend.Term.run(gas, a, la, f, deep, False{}, hands),
           v => entered(
-            nanobend.Val.enter(v, shape),
-            nanobend.R.enter(v, shape),
-            w => either(c, later(gas, b, g), later(p, t, arg(f, x, w)))
+            nanobend.Val.enter(v, shape), nanobend.R.enter(v, shape), body
           )
         ),
         Run.down.seq(
-          nanobend.Term.run(gas, a, f, False{}, hand),
+          nanobend.Term.run(gas, a, la, f, deep, False{}, hands),
           v => entered(
-            nanobend.Val.enter(v, shape),
-            nanobend.R.enter(v, shape),
-            w => either(c, later(gas, b, g), later(p, t, arg(f, x, w)))
+            nanobend.Val.enter(v, shape), nanobend.R.enter(v, shape), body
           ),
-          Term.run.down(gas, a, f, False{}, hand),
+          Term.run.down(gas, a, la, f, deep, False{}, hands),
           v => Run.down.enter(
             v,
             shape,
-            w => either(c, later(gas, b, g), later(p, t, arg(f, x, w))),
-            w => Run.down.either(
-              c,
-              later(gas, b, g),
-              later(p, t, arg(f, x, w)),
-              Run.down.later(
-                gas,
-                b,
-                g,
-                Term.run.down(gas, b, g, True{}, any())
+            body,
+            w => Run.down.reads(
+              Bool.pick(
+                nanobend.R(Unit),
+                last,
+                nanobend.R.pure(Unit, Unit{}),
+                nanobend.R.deep(ends)
               ),
-              Run.down.later(
-                p,
-                t,
-                arg(f, x, w),
-                Term.run.down(p, t, arg(f, x, w), True{}, any())
+              either(
+                non,
+                later(gas, b, lb, fc, under),
+                later(p, tree, lb, arg(f, g, lays, w), under)
+              ),
+              R.pick.down(
+                Unit,
+                last,
+                none,
+                nanobend.R.deep(ends),
+                R.pure.down(Unit, Unit{}),
+                R.deep.down(ends)
+              ),
+              Run.down.either(
+                non,
+                later(gas, b, lb, fc, under),
+                later(p, tree, lb, arg(f, g, lays, w), under),
+                Run.down.later(
+                  gas,
+                  b,
+                  lb,
+                  fc,
+                  under,
+                  Term.run.down(gas, b, lb, fc, under, True{}, any())
+                ),
+                Run.down.later(
+                  p,
+                  tree,
+                  lb,
+                  arg(f, g, lays, w),
+                  under,
+                  Term.run.down(
+                    p, tree, lb, arg(f, g, lays, w), under, True{}, any()
+                  )
+                )
               )
             )
           )
@@ -5146,73 +5323,105 @@ def Term.run.down(
     case 1n+p nanobend.Num{at, x}:
       Run.down.ret(1n, nanobend.VNum{x})
     case 1n+p nanobend.Opr{at, x, a, b}:
-      code = nanobend.Term.is_var(a) && nanobend.Term.is_code(b)
-      Term.run.opr.down(
-        x,
-        nanobend.Term.is_num(b) || code,
-        nanobend.Term.run(gas, a, f, False{}, any()),
-        nanobend.Term.run(gas, b, f, False{}, any()),
-        Term.run.down(gas, a, f, False{}, any()),
-        Term.run.down(gas, b, f, False{}, any())
+      +la = nanobend.Lay.a(l)
+      +lb = nanobend.Lay.b(l)
+      Run.down.pay(
+        nanobend.Oper.work(x),
+        seq(
+          nanobend.Term.run(gas, a, la, f, deep, False{}, any()),
+          v => seq(
+            nanobend.Term.run(gas, b, lb, f, deep, False{}, any()),
+            w => give(apply(x, v, w))
+          )
+        ),
+        Run.down.seq(
+          nanobend.Term.run(gas, a, la, f, deep, False{}, any()),
+          v => seq(
+            nanobend.Term.run(gas, b, lb, f, deep, False{}, any()),
+            w => give(apply(x, v, w))
+          ),
+          Term.run.down(gas, a, la, f, deep, False{}, any()),
+          v => Run.down.seq(
+            nanobend.Term.run(gas, b, lb, f, deep, False{}, any()),
+            w => give(apply(x, v, w)),
+            Term.run.down(gas, b, lb, f, deep, False{}, any()),
+            w => R.pure.down(nanobend.Val, apply(x, v, w))
+          )
+        )
       )
     case 1n+p nanobend.Lam{at, x, a, b}:
       +g = nanobend.Frame.bind(f)
-      next = Term.run.down(gas, a, g, True{}, any())
-      Run.down.pay(1n, nanobend.Term.run(gas, a, g, True{}, any()), next)
+      +la = nanobend.Lay.a(l)
+      next = Term.run.down(gas, a, la, g, deep, True{}, any())
+      Run.down.pay(
+        1n, nanobend.Term.run(gas, a, la, g, deep, True{}, any()), next
+      )
     case 1n+p nanobend.Uni{at, a}:
       +g = nanobend.Frame.pop(f)
-      next = Term.run.down(gas, a, g, True{}, any())
-      Run.down.pay(1n, nanobend.Term.run(gas, a, g, True{}, any()), next)
+      +la = nanobend.Lay.a(l)
+      next = Term.run.down(gas, a, la, g, deep, True{}, any())
+      Run.down.pay(
+        1n, nanobend.Term.run(gas, a, la, g, deep, True{}, any()), next
+      )
     case 1n+p nanobend.Get{at, a}:
       +g = nanobend.Frame.open(f)
+      +la = nanobend.Lay.a(l)
       +cell = nanobend.Val.cell(nanobend.Frame.top(f))
-      -tree = nanobend.Term.run(gas, a, g, True{}, any())
-      next = Term.run.down(gas, a, g, True{}, any())
+      -tree = nanobend.Term.run(gas, a, la, g, deep, True{}, any())
+      next = Term.run.down(gas, a, la, g, deep, True{}, any())
       Run.down.pay(
-        1n+nanobend.Val.open_work(nanobend.Frame.top(f)),
+        2n+nanobend.Val.open_work(nanobend.Frame.top(f)),
         reads(nanobend.R.far(cell), tree),
         Run.down.reads(nanobend.R.far(cell), tree, R.far.down(cell), next)
       )
     case 1n+p nanobend.Mat{at, a, b}:
-      +x = nanobend.Val.x(nanobend.Frame.top(f))
+      +top = nanobend.Frame.top(f)
+      +x = nanobend.Val.x(top)
       +g = nanobend.Frame.peel(f)
+      +la = nanobend.Lay.a(l)
+      +lb = nanobend.Lay.b(l)
       +arm = Bool.pick(nanobend.Term, x, b, a)
-      +read = nanobend.Val.peel_work(nanobend.Frame.top(f))
-      +c = nanobend.Term.is_non(Bool.pick(nanobend.Term, x, b, a))
-      +gone = c || nanobend.Term.drops(arm)
-      +work = Bool.pick(Nat, gone, 0n, read)
-      +top = nanobend.Val.cell(nanobend.Frame.top(f))
-      +cell = Bool.pick(nanobend.Cell, gone, nanobend.CBare{}, top)
+      +none = nanobend.Term.is_non(arm)
+      +gone = none || nanobend.Term.drops(arm)
+      read = Nat.add(nanobend.Val.peel_work(top), nanobend.Val.box_work(top))
+      far = Bool.pick(Nat, nanobend.Lay.arm(l, x), nanobend.FAR_WORK(), 0n)
+      +cell = Bool.pick(
+        nanobend.Cell, gone, nanobend.CBare{}, nanobend.Val.cell(top)
+      )
       +why = nanobend.Term.run.halt(nanobend.Frame.name(f), x)
       -halt = nanobend.R.fail(nanobend.Val, why)
-      -arms = either(x, later(gas, b, g), later(gas, a, g))
+      -arms = either(x, later(gas, b, lb, g, deep), later(gas, a, la, g, deep))
       Run.down.pay(
-        1n+work,
-        reads(nanobend.R.far(cell), either(c, halt, arms)),
+        Nat.add(5n+Bool.pick(Nat, gone, 0n, read), far),
+        reads(nanobend.R.far(cell), either(none, halt, arms)),
         Run.down.reads(
           nanobend.R.far(cell),
-          either(c, halt, arms),
+          either(none, halt, arms),
           R.far.down(cell),
           Run.down.either(
-            c,
+            none,
             halt,
             arms,
             R.fail.down(nanobend.Val, why),
             Run.down.either(
               x,
-              later(gas, b, g),
-              later(gas, a, g),
+              later(gas, b, lb, g, deep),
+              later(gas, a, la, g, deep),
               Run.down.later(
                 gas,
                 b,
+                lb,
                 g,
-                Term.run.down(gas, b, g, True{}, any())
+                deep,
+                Term.run.down(gas, b, lb, g, deep, True{}, any())
               ),
               Run.down.later(
                 gas,
                 a,
+                la,
                 g,
-                Term.run.down(gas, a, g, True{}, any())
+                deep,
+                Term.run.down(gas, a, la, g, deep, True{}, any())
               )
             )
           )
@@ -5220,10 +5429,15 @@ def Term.run.down(
       )
 
 # The frame that Fun.call runs f in, on arg.
-def home(+f: nanobend.Fun, arg: nanobend.Val) -> nanobend.Frame:
+def home(
+  +f: nanobend.Fun,
+  lays: word.Tab<nanobend.Lain>,
+  code: word.Tab<nanobend.Coded>,
+  arg: nanobend.Val
+) -> nanobend.Frame:
   todo = {nanobend.VTup{nanobend.CBare{}, arg, nanobend.VOne{}} : nanobend.Val}
   funs = nanobend.Fun.home(f, word.Tip{})
-  nanobend.Frame{nanobend.Fun.name(f), funs, word.Tip{}, 0, todo}
+  nanobend.Frame{nanobend.Fun.name(f), funs, lays, code, word.Tip{}, 0, todo}
 
 def Fun.call.end.down(r: nanobend.Ran<nanobend.Val>, -fuel: Nat) ->
   Ran.within(nanobend.Val, r, fuel) ->
@@ -5231,33 +5445,54 @@ def Fun.call.end.down(r: nanobend.Ran<nanobend.Val>, -fuel: Nat) ->
   match r:
     case nanobend.End{why}:
       h => Unit{}
-    case nanobend.Has{v, l}:
+    case nanobend.Has{v, nanobend.Heat{left, cells, hot, paid, mark}}:
       h => h
 
-def laws.work_bound(f, arg, heat):
+def laws.work_bound(f, n, lays, code, arg, heat):
   +t = nanobend.Fun.tree(f)
   +shape = nanobend.Fun.shape(f)
   +e = nanobend.Val.enter(arg, shape)
-  +h = home(f, nanobend.Born.val(e))
+  +h = home(f, lays, code, nanobend.Born.val(e))
+  +owed = nanobend.Heat.owed(heat)
   +k = Nat.mul(nanobend.KEPT_WORK(), nanobend.Born.cells(e))
+  +far = Bool.pick(Nat, nanobend.Lain.far(n), nanobend.FAR_WORK(), 0n)
+  +lay = nanobend.Lain.lay(n)
   +gas = {1n+nanobend.Heat.left(heat) : Nat}
-  -tree = nanobend.Term.run(gas, t, h, True{}, any())
-  -far = nanobend.R.enter(arg, shape)
+  -tree = nanobend.Term.run(gas, t, lay, h, 0n, True{}, any())
+  -enter = nanobend.R.enter(arg, shape)
+  -marked = reads(nanobend.R.mark(), pay(far, tree))
   run = pay(
-    k,
-    reads(
-      nanobend.R.enter(arg, shape),
-      nanobend.Term.run(gas, t, h, True{}, any())
+    owed,
+    pay(
+      k,
+      reads(
+        nanobend.R.enter(arg, shape),
+        reads(
+          nanobend.R.mark(),
+          pay(far, nanobend.Term.run(gas, t, lay, h, 0n, True{}, any()))
+        )
+      )
     )
   )
   down = Run.down.pay(
-    k,
-    reads(far, tree),
-    Run.down.reads(
-      nanobend.R.enter(arg, shape),
-      tree,
-      R.enter.down(arg, shape),
-      Term.run.down(gas, t, h, True{}, any())
+    owed,
+    pay(k, reads(enter, marked)),
+    Run.down.pay(
+      k,
+      reads(enter, marked),
+      Run.down.reads(
+        nanobend.R.enter(arg, shape),
+        marked,
+        R.enter.down(arg, shape),
+        Run.down.reads(
+          nanobend.R.mark(),
+          pay(far, tree),
+          R.mark.down(),
+          Run.down.pay(
+            far, tree, Term.run.down(gas, t, lay, h, 0n, True{}, any())
+          )
+        )
+      )
     )
   )
   Fun.call.end.down(run(heat), nanobend.Heat.left(heat))(down(heat))
@@ -5432,26 +5667,32 @@ def R.pay.has.up(
   +left: Nat,
   -cells: Nat,
   -hot: nanobend.Hot(),
-  -spare: Nat,
+  -paid: Nat,
+  -mark: Nat,
   +ml: Nat,
   e: {Nat.is_lt(left, k) == False{} : Bool}
 ) -> Ran.more(
   Unit,
-  nanobend.R.pay.if(k, left, cells, hot, spare, False{}),
-  nanobend.R.pay(k)(
-    nanobend.Heat{Nat.add(left, ml), cells, hot, Nat.add(spare, ml)}
+  nanobend.R.pay.if(k, left, cells, hot, paid, mark, False{}),
+  nanobend.R.pay.if(
+    k,
+    Nat.add(left, ml),
+    cells,
+    hot,
+    paid,
+    mark,
+    Nat.is_lt(Nat.add(left, ml), k)
   ),
   ml
 ):
   -big = Nat.add(left, ml)
-  -most = Nat.add(spare, ml)
-  -has = {l => nanobend.Has{Unit{}, nanobend.Heat{l, cells, hot, most}}
+  -has = {l => nanobend.Has{Unit{}, nanobend.Heat{l, cells, hot, paid, mark}}
     : Nat -> nanobend.Ran<Unit>}
   -got = has(Nat.sub(big, k))
   +e = e
   short = Nat.lt.more(left, k, ml, e)
   %Equal.sym(Bool, Nat.is_lt(big, k), False{}, short) : {
-    nanobend.R.pay.if(k, big, cells, hot, most, _)
+    nanobend.R.pay.if(k, big, cells, hot, paid, mark, _)
     == has(Nat.add(Nat.sub(left, k), ml))
     : nanobend.Ran<Unit>
   }
@@ -5465,14 +5706,21 @@ def R.pay.if.up(
   +left: Nat,
   -cells: Nat,
   -hot: nanobend.Hot(),
-  -spare: Nat,
+  -paid: Nat,
+  -mark: Nat,
   +ml: Nat,
   short: Bool
 ) -> {Nat.is_lt(left, k) == short : Bool} -> Ran.more(
   Unit,
-  nanobend.R.pay.if(k, left, cells, hot, spare, short),
-  nanobend.R.pay(k)(
-    nanobend.Heat{Nat.add(left, ml), cells, hot, Nat.add(spare, ml)}
+  nanobend.R.pay.if(k, left, cells, hot, paid, mark, short),
+  nanobend.R.pay.if(
+    k,
+    Nat.add(left, ml),
+    cells,
+    hot,
+    paid,
+    mark,
+    Nat.is_lt(Nat.add(left, ml), k)
   ),
   ml
 ):
@@ -5480,7 +5728,7 @@ def R.pay.if.up(
     case True{}:
       e => Unit{}
     case False{}:
-      e => R.pay.has.up(k, left, cells, hot, spare, ml, e)
+      e => R.pay.has.up(k, left, cells, hot, paid, mark, ml, e)
 
 def R.pay.go.up(+k: Nat, h: nanobend.Heat, +ml: Nat) -> Ran.more(
   Unit,
@@ -5489,87 +5737,76 @@ def R.pay.go.up(+k: Nat, h: nanobend.Heat, +ml: Nat) -> Ran.more(
   ml
 ):
   match h:
-    case nanobend.Heat{+left, cells, hot, spare}:
-      R.pay.if.up(k, left, cells, hot, spare, ml, Nat.is_lt(left, k))({==})
+    case nanobend.Heat{+left, cells, hot, paid, mark}:
+      short = Nat.is_lt(left, k)
+      R.pay.if.up(k, left, cells, hot, paid, mark, ml, short)({==})
 
 def R.pay.up(+k: Nat) -> R.up(Unit, nanobend.R.pay(k), nanobend.R.pay(k)):
   +h => +ml => R.pay.go.up(k, h, ml)
 
-# A cell born with more work left has the same number.
-def R.born.go.up(h: nanobend.Heat, -ml: Nat) -> Ran.more(
-  Nat,
-  nanobend.R.born.go(h),
-  nanobend.R.born()(laws.Heat.more(h, ml)),
-  ml
-):
-  match h:
-    case nanobend.Heat{left, cells, hot, spare}:
-      {==}
-
-def R.born.up() -> R.up(Nat, nanobend.R.born(), nanobend.R.born()):
-  +h => +ml => R.born.go.up(h, ml)
-
-# A far read does with more work, and as much more spare, what it does:
-# a cold one that the spare covered, more spare covers, and leaves that
-# much more.
-def R.far.cold.has.up(
-  -left: Nat,
+# A cell born with more work left has the same number, and the page it
+# fills counts the same.
+def R.born.has.up(
+  +left: Nat,
   -cells: Nat,
   -hot: nanobend.Hot(),
-  +spare: Nat,
-  -page: Nat,
+  -paid: Nat,
+  -mark: Nat,
+  +cost: Nat,
   +ml: Nat,
-  e: {Nat.is_lt(spare, nanobend.COLD_WORK()) == False{} : Bool}
+  e: {Nat.is_lt(left, cost) == False{} : Bool}
 ) -> Ran.more(
-  Unit,
-  nanobend.R.far.cold(left, cells, hot, spare, page, False{}),
-  nanobend.R.far.old(
+  Nat,
+  nanobend.R.born.if(left, cells, hot, paid, mark, cost, False{}),
+  nanobend.R.born.if(
     Nat.add(left, ml),
     cells,
     hot,
-    Nat.add(spare, ml),
-    page,
-    False{}
+    paid,
+    mark,
+    cost,
+    Nat.is_lt(Nat.add(left, ml), cost)
   ),
   ml
 ):
   -big = Nat.add(left, ml)
-  -most = Nat.add(spare, ml)
-  -k = nanobend.COLD_WORK()
-  -new = nanobend.Hot.first(nanobend.HOT(), Con{page, hot})
-  -has = {s => nanobend.Has{Unit{}, nanobend.Heat{big, cells, new, s}}
-    : Nat -> nanobend.Ran<Unit>}
-  -got = has(Nat.sub(most, k))
-  +e = e
-  short = Nat.lt.more(spare, nanobend.COLD_WORK(), ml, e)
-  %Equal.sym(Bool, Nat.is_lt(most, k), False{}, short) : {
-    nanobend.R.far.cold(big, cells, hot, most, page, _)
-    == has(Nat.add(Nat.sub(spare, k), ml))
-    : nanobend.Ran<Unit>
+  -has = {
+    l => nanobend.Has{cells, nanobend.Heat{l, 1n+cells, hot, paid, mark}}
+    : Nat -> nanobend.Ran<Nat>
   }
-  %Nat.sub.more(spare, nanobend.COLD_WORK(), ml, e) : {
-    got == has(_) : nanobend.Ran<Unit>
+  -got = has(Nat.sub(big, cost))
+  +e = e
+  short = Nat.lt.more(left, cost, ml, e)
+  %Equal.sym(Bool, Nat.is_lt(big, cost), False{}, short) : {
+    nanobend.R.born.if(big, cells, hot, paid, mark, cost, _)
+    == has(Nat.add(Nat.sub(left, cost), ml))
+    : nanobend.Ran<Nat>
+  }
+  %Nat.sub.more(left, cost, ml, e) : {
+    got == has(_) : nanobend.Ran<Nat>
   }
   {==}
 
-def R.far.cold.up(
-  -left: Nat,
+def R.born.if.up(
+  +left: Nat,
   -cells: Nat,
   -hot: nanobend.Hot(),
-  +spare: Nat,
-  -page: Nat,
+  -paid: Nat,
+  -mark: Nat,
+  +cost: Nat,
   +ml: Nat,
   short: Bool
-) -> {Nat.is_lt(spare, nanobend.COLD_WORK()) == short : Bool} -> Ran.more(
-  Unit,
-  nanobend.R.far.cold(left, cells, hot, spare, page, short),
-  nanobend.R.far.old(
+) -> {Nat.is_lt(left, cost) == short : Bool} -> Ran.more(
+  Nat,
+  nanobend.R.born.if(left, cells, hot, paid, mark, cost, short),
+  nanobend.R.born.if(
     Nat.add(left, ml),
     cells,
     hot,
-    Nat.add(spare, ml),
-    page,
-    False{}
+    paid,
+    mark,
+    cost,
+    Nat.is_lt(Nat.add(left, ml), cost)
   ),
   ml
 ):
@@ -5577,55 +5814,79 @@ def R.far.cold.up(
     case True{}:
       e => Unit{}
     case False{}:
-      e => R.far.cold.has.up(left, cells, hot, spare, page, ml, e)
+      e => R.born.has.up(left, cells, hot, paid, mark, cost, ml, e)
 
-def R.far.old.up(
-  -left: Nat,
+def R.born.go.up(h: nanobend.Heat, +ml: Nat) -> Ran.more(
+  Nat,
+  nanobend.R.born.go(h),
+  nanobend.R.born()(laws.Heat.more(h, ml)),
+  ml
+):
+  match h:
+    case nanobend.Heat{+left, +cells, hot, paid, mark}:
+      full = Nat.is_eq(Nat.mod(1n+cells, nanobend.PAGE_CELLS()), 0n)
+      +cost = Bool.pick(Nat, full, nanobend.PAGE_WORK(), 0n)
+      short = Nat.is_lt(left, cost)
+      R.born.if.up(left, cells, hot, paid, mark, cost, ml, short)({==})
+
+def R.born.up() -> R.up(Nat, nanobend.R.born(), nanobend.R.born()):
+  +h => +ml => R.born.go.up(h, ml)
+
+# A far read does with more work what it does: the count that the work
+# covered, more work covers, and leaves that much more.
+def R.far.pay.up(
+  +left: Nat,
   -cells: Nat,
   -hot: nanobend.Hot(),
-  +spare: Nat,
+  -paid: Nat,
+  -mark: Nat,
+  +cost: Nat,
+  +ml: Nat
+) -> Ran.more(
+  Unit,
+  nanobend.R.far.pay(left, cells, hot, paid, mark, cost),
+  nanobend.R.far.pay(Nat.add(left, ml), cells, hot, paid, mark, cost),
+  ml
+):
+  short = Nat.is_lt(left, cost)
+  R.pay.if.up(cost, left, cells, hot, paid, mark, ml, short)({==})
+
+def R.far.old.up(
+  +left: Nat,
+  -cells: Nat,
+  -hot: nanobend.Hot(),
+  -paid: Nat,
+  -mark: Nat,
   -page: Nat,
   +ml: Nat,
   warm: Bool
 ) -> Ran.more(
   Unit,
-  nanobend.R.far.old(left, cells, hot, spare, page, warm),
-  nanobend.R.far.old(
-    Nat.add(left, ml),
-    cells,
-    hot,
-    Nat.add(spare, ml),
-    page,
-    warm
-  ),
+  nanobend.R.far.old(left, cells, hot, paid, mark, page, warm),
+  nanobend.R.far.old(Nat.add(left, ml), cells, hot, paid, mark, page, warm),
   ml
 ):
   match warm:
     case True{}:
-      {==}
+      R.far.pay.up(left, cells, hot, paid, mark, nanobend.MISS_WORK(), ml)
     case False{}:
-      short = Nat.is_lt(spare, nanobend.COLD_WORK())
-      R.far.cold.up(left, cells, hot, spare, page, ml, short)({==})
+      -new = nanobend.Hot.first(nanobend.HOT(), Con{page, hot})
+      cost = Nat.add(nanobend.MISS_WORK(), nanobend.COLD_WORK())
+      R.far.pay.up(left, cells, new, paid, mark, cost, ml)
 
 def R.far.new.up(
-  -left: Nat,
+  +left: Nat,
   -cells: Nat,
   +hot: nanobend.Hot(),
-  +spare: Nat,
+  -paid: Nat,
+  -mark: Nat,
   +at: Nat,
   +ml: Nat,
   fresh: Bool
 ) -> Ran.more(
   Unit,
-  nanobend.R.far.new(left, cells, hot, spare, at, fresh),
-  nanobend.R.far.new(
-    Nat.add(left, ml),
-    cells,
-    hot,
-    Nat.add(spare, ml),
-    at,
-    fresh
-  ),
+  nanobend.R.far.new(left, cells, hot, paid, mark, at, fresh),
+  nanobend.R.far.new(Nat.add(left, ml), cells, hot, paid, mark, at, fresh),
   ml
 ):
   match fresh:
@@ -5634,7 +5895,7 @@ def R.far.new.up(
     case False{}:
       +page = Nat.div(at, nanobend.CELL_PAGE())
       warm = nanobend.Hot.has(page, hot)
-      R.far.old.up(left, cells, hot, spare, page, ml, warm)
+      R.far.old.up(left, cells, hot, paid, mark, page, ml, warm)
 
 def R.far.go.up(+at: Nat, h: nanobend.Heat, +ml: Nat) -> Ran.more(
   Unit,
@@ -5643,19 +5904,79 @@ def R.far.go.up(+at: Nat, h: nanobend.Heat, +ml: Nat) -> Ran.more(
   ml
 ):
   match h:
-    case nanobend.Heat{left, +cells, hot, spare}:
+    case nanobend.Heat{+left, +cells, +hot, paid, mark}:
       fresh = Nat.is_lt(Nat.sub(cells, at), nanobend.WINDOW())
-      R.far.new.up(left, cells, hot, spare, at, ml, fresh)
+      R.far.new.up(left, cells, hot, paid, mark, at, ml, fresh)
 
 def R.far.up(c: nanobend.Cell) ->
   R.up(Unit, nanobend.R.far(c), nanobend.R.far(c)):
   match c:
     case nanobend.CBare{}:
       R.pure.up(Unit, Unit{})
-    case nanobend.CKept{}:
+    case nanobend.CKept{n}:
       R.pure.up(Unit, Unit{})
     case nanobend.CBorn{+at}:
       +h => +ml => R.far.go.up(at, h, ml)
+
+# The stack's test does with more work what it does, and so does the
+# mark's start; so does one of two steps, if both do.
+def R.deep.go.up(+ends: Nat, h: nanobend.Heat, +ml: Nat) -> Ran.more(
+  Unit,
+  nanobend.R.deep.go(ends, h),
+  nanobend.R.deep.go(ends, laws.Heat.more(h, ml)),
+  ml
+):
+  match h:
+    case nanobend.Heat{+left, cells, hot, paid, +mark}:
+      +base = Nat.mul(nanobend.STACK_PAGE(), mark)
+      over = Nat.sub(ends, nanobend.STACK_HELD())
+      over = Nat.add(over, Nat.sub(nanobend.STACK_PAGE(), 1n))
+      +up = Nat.div(over, nanobend.STACK_PAGE())
+      +rise = Nat.is_lt(Nat.add(base, nanobend.STACK_HELD()), ends)
+      fall = Nat.is_lt(ends, base)
+      down = Bool.pick(Nat, fall, Nat.div(ends, nanobend.STACK_PAGE()), mark)
+      +to = Bool.pick(Nat, rise, up, down)
+      more = Nat.mul(nanobend.STACK_WORK(), Nat.sub(to, mark))
+      +cost = Bool.pick(Nat, rise, more, 0n)
+      short = Nat.is_lt(left, cost)
+      R.pay.if.up(cost, left, cells, hot, paid, to, ml, short)({==})
+
+def R.deep.up(+ends: Nat) ->
+  R.up(Unit, nanobend.R.deep(ends), nanobend.R.deep(ends)):
+  +h => +ml => R.deep.go.up(ends, h, ml)
+
+def R.mark.go.up(h: nanobend.Heat, -ml: Nat) -> Ran.more(
+  Unit,
+  nanobend.R.mark.go(h),
+  nanobend.R.mark.go(laws.Heat.more(h, ml)),
+  ml
+):
+  match h:
+    case nanobend.Heat{left, cells, hot, paid, mark}:
+      {==}
+
+def R.mark.up() -> R.up(Unit, nanobend.R.mark(), nanobend.R.mark()):
+  +h => +ml => R.mark.go.up(h, ml)
+
+def R.pick.up(
+  -A: Data,
+  c: Bool,
+  -m: nanobend.R(A),
+  -n: nanobend.R(A),
+  -o: nanobend.R(A),
+  -p: nanobend.R(A),
+  hm: R.up(A, m, o),
+  hn: R.up(A, n, p)
+) -> R.up(
+  A,
+  Bool.pick(nanobend.R(A), c, m, n),
+  Bool.pick(nanobend.R(A), c, o, p)
+):
+  match c:
+    case True{}:
+      hm
+    case False{}:
+      hn
 
 # So do the reads of a function's entry.
 def R.enter.up(v: nanobend.Val, m: nanobend.Mask) ->
@@ -5745,12 +6066,14 @@ def Run.up.later(
   -gas: Nat,
   -big: Nat,
   -t: nanobend.Term,
+  -l: nanobend.Lay,
   -f: nanobend.Frame,
+  -deep: Nat,
   h: Run.up(
-    nanobend.Term.run(gas, t, f, True{}, any()),
-    nanobend.Term.run(big, t, f, True{}, any())
+    nanobend.Term.run(gas, t, l, f, deep, True{}, any()),
+    nanobend.Term.run(big, t, l, f, deep, True{}, any())
   )
-) -> Run.up(later(gas, t, f), later(big, t, f)):
+) -> Run.up(later(gas, t, l, f, deep), later(big, t, l, f, deep)):
   +left => +ml => h(left)(ml)
 
 def Run.up.born(-f: Nat -> nanobend.Val) -> Run.up(born(f), born(f)):
@@ -5816,77 +6139,47 @@ def Term.run.tup.up(
     case nanobend.MTup{a, b}:
       R.pure.up(nanobend.Val, nanobend.VTup{nanobend.CBare{}, v, w})
 
-def Term.run.inj.up(-x: Bool, v: nanobend.Val) ->
-  Run.up(nanobend.Term.run.inj(x, v), nanobend.Term.run.inj(x, v)):
+def Term.run.sign.up(+x: Bool, +v: nanobend.Val, +c: Nat) ->
+  Run.up(nanobend.Term.run.sign(x, v, c), nanobend.Term.run.sign(x, v, c)):
+  +box = nanobend.Val.boxed(v)
   -cell = {n => nanobend.VInj{nanobend.CBorn{n}, x, v} : Nat -> nanobend.Val}
   -bare = {nanobend.VInj{nanobend.CBare{}, x, v} : nanobend.Val}
-  Run.up.either(
-    nanobend.Val.boxed(v),
-    born(cell),
-    give(bare),
-    born(cell),
-    give(bare),
-    Run.up.born(cell),
-    R.pure.up(nanobend.Val, bare)
+  full = Nat.is_lt(20n, Nat.add(nanobend.Val.word(v), c))
+  help = Bool.pick(Nat, full, nanobend.HELP_WORK(), 0n)
+  more = Bool.pick(Nat, nanobend.Val.is_num(v), 0n, Bool.pick(Nat, box, 2n, 1n))
+  Run.up.pay(
+    Nat.add(help, more),
+    either(box, born(cell), give(bare)),
+    either(box, born(cell), give(bare)),
+    Run.up.either(
+      box,
+      born(cell),
+      give(bare),
+      born(cell),
+      give(bare),
+      Run.up.born(cell),
+      R.pure.up(nanobend.Val, bare)
+    )
   )
 
-# An operation does with more work what it does, if its operands' runs
-# do.
-def Term.run.opr.up(
-  +o: nanobend.Oper,
-  swap: Bool,
-  l: Step(),
-  r: Step(),
-  -m: Step(),
-  -n: Step(),
-  hl: Run.up(l, m),
-  hr: Run.up(r, n)
+def Term.run.row.up(
+  +sides: List<&2, Bool>, +j: Nat, +c0: Nat, +v: nanobend.Val
 ) -> Run.up(
-  nanobend.Term.run.opr(o, swap, l, r),
-  nanobend.Term.run.opr(o, swap, m, n)
+  nanobend.Term.run.row(sides, j, c0, v),
+  nanobend.Term.run.row(sides, j, c0, v)
 ):
-  match swap:
-    case False{}:
-      Run.up.pay(
-        1n,
-        seq(l, x => seq(r, y => give(apply(o, x, y)))),
-        seq(m, x => seq(n, y => give(apply(o, x, y)))),
-        Run.up.seq(
-          l,
-          m,
-          x => seq(r, y => give(apply(o, x, y))),
-          x => seq(n, y => give(apply(o, x, y))),
-          hl,
-          x => Run.up.seq(
-            r,
-            n,
-            y => give(apply(o, x, y)),
-            y => give(apply(o, x, y)),
-            hr,
-            y => R.pure.up(nanobend.Val, apply(o, x, y))
-          )
-        )
-      )
-    case True{}:
-      Run.up.pay(
-        1n,
-        seq(r, y => seq(l, x => give(apply(o, x, y)))),
-        seq(n, y => seq(m, x => give(apply(o, x, y)))),
-        Run.up.seq(
-          r,
-          n,
-          y => seq(l, x => give(apply(o, x, y))),
-          y => seq(m, x => give(apply(o, x, y))),
-          hr,
-          y => Run.up.seq(
-            l,
-            m,
-            x => give(apply(o, x, y)),
-            x => give(apply(o, x, y)),
-            hl,
-            x => R.pure.up(nanobend.Val, apply(o, x, y))
-          )
-        )
+  match sides:
+    case Nil{}:
+      R.pure.up(nanobend.Val, v)
+    case Con{x, rest}:
+      +c = nanobend.Term.row.group(j, c0)
+      Run.up.seq(
+        nanobend.Term.run.sign(x, v, c),
+        nanobend.Term.run.sign(x, v, c),
+        w => nanobend.Term.run.row(rest, 1n+j, c0, w),
+        w => nanobend.Term.run.row(rest, 1n+j, c0, w),
+        Term.run.sign.up(x, v, c),
+        w => Term.run.row.up(rest, 1n+j, c0, w)
       )
 
 # A run does with mg more gas and any more work what it does: clause by
@@ -5894,155 +6187,229 @@ def Term.run.opr.up(
 def Term.run.up(
   +gas: Nat,
   +t: nanobend.Term,
+  +l: nanobend.Lay,
   +f: nanobend.Frame,
+  +deep: Nat,
   +last: Bool,
   +m: nanobend.Mask,
   -mg: Nat
 ) -> Run.up(
-  nanobend.Term.run(gas, t, f, last, m),
-  nanobend.Term.run(Nat.add(gas, mg), t, f, last, m)
+  nanobend.Term.run(gas, t, l, f, deep, last, m),
+  nanobend.Term.run(Nat.add(gas, mg), t, l, f, deep, last, m)
 ):
   match gas t:
     case 0n _:
       R.fail.up(
         nanobend.Val,
         "out of work",
-        nanobend.Term.run(mg, t, f, last, m)
+        nanobend.Term.run(mg, t, l, f, deep, last, m)
       )
     case 1n+p nanobend.Non{}:
       R.pure.up(nanobend.Val, nanobend.VOne{})
     case 1n+p nanobend.Var{at, x, b}:
-      Run.up.ret(Bool.pick(Nat, b, 1n, 0n), nanobend.Frame.var(f, x))
+      R.pure.up(nanobend.Val, nanobend.Frame.var(f, x))
     case 1n+p nanobend.One{at}:
       R.pure.up(nanobend.Val, nanobend.VOne{})
     case 1n+p nanobend.Inj{at, x, a}:
-      -big = Nat.add(gas, mg)
+      -q = Nat.add(p, mg)
+      +k = {1n+nanobend.Term.signs(a) : Nat}
+      +c0 = Nat.sub(k, Nat.mul(16n, Nat.div(Nat.sub(k, 1n), 16n)))
+      +sides = nanobend.Term.sides(a, {[x] : List<&2, Bool>})
+      +core = nanobend.Term.core(a)
       Run.up.pay(
-        1n,
+        k,
         seq(
-          nanobend.Term.run(gas, a, f, False{}, any()),
-          v => nanobend.Term.run.inj(x, v)
+          nanobend.Term.run(p, core, l, f, deep, False{}, any()),
+          v => nanobend.Term.run.row(sides, 1n, c0, v)
         ),
         seq(
-          nanobend.Term.run(big, a, f, False{}, any()),
-          v => nanobend.Term.run.inj(x, v)
+          nanobend.Term.run(q, core, l, f, deep, False{}, any()),
+          v => nanobend.Term.run.row(sides, 1n, c0, v)
         ),
         Run.up.seq(
-          nanobend.Term.run(gas, a, f, False{}, any()),
-          nanobend.Term.run(big, a, f, False{}, any()),
-          v => nanobend.Term.run.inj(x, v),
-          v => nanobend.Term.run.inj(x, v),
-          Term.run.up(gas, a, f, False{}, any(), mg),
-          v => Term.run.inj.up(x, v)
+          nanobend.Term.run(p, core, l, f, deep, False{}, any()),
+          nanobend.Term.run(q, core, l, f, deep, False{}, any()),
+          v => nanobend.Term.run.row(sides, 1n, c0, v),
+          v => nanobend.Term.run.row(sides, 1n, c0, v),
+          Term.run.up(p, core, l, f, deep, False{}, any(), mg),
+          v => Term.run.row.up(sides, 1n, c0, v)
         )
       )
     case 1n+p nanobend.Tup{at, a, b}:
       +ma = nanobend.Mask.a(m)
       +mb = nanobend.Mask.b(m)
+      +la = nanobend.Lay.a(l)
+      +lb = nanobend.Lay.b(l)
       -big = Nat.add(gas, mg)
       Run.up.pay(
         1n,
         seq(
-          nanobend.Term.run(gas, a, f, False{}, ma),
+          nanobend.Term.run(gas, a, la, f, deep, False{}, ma),
           v => seq(
-            nanobend.Term.run(gas, b, f, False{}, mb),
+            nanobend.Term.run(gas, b, lb, f, deep, False{}, mb),
             w => nanobend.Term.run.tup(m, v, w)
           )
         ),
         seq(
-          nanobend.Term.run(big, a, f, False{}, ma),
+          nanobend.Term.run(big, a, la, f, deep, False{}, ma),
           v => seq(
-            nanobend.Term.run(big, b, f, False{}, mb),
+            nanobend.Term.run(big, b, lb, f, deep, False{}, mb),
             w => nanobend.Term.run.tup(m, v, w)
           )
         ),
         Run.up.seq(
-          nanobend.Term.run(gas, a, f, False{}, ma),
-          nanobend.Term.run(big, a, f, False{}, ma),
+          nanobend.Term.run(gas, a, la, f, deep, False{}, ma),
+          nanobend.Term.run(big, a, la, f, deep, False{}, ma),
           v => seq(
-            nanobend.Term.run(gas, b, f, False{}, mb),
+            nanobend.Term.run(gas, b, lb, f, deep, False{}, mb),
             w => nanobend.Term.run.tup(m, v, w)
           ),
           v => seq(
-            nanobend.Term.run(big, b, f, False{}, mb),
+            nanobend.Term.run(big, b, lb, f, deep, False{}, mb),
             w => nanobend.Term.run.tup(m, v, w)
           ),
-          Term.run.up(gas, a, f, False{}, ma, mg),
+          Term.run.up(gas, a, la, f, deep, False{}, ma, mg),
           v => Run.up.seq(
-            nanobend.Term.run(gas, b, f, False{}, mb),
-            nanobend.Term.run(big, b, f, False{}, mb),
+            nanobend.Term.run(gas, b, lb, f, deep, False{}, mb),
+            nanobend.Term.run(big, b, lb, f, deep, False{}, mb),
             w => nanobend.Term.run.tup(m, v, w),
             w => nanobend.Term.run.tup(m, v, w),
-            Term.run.up(gas, b, f, False{}, mb, mg),
+            Term.run.up(gas, b, lb, f, deep, False{}, mb, mg),
             w => Term.run.tup.up(m, v, w)
           )
         )
       )
     case 1n+p nanobend.Cal{at, x, a, b}:
-      +hand = nanobend.Frame.hands(f, x, a)
-      +shape = nanobend.Frame.shape(f, x)
       -big = Nat.add(gas, mg)
       -q = Nat.add(p, mg)
-      +k = Bool.pick(Nat, last, 0n, 1n)
-      +g = nanobend.Frame.call(f, x, nanobend.VOne{})
-      +t = nanobend.Frame.tree(f, x)
-      +c = nanobend.Term.is_non(a)
+      +g = nanobend.Frame.fun(f, x)
+      +c = nanobend.Frame.coded(f, g, x)
+      +n = nanobend.Coded.lain(c)
+      +hands = nanobend.Fun.hands(g, a)
+      +shape = nanobend.Fun.shape(g)
+      back = Bool.pick(Nat, nanobend.Lay.far(l), nanobend.FAR_WORK(), 0n)
+      lone = Bool.pick(Nat, nanobend.Term.is_non(a), 1n, 0n)
+      self = Bool.pick(Nat, last, lone, Nat.add(8n, back))
+      far = Bool.pick(Nat, nanobend.Lain.far(n), nanobend.FAR_WORK(), 0n)
+      slots = Nat.add(
+        nanobend.Lay.up(l), Nat.add(4n, Nat.mul(3n, nanobend.Mask.pairs(hands)))
+      )
+      +ends = Nat.add(deep, Nat.mul(8n, slots))
+      +under = Bool.pick(
+        Nat, last, deep, Nat.add(deep, Nat.mul(8n, nanobend.Lay.up(l)))
+      )
+      +lays = nanobend.Coded.lays(c)
+      +non = nanobend.Term.is_non(a)
+      +la = nanobend.Lay.a(l)
+      +lb = nanobend.Lain.lay(n)
+      +tree = nanobend.Fun.tree(g)
+      +fc = nanobend.Frame.call(f, g, lays, nanobend.VOne{})
+      -none = nanobend.R.pure(Unit, Unit{})
+      -stack = Bool.pick(nanobend.R(Unit), last, none, nanobend.R.deep(ends))
+      -body = {
+        w => reads(
+          stack,
+          either(
+            non,
+            later(gas, b, lb, fc, under),
+            later(p, tree, lb, arg(f, g, lays, w), under)
+          )
+        )
+        : nanobend.Val -> Step()
+      }
+      -more = {
+        w => reads(
+          stack,
+          either(
+            non,
+            later(big, b, lb, fc, under),
+            later(q, tree, lb, arg(f, g, lays, w), under)
+          )
+        )
+        : nanobend.Val -> Step()
+      }
       Run.up.pay(
-        k,
+        Nat.add(self, far),
         seq(
-          nanobend.Term.run(gas, a, f, False{}, hand),
+          nanobend.Term.run(gas, a, la, f, deep, False{}, hands),
           v => entered(
-            nanobend.Val.enter(v, shape),
-            nanobend.R.enter(v, shape),
-            w => either(c, later(gas, b, g), later(p, t, arg(f, x, w)))
+            nanobend.Val.enter(v, shape), nanobend.R.enter(v, shape), body
           )
         ),
         seq(
-          nanobend.Term.run(big, a, f, False{}, hand),
+          nanobend.Term.run(big, a, la, f, deep, False{}, hands),
           v => entered(
-            nanobend.Val.enter(v, shape),
-            nanobend.R.enter(v, shape),
-            w => either(c, later(big, b, g), later(q, t, arg(f, x, w)))
+            nanobend.Val.enter(v, shape), nanobend.R.enter(v, shape), more
           )
         ),
         Run.up.seq(
-          nanobend.Term.run(gas, a, f, False{}, hand),
-          nanobend.Term.run(big, a, f, False{}, hand),
+          nanobend.Term.run(gas, a, la, f, deep, False{}, hands),
+          nanobend.Term.run(big, a, la, f, deep, False{}, hands),
           v => entered(
-            nanobend.Val.enter(v, shape),
-            nanobend.R.enter(v, shape),
-            w => either(c, later(gas, b, g), later(p, t, arg(f, x, w)))
+            nanobend.Val.enter(v, shape), nanobend.R.enter(v, shape), body
           ),
           v => entered(
-            nanobend.Val.enter(v, shape),
-            nanobend.R.enter(v, shape),
-            w => either(c, later(big, b, g), later(q, t, arg(f, x, w)))
+            nanobend.Val.enter(v, shape), nanobend.R.enter(v, shape), more
           ),
-          Term.run.up(gas, a, f, False{}, hand, mg),
+          Term.run.up(gas, a, la, f, deep, False{}, hands, mg),
           v => Run.up.enter(
             v,
             shape,
-            w => either(c, later(gas, b, g), later(p, t, arg(f, x, w))),
-            w => either(c, later(big, b, g), later(q, t, arg(f, x, w))),
-            w => Run.up.either(
-              c,
-              later(gas, b, g),
-              later(p, t, arg(f, x, w)),
-              later(big, b, g),
-              later(q, t, arg(f, x, w)),
-              Run.up.later(
-                gas,
-                big,
-                b,
-                g,
-                Term.run.up(gas, b, g, True{}, any(), mg)
+            body,
+            more,
+            w => Run.up.reads(
+              Bool.pick(
+                nanobend.R(Unit),
+                last,
+                nanobend.R.pure(Unit, Unit{}),
+                nanobend.R.deep(ends)
               ),
-              Run.up.later(
-                p,
-                q,
-                t,
-                arg(f, x, w),
-                Term.run.up(p, t, arg(f, x, w), True{}, any(), mg)
+              either(
+                non,
+                later(gas, b, lb, fc, under),
+                later(p, tree, lb, arg(f, g, lays, w), under)
+              ),
+              either(
+                non,
+                later(big, b, lb, fc, under),
+                later(q, tree, lb, arg(f, g, lays, w), under)
+              ),
+              R.pick.up(
+                Unit,
+                last,
+                none,
+                nanobend.R.deep(ends),
+                none,
+                nanobend.R.deep(ends),
+                R.pure.up(Unit, Unit{}),
+                R.deep.up(ends)
+              ),
+              Run.up.either(
+                non,
+                later(gas, b, lb, fc, under),
+                later(p, tree, lb, arg(f, g, lays, w), under),
+                later(big, b, lb, fc, under),
+                later(q, tree, lb, arg(f, g, lays, w), under),
+                Run.up.later(
+                  gas,
+                  big,
+                  b,
+                  lb,
+                  fc,
+                  under,
+                  Term.run.up(gas, b, lb, fc, under, True{}, any(), mg)
+                ),
+                Run.up.later(
+                  p,
+                  q,
+                  tree,
+                  lb,
+                  arg(f, g, lays, w),
+                  under,
+                  Term.run.up(
+                    p, tree, lb, arg(f, g, lays, w), under, True{}, any(), mg
+                  )
+                )
               )
             )
           )
@@ -6052,43 +6419,75 @@ def Term.run.up(
       Run.up.ret(1n, nanobend.VNum{x})
     case 1n+p nanobend.Opr{at, x, a, b}:
       -big = Nat.add(gas, mg)
-      code = nanobend.Term.is_var(a) && nanobend.Term.is_code(b)
-      Term.run.opr.up(
-        x,
-        nanobend.Term.is_num(b) || code,
-        nanobend.Term.run(gas, a, f, False{}, any()),
-        nanobend.Term.run(gas, b, f, False{}, any()),
-        nanobend.Term.run(big, a, f, False{}, any()),
-        nanobend.Term.run(big, b, f, False{}, any()),
-        Term.run.up(gas, a, f, False{}, any(), mg),
-        Term.run.up(gas, b, f, False{}, any(), mg)
+      +la = nanobend.Lay.a(l)
+      +lb = nanobend.Lay.b(l)
+      Run.up.pay(
+        nanobend.Oper.work(x),
+        seq(
+          nanobend.Term.run(gas, a, la, f, deep, False{}, any()),
+          v => seq(
+            nanobend.Term.run(gas, b, lb, f, deep, False{}, any()),
+            w => give(apply(x, v, w))
+          )
+        ),
+        seq(
+          nanobend.Term.run(big, a, la, f, deep, False{}, any()),
+          v => seq(
+            nanobend.Term.run(big, b, lb, f, deep, False{}, any()),
+            w => give(apply(x, v, w))
+          )
+        ),
+        Run.up.seq(
+          nanobend.Term.run(gas, a, la, f, deep, False{}, any()),
+          nanobend.Term.run(big, a, la, f, deep, False{}, any()),
+          v => seq(
+            nanobend.Term.run(gas, b, lb, f, deep, False{}, any()),
+            w => give(apply(x, v, w))
+          ),
+          v => seq(
+            nanobend.Term.run(big, b, lb, f, deep, False{}, any()),
+            w => give(apply(x, v, w))
+          ),
+          Term.run.up(gas, a, la, f, deep, False{}, any(), mg),
+          v => Run.up.seq(
+            nanobend.Term.run(gas, b, lb, f, deep, False{}, any()),
+            nanobend.Term.run(big, b, lb, f, deep, False{}, any()),
+            w => give(apply(x, v, w)),
+            w => give(apply(x, v, w)),
+            Term.run.up(gas, b, lb, f, deep, False{}, any(), mg),
+            w => R.pure.up(nanobend.Val, apply(x, v, w))
+          )
+        )
       )
     case 1n+p nanobend.Lam{at, x, a, b}:
       -big = Nat.add(gas, mg)
       +g = nanobend.Frame.bind(f)
+      +la = nanobend.Lay.a(l)
       Run.up.pay(
         1n,
-        nanobend.Term.run(gas, a, g, True{}, any()),
-        nanobend.Term.run(big, a, g, True{}, any()),
-        Term.run.up(gas, a, g, True{}, any(), mg)
+        nanobend.Term.run(gas, a, la, g, deep, True{}, any()),
+        nanobend.Term.run(big, a, la, g, deep, True{}, any()),
+        Term.run.up(gas, a, la, g, deep, True{}, any(), mg)
       )
     case 1n+p nanobend.Uni{at, a}:
       -big = Nat.add(gas, mg)
       +g = nanobend.Frame.pop(f)
+      +la = nanobend.Lay.a(l)
       Run.up.pay(
         1n,
-        nanobend.Term.run(gas, a, g, True{}, any()),
-        nanobend.Term.run(big, a, g, True{}, any()),
-        Term.run.up(gas, a, g, True{}, any(), mg)
+        nanobend.Term.run(gas, a, la, g, deep, True{}, any()),
+        nanobend.Term.run(big, a, la, g, deep, True{}, any()),
+        Term.run.up(gas, a, la, g, deep, True{}, any(), mg)
       )
     case 1n+p nanobend.Get{at, a}:
       -big = Nat.add(gas, mg)
       +g = nanobend.Frame.open(f)
+      +la = nanobend.Lay.a(l)
       +cell = nanobend.Val.cell(nanobend.Frame.top(f))
-      -tree = nanobend.Term.run(gas, a, g, True{}, any())
-      -more = nanobend.Term.run(big, a, g, True{}, any())
+      -tree = nanobend.Term.run(gas, a, la, g, deep, True{}, any())
+      -more = nanobend.Term.run(big, a, la, g, deep, True{}, any())
       Run.up.pay(
-        1n+nanobend.Val.open_work(nanobend.Frame.top(f)),
+        2n+nanobend.Val.open_work(nanobend.Frame.top(f)),
         reads(nanobend.R.far(cell), tree),
         reads(nanobend.R.far(cell), more),
         Run.up.reads(
@@ -6096,35 +6495,39 @@ def Term.run.up(
           tree,
           more,
           R.far.up(cell),
-          Term.run.up(gas, a, g, True{}, any(), mg)
+          Term.run.up(gas, a, la, g, deep, True{}, any(), mg)
         )
       )
     case 1n+p nanobend.Mat{at, a, b}:
       -big = Nat.add(gas, mg)
-      +x = nanobend.Val.x(nanobend.Frame.top(f))
+      +top = nanobend.Frame.top(f)
+      +x = nanobend.Val.x(top)
       +g = nanobend.Frame.peel(f)
+      +la = nanobend.Lay.a(l)
+      +lb = nanobend.Lay.b(l)
       +arm = Bool.pick(nanobend.Term, x, b, a)
-      +read = nanobend.Val.peel_work(nanobend.Frame.top(f))
-      +c = nanobend.Term.is_non(Bool.pick(nanobend.Term, x, b, a))
-      +gone = c || nanobend.Term.drops(arm)
-      +work = Bool.pick(Nat, gone, 0n, read)
-      +top = nanobend.Val.cell(nanobend.Frame.top(f))
-      +cell = Bool.pick(nanobend.Cell, gone, nanobend.CBare{}, top)
+      +none = nanobend.Term.is_non(arm)
+      +gone = none || nanobend.Term.drops(arm)
+      read = Nat.add(nanobend.Val.peel_work(top), nanobend.Val.box_work(top))
+      far = Bool.pick(Nat, nanobend.Lay.arm(l, x), nanobend.FAR_WORK(), 0n)
+      +cell = Bool.pick(
+        nanobend.Cell, gone, nanobend.CBare{}, nanobend.Val.cell(top)
+      )
       +why = nanobend.Term.run.halt(nanobend.Frame.name(f), x)
       -halt = nanobend.R.fail(nanobend.Val, why)
-      -arms = either(x, later(gas, b, g), later(gas, a, g))
-      -more = either(x, later(big, b, g), later(big, a, g))
+      -arms = either(x, later(gas, b, lb, g, deep), later(gas, a, la, g, deep))
+      -more = either(x, later(big, b, lb, g, deep), later(big, a, la, g, deep))
       Run.up.pay(
-        1n+work,
-        reads(nanobend.R.far(cell), either(c, halt, arms)),
-        reads(nanobend.R.far(cell), either(c, halt, more)),
+        Nat.add(5n+Bool.pick(Nat, gone, 0n, read), far),
+        reads(nanobend.R.far(cell), either(none, halt, arms)),
+        reads(nanobend.R.far(cell), either(none, halt, more)),
         Run.up.reads(
           nanobend.R.far(cell),
-          either(c, halt, arms),
-          either(c, halt, more),
+          either(none, halt, arms),
+          either(none, halt, more),
           R.far.up(cell),
           Run.up.either(
-            c,
+            none,
             halt,
             arms,
             halt,
@@ -6132,23 +6535,27 @@ def Term.run.up(
             R.fail.up(nanobend.Val, why, halt),
             Run.up.either(
               x,
-              later(gas, b, g),
-              later(gas, a, g),
-              later(big, b, g),
-              later(big, a, g),
+              later(gas, b, lb, g, deep),
+              later(gas, a, la, g, deep),
+              later(big, b, lb, g, deep),
+              later(big, a, la, g, deep),
               Run.up.later(
                 gas,
                 big,
                 b,
+                lb,
                 g,
-                Term.run.up(gas, b, g, True{}, any(), mg)
+                deep,
+                Term.run.up(gas, b, lb, g, deep, True{}, any(), mg)
               ),
               Run.up.later(
                 gas,
                 big,
                 a,
+                la,
                 g,
-                Term.run.up(gas, a, g, True{}, any(), mg)
+                deep,
+                Term.run.up(gas, a, la, g, deep, True{}, any(), mg)
               )
             )
           )
@@ -6169,25 +6576,33 @@ def Fun.call.has.up(
   -gave: nanobend.Val,
   -last: nanobend.Heat,
   -v: nanobend.Val,
-  -l: nanobend.Heat,
-  h: {big == nanobend.Has{v, laws.Heat.more(l, more)}
-    : nanobend.Ran<nanobend.Val>},
-  e: {Done{nanobend.Run{v, l}} == Done{nanobend.Run{gave, last}} : laws.Ran()}
-) -> {
-  nanobend.Fun.call.end(big)
-  == Done{nanobend.Run{gave, laws.Heat.more(last, more)}}
-  : laws.Ran()
-}:
-  -has = {nanobend.Has{v, laws.Heat.more(l, more)}
-    : nanobend.Ran<nanobend.Val>}
-  -ran = {Done{nanobend.Run{v, l}} : laws.Ran()}
-  -got = {Done{nanobend.Run{gave, last}} : laws.Ran()}
-  %Equal.sym(nanobend.Ran<nanobend.Val>, big, has, h) : {
-    nanobend.Fun.call.end(_)
+  l: nanobend.Heat
+) -> {big == nanobend.Has{v, laws.Heat.more(l, more)}
+  : nanobend.Ran<nanobend.Val>} ->
+  {
+    Done{nanobend.Run{v, nanobend.Heat.end(l)}}
+    == Done{nanobend.Run{gave, last}}
+    : laws.Ran()
+  } ->
+  {
+    nanobend.Fun.call.end(big)
     == Done{nanobend.Run{gave, laws.Heat.more(last, more)}}
     : laws.Ran()
-  }
-  Equal.cong(laws.Ran(), laws.Ran(), r => Ran.add(r, more), ran, got, e)
+  }:
+  match l:
+    case nanobend.Heat{left, cells, hot, paid, mark}:
+      -l = {nanobend.Heat{left, cells, hot, paid, mark} : nanobend.Heat}
+      -has = {nanobend.Has{v, laws.Heat.more(l, more)}
+        : nanobend.Ran<nanobend.Val>}
+      -ran = {Done{nanobend.Run{v, nanobend.Heat.end(l)}} : laws.Ran()}
+      -got = {Done{nanobend.Run{gave, last}} : laws.Ran()}
+      h => e =>
+        %Equal.sym(nanobend.Ran<nanobend.Val>, big, has, h) : {
+          nanobend.Fun.call.end(_)
+          == Done{nanobend.Run{gave, laws.Heat.more(last, more)}}
+          : laws.Ran()
+        }
+        Equal.cong(laws.Ran(), laws.Ran(), r => Ran.add(r, more), ran, got, e)
 
 def Fun.call.end.up(
   r: nanobend.Ran<nanobend.Val>,
@@ -6213,42 +6628,72 @@ def Fun.call.end.up(
         Ran.clash(why, nanobend.Run{gave, last}, e)
       )
     case nanobend.Has{v, l}:
-      h => e => Fun.call.has.up(big, more, gave, last, v, l, h, e)
+      h => e => Fun.call.has.up(big, more, gave, last, v, l)(h)(e)
 
-def laws.work_own(f, arg, heat, more, gave, last):
+def laws.work_own(f, n, lays, code, arg, heat, more, gave, last):
   match heat:
-    case nanobend.Heat{+left, +cells, +hot, +spare}:
+    case nanobend.Heat{+left, +cells, +hot, +paid, +mark}:
       +t = nanobend.Fun.tree(f)
       +shape = nanobend.Fun.shape(f)
       +e = nanobend.Val.enter(arg, shape)
-      +h = home(f, nanobend.Born.val(e))
+      +h = home(f, lays, code, nanobend.Born.val(e))
+      +was = {nanobend.Heat{left, cells, hot, paid, mark} : nanobend.Heat}
+      +owed = nanobend.Heat.owed(was)
       +k = Nat.mul(nanobend.KEPT_WORK(), nanobend.Born.cells(e))
-      +was = {nanobend.Heat{left, cells, hot, spare} : nanobend.Heat}
-      -big = nanobend.Term.run(1n+Nat.add(left, more), t, h, True{}, any())
-      -tree = nanobend.Term.run(1n+left, t, h, True{}, any())
-      -far = nanobend.R.enter(arg, shape)
+      +far = Bool.pick(Nat, nanobend.Lain.far(n), nanobend.FAR_WORK(), 0n)
+      +lay = nanobend.Lain.lay(n)
+      -big = nanobend.Term.run(
+        1n+Nat.add(left, more), t, lay, h, 0n, True{}, any()
+      )
+      -tree = nanobend.Term.run(1n+left, t, lay, h, 0n, True{}, any())
+      -enter = nanobend.R.enter(arg, shape)
+      -reset = nanobend.R.mark()
       run = pay(
-        k,
-        reads(
-          nanobend.R.enter(arg, shape),
-          nanobend.Term.run(1n+left, t, h, True{}, any())
+        owed,
+        pay(
+          k,
+          reads(
+            nanobend.R.enter(arg, shape),
+            reads(
+              nanobend.R.mark(),
+              pay(far, nanobend.Term.run(1n+left, t, lay, h, 0n, True{}, any()))
+            )
+          )
         )
       )
       up = Run.up.pay(
-        k,
-        reads(far, tree),
-        reads(far, big),
-        Run.up.reads(
-          nanobend.R.enter(arg, shape),
-          tree,
-          big,
-          R.enter.up(arg, shape),
-          Term.run.up(1n+left, t, h, True{}, any(), more)
+        owed,
+        pay(k, reads(enter, reads(reset, pay(far, tree)))),
+        pay(k, reads(enter, reads(reset, pay(far, big)))),
+        Run.up.pay(
+          k,
+          reads(enter, reads(reset, pay(far, tree))),
+          reads(enter, reads(reset, pay(far, big))),
+          Run.up.reads(
+            nanobend.R.enter(arg, shape),
+            reads(reset, pay(far, tree)),
+            reads(reset, pay(far, big)),
+            R.enter.up(arg, shape),
+            Run.up.reads(
+              nanobend.R.mark(),
+              pay(far, tree),
+              pay(far, big),
+              R.mark.up(),
+              Run.up.pay(
+                far,
+                tree,
+                big,
+                Term.run.up(1n+left, t, lay, h, 0n, True{}, any(), more)
+              )
+            )
+          )
         )
       )
       Fun.call.end.up(
         run(was),
-        pay(k, reads(far, big))(laws.Heat.more(was, more)),
+        pay(owed, pay(k, reads(enter, reads(reset, pay(far, big)))))(
+          laws.Heat.more(was, more)
+        ),
         more,
         gave,
         last
@@ -6314,22 +6759,22 @@ def Nat.sub.lt(
 def Heat.near(h: nanobend.Heat) -> Type:
   {Nat.is_lt(nanobend.Heat.cells(h), nanobend.WINDOW()) == True{} : Bool}
 
-# From h to `last` no far price was paid: if last is near, h was, and
-# the spare is as it was.
+# From h to `last` no far read was made: if last is near, h was, and
+# the hot pages are as they were.
 def Heat.free(h: nanobend.Heat, last: nanobend.Heat) -> Type:
-  -same = {nanobend.Heat.spare(last) == nanobend.Heat.spare(h) : Nat}
+  -same = {laws.Heat.hot(last) == laws.Heat.hot(h) : nanobend.Hot()}
   Heat.near(last) -> (Heat.near(h) & same)
 
 def Heat.free.join(
   -N: Type,
-  -sk: Nat,
-  -sl: Nat,
-  -sh: Nat,
-  got: N & {sl == sh : Nat},
-  a: {sk == sl : Nat}
-) -> N & {sk == sh : Nat}:
+  -sk: nanobend.Hot(),
+  -sl: nanobend.Hot(),
+  -sh: nanobend.Hot(),
+  got: N & {sl == sh : nanobend.Hot()},
+  a: {sk == sl : nanobend.Hot()}
+) -> N & {sk == sh : nanobend.Hot()}:
   (was, b) = got
-  (was, Equal.trans(Nat, sk, sl, sh, a, b))
+  (was, Equal.trans(nanobend.Hot(), sk, sl, sh, a, b))
 
 def Heat.free.step(
   -h: nanobend.Heat,
@@ -6337,12 +6782,12 @@ def Heat.free.step(
   -k: nanobend.Heat,
   first: Heat.free(h, l),
   got: Heat.near(l)
-    & {nanobend.Heat.spare(k) == nanobend.Heat.spare(l) : Nat}
-) -> Heat.near(h) & {nanobend.Heat.spare(k) == nanobend.Heat.spare(h) : Nat}:
+    & {laws.Heat.hot(k) == laws.Heat.hot(l) : nanobend.Hot()}
+) -> Heat.near(h) & {laws.Heat.hot(k) == laws.Heat.hot(h) : nanobend.Hot()}:
   (mid, a) = got
-  -sk = nanobend.Heat.spare(k)
-  -sl = nanobend.Heat.spare(l)
-  -sh = nanobend.Heat.spare(h)
+  -sk = laws.Heat.hot(k)
+  -sl = laws.Heat.hot(l)
+  -sh = laws.Heat.hot(h)
   Heat.free.join(Heat.near(h), sk, sl, sh, first(mid), a)
 
 def Heat.free.trans(
@@ -6415,22 +6860,25 @@ def R.bind.free(
 ) -> R.free(B, nanobend.R.bind(A, B, m, f)):
   +h => R.bind.go.free(A, B, m(h), f, h, hf)(hm(h))
 
-# A count takes no spare, and bears no cell.
+# A count moves no hot page, and bears no cell: nor does the stack's
+# test, which moves the mark to `to`.
 def R.pay.if.free(
   -k: Nat,
   -left: Nat,
   -cells: Nat,
   -hot: nanobend.Hot(),
-  -spare: Nat,
+  -paid: Nat,
+  -mark: Nat,
+  -to: Nat,
   short: Bool
 ) -> Ran.free(
   Unit,
-  nanobend.R.pay.if(k, left, cells, hot, spare, short),
-  nanobend.Heat{left, cells, hot, spare}
+  nanobend.R.pay.if(k, left, cells, hot, paid, to, short),
+  nanobend.Heat{left, cells, hot, paid, mark}
 ):
   match short:
     case True{}:
-      -was = {nanobend.Heat{left, cells, hot, spare} : nanobend.Heat}
+      -was = {nanobend.Heat{left, cells, hot, paid, mark} : nanobend.Heat}
       Ran.free.end(Unit, "out of work", was)
     case False{}:
       ok => e => (e, {==})
@@ -6438,31 +6886,57 @@ def R.pay.if.free(
 def R.pay.go.free(+k: Nat, h: nanobend.Heat) ->
   Ran.free(Unit, nanobend.R.pay.go(k, h), h):
   match h:
-    case nanobend.Heat{+left, cells, hot, spare}:
-      R.pay.if.free(k, left, cells, hot, spare, Nat.is_lt(left, k))
+    case nanobend.Heat{+left, cells, hot, paid, mark}:
+      short = Nat.is_lt(left, k)
+      R.pay.if.free(k, left, cells, hot, paid, mark, mark, short)
 
 def R.pay.free(+k: Nat) -> R.free(Unit, nanobend.R.pay(k)):
   +h => R.pay.go.free(k, h)
 
-# A birth takes no spare: and if the cells after it are under the
+# A birth moves no hot page: and if the cells after it are under the
 # window, those before it were.
+def R.born.if.free(
+  -left: Nat,
+  +cells: Nat,
+  -hot: nanobend.Hot(),
+  -paid: Nat,
+  -mark: Nat,
+  -cost: Nat,
+  short: Bool
+) -> Ran.free(
+  Nat,
+  nanobend.R.born.if(left, cells, hot, paid, mark, cost, short),
+  nanobend.Heat{left, cells, hot, paid, mark}
+):
+  match short:
+    case True{}:
+      -was = {nanobend.Heat{left, cells, hot, paid, mark} : nanobend.Heat}
+      Ran.free.end(Nat, "out of work", was)
+    case False{}:
+      ok => e => (Nat.lt.pred(cells, nanobend.WINDOW(), e), {==})
+
 def R.born.go.free(h: nanobend.Heat) ->
   Ran.free(Nat, nanobend.R.born.go(h), h):
   match h:
-    case nanobend.Heat{left, cells, hot, spare}:
-      ok => e => (Nat.lt.pred(cells, nanobend.WINDOW(), e), {==})
+    case nanobend.Heat{+left, +cells, hot, paid, mark}:
+      full = Nat.is_eq(Nat.mod(1n+cells, nanobend.PAGE_CELLS()), 0n)
+      +cost = Bool.pick(Nat, full, nanobend.PAGE_WORK(), 0n)
+      short = Nat.is_lt(left, cost)
+      R.born.if.free(left, cells, hot, paid, mark, cost, short)
 
 def R.born.free() -> R.free(Nat, nanobend.R.born()):
   +h => R.born.go.free(h)
 
 # A read is cold only of a cell that is not fresh: and while the cells
 # born are under the window, every cell is.
-def R.far.cold.free(
+def R.far.pay.free(
   -left: Nat,
   +cells: Nat,
   -hot: nanobend.Hot(),
-  -spare: Nat,
-  -page: Nat,
+  -new: nanobend.Hot(),
+  -paid: Nat,
+  -mark: Nat,
+  -cost: Nat,
   +at: Nat,
   short: Bool,
   ef: {
@@ -6470,31 +6944,32 @@ def R.far.cold.free(
   }
 ) -> Ran.free(
   Unit,
-  nanobend.R.far.cold(left, cells, hot, spare, page, short),
-  nanobend.Heat{left, cells, hot, spare}
+  nanobend.R.pay.if(cost, left, cells, new, paid, mark, short),
+  nanobend.Heat{left, cells, hot, paid, mark}
 ):
   match short:
     case True{}:
-      -was = {nanobend.Heat{left, cells, hot, spare} : nanobend.Heat}
+      -was = {nanobend.Heat{left, cells, hot, paid, mark} : nanobend.Heat}
       Ran.free.end(Unit, "out of work", was)
     case False{}:
       -w = nanobend.WINDOW()
       -fresh = Nat.is_lt(Nat.sub(cells, at), w)
-      -less = Nat.sub(spare, nanobend.COLD_WORK())
-      -goal = {Nat.is_lt(cells, w) == True{} : Bool} & {less == spare : Nat}
+      -goal = {Nat.is_lt(cells, w) == True{} : Bool}
+        & {new == hot : nanobend.Hot()}
       ok => e =>
-        new = Nat.sub.lt(cells, at, nanobend.WINDOW(), e)
-        yes = Equal.sym(Bool, fresh, True{}, new)
+        near = Nat.sub.lt(cells, at, nanobend.WINDOW(), e)
+        yes = Equal.sym(Bool, fresh, True{}, near)
         Empty.absurd(
           goal,
           Bool.differ(Equal.trans(Bool, True{}, fresh, False{}, yes, ef))
         )
 
 def R.far.old.free(
-  -left: Nat,
+  +left: Nat,
   +cells: Nat,
   -hot: nanobend.Hot(),
-  +spare: Nat,
+  -paid: Nat,
+  -mark: Nat,
   -page: Nat,
   +at: Nat,
   warm: Bool,
@@ -6503,29 +6978,34 @@ def R.far.old.free(
   }
 ) -> Ran.free(
   Unit,
-  nanobend.R.far.old(left, cells, hot, spare, page, warm),
-  nanobend.Heat{left, cells, hot, spare}
+  nanobend.R.far.old(left, cells, hot, paid, mark, page, warm),
+  nanobend.Heat{left, cells, hot, paid, mark}
 ):
   match warm:
     case True{}:
-      ok => e => (e, {==})
+      +cost = nanobend.MISS_WORK()
+      short = Nat.is_lt(left, cost)
+      R.far.pay.free(left, cells, hot, hot, paid, mark, cost, at, short, ef)
     case False{}:
-      short = Nat.is_lt(spare, nanobend.COLD_WORK())
-      R.far.cold.free(left, cells, hot, spare, page, at, short, ef)
+      -new = nanobend.Hot.first(nanobend.HOT(), Con{page, hot})
+      +cost = Nat.add(nanobend.MISS_WORK(), nanobend.COLD_WORK())
+      short = Nat.is_lt(left, cost)
+      R.far.pay.free(left, cells, hot, new, paid, mark, cost, at, short, ef)
 
 def R.far.new.free(
-  -left: Nat,
+  +left: Nat,
   +cells: Nat,
   +hot: nanobend.Hot(),
-  +spare: Nat,
+  -paid: Nat,
+  -mark: Nat,
   +at: Nat,
   fresh: Bool
 ) -> {
   Nat.is_lt(Nat.sub(cells, at), nanobend.WINDOW()) == fresh : Bool
 } -> Ran.free(
   Unit,
-  nanobend.R.far.new(left, cells, hot, spare, at, fresh),
-  nanobend.Heat{left, cells, hot, spare}
+  nanobend.R.far.new(left, cells, hot, paid, mark, at, fresh),
+  nanobend.Heat{left, cells, hot, paid, mark}
 ):
   match fresh:
     case True{}:
@@ -6533,23 +7013,68 @@ def R.far.new.free(
     case False{}:
       +page = Nat.div(at, nanobend.CELL_PAGE())
       warm = nanobend.Hot.has(page, hot)
-      ef => R.far.old.free(left, cells, hot, spare, page, at, warm, ef)
+      ef => R.far.old.free(left, cells, hot, paid, mark, page, at, warm, ef)
 
 def R.far.go.free(+at: Nat, h: nanobend.Heat) ->
   Ran.free(Unit, nanobend.R.far.go(at, h), h):
   match h:
-    case nanobend.Heat{left, +cells, hot, spare}:
+    case nanobend.Heat{+left, +cells, +hot, paid, mark}:
       fresh = Nat.is_lt(Nat.sub(cells, at), nanobend.WINDOW())
-      R.far.new.free(left, cells, hot, spare, at, fresh)({==})
+      R.far.new.free(left, cells, hot, paid, mark, at, fresh)({==})
 
 def R.far.free(c: nanobend.Cell) -> R.free(Unit, nanobend.R.far(c)):
   match c:
     case nanobend.CBare{}:
       R.pure.free(Unit, Unit{})
-    case nanobend.CKept{}:
+    case nanobend.CKept{n}:
       R.pure.free(Unit, Unit{})
     case nanobend.CBorn{+at}:
       +h => R.far.go.free(at, h)
+
+# The stack's test and the mark's start move no hot page and bear no
+# cell; one of two steps makes no far read, if neither does.
+def R.deep.go.free(+ends: Nat, h: nanobend.Heat) ->
+  Ran.free(Unit, nanobend.R.deep.go(ends, h), h):
+  match h:
+    case nanobend.Heat{+left, cells, hot, paid, +mark}:
+      +base = Nat.mul(nanobend.STACK_PAGE(), mark)
+      over = Nat.sub(ends, nanobend.STACK_HELD())
+      over = Nat.add(over, Nat.sub(nanobend.STACK_PAGE(), 1n))
+      +up = Nat.div(over, nanobend.STACK_PAGE())
+      +rise = Nat.is_lt(Nat.add(base, nanobend.STACK_HELD()), ends)
+      fall = Nat.is_lt(ends, base)
+      down = Bool.pick(Nat, fall, Nat.div(ends, nanobend.STACK_PAGE()), mark)
+      +to = Bool.pick(Nat, rise, up, down)
+      more = Nat.mul(nanobend.STACK_WORK(), Nat.sub(to, mark))
+      +cost = Bool.pick(Nat, rise, more, 0n)
+      short = Nat.is_lt(left, cost)
+      R.pay.if.free(cost, left, cells, hot, paid, mark, to, short)
+
+def R.deep.free(+ends: Nat) -> R.free(Unit, nanobend.R.deep(ends)):
+  +h => R.deep.go.free(ends, h)
+
+def R.mark.go.free(h: nanobend.Heat) ->
+  Ran.free(Unit, nanobend.R.mark.go(h), h):
+  match h:
+    case nanobend.Heat{left, cells, hot, paid, mark}:
+      ok => e => (e, {==})
+
+def R.mark.free() -> R.free(Unit, nanobend.R.mark()):
+  +h => R.mark.go.free(h)
+
+def R.pick.free(
+  -A: Data,
+  c: Bool,
+  -m: nanobend.R(A),
+  -n: nanobend.R(A),
+  hm: R.free(A, m),
+  hn: R.free(A, n)
+) -> R.free(A, Bool.pick(nanobend.R(A), c, m, n)):
+  match c:
+    case True{}:
+      hm
+    case False{}:
+      hn
 
 def R.enter.free(v: nanobend.Val, m: nanobend.Mask) ->
   R.free(Unit, nanobend.R.enter(v, m)):
@@ -6620,9 +7145,11 @@ def Run.free.either(
 def Run.free.later(
   -gas: Nat,
   -t: nanobend.Term,
+  -l: nanobend.Lay,
   -f: nanobend.Frame,
-  h: Run.free(nanobend.Term.run(gas, t, f, True{}, any()))
-) -> Run.free(later(gas, t, f)):
+  -deep: Nat,
+  h: Run.free(nanobend.Term.run(gas, t, l, f, deep, True{}, any()))
+) -> Run.free(later(gas, t, l, f, deep)):
   +left => h(left)
 
 def Run.free.born(-f: Nat -> nanobend.Val) -> Run.free(born(f)):
@@ -6678,59 +7205,41 @@ def Term.run.tup.free(
     case nanobend.MTup{a, b}:
       R.pure.free(nanobend.Val, nanobend.VTup{nanobend.CBare{}, v, w})
 
-def Term.run.inj.free(-x: Bool, v: nanobend.Val) ->
-  Run.free(nanobend.Term.run.inj(x, v)):
+# A sign's making, with a cell born or none, and a row's, make no far
+# read.
+def Term.run.sign.free(+x: Bool, +v: nanobend.Val, +c: Nat) ->
+  Run.free(nanobend.Term.run.sign(x, v, c)):
+  +box = nanobend.Val.boxed(v)
   -cell = {n => nanobend.VInj{nanobend.CBorn{n}, x, v} : Nat -> nanobend.Val}
   -bare = {nanobend.VInj{nanobend.CBare{}, x, v} : nanobend.Val}
-  Run.free.either(
-    nanobend.Val.boxed(v),
-    born(cell),
-    give(bare),
-    Run.free.born(cell),
-    R.pure.free(nanobend.Val, bare)
+  full = Nat.is_lt(20n, Nat.add(nanobend.Val.word(v), c))
+  help = Bool.pick(Nat, full, nanobend.HELP_WORK(), 0n)
+  more = Bool.pick(Nat, nanobend.Val.is_num(v), 0n, Bool.pick(Nat, box, 2n, 1n))
+  Run.free.pay(
+    Nat.add(help, more),
+    either(box, born(cell), give(bare)),
+    Run.free.either(
+      box,
+      born(cell),
+      give(bare),
+      Run.free.born(cell),
+      R.pure.free(nanobend.Val, bare)
+    )
   )
 
-# An operation pays no far price, if its operands' runs do not.
-def Term.run.opr.free(
-  +o: nanobend.Oper,
-  swap: Bool,
-  l: Step(),
-  r: Step(),
-  hl: Run.free(l),
-  hr: Run.free(r)
-) -> Run.free(nanobend.Term.run.opr(o, swap, l, r)):
-  match swap:
-    case False{}:
-      Run.free.pay(
-        1n,
-        seq(l, x => seq(r, y => give(apply(o, x, y)))),
-        Run.free.seq(
-          l,
-          x => seq(r, y => give(apply(o, x, y))),
-          hl,
-          x => Run.free.seq(
-            r,
-            y => give(apply(o, x, y)),
-            hr,
-            y => R.pure.free(nanobend.Val, apply(o, x, y))
-          )
-        )
-      )
-    case True{}:
-      Run.free.pay(
-        1n,
-        seq(r, y => seq(l, x => give(apply(o, x, y)))),
-        Run.free.seq(
-          r,
-          y => seq(l, x => give(apply(o, x, y))),
-          hr,
-          y => Run.free.seq(
-            l,
-            x => give(apply(o, x, y)),
-            hl,
-            x => R.pure.free(nanobend.Val, apply(o, x, y))
-          )
-        )
+def Term.run.row.free(
+  +sides: List<&2, Bool>, +j: Nat, +c0: Nat, +v: nanobend.Val
+) -> Run.free(nanobend.Term.run.row(sides, j, c0, v)):
+  match sides:
+    case Nil{}:
+      R.pure.free(nanobend.Val, v)
+    case Con{x, rest}:
+      +c = nanobend.Term.row.group(j, c0)
+      Run.free.seq(
+        nanobend.Term.run.sign(x, v, c),
+        w => nanobend.Term.run.row(rest, 1n+j, c0, w),
+        Term.run.sign.free(x, v, c),
+        w => Term.run.row.free(rest, 1n+j, c0, w)
       )
 
 # No run of a term pays a far price, if it ends with the cells born
@@ -6738,104 +7247,164 @@ def Term.run.opr.free(
 def Term.run.free(
   +gas: Nat,
   +t: nanobend.Term,
+  +l: nanobend.Lay,
   +f: nanobend.Frame,
+  +deep: Nat,
   +last: Bool,
   +m: nanobend.Mask
-) -> Run.free(nanobend.Term.run(gas, t, f, last, m)):
+) -> Run.free(nanobend.Term.run(gas, t, l, f, deep, last, m)):
   match gas t:
     case 0n _:
       R.fail.free(nanobend.Val, "out of work")
     case 1n+p nanobend.Non{}:
       R.pure.free(nanobend.Val, nanobend.VOne{})
     case 1n+p nanobend.Var{at, x, b}:
-      Run.free.ret(Bool.pick(Nat, b, 1n, 0n), nanobend.Frame.var(f, x))
+      R.pure.free(nanobend.Val, nanobend.Frame.var(f, x))
     case 1n+p nanobend.One{at}:
       R.pure.free(nanobend.Val, nanobend.VOne{})
     case 1n+p nanobend.Inj{at, x, a}:
+      +k = {1n+nanobend.Term.signs(a) : Nat}
+      +c0 = Nat.sub(k, Nat.mul(16n, Nat.div(Nat.sub(k, 1n), 16n)))
+      +sides = nanobend.Term.sides(a, {[x] : List<&2, Bool>})
+      +core = nanobend.Term.core(a)
       Run.free.pay(
-        1n,
+        k,
         seq(
-          nanobend.Term.run(gas, a, f, False{}, any()),
-          v => nanobend.Term.run.inj(x, v)
+          nanobend.Term.run(p, core, l, f, deep, False{}, any()),
+          v => nanobend.Term.run.row(sides, 1n, c0, v)
         ),
         Run.free.seq(
-          nanobend.Term.run(gas, a, f, False{}, any()),
-          v => nanobend.Term.run.inj(x, v),
-          Term.run.free(gas, a, f, False{}, any()),
-          v => Term.run.inj.free(x, v)
+          nanobend.Term.run(p, core, l, f, deep, False{}, any()),
+          v => nanobend.Term.run.row(sides, 1n, c0, v),
+          Term.run.free(p, core, l, f, deep, False{}, any()),
+          v => Term.run.row.free(sides, 1n, c0, v)
         )
       )
     case 1n+p nanobend.Tup{at, a, b}:
       +ma = nanobend.Mask.a(m)
       +mb = nanobend.Mask.b(m)
+      +la = nanobend.Lay.a(l)
+      +lb = nanobend.Lay.b(l)
       Run.free.pay(
         1n,
         seq(
-          nanobend.Term.run(gas, a, f, False{}, ma),
+          nanobend.Term.run(gas, a, la, f, deep, False{}, ma),
           v => seq(
-            nanobend.Term.run(gas, b, f, False{}, mb),
+            nanobend.Term.run(gas, b, lb, f, deep, False{}, mb),
             w => nanobend.Term.run.tup(m, v, w)
           )
         ),
         Run.free.seq(
-          nanobend.Term.run(gas, a, f, False{}, ma),
+          nanobend.Term.run(gas, a, la, f, deep, False{}, ma),
           v => seq(
-            nanobend.Term.run(gas, b, f, False{}, mb),
+            nanobend.Term.run(gas, b, lb, f, deep, False{}, mb),
             w => nanobend.Term.run.tup(m, v, w)
           ),
-          Term.run.free(gas, a, f, False{}, ma),
+          Term.run.free(gas, a, la, f, deep, False{}, ma),
           v => Run.free.seq(
-            nanobend.Term.run(gas, b, f, False{}, mb),
+            nanobend.Term.run(gas, b, lb, f, deep, False{}, mb),
             w => nanobend.Term.run.tup(m, v, w),
-            Term.run.free(gas, b, f, False{}, mb),
+            Term.run.free(gas, b, lb, f, deep, False{}, mb),
             w => Term.run.tup.free(m, v, w)
           )
         )
       )
     case 1n+p nanobend.Cal{at, x, a, b}:
-      +hand = nanobend.Frame.hands(f, x, a)
-      +shape = nanobend.Frame.shape(f, x)
-      +k = Bool.pick(Nat, last, 0n, 1n)
-      +g = nanobend.Frame.call(f, x, nanobend.VOne{})
-      +t = nanobend.Frame.tree(f, x)
-      +c = nanobend.Term.is_non(a)
+      +g = nanobend.Frame.fun(f, x)
+      +c = nanobend.Frame.coded(f, g, x)
+      +n = nanobend.Coded.lain(c)
+      +hands = nanobend.Fun.hands(g, a)
+      +shape = nanobend.Fun.shape(g)
+      back = Bool.pick(Nat, nanobend.Lay.far(l), nanobend.FAR_WORK(), 0n)
+      lone = Bool.pick(Nat, nanobend.Term.is_non(a), 1n, 0n)
+      self = Bool.pick(Nat, last, lone, Nat.add(8n, back))
+      far = Bool.pick(Nat, nanobend.Lain.far(n), nanobend.FAR_WORK(), 0n)
+      slots = Nat.add(
+        nanobend.Lay.up(l), Nat.add(4n, Nat.mul(3n, nanobend.Mask.pairs(hands)))
+      )
+      +ends = Nat.add(deep, Nat.mul(8n, slots))
+      +under = Bool.pick(
+        Nat, last, deep, Nat.add(deep, Nat.mul(8n, nanobend.Lay.up(l)))
+      )
+      +lays = nanobend.Coded.lays(c)
+      +non = nanobend.Term.is_non(a)
+      +la = nanobend.Lay.a(l)
+      +lb = nanobend.Lain.lay(n)
+      +tree = nanobend.Fun.tree(g)
+      +fc = nanobend.Frame.call(f, g, lays, nanobend.VOne{})
+      -none = nanobend.R.pure(Unit, Unit{})
+      -stack = Bool.pick(nanobend.R(Unit), last, none, nanobend.R.deep(ends))
+      -body = {
+        w => reads(
+          stack,
+          either(
+            non,
+            later(gas, b, lb, fc, under),
+            later(p, tree, lb, arg(f, g, lays, w), under)
+          )
+        )
+        : nanobend.Val -> Step()
+      }
       Run.free.pay(
-        k,
+        Nat.add(self, far),
         seq(
-          nanobend.Term.run(gas, a, f, False{}, hand),
+          nanobend.Term.run(gas, a, la, f, deep, False{}, hands),
           v => entered(
-            nanobend.Val.enter(v, shape),
-            nanobend.R.enter(v, shape),
-            w => either(c, later(gas, b, g), later(p, t, arg(f, x, w)))
+            nanobend.Val.enter(v, shape), nanobend.R.enter(v, shape), body
           )
         ),
         Run.free.seq(
-          nanobend.Term.run(gas, a, f, False{}, hand),
+          nanobend.Term.run(gas, a, la, f, deep, False{}, hands),
           v => entered(
-            nanobend.Val.enter(v, shape),
-            nanobend.R.enter(v, shape),
-            w => either(c, later(gas, b, g), later(p, t, arg(f, x, w)))
+            nanobend.Val.enter(v, shape), nanobend.R.enter(v, shape), body
           ),
-          Term.run.free(gas, a, f, False{}, hand),
+          Term.run.free(gas, a, la, f, deep, False{}, hands),
           v => Run.free.enter(
             v,
             shape,
-            w => either(c, later(gas, b, g), later(p, t, arg(f, x, w))),
-            w => Run.free.either(
-              c,
-              later(gas, b, g),
-              later(p, t, arg(f, x, w)),
-              Run.free.later(
-                gas,
-                b,
-                g,
-                Term.run.free(gas, b, g, True{}, any())
+            body,
+            w => Run.free.reads(
+              Bool.pick(
+                nanobend.R(Unit),
+                last,
+                nanobend.R.pure(Unit, Unit{}),
+                nanobend.R.deep(ends)
               ),
-              Run.free.later(
-                p,
-                t,
-                arg(f, x, w),
-                Term.run.free(p, t, arg(f, x, w), True{}, any())
+              either(
+                non,
+                later(gas, b, lb, fc, under),
+                later(p, tree, lb, arg(f, g, lays, w), under)
+              ),
+              R.pick.free(
+                Unit,
+                last,
+                none,
+                nanobend.R.deep(ends),
+                R.pure.free(Unit, Unit{}),
+                R.deep.free(ends)
+              ),
+              Run.free.either(
+                non,
+                later(gas, b, lb, fc, under),
+                later(p, tree, lb, arg(f, g, lays, w), under),
+                Run.free.later(
+                  gas,
+                  b,
+                  lb,
+                  fc,
+                  under,
+                  Term.run.free(gas, b, lb, fc, under, True{}, any())
+                ),
+                Run.free.later(
+                  p,
+                  tree,
+                  lb,
+                  arg(f, g, lays, w),
+                  under,
+                  Term.run.free(
+                    p, tree, lb, arg(f, g, lays, w), under, True{}, any()
+                  )
+                )
               )
             )
           )
@@ -6844,73 +7413,105 @@ def Term.run.free(
     case 1n+p nanobend.Num{at, x}:
       Run.free.ret(1n, nanobend.VNum{x})
     case 1n+p nanobend.Opr{at, x, a, b}:
-      code = nanobend.Term.is_var(a) && nanobend.Term.is_code(b)
-      Term.run.opr.free(
-        x,
-        nanobend.Term.is_num(b) || code,
-        nanobend.Term.run(gas, a, f, False{}, any()),
-        nanobend.Term.run(gas, b, f, False{}, any()),
-        Term.run.free(gas, a, f, False{}, any()),
-        Term.run.free(gas, b, f, False{}, any())
+      +la = nanobend.Lay.a(l)
+      +lb = nanobend.Lay.b(l)
+      Run.free.pay(
+        nanobend.Oper.work(x),
+        seq(
+          nanobend.Term.run(gas, a, la, f, deep, False{}, any()),
+          v => seq(
+            nanobend.Term.run(gas, b, lb, f, deep, False{}, any()),
+            w => give(apply(x, v, w))
+          )
+        ),
+        Run.free.seq(
+          nanobend.Term.run(gas, a, la, f, deep, False{}, any()),
+          v => seq(
+            nanobend.Term.run(gas, b, lb, f, deep, False{}, any()),
+            w => give(apply(x, v, w))
+          ),
+          Term.run.free(gas, a, la, f, deep, False{}, any()),
+          v => Run.free.seq(
+            nanobend.Term.run(gas, b, lb, f, deep, False{}, any()),
+            w => give(apply(x, v, w)),
+            Term.run.free(gas, b, lb, f, deep, False{}, any()),
+            w => R.pure.free(nanobend.Val, apply(x, v, w))
+          )
+        )
       )
     case 1n+p nanobend.Lam{at, x, a, b}:
       +g = nanobend.Frame.bind(f)
-      next = Term.run.free(gas, a, g, True{}, any())
-      Run.free.pay(1n, nanobend.Term.run(gas, a, g, True{}, any()), next)
+      +la = nanobend.Lay.a(l)
+      next = Term.run.free(gas, a, la, g, deep, True{}, any())
+      Run.free.pay(
+        1n, nanobend.Term.run(gas, a, la, g, deep, True{}, any()), next
+      )
     case 1n+p nanobend.Uni{at, a}:
       +g = nanobend.Frame.pop(f)
-      next = Term.run.free(gas, a, g, True{}, any())
-      Run.free.pay(1n, nanobend.Term.run(gas, a, g, True{}, any()), next)
+      +la = nanobend.Lay.a(l)
+      next = Term.run.free(gas, a, la, g, deep, True{}, any())
+      Run.free.pay(
+        1n, nanobend.Term.run(gas, a, la, g, deep, True{}, any()), next
+      )
     case 1n+p nanobend.Get{at, a}:
       +g = nanobend.Frame.open(f)
+      +la = nanobend.Lay.a(l)
       +cell = nanobend.Val.cell(nanobend.Frame.top(f))
-      -tree = nanobend.Term.run(gas, a, g, True{}, any())
-      next = Term.run.free(gas, a, g, True{}, any())
+      -tree = nanobend.Term.run(gas, a, la, g, deep, True{}, any())
+      next = Term.run.free(gas, a, la, g, deep, True{}, any())
       Run.free.pay(
-        1n+nanobend.Val.open_work(nanobend.Frame.top(f)),
+        2n+nanobend.Val.open_work(nanobend.Frame.top(f)),
         reads(nanobend.R.far(cell), tree),
         Run.free.reads(nanobend.R.far(cell), tree, R.far.free(cell), next)
       )
     case 1n+p nanobend.Mat{at, a, b}:
-      +x = nanobend.Val.x(nanobend.Frame.top(f))
+      +top = nanobend.Frame.top(f)
+      +x = nanobend.Val.x(top)
       +g = nanobend.Frame.peel(f)
+      +la = nanobend.Lay.a(l)
+      +lb = nanobend.Lay.b(l)
       +arm = Bool.pick(nanobend.Term, x, b, a)
-      +read = nanobend.Val.peel_work(nanobend.Frame.top(f))
-      +c = nanobend.Term.is_non(Bool.pick(nanobend.Term, x, b, a))
-      +gone = c || nanobend.Term.drops(arm)
-      +work = Bool.pick(Nat, gone, 0n, read)
-      +top = nanobend.Val.cell(nanobend.Frame.top(f))
-      +cell = Bool.pick(nanobend.Cell, gone, nanobend.CBare{}, top)
+      +none = nanobend.Term.is_non(arm)
+      +gone = none || nanobend.Term.drops(arm)
+      read = Nat.add(nanobend.Val.peel_work(top), nanobend.Val.box_work(top))
+      far = Bool.pick(Nat, nanobend.Lay.arm(l, x), nanobend.FAR_WORK(), 0n)
+      +cell = Bool.pick(
+        nanobend.Cell, gone, nanobend.CBare{}, nanobend.Val.cell(top)
+      )
       +why = nanobend.Term.run.halt(nanobend.Frame.name(f), x)
       -halt = nanobend.R.fail(nanobend.Val, why)
-      -arms = either(x, later(gas, b, g), later(gas, a, g))
+      -arms = either(x, later(gas, b, lb, g, deep), later(gas, a, la, g, deep))
       Run.free.pay(
-        1n+work,
-        reads(nanobend.R.far(cell), either(c, halt, arms)),
+        Nat.add(5n+Bool.pick(Nat, gone, 0n, read), far),
+        reads(nanobend.R.far(cell), either(none, halt, arms)),
         Run.free.reads(
           nanobend.R.far(cell),
-          either(c, halt, arms),
+          either(none, halt, arms),
           R.far.free(cell),
           Run.free.either(
-            c,
+            none,
             halt,
             arms,
             R.fail.free(nanobend.Val, why),
             Run.free.either(
               x,
-              later(gas, b, g),
-              later(gas, a, g),
+              later(gas, b, lb, g, deep),
+              later(gas, a, la, g, deep),
               Run.free.later(
                 gas,
                 b,
+                lb,
                 g,
-                Term.run.free(gas, b, g, True{}, any())
+                deep,
+                Term.run.free(gas, b, lb, g, deep, True{}, any())
               ),
               Run.free.later(
                 gas,
                 a,
+                la,
                 g,
-                Term.run.free(gas, a, g, True{}, any())
+                deep,
+                Term.run.free(gas, a, la, g, deep, True{}, any())
               )
             )
           )
@@ -6939,8 +7540,9 @@ def Fun.call.end.free(
         Heat.free(heat, last),
         Ran.clash(why, nanobend.Run{gave, last}, e)
       )
-    case nanobend.Has{v, l}:
-      -ran = {Done{nanobend.Run{v, l}} : laws.Ran()}
+    case nanobend.Has{v, nanobend.Heat{left, cells, hot, paid, mark}}:
+      -l = {nanobend.Heat{left, cells, hot, paid, mark} : nanobend.Heat}
+      -ran = {Done{nanobend.Run{v, nanobend.Heat.end(l)}} : laws.Ran()}
       -got = {Done{nanobend.Run{gave, last}} : laws.Ran()}
       -H = nanobend.Heat
       h => e =>
@@ -6949,33 +7551,54 @@ def Fun.call.end.free(
         )
         h(Unit{})
 
-def laws.far_free(f, arg, heat, gave, last):
+def laws.far_hot_pages(f, n, lays, code, arg, heat, gave, last):
   +t = nanobend.Fun.tree(f)
   +shape = nanobend.Fun.shape(f)
   +e = nanobend.Val.enter(arg, shape)
-  +h = home(f, nanobend.Born.val(e))
+  +h = home(f, lays, code, nanobend.Born.val(e))
+  +owed = nanobend.Heat.owed(heat)
   +k = Nat.mul(nanobend.KEPT_WORK(), nanobend.Born.cells(e))
+  +far = Bool.pick(Nat, nanobend.Lain.far(n), nanobend.FAR_WORK(), 0n)
+  +lay = nanobend.Lain.lay(n)
   +gas = {1n+nanobend.Heat.left(heat) : Nat}
-  -tree = nanobend.Term.run(gas, t, h, True{}, any())
-  -far = nanobend.R.enter(arg, shape)
+  -tree = nanobend.Term.run(gas, t, lay, h, 0n, True{}, any())
+  -enter = nanobend.R.enter(arg, shape)
+  -marked = reads(nanobend.R.mark(), pay(far, tree))
   run = pay(
-    k,
-    reads(
-      nanobend.R.enter(arg, shape),
-      nanobend.Term.run(gas, t, h, True{}, any())
+    owed,
+    pay(
+      k,
+      reads(
+        nanobend.R.enter(arg, shape),
+        reads(
+          nanobend.R.mark(),
+          pay(far, nanobend.Term.run(gas, t, lay, h, 0n, True{}, any()))
+        )
+      )
     )
   )
   free = Run.free.pay(
-    k,
-    reads(far, tree),
-    Run.free.reads(
-      nanobend.R.enter(arg, shape),
-      tree,
-      R.enter.free(arg, shape),
-      Term.run.free(gas, t, h, True{}, any())
+    owed,
+    pay(k, reads(enter, marked)),
+    Run.free.pay(
+      k,
+      reads(enter, marked),
+      Run.free.reads(
+        nanobend.R.enter(arg, shape),
+        marked,
+        R.enter.free(arg, shape),
+        Run.free.reads(
+          nanobend.R.mark(),
+          pay(far, tree),
+          R.mark.free(),
+          Run.free.pay(
+            far, tree, Term.run.free(gas, t, lay, h, 0n, True{}, any())
+          )
+        )
+      )
     )
   )
-  -same = {nanobend.Heat.spare(last) == nanobend.Heat.spare(heat) : Nat}
+  -same = {laws.Heat.hot(last) == laws.Heat.hot(heat) : nanobend.Hot()}
   ends => near => Pair.snd(
     Heat.near(heat),
     same,
@@ -7541,6 +8164,659 @@ def Hash.split.same(
     l => d => Empty.absurd(G, Cmp.lt.clash(Nat.cmp(i, 256n), l, e))
   )
 
+# The i-th bit of the word of a hash written out, its four numbers each
+# of two words of 32 bits, is the bit that Hash.bit reads in one of
+# those eight words: by cases of the place, each of the 256 by
+# computation on the words' bits, and False past the last.
+def Hash.bit.is.at(
+  a0: Word(32n),
+  a1: Word(32n),
+  b0: Word(32n),
+  b1: Word(32n),
+  c0: Word(32n),
+  c1: Word(32n),
+  d0: Word(32n),
+  d1: Word(32n),
+  i: Nat
+) -> {
+  word.Word.bit(256n, hash.Hash.word(hash.Hash{
+    word.U64{U32{a0}, U32{a1}},
+    word.U64{U32{b0}, U32{b1}},
+    word.U64{U32{c0}, U32{c1}},
+    word.U64{U32{d0}, U32{d1}}
+  }), i)
+  == hash.Hash.bit(hash.Hash{
+    word.U64{U32{a0}, U32{a1}},
+    word.U64{U32{b0}, U32{b1}},
+    word.U64{U32{c0}, U32{c1}},
+    word.U64{U32{d0}, U32{d1}}
+  }, i)
+  : Bool
+}:
+  match a0:
+    case WCon{a0_0, WCon{a0_1, WCon{a0_2, WCon{a0_3, WCon{a0_4, WCon{a0_5,
+      WCon{a0_6, WCon{a0_7, WCon{a0_8, WCon{a0_9, WCon{a0_10, WCon{a0_11,
+      WCon{a0_12, WCon{a0_13, WCon{a0_14, WCon{a0_15, WCon{a0_16, WCon{a0_17,
+      WCon{a0_18, WCon{a0_19, WCon{a0_20, WCon{a0_21, WCon{a0_22, WCon{a0_23,
+      WCon{a0_24, WCon{a0_25, WCon{a0_26, WCon{a0_27, WCon{a0_28, WCon{a0_29,
+      WCon{a0_30, WCon{a0_31, WNil{}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}:
+      match a1:
+        case WCon{a1_0, WCon{a1_1, WCon{a1_2, WCon{a1_3, WCon{a1_4, WCon{a1_5,
+          WCon{a1_6, WCon{a1_7, WCon{a1_8, WCon{a1_9, WCon{a1_10, WCon{a1_11,
+          WCon{a1_12, WCon{a1_13, WCon{a1_14, WCon{a1_15, WCon{a1_16,
+          WCon{a1_17, WCon{a1_18, WCon{a1_19, WCon{a1_20, WCon{a1_21,
+          WCon{a1_22, WCon{a1_23, WCon{a1_24, WCon{a1_25, WCon{a1_26,
+          WCon{a1_27, WCon{a1_28, WCon{a1_29, WCon{a1_30, WCon{a1_31,
+          WNil{}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}:
+          match b0:
+            case WCon{b0_0, WCon{b0_1, WCon{b0_2, WCon{b0_3, WCon{b0_4,
+              WCon{b0_5, WCon{b0_6, WCon{b0_7, WCon{b0_8, WCon{b0_9,
+              WCon{b0_10, WCon{b0_11, WCon{b0_12, WCon{b0_13, WCon{b0_14,
+              WCon{b0_15, WCon{b0_16, WCon{b0_17, WCon{b0_18, WCon{b0_19,
+              WCon{b0_20, WCon{b0_21, WCon{b0_22, WCon{b0_23, WCon{b0_24,
+              WCon{b0_25, WCon{b0_26, WCon{b0_27, WCon{b0_28, WCon{b0_29,
+              WCon{b0_30, WCon{b0_31, WNil{}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}:
+              match b1:
+                case WCon{b1_0, WCon{b1_1, WCon{b1_2, WCon{b1_3, WCon{b1_4,
+                  WCon{b1_5, WCon{b1_6, WCon{b1_7, WCon{b1_8, WCon{b1_9,
+                  WCon{b1_10, WCon{b1_11, WCon{b1_12, WCon{b1_13, WCon{b1_14,
+                  WCon{b1_15, WCon{b1_16, WCon{b1_17, WCon{b1_18, WCon{b1_19,
+                  WCon{b1_20, WCon{b1_21, WCon{b1_22, WCon{b1_23, WCon{b1_24,
+                  WCon{b1_25, WCon{b1_26, WCon{b1_27, WCon{b1_28, WCon{b1_29,
+                  WCon{b1_30, WCon{b1_31,
+                  WNil{}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}:
+                  match c0:
+                    case WCon{c0_0, WCon{c0_1, WCon{c0_2, WCon{c0_3,
+                      WCon{c0_4, WCon{c0_5, WCon{c0_6, WCon{c0_7, WCon{c0_8,
+                      WCon{c0_9, WCon{c0_10, WCon{c0_11, WCon{c0_12,
+                      WCon{c0_13, WCon{c0_14, WCon{c0_15, WCon{c0_16,
+                      WCon{c0_17, WCon{c0_18, WCon{c0_19, WCon{c0_20,
+                      WCon{c0_21, WCon{c0_22, WCon{c0_23, WCon{c0_24,
+                      WCon{c0_25, WCon{c0_26, WCon{c0_27, WCon{c0_28,
+                      WCon{c0_29, WCon{c0_30, WCon{c0_31,
+                      WNil{}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}:
+                      match c1:
+                        case WCon{c1_0, WCon{c1_1, WCon{c1_2, WCon{c1_3,
+                          WCon{c1_4, WCon{c1_5, WCon{c1_6, WCon{c1_7,
+                          WCon{c1_8, WCon{c1_9, WCon{c1_10, WCon{c1_11,
+                          WCon{c1_12, WCon{c1_13, WCon{c1_14, WCon{c1_15,
+                          WCon{c1_16, WCon{c1_17, WCon{c1_18, WCon{c1_19,
+                          WCon{c1_20, WCon{c1_21, WCon{c1_22, WCon{c1_23,
+                          WCon{c1_24, WCon{c1_25, WCon{c1_26, WCon{c1_27,
+                          WCon{c1_28, WCon{c1_29, WCon{c1_30, WCon{c1_31,
+                          WNil{}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}:
+                          match d0:
+                            case WCon{d0_0, WCon{d0_1, WCon{d0_2, WCon{d0_3,
+                              WCon{d0_4, WCon{d0_5, WCon{d0_6, WCon{d0_7,
+                              WCon{d0_8, WCon{d0_9, WCon{d0_10, WCon{d0_11,
+                              WCon{d0_12, WCon{d0_13, WCon{d0_14, WCon{d0_15,
+                              WCon{d0_16, WCon{d0_17, WCon{d0_18, WCon{d0_19,
+                              WCon{d0_20, WCon{d0_21, WCon{d0_22, WCon{d0_23,
+                              WCon{d0_24, WCon{d0_25, WCon{d0_26, WCon{d0_27,
+                              WCon{d0_28, WCon{d0_29, WCon{d0_30, WCon{d0_31,
+                              WNil{}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}:
+                              match d1:
+                                case WCon{d1_0, WCon{d1_1, WCon{d1_2,
+                                  WCon{d1_3, WCon{d1_4, WCon{d1_5, WCon{d1_6,
+                                  WCon{d1_7, WCon{d1_8, WCon{d1_9, WCon{d1_10,
+                                  WCon{d1_11, WCon{d1_12, WCon{d1_13,
+                                  WCon{d1_14, WCon{d1_15, WCon{d1_16,
+                                  WCon{d1_17, WCon{d1_18, WCon{d1_19,
+                                  WCon{d1_20, WCon{d1_21, WCon{d1_22,
+                                  WCon{d1_23, WCon{d1_24, WCon{d1_25,
+                                  WCon{d1_26, WCon{d1_27, WCon{d1_28,
+                                  WCon{d1_29, WCon{d1_30, WCon{d1_31,
+                                  WNil{}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}:
+                                  match i:
+                                    case 0n:
+                                      {==}
+                                    case 1n:
+                                      {==}
+                                    case 2n:
+                                      {==}
+                                    case 3n:
+                                      {==}
+                                    case 4n:
+                                      {==}
+                                    case 5n:
+                                      {==}
+                                    case 6n:
+                                      {==}
+                                    case 7n:
+                                      {==}
+                                    case 8n:
+                                      {==}
+                                    case 9n:
+                                      {==}
+                                    case 10n:
+                                      {==}
+                                    case 11n:
+                                      {==}
+                                    case 12n:
+                                      {==}
+                                    case 13n:
+                                      {==}
+                                    case 14n:
+                                      {==}
+                                    case 15n:
+                                      {==}
+                                    case 16n:
+                                      {==}
+                                    case 17n:
+                                      {==}
+                                    case 18n:
+                                      {==}
+                                    case 19n:
+                                      {==}
+                                    case 20n:
+                                      {==}
+                                    case 21n:
+                                      {==}
+                                    case 22n:
+                                      {==}
+                                    case 23n:
+                                      {==}
+                                    case 24n:
+                                      {==}
+                                    case 25n:
+                                      {==}
+                                    case 26n:
+                                      {==}
+                                    case 27n:
+                                      {==}
+                                    case 28n:
+                                      {==}
+                                    case 29n:
+                                      {==}
+                                    case 30n:
+                                      {==}
+                                    case 31n:
+                                      {==}
+                                    case 32n:
+                                      {==}
+                                    case 33n:
+                                      {==}
+                                    case 34n:
+                                      {==}
+                                    case 35n:
+                                      {==}
+                                    case 36n:
+                                      {==}
+                                    case 37n:
+                                      {==}
+                                    case 38n:
+                                      {==}
+                                    case 39n:
+                                      {==}
+                                    case 40n:
+                                      {==}
+                                    case 41n:
+                                      {==}
+                                    case 42n:
+                                      {==}
+                                    case 43n:
+                                      {==}
+                                    case 44n:
+                                      {==}
+                                    case 45n:
+                                      {==}
+                                    case 46n:
+                                      {==}
+                                    case 47n:
+                                      {==}
+                                    case 48n:
+                                      {==}
+                                    case 49n:
+                                      {==}
+                                    case 50n:
+                                      {==}
+                                    case 51n:
+                                      {==}
+                                    case 52n:
+                                      {==}
+                                    case 53n:
+                                      {==}
+                                    case 54n:
+                                      {==}
+                                    case 55n:
+                                      {==}
+                                    case 56n:
+                                      {==}
+                                    case 57n:
+                                      {==}
+                                    case 58n:
+                                      {==}
+                                    case 59n:
+                                      {==}
+                                    case 60n:
+                                      {==}
+                                    case 61n:
+                                      {==}
+                                    case 62n:
+                                      {==}
+                                    case 63n:
+                                      {==}
+                                    case 64n:
+                                      {==}
+                                    case 65n:
+                                      {==}
+                                    case 66n:
+                                      {==}
+                                    case 67n:
+                                      {==}
+                                    case 68n:
+                                      {==}
+                                    case 69n:
+                                      {==}
+                                    case 70n:
+                                      {==}
+                                    case 71n:
+                                      {==}
+                                    case 72n:
+                                      {==}
+                                    case 73n:
+                                      {==}
+                                    case 74n:
+                                      {==}
+                                    case 75n:
+                                      {==}
+                                    case 76n:
+                                      {==}
+                                    case 77n:
+                                      {==}
+                                    case 78n:
+                                      {==}
+                                    case 79n:
+                                      {==}
+                                    case 80n:
+                                      {==}
+                                    case 81n:
+                                      {==}
+                                    case 82n:
+                                      {==}
+                                    case 83n:
+                                      {==}
+                                    case 84n:
+                                      {==}
+                                    case 85n:
+                                      {==}
+                                    case 86n:
+                                      {==}
+                                    case 87n:
+                                      {==}
+                                    case 88n:
+                                      {==}
+                                    case 89n:
+                                      {==}
+                                    case 90n:
+                                      {==}
+                                    case 91n:
+                                      {==}
+                                    case 92n:
+                                      {==}
+                                    case 93n:
+                                      {==}
+                                    case 94n:
+                                      {==}
+                                    case 95n:
+                                      {==}
+                                    case 96n:
+                                      {==}
+                                    case 97n:
+                                      {==}
+                                    case 98n:
+                                      {==}
+                                    case 99n:
+                                      {==}
+                                    case 100n:
+                                      {==}
+                                    case 101n:
+                                      {==}
+                                    case 102n:
+                                      {==}
+                                    case 103n:
+                                      {==}
+                                    case 104n:
+                                      {==}
+                                    case 105n:
+                                      {==}
+                                    case 106n:
+                                      {==}
+                                    case 107n:
+                                      {==}
+                                    case 108n:
+                                      {==}
+                                    case 109n:
+                                      {==}
+                                    case 110n:
+                                      {==}
+                                    case 111n:
+                                      {==}
+                                    case 112n:
+                                      {==}
+                                    case 113n:
+                                      {==}
+                                    case 114n:
+                                      {==}
+                                    case 115n:
+                                      {==}
+                                    case 116n:
+                                      {==}
+                                    case 117n:
+                                      {==}
+                                    case 118n:
+                                      {==}
+                                    case 119n:
+                                      {==}
+                                    case 120n:
+                                      {==}
+                                    case 121n:
+                                      {==}
+                                    case 122n:
+                                      {==}
+                                    case 123n:
+                                      {==}
+                                    case 124n:
+                                      {==}
+                                    case 125n:
+                                      {==}
+                                    case 126n:
+                                      {==}
+                                    case 127n:
+                                      {==}
+                                    case 128n:
+                                      {==}
+                                    case 129n:
+                                      {==}
+                                    case 130n:
+                                      {==}
+                                    case 131n:
+                                      {==}
+                                    case 132n:
+                                      {==}
+                                    case 133n:
+                                      {==}
+                                    case 134n:
+                                      {==}
+                                    case 135n:
+                                      {==}
+                                    case 136n:
+                                      {==}
+                                    case 137n:
+                                      {==}
+                                    case 138n:
+                                      {==}
+                                    case 139n:
+                                      {==}
+                                    case 140n:
+                                      {==}
+                                    case 141n:
+                                      {==}
+                                    case 142n:
+                                      {==}
+                                    case 143n:
+                                      {==}
+                                    case 144n:
+                                      {==}
+                                    case 145n:
+                                      {==}
+                                    case 146n:
+                                      {==}
+                                    case 147n:
+                                      {==}
+                                    case 148n:
+                                      {==}
+                                    case 149n:
+                                      {==}
+                                    case 150n:
+                                      {==}
+                                    case 151n:
+                                      {==}
+                                    case 152n:
+                                      {==}
+                                    case 153n:
+                                      {==}
+                                    case 154n:
+                                      {==}
+                                    case 155n:
+                                      {==}
+                                    case 156n:
+                                      {==}
+                                    case 157n:
+                                      {==}
+                                    case 158n:
+                                      {==}
+                                    case 159n:
+                                      {==}
+                                    case 160n:
+                                      {==}
+                                    case 161n:
+                                      {==}
+                                    case 162n:
+                                      {==}
+                                    case 163n:
+                                      {==}
+                                    case 164n:
+                                      {==}
+                                    case 165n:
+                                      {==}
+                                    case 166n:
+                                      {==}
+                                    case 167n:
+                                      {==}
+                                    case 168n:
+                                      {==}
+                                    case 169n:
+                                      {==}
+                                    case 170n:
+                                      {==}
+                                    case 171n:
+                                      {==}
+                                    case 172n:
+                                      {==}
+                                    case 173n:
+                                      {==}
+                                    case 174n:
+                                      {==}
+                                    case 175n:
+                                      {==}
+                                    case 176n:
+                                      {==}
+                                    case 177n:
+                                      {==}
+                                    case 178n:
+                                      {==}
+                                    case 179n:
+                                      {==}
+                                    case 180n:
+                                      {==}
+                                    case 181n:
+                                      {==}
+                                    case 182n:
+                                      {==}
+                                    case 183n:
+                                      {==}
+                                    case 184n:
+                                      {==}
+                                    case 185n:
+                                      {==}
+                                    case 186n:
+                                      {==}
+                                    case 187n:
+                                      {==}
+                                    case 188n:
+                                      {==}
+                                    case 189n:
+                                      {==}
+                                    case 190n:
+                                      {==}
+                                    case 191n:
+                                      {==}
+                                    case 192n:
+                                      {==}
+                                    case 193n:
+                                      {==}
+                                    case 194n:
+                                      {==}
+                                    case 195n:
+                                      {==}
+                                    case 196n:
+                                      {==}
+                                    case 197n:
+                                      {==}
+                                    case 198n:
+                                      {==}
+                                    case 199n:
+                                      {==}
+                                    case 200n:
+                                      {==}
+                                    case 201n:
+                                      {==}
+                                    case 202n:
+                                      {==}
+                                    case 203n:
+                                      {==}
+                                    case 204n:
+                                      {==}
+                                    case 205n:
+                                      {==}
+                                    case 206n:
+                                      {==}
+                                    case 207n:
+                                      {==}
+                                    case 208n:
+                                      {==}
+                                    case 209n:
+                                      {==}
+                                    case 210n:
+                                      {==}
+                                    case 211n:
+                                      {==}
+                                    case 212n:
+                                      {==}
+                                    case 213n:
+                                      {==}
+                                    case 214n:
+                                      {==}
+                                    case 215n:
+                                      {==}
+                                    case 216n:
+                                      {==}
+                                    case 217n:
+                                      {==}
+                                    case 218n:
+                                      {==}
+                                    case 219n:
+                                      {==}
+                                    case 220n:
+                                      {==}
+                                    case 221n:
+                                      {==}
+                                    case 222n:
+                                      {==}
+                                    case 223n:
+                                      {==}
+                                    case 224n:
+                                      {==}
+                                    case 225n:
+                                      {==}
+                                    case 226n:
+                                      {==}
+                                    case 227n:
+                                      {==}
+                                    case 228n:
+                                      {==}
+                                    case 229n:
+                                      {==}
+                                    case 230n:
+                                      {==}
+                                    case 231n:
+                                      {==}
+                                    case 232n:
+                                      {==}
+                                    case 233n:
+                                      {==}
+                                    case 234n:
+                                      {==}
+                                    case 235n:
+                                      {==}
+                                    case 236n:
+                                      {==}
+                                    case 237n:
+                                      {==}
+                                    case 238n:
+                                      {==}
+                                    case 239n:
+                                      {==}
+                                    case 240n:
+                                      {==}
+                                    case 241n:
+                                      {==}
+                                    case 242n:
+                                      {==}
+                                    case 243n:
+                                      {==}
+                                    case 244n:
+                                      {==}
+                                    case 245n:
+                                      {==}
+                                    case 246n:
+                                      {==}
+                                    case 247n:
+                                      {==}
+                                    case 248n:
+                                      {==}
+                                    case 249n:
+                                      {==}
+                                    case 250n:
+                                      {==}
+                                    case 251n:
+                                      {==}
+                                    case 252n:
+                                      {==}
+                                    case 253n:
+                                      {==}
+                                    case 254n:
+                                      {==}
+                                    case 255n:
+                                      {==}
+                                    case 256n+j:
+                                      match j:
+                                        case 0n:
+                                          {==}
+                                        case 1n+k:
+                                          {==}
+
+# The i-th bit of a hash is the i-th bit of its word: the client reads it
+# in one of the hash's four numbers, and the word is never made.
+def Hash.bit.is(h: hash.Hash, i: Nat) -> {
+  word.Word.bit(256n, hash.Hash.word(h), i) == hash.Hash.bit(h, i) : Bool
+}:
+  match h:
+    case hash.Hash{
+      word.U64{U32{a0}, U32{a1}},
+      word.U64{U32{b0}, U32{b1}},
+      word.U64{U32{c0}, U32{c1}},
+      word.U64{U32{d0}, U32{d1}}
+    }:
+      Hash.bit.is.at(a0, a1, b0, b1, c0, c1, d0, d1, i)
+
+# Two hashes whose words differ at their bit i differ there.
+def Hash.differ.word(
+  +x: hash.Hash,
+  +y: hash.Hash,
+  +i: Nat,
+  d: {
+    Bool.not(word.Word.bit(256n, hash.Hash.word(y), i))
+    == word.Word.bit(256n, hash.Hash.word(x), i)
+    : Bool
+  }
+) -> Hash.differ(x, y, i):
+  -by = word.Word.bit(256n, hash.Hash.word(y), i)
+  %Hash.bit.is(y, i) : {Bool.not(_) == hash.Hash.bit(x, i) : Bool}
+  %Hash.bit.is(x, i) : {Bool.not(by) == _ : Bool}
+  d
+
 # If it is not, x and y differ there.
 def Hash.split.differ(
   +x: hash.Hash,
@@ -7559,7 +8835,7 @@ def Hash.split.differ(
     hash.Hash.word(y),
     G,
     f => g => Empty.absurd(G, Nat.eq.clash(i, 256n, f)(e)),
-    l => d => d
+    l => d => Hash.differ.word(x, y, i, d)
   )
 
 # And it is under 256.
@@ -7589,13 +8865,17 @@ def Hash.split.low(
   +y: hash.Hash,
   -s: Nat,
   es: {state.Hash.split(x, y) == s : Nat},
-  i: Nat
+  +i: Nat
 ) -> (Nat.below(i, s) -> {hash.Hash.bit(x, i) == hash.Hash.bit(y, i) : Bool}):
   -B = Bool
+  -bx = word.Word.bit(256n, hash.Hash.word(x), i)
   %Hash.split.old(x, y, s, es) : (
     Nat.below(i, _) -> {hash.Hash.bit(x, i) == hash.Hash.bit(y, i) : B}
   )
-  h => Word.split.low(256n, hash.Hash.word(x), hash.Hash.word(y), i, h)
+  h =>
+    %Hash.bit.is(x, i) : {_ == hash.Hash.bit(y, i) : B}
+    %Hash.bit.is(y, i) : {bx == _ : B}
+    Word.split.low(256n, hash.Hash.word(x), hash.Hash.word(y), i, h)
 
 # A hash's split with itself is 256.
 def Hash.split.self(x: hash.Hash) -> {state.Hash.split(x, x) == 256n : Nat}:
@@ -7643,7 +8923,7 @@ def Tree.near.by(
 # The set of a node, by whether its bit is under the split and by addr's
 # bit there.
 def Tree.set.by(
-  kept: Bool,
+  kept: state.Age,
   bit: Nat,
   +zero: state.Tree,
   +one: state.Tree,
@@ -7674,7 +8954,8 @@ def Tree.new.read(
 ) -> {
   state.Tree.get(
     state.Tree.set.new(
-      whole, split, state.Leaf{False{}, addr, body}, hash.Hash.bit(addr, split)
+      whole, split, state.Leaf{state.New{}, addr, body},
+      hash.Hash.bit(addr, split)
     ),
     addr
   )
@@ -7682,7 +8963,7 @@ def Tree.new.read(
   : Got()
 }:
   -T = state.Tree
-  -l = {state.Leaf{False{}, addr, body} : T}
+  -l = {state.Leaf{state.New{}, addr, body} : T}
   -near = state.Tree.near(whole, addr)
   Bool.case(
     hash.Hash.bit(addr, split),
@@ -7896,7 +9177,7 @@ def Hash.alike.make(
             Bool.not(hash.Hash.bit(y, s)),
             hash.Hash.bit(x, s),
             hash.Hash.bit(y, s),
-            d,
+            Hash.differ.word(x, y, s, d),
             h(s)(e)
           )
         )
@@ -7987,7 +9268,7 @@ def Tree.sound(t: state.Tree) -> Data:
 # A node of a bit under 256, whose sides are sound, part at that bit and
 # have the bits of p under it, is sound.
 def Tree.sound.node(
-  -k: Bool,
+  -k: state.Age,
   -bit: Nat,
   -zero: state.Tree,
   -one: state.Tree,
@@ -8039,7 +9320,7 @@ def Tree.fits.near(
 # The leaf that addr leads to under a node fits the node's p, on the
 # side of addr's bit.
 def Tree.near.side(
-  -k: Bool,
+  -k: state.Age,
   +bit: Nat,
   +zero: state.Tree,
   +one: state.Tree,
@@ -8257,7 +9538,8 @@ def Tree.new.keep(
 ) -> {
   state.Tree.get(
     state.Tree.set.new(
-      whole, split, state.Leaf{False{}, addr, body}, hash.Hash.bit(addr, split)
+      whole, split, state.Leaf{state.New{}, addr, body},
+      hash.Hash.bit(addr, split)
     ),
     other
   )
@@ -8265,7 +9547,7 @@ def Tree.new.keep(
   : Got()
 }:
   -T = state.Tree
-  -l = {state.Leaf{False{}, addr, body} : T}
+  -l = {state.Leaf{state.New{}, addr, body} : T}
   -near = state.Tree.near(whole, other)
   -was = state.Tree.get(whole, other)
   Bool.case(
@@ -8318,7 +9600,9 @@ def Tree.set.keep(
   match t:
     case state.Void{}:
       -G = {
-        state.Tree.get(state.Leaf{False{}, addr, body}, other) == None{} : Got()
+        state.Tree.get(
+          state.Leaf{state.New{}, addr, body}, other
+        ) == None{} : Got()
       }
       Empty.absurd(G, s)
     case state.Leaf{+k, +a, +b}:
@@ -8417,13 +9701,14 @@ def Tree.new.fits(
   +x: Leaf.fits(addr, p, n, side)
 ) -> Tree.fits(
   state.Tree.set.new(
-    whole, split, state.Leaf{False{}, addr, body}, hash.Hash.bit(addr, split)
+    whole, split, state.Leaf{state.New{}, addr, body},
+    hash.Hash.bit(addr, split)
   ),
   p,
   n,
   side
 ):
-  -l = {state.Leaf{False{}, addr, body} : state.Tree}
+  -l = {state.Leaf{state.New{}, addr, body} : state.Tree}
   Bool.case(
     hash.Hash.bit(addr, split),
     s => Tree.fits(state.Tree.set.new(whole, split, l, s), p, n, side),
@@ -8529,16 +9814,17 @@ def Tree.new.sound(
   off: Tree.fits(whole, addr, split, Bool.not(hash.Hash.bit(addr, split)))
 ) -> Tree.sound(
   state.Tree.set.new(
-    whole, split, state.Leaf{False{}, addr, body}, hash.Hash.bit(addr, split)
+    whole, split, state.Leaf{state.New{}, addr, body},
+    hash.Hash.bit(addr, split)
   )
 ):
-  -l = {state.Leaf{False{}, addr, body} : state.Tree}
+  -l = {state.Leaf{state.New{}, addr, body} : state.Tree}
   Bool.case(
     hash.Hash.bit(addr, split),
     s => Tree.fits(whole, addr, split, Bool.not(s)) ->
       Tree.sound(state.Tree.set.new(whole, split, l, s)),
     f => off => Tree.sound.node(
-      False{},
+      state.New{},
       split,
       whole,
       l,
@@ -8550,7 +9836,7 @@ def Tree.new.sound(
       (Hash.alike.self(addr, split, lt), f)
     ),
     f => off => Tree.sound.node(
-      False{},
+      state.New{},
       split,
       l,
       whole,
@@ -8634,7 +9920,7 @@ def Tree.set.sound(
           w => Leaf.splits(Tree.near.by(zero, one, addr, w), addr, split) ->
             S(True{})(w),
           +f => +es => Tree.sound.node(
-            False{},
+            state.New{},
             bit,
             zero,
             o,
@@ -8658,7 +9944,7 @@ def Tree.set.sound(
             )
           ),
           +f => +es => Tree.sound.node(
-            False{},
+            state.New{},
             bit,
             z,
             one,
@@ -10063,12 +11349,12 @@ def Entry.left_size(+e: state.Entry, +n: Nat) -> {
     case state.User{key, coin}:
       {==}
     case state.Cont{coin, main, stat}:
-      +c = cells(stat, 0n)
+      +c = nanobend.Val.cells(stat)
       -e = {state.Cont{coin, main, stat} : state.Entry}
       -all = state.Entry.left(e, n)
       +two = nanobend.Nat.left(n, 2n)
       %Nat.left.add(2n, n, c) : {all == _ : Room()}
-      Maybe.bind.ext(two, walk(stat), take(c), r => Val.left.is(stat, 0n, r))
+      Maybe.bind.ext(two, walk(stat), take(c), r => Val.left.is(stat, r))
     case state.Busy{}:
       Equal.sym(Room(), nanobend.Nat.left(n, 0n), Some{n}, Nat.left.zero(n))
 
@@ -10079,18 +11365,22 @@ def Tree.left_size(+t: state.Tree, +n: Nat) -> {
   match t:
     case state.Void{}:
       Equal.sym(Room(), nanobend.Nat.left(n, 0n), Some{n}, Nat.left.zero(n))
-    case state.Leaf{kept, addr, body}:
+    case state.Leaf{state.Old{k}, addr, body}:
+      {==}
+    case state.Leaf{state.New{}, addr, body}:
       +c = state.Entry.size(body)
-      -t = {state.Leaf{kept, addr, body} : state.Tree}
+      -t = {state.Leaf{state.New{}, addr, body} : state.Tree}
       -all = state.Tree.left(t, n)
       -f = {r => state.Entry.left(body, r) : Nat -> Room()}
       +four = nanobend.Nat.left(n, 4n)
       %Nat.left.add(4n, n, c) : {all == _ : Room()}
       Maybe.bind.ext(four, f, take(c), r => Entry.left_size(body, r))
-    case state.Node{kept, bit, +zero, +one}:
+    case state.Node{state.Old{k}, bit, zero, one}:
+      {==}
+    case state.Node{state.New{}, bit, +zero, +one}:
       +x = state.Tree.size(zero)
       +y = state.Tree.size(one)
-      -t = {state.Node{kept, bit, zero, one} : state.Tree}
+      -t = {state.Node{state.New{}, bit, zero, one} : state.Tree}
       -all = state.Tree.left(t, n)
       -g = {q => state.Tree.left(one, q) : Nat -> Room()}
       -f = {r => then(state.Tree.left(zero, r), g) : Nat -> Room()}
@@ -10153,11 +11443,14 @@ def Val.kept_size(+v: nanobend.Val, +k: Nat) -> {
       {==}
     case nanobend.VNum{n} k:
       {==}
-    case nanobend.VTup{nanobend.CKept{}, a, b} k:
+    case nanobend.VTup{nanobend.CKept{n}, a, b} k:
       {==}
     case nanobend.VTup{nanobend.CBare{}, +a, +b} k:
+      -ka = nanobend.Val.kept(a)
+      -kb = nanobend.Val.kept(b)
+      -n = Nat.add(nanobend.Val.cells(ka), nanobend.Val.cells(kb))
       Val.tup_size(
-        nanobend.CKept{},
+        nanobend.CKept{1n+n},
         nanobend.CBare{},
         a,
         b,
@@ -10168,8 +11461,11 @@ def Val.kept_size(+v: nanobend.Val, +k: Nat) -> {
         Val.kept_size(b, 0n)
       )
     case nanobend.VTup{nanobend.CBorn{at}, +a, +b} k:
+      -ka = nanobend.Val.kept(a)
+      -kb = nanobend.Val.kept(b)
+      -n = Nat.add(nanobend.Val.cells(ka), nanobend.Val.cells(kb))
       Val.tup_size(
-        nanobend.CKept{},
+        nanobend.CKept{1n+n},
         nanobend.CBorn{at},
         a,
         b,
@@ -10179,12 +11475,49 @@ def Val.kept_size(+v: nanobend.Val, +k: Nat) -> {
         Val.kept_size(a, 0n),
         Val.kept_size(b, 0n)
       )
-    case nanobend.VInj{nanobend.CKept{}, x, a} k:
+    case nanobend.VInj{nanobend.CKept{n}, x, a} k:
       {==}
     case nanobend.VInj{nanobend.CBare{}, x, a} k:
       Val.kept_size(a, 1n+k)
     case nanobend.VInj{nanobend.CBorn{at}, x, a} k:
       Val.kept_size(a, 1n+k)
+
+# A value kept has the cells it had, by its cells themselves: a kept cell
+# says the count of what was kept under it.
+def Val.kept_cells(+v: nanobend.Val) -> {
+  nanobend.Val.cells(nanobend.Val.kept(v)) == nanobend.Val.cells(v) : Nat
+}:
+  match v:
+    case nanobend.VOne{}:
+      {==}
+    case nanobend.VNum{n}:
+      {==}
+    case nanobend.VTup{nanobend.CKept{n}, a, b}:
+      {==}
+    case nanobend.VTup{nanobend.CBare{}, +a, +b}:
+      -x = nanobend.Val.cells(nanobend.Val.kept(a))
+      -y = nanobend.Val.cells(nanobend.Val.kept(b))
+      %Val.kept_cells(a) : {
+        1n+Nat.add(x, y) == 1n+Nat.add(_, nanobend.Val.cells(b)) : Nat
+      }
+      %Val.kept_cells(b) : {1n+Nat.add(x, y) == 1n+Nat.add(x, _) : Nat}
+      {==}
+    case nanobend.VTup{nanobend.CBorn{at}, +a, +b}:
+      -x = nanobend.Val.cells(nanobend.Val.kept(a))
+      -y = nanobend.Val.cells(nanobend.Val.kept(b))
+      %Val.kept_cells(a) : {
+        1n+Nat.add(x, y) == 1n+Nat.add(_, nanobend.Val.cells(b)) : Nat
+      }
+      %Val.kept_cells(b) : {1n+Nat.add(x, y) == 1n+Nat.add(x, _) : Nat}
+      {==}
+    case nanobend.VInj{nanobend.CKept{n}, x, a}:
+      {==}
+    case nanobend.VInj{nanobend.CBare{}, x, a}:
+      Val.kept_cells(a)
+    case nanobend.VInj{nanobend.CBorn{at}, x, +a}:
+      -y = nanobend.Val.cells(nanobend.Val.kept(a))
+      %Val.kept_cells(a) : {1n+y == 1n+_ : Nat}
+      {==}
 
 # An entry kept has the cells it had.
 def Entry.kept_size(e: state.Entry) -> {
@@ -10194,8 +11527,8 @@ def Entry.kept_size(e: state.Entry) -> {
     case state.User{key, coin}:
       {==}
     case state.Cont{coin, main, +stat}:
-      -x = cells(nanobend.Val.kept(stat), 0n)
-      %Val.kept_size(stat, 0n) : {2n+x == 2n+_ : Nat}
+      -x = nanobend.Val.cells(nanobend.Val.kept(stat))
+      %Val.kept_cells(stat) : {2n+x == 2n+_ : Nat}
       {==}
     case state.Busy{}:
       {==}
@@ -10207,15 +11540,15 @@ def Tree.kept_size(t: state.Tree) -> {
   match t:
     case state.Void{}:
       {==}
-    case state.Leaf{True{}, addr, body}:
+    case state.Leaf{state.Old{n}, addr, body}:
       {==}
-    case state.Leaf{False{}, addr, +body}:
+    case state.Leaf{state.New{}, addr, +body}:
       -x = state.Entry.size(state.Entry.kept(body))
       %Entry.kept_size(body) : {4n+x == 4n+_ : Nat}
       {==}
-    case state.Node{True{}, bit, zero, one}:
+    case state.Node{state.Old{n}, bit, zero, one}:
       {==}
-    case state.Node{False{}, bit, +zero, +one}:
+    case state.Node{state.New{}, bit, +zero, +one}:
       -x = state.Tree.size(state.Tree.kept(zero))
       -y = state.Tree.size(state.Tree.kept(one))
       %Tree.kept_size(zero) : {
@@ -10311,13 +11644,19 @@ def Exec.run_go_all(
 def Exec.run_all(
   +e: exec.Exec,
   f: nanobend.Fun,
+  +key: U32,
   arg: nanobend.Val,
   -q: Exec.Q()
 ) -> (
   Exec.at(q, e) ->
-  Exec.all(exec.Exec.run(e, f, arg), q)
+  Exec.all(exec.Exec.run(e, f, key, arg), q)
 ):
-  Exec.run_go_all(e, nanobend.Fun.call(f, arg, exec.Exec.heat(e)), q)
+  +code = exec.Exec.codes(e)
+  +c = word.Tab.get(nanobend.Coded, nanobend.Coded.none(), code, key)
+  lain = nanobend.Coded.lain(c)
+  lays = nanobend.Coded.lays(c)
+  +heat = exec.Exec.heat(e)
+  Exec.run_go_all(e, nanobend.Fun.call(f, lain, lays, code, arg, heat), q)
 
 # So does the end of a call.
 def Exec.call_end_at(e: exec.Exec, -q: Exec.Q()) -> (
@@ -10461,7 +11800,13 @@ def Exec.call_all(+e: exec.Exec, -q: Exec.Q()) -> (
       +y => c =>
       +w = exec.Exec.born(y, exec.CALL_CELLS())
       Exec.bind_all(exec.Exec.call.go(y), end, q, q)(
-        Exec.run_all(w, exec.Exec.call.code(y), exec.Exec.call.arg(y), q)(
+        Exec.run_all(
+          w,
+          exec.Exec.call.code(y),
+          exec.Exec.call.key(y),
+          exec.Exec.call.arg(y),
+          q
+        )(
           Exec.born_at(y, exec.CALL_CELLS(), q)(c)
         )
       )(
@@ -10798,7 +12143,7 @@ def Tx.end_lands(
       +next,
       +root,
       _,
-      nanobend.Heat{+work, cells, hot, spare},
+      nanobend.Heat{+work, cells, hot, _, _},
       +code,
       wait,
       _,
@@ -10819,7 +12164,7 @@ def Tx.end_lands(
         root,
         code,
         wait,
-        Nat.min(exec.Tx.apply.left(root, work), spare),
+        exec.Tx.apply.left(root, work),
         h
       )({==})
 
@@ -10917,9 +12262,10 @@ def Tx.body_lands(
   match book body:
     case book Fail{why}:
       Kept{"body: " ++ why, {==}}
-    case vm.Vm{+old, +files} Done{nanobend.Body{+b, +last}}:
-      +book = {vm.Vm{old, files} : vm.Vm}
-      next = {vm.Vm{b, vm.Files.fresh(files)} : vm.Vm}
+    case vm.Vm{+old, +files, at, code} Done{nanobend.Body{+b, +last}}:
+      +book = {vm.Vm{old, files, at, code} : vm.Vm}
+      +laid = nanobend.Lay.body(last)
+      next = vm.Vm.start(book, b, laid)
       +body = {nanobend.Body{b, last} : nanobend.Body}
       Tx.reached_lands(
         book,
@@ -10930,7 +12276,7 @@ def Tx.body_lands(
         room,
         q,
         body,
-        vm.Vm.reach(next, nanobend.Body.calls(body), work),
+        vm.Vm.reach(next, nanobend.Booked.waits(laid), work),
         run
       )
 
@@ -11545,50 +12891,83 @@ def Reach.low(r: Maybe<&2, vm.Reach>, n: Nat) -> Type:
     case Some{vm.Reach{v, w}}:
       laws.Nat.le(w, n)
 
-# A file taken is paid from the work, or nothing is: the rest of the
-# round goes on with no more work.
-def Vm.took_low(
-  +book: nanobend.Book,
-  +work: Nat,
-  next: List<&2, U32>,
-  -rest: vm.Round -> Maybe<&2, vm.Round>,
-  t: vm.Took,
-  -n: Nat,
-  ih: (
-    @v: vm.Vm ->
-    @w: Nat ->
-    @x: List<&2, U32> ->
-    laws.Nat.le(w, n) ->
-    Round.low(rest(vm.Round{v, w, x}), n)
-  )
+# A file taken is paid from the work, or nothing is: the round has no
+# more work after it, whatever its code's lay adds to what comes next.
+def Vm.laid_low(
+  -book: nanobend.Book,
+  -files: List<&2, vm.Kept>,
+  -work: Nat,
+  -next: List<&2, U32>,
+  l: nanobend.Booked,
+  -n: Nat
 ) -> (
   laws.Nat.le(work, n) ->
-  Round.low(vm.Vm.reach.took(book, work, next, rest, t), n)
+  Round.low(Some{vm.Vm.reach.laid(book, files, work, next, l)}, n)
+):
+  match l:
+    case nanobend.Booked{at, code, waits}:
+      a => a
+
+def Vm.took_low(
+  +book: nanobend.Book,
+  +at: Nat,
+  +code: word.Tab<nanobend.Coded>,
+  +work: Nat,
+  -next: List<&2, U32>,
+  t: vm.Took,
+  -n: Nat
+) -> (
+  laws.Nat.le(work, n) ->
+  Round.low(vm.Vm.reach.took(book, at, code, work, next, t), n)
 ):
   match t:
     case vm.Took{files, None{}, end}:
-      a => ih(vm.Vm{book, files})(work)(next)(a)
-    case vm.Took{+files, Some{+k}, end}:
+      a => a
+    case vm.Took{files, Some{+k}, end}:
       -R = Maybe<&2, vm.Round>
       -P = {r => Round.low(r, n) : R -> Type}
       +cost = vm.Kept.work(k)
       +left = Nat.sub(work, cost)
-      +next = List.append(&2, U32, vm.Kept.calls(book, k, end), next)
-      +v = {vm.Vm{book, files} : vm.Vm}
-      -yes = {u => rest(vm.Round{v, left, next}) : Unit -> R}
+      +l = nanobend.Lay.book(book, vm.Kept.from(k), end, at, code)
+      -yes = {
+        u => Some{vm.Vm.reach.laid(book, files, left, next, l)} : Unit -> R
+      }
       -no = {u => None{} : Unit -> R}
       a => Bool.if_both(R, Nat.is_le(cost, work), yes, no, P, (
-        ih(v)(left)(next)(
+        Vm.laid_low(book, files, left, next, l, n)(
           Nat.le.trans(left, work, n, Nat.sub.le(work, cost), a)
         )
       ), Unit{})
+
+# If a round's step left n at the most, and so does the next from any
+# such round, so do the two.
+def Round.bind_low(
+  m: Maybe<&2, vm.Round>,
+  -f: vm.Round -> Maybe<&2, vm.Round>,
+  -n: Nat
+) -> (
+  Round.low(m, n) ->
+  (
+    @v: vm.Vm ->
+    @w: Nat ->
+    @x: List<&2, U32> ->
+    laws.Nat.le(w, n) ->
+    Round.low(f(vm.Round{v, w, x}), n)
+  ) ->
+  Round.low(Maybe.bind(&2, vm.Round, vm.Round, m, f), n)
+):
+  match m:
+    case None{}:
+      a => h => Unit{}
+    case Some{vm.Round{v, w, x}}:
+      a => h => h(v)(w)(x)(a)
 
 # So each file of a round is.
 def Vm.each_low(
   +todo: List<&2, U32>,
   v: vm.Vm,
-  work: Nat,
-  next: List<&2, U32>,
+  +work: Nat,
+  +next: List<&2, U32>,
   -n: Nat
 ) -> (
   laws.Nat.le(work, n) ->
@@ -11597,13 +12976,18 @@ def Vm.each_low(
   match todo v:
     case Nil{} v:
       a => a
-    case k <> +todo vm.Vm{+book, files}:
+    case k <> +todo vm.Vm{+book, +files, +at, +code}:
       -R = Maybe<&2, vm.Round>
       -rest = {r => vm.Vm.reach.each(todo, r) : vm.Round -> R}
       +size = nanobend.Book.size(book)
-      Vm.took_low(book, work, next, rest, vm.Files.take(files, k, size), n, (
+      +t = vm.Files.take(files, k, size)
+      a => Round.bind_low(
+        vm.Vm.reach.took(book, at, code, work, next, t), rest, n
+      )(
+        Vm.took_low(book, at, code, work, next, t, n)(a)
+      )(
         v => w => x => Vm.each_low(todo, v, w, x, n)
-      ))
+      )
 
 # A round that ended leaves what it has, or the next rounds go on with
 # no more.
@@ -11660,9 +13044,9 @@ def Vm.reach_low(v: vm.Vm, +todo: List<&2, U32>, +work: Nat, -n: Nat) -> (
   Reach.low(vm.Vm.reach(v, todo, work), n)
 ):
   match v:
-    case vm.Vm{book, +files}:
+    case vm.Vm{book, +files, at, code}:
       gas = Nat.add(2n, List.length(&2, vm.Kept, files))
-      Vm.go_low(gas, vm.Vm{book, files}, todo, work, n)
+      Vm.go_low(gas, vm.Vm{book, files, at, code}, todo, work, n)
 
 # The work that a run has left.
 def Exec.work(e: exec.Exec) -> Nat:
@@ -11725,7 +13109,7 @@ def Exec.give_low(e: exec.Exec, -v: nanobend.Val, -n: Nat) -> (
   Exec.low(exec.Exec.give(e, v), n)
 ):
   match e:
-    case exec.Exec{_, _, _, nanobend.Heat{_, _, _, _}, _, _, _, _, _, _}:
+    case exec.Exec{_, _, _, nanobend.Heat{_, _, _, _, _}, _, _, _, _, _, _}:
       a => a
 
 # Nor does the birth of cells by hand, nor an action's answer.
@@ -11734,7 +13118,7 @@ def Exec.born_low(e: exec.Exec, -more: Nat, -n: Nat) -> (
   Exec.low(exec.Exec.born(e, more), n)
 ):
   match e:
-    case exec.Exec{_, _, _, nanobend.Heat{_, _, _, _}, _, _, _, _, _, _}:
+    case exec.Exec{_, _, _, nanobend.Heat{_, _, _, _, _}, _, _, _, _, _, _}:
       a => a
 
 def Exec.answer_low(e: exec.Exec, -numbs: List<&2, word.U64>, -n: Nat) -> (
@@ -11742,7 +13126,7 @@ def Exec.answer_low(e: exec.Exec, -numbs: List<&2, word.U64>, -n: Nat) -> (
   Exec.low(exec.Exec.answer(e, numbs), n)
 ):
   match e:
-    case exec.Exec{_, _, _, nanobend.Heat{_, _, _, _}, _, _, _, _, _, _}:
+    case exec.Exec{_, _, _, nanobend.Heat{_, _, _, _, _}, _, _, _, _, _, _}:
       a => a
 
 def Exec.wait_low(e: exec.Exec, -wait: List<&2, exec.Call>, -n: Nat) -> (
@@ -11750,7 +13134,7 @@ def Exec.wait_low(e: exec.Exec, -wait: List<&2, exec.Call>, -n: Nat) -> (
   Exec.low(exec.Exec.wait(e, wait), n)
 ):
   match e:
-    case exec.Exec{_, _, _, nanobend.Heat{_, _, _, _}, _, _, _, _, _, _}:
+    case exec.Exec{_, _, _, nanobend.Heat{_, _, _, _, _}, _, _, _, _, _, _}:
       a => a
 
 def Exec.get_low(e: exec.Exec, -addr: hash.Hash, -n: Nat) -> (
@@ -11758,7 +13142,7 @@ def Exec.get_low(e: exec.Exec, -addr: hash.Hash, -n: Nat) -> (
   Exec.low(exec.Exec.get(e, addr), n)
 ):
   match e:
-    case exec.Exec{_, _, _, nanobend.Heat{_, _, _, _}, _, _, _, _, _, _}:
+    case exec.Exec{_, _, _, nanobend.Heat{_, _, _, _, _}, _, _, _, _, _, _}:
       a => a
 
 def Exec.put_low(
@@ -11771,7 +13155,7 @@ def Exec.put_low(
   Exec.low(exec.Exec.put(e, addr, entry), n)
 ):
   match e:
-    case exec.Exec{_, _, _, nanobend.Heat{_, _, _, _}, _, _, _, _, _, _}:
+    case exec.Exec{_, _, _, nanobend.Heat{_, _, _, _, _}, _, _, _, _, _, _}:
       a => a
 
 def Exec.call_paid_low(e: exec.Exec, -n: Nat) -> (
@@ -11779,7 +13163,7 @@ def Exec.call_paid_low(e: exec.Exec, -n: Nat) -> (
   Exec.low(exec.Exec.call.paid(e), n)
 ):
   match e:
-    case exec.Exec{_, _, _, nanobend.Heat{_, _, _, _}, _, _, _, _, _, _}:
+    case exec.Exec{_, _, _, nanobend.Heat{_, _, _, _, _}, _, _, _, _, _, _}:
       a => a
 
 def Exec.call_end_low(e: exec.Exec, -n: Nat) -> (
@@ -11787,7 +13171,7 @@ def Exec.call_end_low(e: exec.Exec, -n: Nat) -> (
   Exec.low(exec.Exec.call.end(e), n)
 ):
   match e:
-    case exec.Exec{_, _, _, nanobend.Heat{_, _, _, _}, _, _, _, _, _, _}:
+    case exec.Exec{_, _, _, nanobend.Heat{_, _, _, _, _}, _, _, _, _, _, _}:
       a => a
 
 # Paying work leaves no more of it.
@@ -11800,7 +13184,7 @@ def Exec.pay_lows(e: exec.Exec, +work: Nat, -n: Nat) -> (
       book,
       root,
       high,
-      nanobend.Heat{+left, cells, hot, spare},
+      nanobend.Heat{+left, cells, hot, paid, mark},
       code,
       wait,
       main,
@@ -11810,7 +13194,7 @@ def Exec.pay_lows(e: exec.Exec, +work: Nat, -n: Nat) -> (
     }:
       -E = exec.Exec
       -rest = Nat.sub(left, work)
-      -heat = {nanobend.Heat{rest, cells, hot, spare} : nanobend.Heat}
+      -heat = {nanobend.Heat{rest, cells, hot, paid, mark} : nanobend.Heat}
       -x = {
         exec.Exec{book, root, high, heat, code, wait, main, gave, sent, met} : E
       }
@@ -11846,7 +13230,7 @@ def Exec.run_go_lows(
       _,
       _,
       _,
-      nanobend.Heat{_, _, _, _},
+      nanobend.Heat{_, _, _, _, _},
       _,
       _,
       _,
@@ -11859,7 +13243,7 @@ def Exec.run_go_lows(
       _,
       _,
       _,
-      nanobend.Heat{_, _, _, _},
+      nanobend.Heat{_, _, _, _, _},
       _,
       _,
       _,
@@ -11872,16 +13256,23 @@ def Exec.run_go_lows(
 def Exec.run_lows(
   +e: exec.Exec,
   +fun: nanobend.Fun,
+  +key: U32,
   +arg: nanobend.Val,
   -n: Nat
 ) -> (
   Exec.low(e, n) ->
-  Exec.lows(exec.Exec.run(e, fun, arg), n)
+  Exec.lows(exec.Exec.run(e, fun, key, arg), n)
 ):
+  +code = exec.Exec.codes(e)
+  +c = word.Tab.get(nanobend.Coded, nanobend.Coded.none(), code, key)
+  +lain = nanobend.Coded.lain(c)
+  +lays = nanobend.Coded.lays(c)
   +heat = exec.Exec.heat(e)
   -left = nanobend.Heat.left(heat)
-  Exec.run_go_lows(e, nanobend.Fun.call(fun, arg, heat), left, n)(
-    laws.work_bound(fun, arg, heat)
+  Exec.run_go_lows(
+    e, nanobend.Fun.call(fun, lain, lays, code, arg, heat), left, n
+  )(
+    laws.work_bound(fun, lain, lays, code, arg, heat)
   )
 
 # So does the reaching of a file's code.
@@ -11894,7 +13285,7 @@ def Exec.code_end_lows(e: exec.Exec, r: Maybe<&2, vm.Reach>, -n: Nat) -> (
       _,
       _,
       _,
-      nanobend.Heat{_, _, _, _},
+      nanobend.Heat{_, _, _, _, _},
       _,
       _,
       _,
@@ -11907,7 +13298,7 @@ def Exec.code_end_lows(e: exec.Exec, r: Maybe<&2, vm.Reach>, -n: Nat) -> (
       _,
       _,
       _,
-      nanobend.Heat{_, _, _, _},
+      nanobend.Heat{_, _, _, _, _},
       _,
       _,
       _,
@@ -11971,7 +13362,13 @@ def Exec.call_lows(+e: exec.Exec, -n: Nat) -> (
       +y => c =>
       +w = exec.Exec.born(y, exec.CALL_CELLS())
       Exec.bind_lows(exec.Exec.call.go(y), end, n)(
-        Exec.run_lows(w, exec.Exec.call.code(y), exec.Exec.call.arg(y), n)(
+        Exec.run_lows(
+          w,
+          exec.Exec.call.code(y),
+          exec.Exec.call.key(y),
+          exec.Exec.call.arg(y),
+          n
+        )(
           Exec.born_low(y, exec.CALL_CELLS(), n)(c)
         )
       )(
@@ -12006,7 +13403,7 @@ def Exec.defn_end_lows(
       _,
       _,
       _,
-      nanobend.Heat{_, _, _, _},
+      nanobend.Heat{_, _, _, _, _},
       _,
       _,
       _,
@@ -12019,7 +13416,7 @@ def Exec.defn_end_lows(
       _,
       _,
       _,
-      nanobend.Heat{_, _, _, _},
+      nanobend.Heat{_, _, _, _, _},
       _,
       _,
       _,
@@ -12114,7 +13511,9 @@ def Exec.inst_go_lows(
   +c = exec.Exec.inst.coin(at)
   -end = {x => exec.Exec.inst.end(x, addr, c, main) : E -> E}
   -f5 = {x => Result.pure(&2, &2, String, E, end(x)) : E -> O}
-  -run = {x => exec.Exec.run(x, exec.Def.code(d), argm) : E -> O}
+  -run = {
+    x => exec.Exec.run(x, nanobend.Def.fun(d), word.U64.lo(init), argm) : E -> O
+  }
   -f4 = {x => Exec.then(exec.Exec.why("Inst: ", run(x)), f5) : E -> O}
   -cd = {x => exec.Exec.code(x, word.U64.lo(init)) : E -> O}
   -fc = {x => Exec.then(exec.Exec.why("Inst: ", cd(x)), f4) : E -> O}
@@ -12145,10 +13544,12 @@ def Exec.inst_go_lows(
             )
           )(
             +x4 => b4 =>
-            +r = exec.Exec.run(x4, exec.Def.code(d), argm)
+            +r = exec.Exec.run(x4, nanobend.Def.fun(d), word.U64.lo(init), argm)
             Exec.bind_lows(exec.Exec.why("Inst: ", r), f5, n)(
               Exec.why_lows("Inst: ", r, n)(
-                Exec.run_lows(x4, exec.Def.code(d), argm, n)(b4)
+                Exec.run_lows(
+                  x4, nanobend.Def.fun(d), word.U64.lo(init), argm, n
+                )(b4)
               )
             )(
               +x5 => b5 =>
@@ -12182,9 +13583,9 @@ def Exec.inst_of_lows(
     case m <> i <> t <> Nil{}:
       a => Unit{}
     case m <> i <> t <> g <> Nil{}:
-      +main = exec.Val.numb(m)
-      +init = exec.Val.numb(i)
-      Exec.inst_go_lows(e, main, init, exec.Val.numb(t), g, n)
+      +main = nanobend.Val.numb(m)
+      +init = nanobend.Val.numb(i)
+      Exec.inst_go_lows(e, main, init, nanobend.Val.numb(t), g, n)
     case m <> i <> t <> g <> x <> y:
       a => Unit{}
 
@@ -12203,7 +13604,7 @@ def Exec.put_lows(
       _,
       _,
       _,
-      nanobend.Heat{_, _, _, _},
+      nanobend.Heat{_, _, _, _, _},
       _,
       _,
       _,
@@ -12216,7 +13617,7 @@ def Exec.put_lows(
       _,
       _,
       _,
-      nanobend.Heat{_, _, _, _},
+      nanobend.Heat{_, _, _, _, _},
       _,
       _,
       _,
@@ -12268,7 +13669,7 @@ def Exec.to_lows(
       _,
       _,
       _,
-      nanobend.Heat{_, _, _, _},
+      nanobend.Heat{_, _, _, _, _},
       _,
       _,
       _,
@@ -12281,7 +13682,7 @@ def Exec.to_lows(
       _,
       _,
       _,
-      nanobend.Heat{_, _, _, _},
+      nanobend.Heat{_, _, _, _, _},
       _,
       _,
       _,
@@ -12294,7 +13695,7 @@ def Exec.to_lows(
       _,
       _,
       _,
-      nanobend.Heat{_, _, _, _},
+      nanobend.Heat{_, _, _, _, _},
       _,
       _,
       _,
@@ -12307,7 +13708,7 @@ def Exec.to_lows(
       _,
       _,
       _,
-      nanobend.Heat{_, _, _, _},
+      nanobend.Heat{_, _, _, _, _},
       _,
       _,
       _,
@@ -12360,7 +13761,7 @@ def Exec.send_of_lows(
     case x <> y <> Nil{}:
       a => Unit{}
     case x <> y <> z <> Nil{}:
-      Exec.send_go_lows(e, vm.Val.hash(x), exec.Val.numb(y), z, n)
+      Exec.send_go_lows(e, vm.Val.hash(x), nanobend.Val.numb(y), z, n)
     case x <> y <> z <> u <> v:
       a => Unit{}
 
@@ -12602,7 +14003,7 @@ def Tx.end_low(
       next,
       +root,
       _,
-      nanobend.Heat{+work, cells, hot, +spare},
+      nanobend.Heat{+work, cells, hot, _, _},
       code,
       _,
       _,
@@ -12618,26 +14019,13 @@ def Tx.end_low(
       rest = Maybe.default(&2, Nat, state.Tree.news(root, new), new)
       +cost = Nat.mul(nanobend.KEEP_WORK(), Nat.sub(new, rest))
       +left = Nat.sub(work, cost)
-      +least = Nat.min(left, spare)
-      -ran = {exec.Land{next, state.Tree.kept(root), "", least} : L}
+      -ran = {exec.Land{next, state.Tree.kept(root), "", left} : L}
       -big = {exec.Land{book, paid, "out of size", 0n} : L}
       -yes = {u => Bool.pick(L, fits, ran, big) : Unit -> L}
       -no = {u => exec.Land{book, paid, "out of work", 0n} : Unit -> L}
       a => Bool.if_both(L, state.Tree.pay(root, work), yes, no, P, (
         Bool.pick_both(L, fits, ran, big, P, (
-          Nat.le.trans(
-            least,
-            work,
-            n,
-            Nat.le.trans(
-              least,
-              left,
-              work,
-              Nat.min.le(left, spare),
-              Nat.sub.le(work, cost)
-            ),
-            a
-          )
+          Nat.le.trans(left, work, n, Nat.sub.le(work, cost), a)
         ), Nat.le.zero(n))
       ), Nat.le.zero(n))
 
@@ -12703,11 +14091,12 @@ def Tx.body_low(
   match book body:
     case book Fail{why}:
       Nat.le.zero(work)
-    case vm.Vm{+old, +files} Done{nanobend.Body{+b, +last}}:
-      +book = {vm.Vm{old, files} : vm.Vm}
-      +next = {vm.Vm{b, vm.Files.fresh(files)} : vm.Vm}
+    case vm.Vm{+old, +files, at, code} Done{nanobend.Body{+b, +last}}:
+      +book = {vm.Vm{old, files, at, code} : vm.Vm}
+      +laid = nanobend.Lay.body(last)
+      +next = vm.Vm.start(book, b, laid)
       +body = {nanobend.Body{b, last} : nanobend.Body}
-      +calls = nanobend.Body.calls(body)
+      +calls = nanobend.Booked.waits(laid)
       Tx.reached_low(
         book,
         paid,
@@ -12938,7 +14327,7 @@ def Tree.new.coin(
       state.Tree.set.new(
         whole,
         split,
-        state.Leaf{False{}, addr, body},
+        state.Leaf{state.New{}, addr, body},
         hash.Hash.bit(addr, split)
       )
     ),
@@ -12949,7 +14338,7 @@ def Tree.new.coin(
 }:
   -N = word.U64
   -p = word.U64.add
-  -l = {state.Leaf{False{}, addr, body} : state.Tree}
+  -l = {state.Leaf{state.New{}, addr, body} : state.Tree}
   +cw = laws.Tree.coin(whole)
   +cb = laws.Entry.coin(body)
   -C = {
@@ -13266,13 +14655,13 @@ def Tree.kept_fits(
   match t:
     case state.Void{}:
       h
-    case state.Leaf{True{}, a, b}:
+    case state.Leaf{state.Old{kn}, a, b}:
       h
-    case state.Leaf{False{}, a, b}:
+    case state.Leaf{state.New{}, a, b}:
       h
-    case state.Node{True{}, bit, zero, one}:
+    case state.Node{state.Old{kn}, bit, zero, one}:
       h
-    case state.Node{False{}, bit, zero, one}:
+    case state.Node{state.New{}, bit, zero, one}:
       (hz, ho) = h
       z = Tree.kept_fits(zero, p, n, side, hz)
       (z, Tree.kept_fits(one, p, n, side, ho))
@@ -13283,20 +14672,22 @@ def Tree.kept_sound(t: state.Tree, s: Tree.sound(t)) ->
   match t:
     case state.Void{}:
       s
-    case state.Leaf{True{}, a, b}:
+    case state.Leaf{state.Old{kn}, a, b}:
       Unit{}
-    case state.Leaf{False{}, a, b}:
+    case state.Leaf{state.New{}, a, b}:
       Unit{}
-    case state.Node{True{}, bit, zero, one}:
+    case state.Node{state.Old{kn}, bit, zero, one}:
       s
-    case state.Node{False{}, +bit, +zero, +one}:
+    case state.Node{state.New{}, +bit, +zero, +one}:
       (lt, s) = s
       (sz, s) = s
       (so, s) = s
       (+p, s) = s
       (hz, ho) = s
+      -kz = state.Tree.size(state.Tree.kept(zero))
+      -ko = state.Tree.size(state.Tree.kept(one))
       Tree.sound.node(
-        True{},
+        state.Old{2n+Nat.add(kz, ko)},
         bit,
         state.Tree.kept(zero),
         state.Tree.kept(one),
@@ -13314,14 +14705,14 @@ def Tree.kept_root(t: state.Tree, r: Tree.root(t)) ->
   match t:
     case state.Void{}:
       Unit{}
-    case state.Leaf{True{}, a, b}:
+    case state.Leaf{state.Old{kn}, a, b}:
       Unit{}
-    case state.Leaf{False{}, a, b}:
+    case state.Leaf{state.New{}, a, b}:
       Unit{}
-    case state.Node{True{}, bit, zero, one}:
+    case state.Node{state.Old{kn}, bit, zero, one}:
       r
-    case state.Node{False{}, +bit, +zero, +one}:
-      Tree.kept_sound(state.Node{False{}, bit, zero, one}, r)
+    case state.Node{state.New{}, +bit, +zero, +one}:
+      Tree.kept_sound(state.Node{state.New{}, bit, zero, one}, r)
 
 # An entry kept has the coin it had.
 def Entry.kept_coin(e: state.Entry) -> {
@@ -13342,13 +14733,13 @@ def Tree.kept_coin(t: state.Tree) -> {
   match t:
     case state.Void{}:
       {==}
-    case state.Leaf{True{}, addr, body}:
+    case state.Leaf{state.Old{kn}, addr, body}:
       {==}
-    case state.Leaf{False{}, addr, body}:
+    case state.Leaf{state.New{}, addr, body}:
       Entry.kept_coin(body)
-    case state.Node{True{}, bit, zero, one}:
+    case state.Node{state.Old{kn}, bit, zero, one}:
       {==}
-    case state.Node{False{}, bit, +zero, +one}:
+    case state.Node{state.New{}, bit, +zero, +one}:
       -N = word.U64
       -p = word.U64.add
       -x = laws.Tree.coin(state.Tree.kept(zero))
@@ -14045,7 +15436,7 @@ def Exec.send_of_all(
     case x <> y <> Nil{}:
       a => Unit{}
     case x <> y <> z <> Nil{}:
-      Exec.send_go_all(e, vm.Val.hash(x), exec.Val.numb(y), z, k)
+      Exec.send_go_all(e, vm.Val.hash(x), nanobend.Val.numb(y), z, k)
     case x <> y <> z <> u <> v:
       a => Unit{}
 
@@ -14184,7 +15575,10 @@ def Exec.inst_go_all(
       -B = {m => f => Result.bind(&2, &2, String, E, E, m, f) : O -> K -> O}
       -end = {x => exec.Exec.inst.end(x, addr, c, main) : E -> E}
       -f5 = {x => Result.pure(&2, &2, String, E, end(x)) : E -> O}
-      -run = {x => exec.Exec.run(x, exec.Def.code(d), argm) : E -> O}
+      -run = {
+        x => exec.Exec.run(x, nanobend.Def.fun(d), word.U64.lo(init), argm)
+        : E -> O
+      }
       -f4 = {x => B(exec.Exec.why("Inst: ", run(x)), f5) : E -> O}
       -cd = {x => exec.Exec.code(x, word.U64.lo(init)) : E -> O}
       -fc = {x => B(exec.Exec.why("Inst: ", cd(x)), f4) : E -> O}
@@ -14216,10 +15610,14 @@ def Exec.inst_go_all(
                 )
                )(
               +x4 => b4 =>
-                +r = exec.Exec.run(x4, exec.Def.code(d), argm)
+                +r = exec.Exec.run(
+                  x4, nanobend.Def.fun(d), word.U64.lo(init), argm
+                )
                 Exec.bind_all(exec.Exec.why("Inst: ", r), f5, q2, q)(
                   Exec.why_all("Inst: ", r, q2)(
-                    Exec.run_all(x4, exec.Def.code(d), argm, q2)(b4)
+                    Exec.run_all(
+                      x4, nanobend.Def.fun(d), word.U64.lo(init), argm, q2
+                    )(b4)
                   )
                 )(
                   +x5 => b5 => Exec.inst_end_at(x5, addr, c, main, q)(
@@ -14291,9 +15689,9 @@ def Exec.inst_of_all(
     case m <> i <> t <> Nil{}:
       a => Unit{}
     case m <> i <> t <> g <> Nil{}:
-      +main = exec.Val.numb(m)
-      +init = exec.Val.numb(i)
-      Exec.inst_go_all(e, main, init, exec.Val.numb(t), g, k)
+      +main = nanobend.Val.numb(m)
+      +init = nanobend.Val.numb(i)
+      Exec.inst_go_all(e, main, init, nanobend.Val.numb(t), g, k)
     case m <> i <> t <> g <> x <> y:
       a => Unit{}
 
@@ -18498,7 +19896,7 @@ def Pool.one_same(
       h(key)(coin)
     case True{}:
       -M = Why()
-      +fees = node.Tx.fees(before)
+      +fees = tx.Tx.fees(before)
       +next = node.Tx.next(before)
       +left = word.U64.sub(coin, fees)
       -poor = {u => Some{node.Pool.poor()} : Unit -> M}
@@ -21033,10 +22431,14 @@ def Run.gives.seq(
 def Run.gives.later(
   -gas: Nat,
   -t: nanobend.Term,
+  -l: nanobend.Lay,
   -f: nanobend.Frame,
+  -deep: Nat,
   -P: nanobend.Val -> Type,
-  h: Run.gives(nanobend.Term.run(gas, t, f, True{}, nanobend.MAny{}), P)
-) -> Run.gives(later(gas, t, f), P):
+  h: Run.gives(
+    nanobend.Term.run(gas, t, l, f, deep, True{}, nanobend.MAny{}), P
+  )
+) -> Run.gives(later(gas, t, l, f, deep), P):
   +left => h(left)
 
 # Types
@@ -21354,63 +22756,40 @@ def Oper.apply.has(
 # whatever its operands give.
 def Term.run.opr.gives(
   +o: nanobend.Oper,
-  swap: Bool,
   l: Step(),
   r: Step(),
   -P: nanobend.Val -> Type,
   hl: Run.gives(l, v => Unit),
   hr: Run.gives(r, v => Unit),
   hx: @x: nanobend.Val -> @y: nanobend.Val -> P(apply(o, x, y))
-) -> Run.gives(nanobend.Term.run.opr(o, swap, l, r), P):
-  match swap:
-    case False{}:
-      -V = nanobend.Val
-      Run.gives.pay(
-        1n,
-        seq(
-          l, x => seq(r, y => nanobend.R.pure(V, apply(o, x, y)))
-        ),
+) -> Run.gives(
+  pay(
+    nanobend.Oper.work(o),
+    seq(l, x => seq(r, y => nanobend.R.pure(nanobend.Val, apply(o, x, y))))
+  ),
+  P
+):
+  -V = nanobend.Val
+  Run.gives.pay(
+    nanobend.Oper.work(o),
+    seq(l, x => seq(r, y => nanobend.R.pure(V, apply(o, x, y)))),
+    P,
+    Run.gives.seq(
+      l,
+      x => seq(r, y => nanobend.R.pure(V, apply(o, x, y))),
+      v => Unit,
+      P,
+      hl,
+      x => u => Run.gives.seq(
+        r,
+        y => nanobend.R.pure(V, apply(o, x, y)),
+        v => Unit,
         P,
-        Run.gives.seq(
-          l,
-          x => seq(r, y => nanobend.R.pure(V, apply(o, x, y))),
-          v => Unit,
-          P,
-          hl,
-          x => u => Run.gives.seq(
-            r,
-            y => nanobend.R.pure(V, apply(o, x, y)),
-            v => Unit,
-            P,
-            hr,
-            y => w => R.pure.gives(apply(o, x, y), P, hx(x)(y))
-          )
-        )
+        hr,
+        y => w => R.pure.gives(apply(o, x, y), P, hx(x)(y))
       )
-    case True{}:
-      -V = nanobend.Val
-      Run.gives.pay(
-        1n,
-        seq(
-          r, y => seq(l, x => nanobend.R.pure(V, apply(o, x, y)))
-        ),
-        P,
-        Run.gives.seq(
-          r,
-          y => seq(l, x => nanobend.R.pure(V, apply(o, x, y))),
-          v => Unit,
-          P,
-          hr,
-          y => u => Run.gives.seq(
-            l,
-            x => nanobend.R.pure(V, apply(o, x, y)),
-            v => Unit,
-            P,
-            hl,
-            x => w => R.pure.gives(apply(o, x, y), P, hx(x)(y))
-          )
-        )
-      )
+    )
+  )
 
 # Variables
 # ---------
@@ -22747,7 +24126,7 @@ def Typ.alike.load(
 # The functions of a frame's file.
 def Frame.funs(f: nanobend.Frame) -> word.Tab<nanobend.Fun>:
   match f:
-    case nanobend.Frame{name, funs, vars, size, todo}:
+    case nanobend.Frame{name, funs, lays, code, vars, size, todo}:
       funs
 
 # The variable x has in `vars` the type s, alike to typ.
@@ -22899,7 +24278,7 @@ def Frame.fits(
   todo: List<&2, U32>
 ) -> Data:
   match f:
-    case nanobend.Frame{name, funs, vals, size, td}:
+    case nanobend.Frame{name, funs, lays, code, vals, size, td}:
       -fv = Vars.fit(book, vals, vars)
       -ft = Todo.fit(book, td, todo)
       -both = +Sigma<fv, _ => ft>
@@ -22986,16 +24365,20 @@ def Funs.typed.in(
       -r = Funs.typed.in(hi, book, home)
       -both = +Sigma<l, _ => r>
       +Sigma<Unit, _ => both>
-    case word.Bin{Some{nanobend.Fun{name, arg, ret, tree, None{}, k}}, lo, hi}:
-      -g = {nanobend.Fun{name, arg, ret, tree, None{}, k} : nanobend.Fun}
+    case word.Bin{
+      Some{nanobend.Fun{name, arg, ret, tree, shape, None{}, k}}, lo, hi
+    }:
+      -g = {nanobend.Fun{name, arg, ret, tree, shape, None{}, k} : nanobend.Fun}
       -l = Funs.typed.in(lo, book, home)
       -r = Funs.typed.in(hi, book, home)
       -both = +Sigma<l, _ => r>
       +Sigma<Fun.typed(g, book, home), _ => both>
     case word.Bin{
-      Some{nanobend.Fun{name, arg, ret, tree, Some{+h}, k}}, lo, hi
+      Some{nanobend.Fun{name, arg, ret, tree, shape, Some{+h}, k}}, lo, hi
     }:
-      -g = {nanobend.Fun{name, arg, ret, tree, Some{h}, k} : nanobend.Fun}
+      -g = {
+        nanobend.Fun{name, arg, ret, tree, shape, Some{h}, k} : nanobend.Fun
+      }
       -l = Funs.typed.in(lo, book, home)
       -r = Funs.typed.in(hi, book, home)
       -both = +Sigma<l, _ => r>
@@ -23053,12 +24436,12 @@ def Funs.typed.get(
         p, hi, j, word.U32.turn(j), book, home, g, r, e, whole
       )
     case 1n+p word.Bin{
-      Some{nanobend.Fun{name, arg, ret, tree, None{}, k}}, lo, hi
+      Some{nanobend.Fun{name, arg, ret, tree, shape, None{}, k}}, lo, hi
     } 0n:
       (ft, rest) = fs
       -F = nanobend.Fun
       -M = Maybe<&2, nanobend.Fun>
-      -x = {nanobend.Fun{name, arg, ret, tree, None{}, k} : F}
+      -x = {nanobend.Fun{name, arg, ret, tree, shape, None{}, k} : F}
       -a = {Some{g} : M}
       -b = {Some{x} : M}
       %Equal.sym(
@@ -23066,7 +24449,7 @@ def Funs.typed.get(
       ) : Fun.ready(_, book, home)
       (ft, whole)
     case 1n+p word.Bin{
-      Some{nanobend.Fun{name, arg, ret, tree, None{}, k}}, lo, hi
+      Some{nanobend.Fun{name, arg, ret, tree, shape, None{}, k}}, lo, hi
     } 1n:
       (ft, (l, r)) = fs
       +j = (i >> 1n : U32)
@@ -23074,7 +24457,7 @@ def Funs.typed.get(
         p, lo, j, word.U32.turn(j), book, home, g, l, e, whole
       )
     case 1n+p word.Bin{
-      Some{nanobend.Fun{name, arg, ret, tree, None{}, k}}, lo, hi
+      Some{nanobend.Fun{name, arg, ret, tree, shape, None{}, k}}, lo, hi
     } 2n+q:
       (ft, (l, r)) = fs
       +j = (i >> 1n : U32)
@@ -23082,12 +24465,12 @@ def Funs.typed.get(
         p, hi, j, word.U32.turn(j), book, home, g, r, e, whole
       )
     case 1n+p word.Bin{
-      Some{nanobend.Fun{name, arg, ret, tree, Some{h}, k}}, lo, hi
+      Some{nanobend.Fun{name, arg, ret, tree, shape, Some{h}, k}}, lo, hi
     } 0n:
       (own, rest) = fs
       -F = nanobend.Fun
       -M = Maybe<&2, nanobend.Fun>
-      -x = {nanobend.Fun{name, arg, ret, tree, Some{h}, k} : F}
+      -x = {nanobend.Fun{name, arg, ret, tree, shape, Some{h}, k} : F}
       -a = {Some{g} : M}
       -b = {Some{x} : M}
       %Equal.sym(
@@ -23095,7 +24478,7 @@ def Funs.typed.get(
       ) : Fun.ready(_, book, home)
       own
     case 1n+p word.Bin{
-      Some{nanobend.Fun{name, arg, ret, tree, Some{h}, k}}, lo, hi
+      Some{nanobend.Fun{name, arg, ret, tree, shape, Some{h}, k}}, lo, hi
     } 1n:
       (own, (l, r)) = fs
       +j = (i >> 1n : U32)
@@ -23103,7 +24486,7 @@ def Funs.typed.get(
         p, lo, j, word.U32.turn(j), book, home, g, l, e, whole
       )
     case 1n+p word.Bin{
-      Some{nanobend.Fun{name, arg, ret, tree, Some{h}, k}}, lo, hi
+      Some{nanobend.Fun{name, arg, ret, tree, shape, Some{h}, k}}, lo, hi
     } 2n+q:
       (own, (l, r)) = fs
       +j = (i >> 1n : U32)
@@ -23165,13 +24548,28 @@ def Run.inj.gives.go(
         nanobend.VInj{nanobend.CBare{}, x, v}, P, h(nanobend.CBare{})
       )
 
-def Run.inj.gives(
+def Run.sign.gives(
   +x: Bool,
   +v: nanobend.Val,
+  +c: Nat,
   -P: nanobend.Val -> Type,
   h: @c: nanobend.Cell -> P(nanobend.VInj{c, x, v})
-) -> Run.gives(nanobend.Term.run.inj(x, v), P):
-  Run.inj.gives.go(nanobend.Val.boxed(v), x, v, P, h)
+) -> Run.gives(nanobend.Term.run.sign(x, v, c), P):
+  +box = nanobend.Val.boxed(v)
+  full = Nat.is_lt(20n, Nat.add(nanobend.Val.word(v), c))
+  help = Bool.pick(Nat, full, nanobend.HELP_WORK(), 0n)
+  more = Bool.pick(Nat, nanobend.Val.is_num(v), 0n, Bool.pick(Nat, box, 2n, 1n))
+  Run.gives.pay(
+    Nat.add(help, more),
+    Bool.pick(
+      nanobend.R(nanobend.Val),
+      box,
+      born(n => nanobend.VInj{nanobend.CBorn{n}, x, v}),
+      nanobend.R.pure(nanobend.Val, nanobend.VInj{nanobend.CBare{}, x, v})
+    ),
+    P,
+    Run.inj.gives.go(box, x, v, P, h)
+  )
 
 # A pair, born or handed.
 def Run.tup.gives(
@@ -23219,7 +24617,7 @@ def Val.enter.has(
       {==}
     case nanobend.VTup{c, a, b} nanobend.MAny{}:
       {==}
-    case nanobend.VTup{nanobend.CKept{}, a, b} nanobend.MTup{p, q}:
+    case nanobend.VTup{nanobend.CKept{kn}, a, b} nanobend.MTup{p, q}:
       -B = Bool
       +form = laws.Book.form(book, t)
       -I = nanobend.Typ.is_and(form)
@@ -23295,14 +24693,115 @@ def Val.entered.is(
     Equal.sym(B, h2, laws.Val.has(book, v, t), Val.enter.has(v, m, book, t))
   )
 
+# What a row of signs gives. If the term t, typed at typ, starts with
+# signs, what is under them (its core) is typed at some type s; and the
+# row's signs, put on a value of s from the innermost, give a value of
+# typ, on which the signs after them (rest) go on.
+def Row.has(
+  +t: nanobend.Term,
+  -rest: List<&2, Bool>,
+  +c0: Nat,
+  +book: nanobend.Book,
+  -funs: word.Tab<nanobend.Fun>,
+  -vars: word.Tab<U32>,
+  -n: U32,
+  -todo: List<&2, U32>,
+  +typ: U32,
+  -P: nanobend.Val -> Type,
+  ty: Term.typed(t, book, funs, vars, n, todo, typ),
+  cont: (
+    @w: nanobend.Val ->
+    Val.is(book, typ)(w) ->
+    @j: Nat ->
+    Run.gives(nanobend.Term.run.row(rest, j, c0, w), P)
+  ),
+  -K: Type,
+  use: (
+    @s: U32 ->
+    Term.typed(nanobend.Term.core(t), book, funs, vars, n, todo, s) ->
+    (
+      @v: nanobend.Val ->
+      Val.is(book, s)(v) ->
+      @j: Nat ->
+      Run.gives(
+        nanobend.Term.run.row(nanobend.Term.sides(t, rest), j, c0, v), P
+      )
+    ) ->
+    K
+  )
+) -> K:
+  match t:
+    case nanobend.Inj{at, +x, +a}:
+      (+hs, ta) = ty
+      +form = laws.Book.form(book, typ)
+      +to = Bool.pick(U32, x, nanobend.Typ.b(form), nanobend.Typ.a(form))
+      Row.has(
+        a,
+        Con{x, rest},
+        c0,
+        book,
+        funs,
+        vars,
+        n,
+        todo,
+        to,
+        P,
+        ta,
+        +w => hw => +j => Run.gives.seq(
+          nanobend.Term.run.sign(x, w, nanobend.Term.row.group(j, c0)),
+          u => nanobend.Term.run.row(rest, 1n+j, c0, u),
+          Val.is(book, typ),
+          P,
+          Run.sign.gives(
+            x,
+            w,
+            nanobend.Term.row.group(j, c0),
+            Val.is(book, typ),
+            c => (
+              %hs : {True{} == Bool.and(_, laws.Val.has(book, w, to)) : Bool}
+              hw
+            )
+          ),
+          +u => hu => cont(u)(hu)(1n+j)
+        ),
+        K,
+        use
+      )
+    case nanobend.Non{}:
+      use(typ)(ty)(cont)
+    case nanobend.Var{at, x, b}:
+      use(typ)(ty)(cont)
+    case nanobend.One{at}:
+      use(typ)(ty)(cont)
+    case nanobend.Tup{at, a, b}:
+      use(typ)(ty)(cont)
+    case nanobend.Cal{at, x, a, b}:
+      use(typ)(ty)(cont)
+    case nanobend.Num{at, x}:
+      use(typ)(ty)(cont)
+    case nanobend.Opr{at, x, a, b}:
+      use(typ)(ty)(cont)
+    case nanobend.Lam{at, x, a, b}:
+      use(typ)(ty)(cont)
+    case nanobend.Uni{at, a}:
+      use(typ)(ty)(cont)
+    case nanobend.Get{at, a}:
+      use(typ)(ty)(cont)
+    case nanobend.Mat{at, a, b}:
+      use(typ)(ty)(cont)
+
 # A typed term, run in a frame that fits its typing, gives, if its run
 # ends, a value of its type: form by form, as Term.run is written. A
-# call's function runs with one gas less; all else is a part of the term.
+# call's function and a row's core run with one gas less; all else is a
+# part of the term. The lay and the depth count work, and say nothing of
+# a value.
 def Term.run.has(
   +gas: Nat,
   +t: nanobend.Term,
   +todo: List<&2, U32>,
+  +l: nanobend.Lay,
   +f: nanobend.Frame,
+  +deep: Nat,
   +last: Bool,
   +m: nanobend.Mask,
   +book: nanobend.Book,
@@ -23312,21 +24811,21 @@ def Term.run.has(
   +ty: Term.typed(t, book, Frame.funs(f), vars, n, todo, typ),
   +fit: Frame.fits(book, f, vars, n, todo),
   +env: Funs.typed(book, Frame.funs(f))
-) -> Run.gives(nanobend.Term.run(gas, t, f, last, m), Val.is(book, typ)):
+) -> Run.gives(
+  nanobend.Term.run(gas, t, l, f, deep, last, m), Val.is(book, typ)
+):
   match gas t todo f:
     case 0n t todo f:
       R.fail.gives("out of work", Val.is(book, typ))
     case 1n+p nanobend.Non{} todo f:
       R.pure.gives(nanobend.VOne{}, Val.is(book, typ), ty)
     case 1n+p nanobend.Var{at, +x, +b} todo nanobend.Frame{
-      name, funs, +vals, size, td
+      name, funs, lays, code, +vals, size, td
     }:
       (+s, (e, al)) = ty
       (en, (fv, ft)) = fit
-      -V = nanobend.Val
       +got = word.Tab.get(nanobend.Val, nanobend.VOne{}, vals, x)
-      Run.gives.ret(
-        Bool.pick(Nat, b, 1n, 0n),
+      R.pure.gives(
         got,
         Val.is(book, typ),
         Typ.alike.has(
@@ -23341,35 +24840,54 @@ def Term.run.has(
     case 1n+p nanobend.One{at} todo f:
       R.pure.gives(nanobend.VOne{}, Val.is(book, typ), ty)
     case 1n+p nanobend.Inj{at, +x, +a} todo f:
-      (+hs, ta) = ty
       -P = Val.is(book, typ)
-      +form = laws.Book.form(book, typ)
-      +to = Bool.pick(U32, x, nanobend.Typ.b(form), nanobend.Typ.a(form))
-      -V = nanobend.Val
-      Run.gives.pay(
-        1n,
-        seq(
-          nanobend.Term.run(gas, a, f, False{}, nanobend.MAny{}),
-          v => nanobend.Term.run.inj(x, v)
+      +whole = {nanobend.Inj{at, x, a} : nanobend.Term}
+      +k = {1n+nanobend.Term.signs(a) : Nat}
+      +c0 = Nat.sub(k, Nat.mul(16n, Nat.div(Nat.sub(k, 1n), 16n)))
+      +core = nanobend.Term.core(a)
+      -none = {Nil{} : List<&2, Bool>}
+      -sides = nanobend.Term.sides(a, {[x] : List<&2, Bool>})
+      -G = Run.gives(
+        pay(
+          k,
+          seq(
+            nanobend.Term.run(p, core, l, f, deep, False{}, any()),
+            v => nanobend.Term.run.row(sides, 1n, c0, v)
+          )
         ),
+        P
+      )
+      Row.has(
+        whole,
+        none,
+        c0,
+        book,
+        Frame.funs(f),
+        vars,
+        n,
+        todo,
+        typ,
         P,
-        Run.gives.seq(
-          nanobend.Term.run(gas, a, f, False{}, nanobend.MAny{}),
-          v => nanobend.Term.run.inj(x, v),
-          Val.is(book, to),
-          P,
-          Term.run.has(
-            gas, a, todo, f, False{}, nanobend.MAny{}, book, vars, n, to, ta,
-            fit, env
+        ty,
+        +w => hw => j => R.pure.gives(w, P, hw),
+        G,
+        +s => tc => rowp => Run.gives.pay(
+          k,
+          seq(
+            nanobend.Term.run(p, core, l, f, deep, False{}, any()),
+            v => nanobend.Term.run.row(sides, 1n, c0, v)
           ),
-          +v => hv => Run.inj.gives(
-            x,
-            v,
+          P,
+          Run.gives.seq(
+            nanobend.Term.run(p, core, l, f, deep, False{}, any()),
+            v => nanobend.Term.run.row(sides, 1n, c0, v),
+            Val.is(book, s),
             P,
-            c => (
-              %hs : {True{} == Bool.and(_, laws.Val.has(book, v, to)) : Bool}
-              hv
-            )
+            Term.run.has(
+              p, core, todo, l, f, deep, False{}, any(), book, vars, n, s, tc,
+              fit, env
+            ),
+            v => hv => rowp(v)(hv)(1n)
           )
         )
       )
@@ -23378,65 +24896,48 @@ def Term.run.has(
       -B = Bool
       -P = Val.is(book, typ)
       +form = laws.Book.form(book, typ)
-      -l = {
+      +la = nanobend.Lay.a(l)
+      +lb = nanobend.Lay.b(l)
+      +ma = nanobend.Mask.a(m)
+      +mb = nanobend.Mask.b(m)
+      -ls = {
         v => laws.Val.has(book, v, nanobend.Typ.a(form))
         : nanobend.Val -> Bool
       }
-      -r = {
+      -rs = {
         v => laws.Val.has(book, v, nanobend.Typ.b(form))
         : nanobend.Val -> Bool
       }
-      -V = nanobend.Val
       Run.gives.pay(
         1n,
         seq(
-          nanobend.Term.run(gas, a, f, False{}, nanobend.Mask.a(m)),
+          nanobend.Term.run(gas, a, la, f, deep, False{}, ma),
           v => seq(
-            nanobend.Term.run(gas, b, f, False{}, nanobend.Mask.b(m)),
+            nanobend.Term.run(gas, b, lb, f, deep, False{}, mb),
             w => nanobend.Term.run.tup(m, v, w)
           )
         ),
         P,
         Run.gives.seq(
-          nanobend.Term.run(gas, a, f, False{}, nanobend.Mask.a(m)),
+          nanobend.Term.run(gas, a, la, f, deep, False{}, ma),
           v => seq(
-            nanobend.Term.run(gas, b, f, False{}, nanobend.Mask.b(m)),
+            nanobend.Term.run(gas, b, lb, f, deep, False{}, mb),
             w => nanobend.Term.run.tup(m, v, w)
           ),
           Val.is(book, nanobend.Typ.a(form)),
           P,
           Term.run.has(
-            gas,
-            a,
-            todo,
-            f,
-            False{}, nanobend.Mask.a(m),
-            book,
-            vars,
-            n,
-            nanobend.Typ.a(form),
-            ta,
-            fit,
-            env
+            gas, a, todo, la, f, deep, False{}, ma, book, vars, n,
+            nanobend.Typ.a(form), ta, fit, env
           ),
           +v => hv => Run.gives.seq(
-            nanobend.Term.run(gas, b, f, False{}, nanobend.Mask.b(m)),
+            nanobend.Term.run(gas, b, lb, f, deep, False{}, mb),
             w => nanobend.Term.run.tup(m, v, w),
             Val.is(book, nanobend.Typ.b(form)),
             P,
             Term.run.has(
-              gas,
-              b,
-              todo,
-              f,
-              False{}, nanobend.Mask.b(m),
-              book,
-              vars,
-              n,
-              nanobend.Typ.b(form),
-              tb,
-              fit,
-              env
+              gas, b, todo, lb, f, deep, False{}, mb, book, vars, n,
+              nanobend.Typ.b(form), tb, fit, env
             ),
             +w => hw => Run.tup.gives(
               m,
@@ -23444,8 +24945,8 @@ def Term.run.has(
               w,
               P,
               c => (
-                %ha : {True{} == Bool.and(Bool.and(_, l(v)), r(w)) : B}
-                %hv : {True{} == Bool.and(_, r(w)) : B}
+                %ha : {True{} == Bool.and(Bool.and(_, ls(v)), rs(w)) : B}
+                %hv : {True{} == Bool.and(_, rs(w)) : B}
                 hw
               )
             )
@@ -23453,17 +24954,34 @@ def Term.run.has(
         )
       )
     case 1n+p nanobend.Cal{at, +x, +a, +b} todo nanobend.Frame{
-      +name, +funs, +vals, +size, +td
+      +name, +funs, +lays, +code, +vals, +size, +td
     }:
       (found, (+nz, (+al, one))) = ty
       -V = nanobend.Val
       -L = List<&2, U32>
-      +f = {nanobend.Frame{name, funs, vals, size, td} : nanobend.Frame}
+      +f = {
+        nanobend.Frame{name, funs, lays, code, vals, size, td} : nanobend.Frame
+      }
       +g = word.Tab.get(nanobend.Fun, nanobend.Fun.none(), funs, x)
       +home = nanobend.Fun.home(g, funs)
-      +k = Bool.pick(Nat, last, 0n, 1n)
-      +c = nanobend.Frame.call(f, x, nanobend.VOne{})
-      +tree = nanobend.Frame.tree(f, x)
+      +cd = nanobend.Frame.coded(f, g, x)
+      +ln = nanobend.Coded.lain(cd)
+      +own = nanobend.Coded.lays(cd)
+      +hands = nanobend.Fun.hands(g, a)
+      +shape = nanobend.Fun.shape(g)
+      +tree = nanobend.Fun.tree(g)
+      +la = nanobend.Lay.a(l)
+      +lb = nanobend.Lain.lay(ln)
+      +back = Bool.pick(Nat, nanobend.Lay.far(l), nanobend.FAR_WORK(), 0n)
+      +far = Bool.pick(Nat, nanobend.Lain.far(ln), nanobend.FAR_WORK(), 0n)
+      slots = Nat.add(
+        nanobend.Lay.up(l), Nat.add(4n, Nat.mul(3n, nanobend.Mask.pairs(hands)))
+      )
+      +ends = Nat.add(deep, Nat.mul(8n, slots))
+      +under = Bool.pick(
+        Nat, last, deep, Nat.add(deep, Nat.mul(8n, nanobend.Lay.up(l)))
+      )
+      +c = nanobend.Frame.call(f, g, own, nanobend.VOne{})
       -P = Val.is(book, typ)
       -R = Val.is(book, nanobend.Fun.ret(g))
       -A = Fun.typed(g, book, funs)
@@ -23474,18 +24992,30 @@ def Term.run.has(
       -argt = Term.typed(a, book, funs, vars, n, todo, nanobend.Fun.arg(g))
       -na = {False{} == U32.is_zero(nanobend.Fun.arg(g)) : Bool}
       -fun = +Sigma<na, _ => argt>
+      -stack = Bool.pick(
+        nanobend.R(Unit), last, nanobend.R.pure(Unit, Unit{}),
+        nanobend.R.deep(ends)
+      )
+      -kw = {
+        w => Nat.add(
+          Bool.pick(Nat, last, Bool.pick(Nat, w, 1n, 0n), Nat.add(8n, back)),
+          far
+        )
+        : Bool -> Nat
+      }
       -rest = {
-        w => u2 => either(
-          w, later(gas, b, c), later(p, tree, arg(f, x, u2))
+        w => u2 => reads(
+          stack,
+          either(
+            w,
+            later(gas, b, lb, c, under),
+            later(p, tree, lb, arg(f, g, own, u2), under)
+          )
         )
         : Bool -> V -> Step()
       }
       -step = {
-        w => v => Step.enter(
-          v,
-          nanobend.Frame.shape(f, x),
-          u2 => rest(w)(u2)
-        )
+        w => v => Step.enter(v, shape, u2 => rest(w)(u2))
         : Bool -> V -> Step()
       }
       +got = Funs.typed.get(
@@ -23496,81 +25026,75 @@ def Term.run.has(
         w => Bool.pick(Data, w, con, fun) ->
           Run.gives(
             pay(
-              k,
+              kw(w),
               seq(
-                nanobend.Term.run(
-                  gas,
-                  a,
-                  f,
-                  False{},
-                  nanobend.Frame.hands(f, x, a)
-                ), v => step(w)(v)
+                nanobend.Term.run(gas, a, la, f, deep, False{}, hands),
+                v => step(w)(v)
               )
             ),
             P
           ),
         e => y => Run.gives.pay(
-          k,
+          Nat.add(Bool.pick(Nat, last, 1n, Nat.add(8n, back)), far),
           seq(
-            nanobend.Term.run(
-              gas,
-              a,
-              f,
-              False{},
-              nanobend.Frame.hands(f, x, a)
-            ), v => step(True{})(v)
+            nanobend.Term.run(gas, a, la, f, deep, False{}, hands),
+            v => step(True{})(v)
           ),
           P,
           Run.gives.seq(
-            nanobend.Term.run(
-              gas,
-              a,
-              f,
-              False{},
-              nanobend.Frame.hands(f, x, a)
-            ),
+            nanobend.Term.run(gas, a, la, f, deep, False{}, hands),
             v => step(True{})(v),
             v => Unit,
             P,
             Run.gives.any(
-              nanobend.Term.run(
-                gas,
-                a,
-                f,
-                False{},
-                nanobend.Frame.hands(f, x, a)
-              )
+              nanobend.Term.run(gas, a, la, f, deep, False{}, hands)
             ),
             +v => u => Run.gives.enter(
               v,
-              nanobend.Frame.shape(f, x),
+              shape,
               u2 => rest(True{})(u2),
               P,
-              Run.gives.later(
-                gas,
-                b,
-                c,
+              Run.gives.bind(
+                Unit,
+                Bool.pick(
+                  nanobend.R(Unit), last, nanobend.R.pure(Unit, Unit{}),
+                  nanobend.R.deep(ends)
+                ),
+                u3 => later(gas, b, lb, c, under),
                 P,
-                Run.gives.map(
-                  nanobend.Term.run(gas, b, c, True{}, nanobend.MAny{}),
-                  R,
+                u3 => Run.gives.later(
+                  gas,
+                  b,
+                  lb,
+                  c,
+                  under,
                   P,
-                  Term.run.has(
-                    gas,
-                    b,
-                    Nil{},
-                    c,
-                    True{}, nanobend.MAny{},
-                    book,
-                    word.Tip{},
-                    0,
-                    nanobend.Fun.ret(g),
-                    y,
-                    ({==}, (Unit{}, Unit{})),
-                    Both.snd(A, B, got)
-                  ),
-                  z => h => Typ.alike.has(
-                    book, nanobend.Fun.ret(g), typ, z, al, h
+                  Run.gives.map(
+                    nanobend.Term.run(
+                      gas, b, lb, c, under, True{}, nanobend.MAny{}
+                    ),
+                    R,
+                    P,
+                    Term.run.has(
+                      gas,
+                      b,
+                      Nil{},
+                      lb,
+                      c,
+                      under,
+                      True{},
+                      nanobend.MAny{},
+                      book,
+                      word.Tip{},
+                      0,
+                      nanobend.Fun.ret(g),
+                      y,
+                      ({==}, (Unit{}, Unit{})),
+                      Both.snd(A, B, got)
+                    ),
+                    z => h => Typ.alike.has(
+                      book, nanobend.Fun.ret(g), typ, z, al, h
+                    )
                   )
                 )
               )
@@ -23578,25 +25102,14 @@ def Term.run.has(
           )
         ),
         e => +y => Run.gives.pay(
-          k,
+          Nat.add(Bool.pick(Nat, last, 0n, Nat.add(8n, back)), far),
           seq(
-            nanobend.Term.run(
-              gas,
-              a,
-              f,
-              False{},
-              nanobend.Frame.hands(f, x, a)
-            ), v => step(False{})(v)
+            nanobend.Term.run(gas, a, la, f, deep, False{}, hands),
+            v => step(False{})(v)
           ),
           P,
           Run.gives.seq(
-            nanobend.Term.run(
-              gas,
-              a,
-              f,
-              False{},
-              nanobend.Frame.hands(f, x, a)
-            ),
+            nanobend.Term.run(gas, a, la, f, deep, False{}, hands),
             v => step(False{})(v),
             Val.is(book, nanobend.Fun.arg(g)),
             P,
@@ -23604,8 +25117,11 @@ def Term.run.has(
               gas,
               a,
               todo,
+              la,
               f,
-              False{}, nanobend.Frame.hands(f, x, a),
+              deep,
+              False{},
+              hands,
               book,
               vars,
               n,
@@ -23614,134 +25130,142 @@ def Term.run.has(
               fit,
               env
             ),
-            +v => hv => Run.gives.enter(
-              v,
-              nanobend.Frame.shape(f, x),
-              u2 => rest(False{})(u2),
-              P,
-              Run.gives.later(
-                p,
-                tree,
-                arg(
-                  f,
-                  x,
-                  nanobend.Born.val(
-                    nanobend.Val.enter(v, nanobend.Frame.shape(f, x))
-                  )
-                ),
+            +v => hv =>
+              +w = nanobend.Born.val(nanobend.Val.enter(v, shape))
+              Run.gives.enter(
+                v,
+                shape,
+                u2 => rest(False{})(u2),
                 P,
-                Run.gives.map(
-                  nanobend.Term.run(
-                    p,
-                    tree,
-                    arg(
-                      f,
-                      x,
-                      nanobend.Born.val(
-                        nanobend.Val.enter(v, nanobend.Frame.shape(f, x))
-                      )
-                    ),
-                    True{},
-                    nanobend.MAny{}
+                Run.gives.bind(
+                  Unit,
+                  Bool.pick(
+                    nanobend.R(Unit), last, nanobend.R.pure(Unit, Unit{}),
+                    nanobend.R.deep(ends)
                   ),
-                  R,
+                  u3 => later(p, tree, lb, arg(f, g, own, w), under),
                   P,
-                  Term.run.has(
+                  u3 => Run.gives.later(
                     p,
                     tree,
-                    Con{nanobend.Fun.arg(g), Nil{}},
-                    arg(
-                      f,
-                      x,
-                      nanobend.Born.val(
-                        nanobend.Val.enter(v, nanobend.Frame.shape(f, x))
-                      )
-                    ),
-                    True{}, nanobend.MAny{},
-                    book,
-                    word.Tip{},
-                    0,
-                    nanobend.Fun.ret(g),
-                    Fun.typed.tree(
-                      g,
-                      book,
-                      funs,
-                      nz,
-                      Both.fst(na, argt, y),
-                      Both.fst(A, B, got)
-                    ),
-                    (
-                      {==},
-                      (
-                        Unit{},
+                    lb,
+                    arg(f, g, own, w),
+                    under,
+                    P,
+                    Run.gives.map(
+                      nanobend.Term.run(
+                        p,
+                        tree,
+                        lb,
+                        arg(f, g, own, w),
+                        under,
+                        True{},
+                        nanobend.MAny{}
+                      ),
+                      R,
+                      P,
+                      Term.run.has(
+                        p,
+                        tree,
+                        Con{nanobend.Fun.arg(g), Nil{}},
+                        lb,
+                        arg(f, g, own, w),
+                        under,
+                        True{},
+                        nanobend.MAny{},
+                        book,
+                        word.Tip{},
+                        0,
+                        nanobend.Fun.ret(g),
+                        Fun.typed.tree(
+                          g,
+                          book,
+                          funs,
+                          nz,
+                          Both.fst(na, argt, y),
+                          Both.fst(A, B, got)
+                        ),
                         (
-                          Val.entered.is(
-                            book,
-                            nanobend.Fun.arg(g),
-                            v,
-                            nanobend.Frame.shape(f, x),
-                            hv
-                          ),
-                          Unit{}
-                        )
+                          {==},
+                          (
+                            Unit{},
+                            (
+                              Val.entered.is(
+                                book, nanobend.Fun.arg(g), v, shape, hv
+                              ),
+                              Unit{}
+                            )
+                          )
+                        ),
+                        Both.snd(A, B, got)
+                      ),
+                      z => h => Typ.alike.has(
+                        book, nanobend.Fun.ret(g), typ, z, al, h
                       )
-                    ),
-                    Both.snd(A, B, got)
-                  ),
-                  z => h => Typ.alike.has(
-                    book, nanobend.Fun.ret(g), typ, z, al, h
+                    )
                   )
                 )
               )
-            )
           )
         )
       )(one)
     case 1n+p nanobend.Num{at, x} todo f:
       Run.gives.ret(1n, nanobend.VNum{x}, Val.is(book, typ), ty)
     case 1n+p nanobend.Opr{at, +o, +a, +b} todo f:
+      +la = nanobend.Lay.a(l)
+      +lb = nanobend.Lay.b(l)
       Term.run.opr.gives(
         o,
-        nanobend.Term.is_num(b)
-          || (nanobend.Term.is_var(a) && nanobend.Term.is_code(b)),
-        nanobend.Term.run(gas, a, f, False{}, nanobend.MAny{}),
-        nanobend.Term.run(gas, b, f, False{}, nanobend.MAny{}),
+        nanobend.Term.run(gas, a, la, f, deep, False{}, nanobend.MAny{}),
+        nanobend.Term.run(gas, b, lb, f, deep, False{}, nanobend.MAny{}),
         Val.is(book, typ),
-        Run.gives.any(nanobend.Term.run(gas, a, f, False{}, nanobend.MAny{})),
-        Run.gives.any(nanobend.Term.run(gas, b, f, False{}, nanobend.MAny{})),
+        Run.gives.any(
+          nanobend.Term.run(gas, a, la, f, deep, False{}, nanobend.MAny{})
+        ),
+        Run.gives.any(
+          nanobend.Term.run(gas, b, lb, f, deep, False{}, nanobend.MAny{})
+        ),
         x => y => Oper.apply.has(
           book, o, nanobend.Val.numb(x), nanobend.Val.numb(y), typ, ty
         )
       )
     case 1n+p nanobend.Lam{at, x, a, b} Nil{} f:
       -u = {nanobend.Lam{at, x, a, b} : nanobend.Term}
-      -G = Run.gives(nanobend.Term.run(gas, u, f, last, m), Val.is(book, typ))
+      -G = Run.gives(
+        nanobend.Term.run(gas, u, l, f, deep, last, m), Val.is(book, typ)
+      )
       Empty.absurd(G, ty)
     case 1n+p nanobend.Lam{at, x, +a, b} Con{s, +rest} nanobend.Frame{
-      name, +funs, +vals, +size, +td
+      name, +funs, +lays, +code, +vals, +size, +td
     }:
       (+en, (fv, (hs, ft))) = fit
       -V = nanobend.Val
+      +la = nanobend.Lay.a(l)
       +g = {
         nanobend.Frame{
           name,
           funs,
+          lays,
+          code,
           word.Tab.set(V, vals, size, nanobend.Val.a(td)),
           (size + 1 : U32),
-          nanobend.Val.b(td),
+          nanobend.Val.b(td)
         }
         : nanobend.Frame
       }
       Run.gives.pay(
         1n,
-        nanobend.Term.run(gas, a, g, True{}, nanobend.MAny{}),
+        nanobend.Term.run(gas, a, la, g, deep, True{}, nanobend.MAny{}),
         Val.is(book, typ),
         Term.run.has(
           gas,
           a,
           rest,
+          la,
           g,
-          True{}, nanobend.MAny{},
+          deep,
+          True{},
+          nanobend.MAny{},
           book,
           word.Tab.set(U32, vars, n, s),
           (n + 1 : U32),
@@ -23761,36 +25285,43 @@ def Term.run.has(
       )
     case 1n+p nanobend.Uni{at, a} Nil{} f:
       -u = {nanobend.Uni{at, a} : nanobend.Term}
-      -G = Run.gives(nanobend.Term.run(gas, u, f, last, m), Val.is(book, typ))
+      -G = Run.gives(
+        nanobend.Term.run(gas, u, l, f, deep, last, m), Val.is(book, typ)
+      )
       Empty.absurd(G, ty)
     case 1n+p nanobend.Uni{at, +a} Con{s, +rest} nanobend.Frame{
-      name, +funs, +vals, +size, +td
+      name, +funs, +lays, +code, +vals, +size, +td
     }:
       (en, (fv, (hs, ft))) = fit
+      +la = nanobend.Lay.a(l)
       +g = {
-        nanobend.Frame{name, funs, vals, size, nanobend.Val.b(td)}
+        nanobend.Frame{name, funs, lays, code, vals, size, nanobend.Val.b(td)}
         : nanobend.Frame
       }
       Run.gives.pay(
         1n,
-        nanobend.Term.run(gas, a, g, True{}, nanobend.MAny{}),
+        nanobend.Term.run(gas, a, la, g, deep, True{}, nanobend.MAny{}),
         Val.is(book, typ),
         Term.run.has(
-          gas, a, rest, g, True{}, nanobend.MAny{}, book, vars, n, typ, ty,
+          gas, a, rest, la, g, deep, True{}, nanobend.MAny{}, book, vars, n,
+          typ, ty,
           (en, (fv, ft)),
           env
         )
       )
     case 1n+p nanobend.Get{at, a} Nil{} f:
       -u = {nanobend.Get{at, a} : nanobend.Term}
-      -G = Run.gives(nanobend.Term.run(gas, u, f, last, m), Val.is(book, typ))
+      -G = Run.gives(
+        nanobend.Term.run(gas, u, l, f, deep, last, m), Val.is(book, typ)
+      )
       Empty.absurd(G, ty)
     case 1n+p nanobend.Get{at, +a} Con{s, +rest} nanobend.Frame{
-      name, +funs, +vals, +size, +td
+      name, +funs, +lays, +code, +vals, +size, +td
     }:
       (ha, ta) = ty
       (en, (fv, (hs, ft))) = fit
       +form = laws.Book.form(book, s)
+      +la = nanobend.Lay.a(l)
       +v = nanobend.Val.a(td)
       -A = {
         True{}
@@ -23807,32 +25338,37 @@ def Term.run.has(
         nanobend.Frame{
           name,
           funs,
+          lays,
+          code,
           vals,
           size,
           nanobend.Val.pair(
             nanobend.Val.a(v),
             nanobend.Val.pair(nanobend.Val.b(v), nanobend.Val.b(td))
-          ),
+          )
         }
         : nanobend.Frame
       }
       Run.gives.pay(
-        1n+nanobend.Val.open_work(v),
+        2n+nanobend.Val.open_work(v),
         Step.far(
           nanobend.Val.cell(v),
-          nanobend.Term.run(gas, a, g, True{}, nanobend.MAny{})
+          nanobend.Term.run(gas, a, la, g, deep, True{}, nanobend.MAny{})
         ),
         Val.is(book, typ),
         Run.gives.far(
           nanobend.Val.cell(v),
-          nanobend.Term.run(gas, a, g, True{}, nanobend.MAny{}),
+          nanobend.Term.run(gas, a, la, g, deep, True{}, nanobend.MAny{}),
           Val.is(book, typ),
           Term.run.has(
             gas,
             a,
             Typ.two(form, rest),
+            la,
             g,
-            True{}, nanobend.MAny{},
+            deep,
+            True{},
+            nanobend.MAny{},
             book,
             vars,
             n,
@@ -23851,25 +25387,31 @@ def Term.run.has(
       )
     case 1n+p nanobend.Mat{at, a, b} Nil{} f:
       -u = {nanobend.Mat{at, a, b} : nanobend.Term}
-      -G = Run.gives(nanobend.Term.run(gas, u, f, last, m), Val.is(book, typ))
+      -G = Run.gives(
+        nanobend.Term.run(gas, u, l, f, deep, last, m), Val.is(book, typ)
+      )
       Empty.absurd(G, ty)
     case 1n+p nanobend.Mat{at, +a, +b} Con{s, +rest} nanobend.Frame{
-      +name, +funs, +vals, +size, +td
+      +name, +funs, +lays, +code, +vals, +size, +td
     }:
       (hm, (arm, arn)) = ty
       (+en, (+fv, (hs, +ft))) = fit
       -P = Val.is(book, typ)
       +form = laws.Book.form(book, s)
+      +la = nanobend.Lay.a(l)
+      +lb = nanobend.Lay.b(l)
       +v = nanobend.Val.a(td)
       +g = {
         nanobend.Frame{
           name,
           funs,
+          lays,
+          code,
           vals,
           size,
           nanobend.Val.pair(
             nanobend.Val.a(nanobend.Val.a(td)), nanobend.Val.b(td)
-          ),
+          )
         }
         : nanobend.Frame
       }
@@ -23893,7 +25435,7 @@ def Term.run.has(
         w => either(
           nanobend.Term.is_non(Bool.pick(nanobend.Term, w, b, a)),
           halt(w),
-          either(w, later(gas, b, g), later(gas, a, g))
+          either(w, later(gas, b, lb, g, deep), later(gas, a, la, g, deep))
         )
         : Bool -> Step()
       }
@@ -23908,8 +25450,12 @@ def Term.run.has(
       +cell = Bool.pick(
         nanobend.Cell, gone, nanobend.CBare{}, nanobend.Val.cell(v)
       )
+      read = Nat.add(nanobend.Val.peel_work(v), nanobend.Val.box_work(v))
+      far = Bool.pick(
+        Nat, nanobend.Lay.arm(l, nanobend.Val.x(v)), nanobend.FAR_WORK(), 0n
+      )
       Run.gives.pay(
-        1n+Bool.pick(Nat, gone, 0n, nanobend.Val.peel_work(v)),
+        Nat.add(5n+Bool.pick(Nat, gone, 0n, read), far),
         Step.far(cell, M(nanobend.Val.x(v))),
         P,
         Run.gives.far(cell, M(nanobend.Val.x(v)), P, Bool.case(
@@ -23919,20 +25465,25 @@ def Term.run.has(
             nanobend.Term.is_non(b),
             c => Bool.pick(Data, c, Unit, tb) ->
               Run.gives(
-                either(c, halt(True{}), later(gas, b, g)), P
+                either(c, halt(True{}), later(gas, b, lb, g, deep)), P
               ),
             k => u => R.fail.gives(nanobend.Term.run.halt(name, True{}), P),
             k => y => Run.gives.later(
               gas,
               b,
+              lb,
               g,
+              deep,
               P,
               Term.run.has(
                 gas,
                 b,
                 Con{nanobend.Typ.b(form), rest},
+                lb,
                 g,
-                True{}, nanobend.MAny{},
+                deep,
+                True{},
+                nanobend.MAny{},
                 book,
                 vars,
                 n,
@@ -23947,20 +25498,25 @@ def Term.run.has(
             nanobend.Term.is_non(a),
             c => Bool.pick(Data, c, Unit, ta) ->
               Run.gives(
-                either(c, halt(False{}), later(gas, a, g)), P
+                either(c, halt(False{}), later(gas, a, la, g, deep)), P
               ),
             k => u => R.fail.gives(nanobend.Term.run.halt(name, False{}), P),
             k => y => Run.gives.later(
               gas,
               a,
+              la,
               g,
+              deep,
               P,
               Term.run.has(
                 gas,
                 a,
                 Con{nanobend.Typ.a(form), rest},
+                la,
                 g,
-                True{}, nanobend.MAny{},
+                deep,
+                True{},
+                nanobend.MAny{},
                 book,
                 vars,
                 n,
@@ -24502,10 +26058,10 @@ def Funs.typed.in.load(
         )
       )
     case word.Bin{
-      Some{nanobend.Fun{+name, +arg, +ret, +tree, None{}, +k}}, lo, hi
+      Some{nanobend.Fun{+name, +arg, +ret, +tree, +shape, None{}, +k}}, lo, hi
     }:
       (ft, (l, r)) = fs
-      +g = {nanobend.Fun{name, arg, ret, tree, None{}, k} : nanobend.Fun}
+      +g = {nanobend.Fun{name, arg, ret, tree, shape, None{}, k} : nanobend.Fun}
       (
         Fun.typed.load(g, book, text, kept, home, e, ft),
         (
@@ -24514,10 +26070,12 @@ def Funs.typed.in.load(
         )
       )
     case word.Bin{
-      Some{nanobend.Fun{+name, +arg, +ret, +tree, Some{+h}, +k}}, lo, hi
+      Some{nanobend.Fun{+name, +arg, +ret, +tree, +shape, Some{+h}, +k}}, lo, hi
     }:
       ((ft, fh), (l, r)) = fs
-      +g = {nanobend.Fun{name, arg, ret, tree, Some{h}, k} : nanobend.Fun}
+      +g = {
+        nanobend.Fun{name, arg, ret, tree, shape, Some{h}, k} : nanobend.Fun
+      }
       (
         (
           Fun.typed.load(g, book, text, kept, home, e, ft),
@@ -28800,9 +30358,9 @@ def Book.defs(book: nanobend.Book) -> word.Tab<nanobend.Def>:
 # Whether a function is another file's.
 def Fun.is_some(f: nanobend.Fun) -> Bool:
   match f:
-    case nanobend.Fun{name, arg, ret, tree, None{}, entry}:
+    case nanobend.Fun{name, arg, ret, tree, shape, None{}, entry}:
       False{}
-    case nanobend.Fun{name, arg, ret, tree, Some{h}, entry}:
+    case nanobend.Fun{name, arg, ret, tree, shape, Some{h}, entry}:
       True{}
 
 # The type ty, the entry of the number t, is sound where the types'
@@ -31636,11 +33194,15 @@ def K.form(
   g: nanobend.Fun
 ) -> Data:
   match g:
-    case nanobend.Fun{+name, +arg, +ret, +tree, None{}, +entry}:
-      +f = {nanobend.Fun{name, arg, ret, tree, None{}, entry} : nanobend.Fun}
+    case nanobend.Fun{+name, +arg, +ret, +tree, +shape, None{}, +entry}:
+      +f = {
+        nanobend.Fun{name, arg, ret, tree, shape, None{}, entry} : nanobend.Fun
+      }
       Bool.pick(Data, U32.is_zero(ret), Unit, K.own(pen, nm, funs, x, f))
-    case nanobend.Fun{+name, +arg, +ret, +tree, Some{+h}, +entry}:
-      +f = {nanobend.Fun{name, arg, ret, tree, Some{h}, entry} : nanobend.Fun}
+    case nanobend.Fun{+name, +arg, +ret, +tree, +shape, Some{+h}, +entry}:
+      +f = {
+        nanobend.Fun{name, arg, ret, tree, shape, Some{h}, entry} : nanobend.Fun
+      }
       K.bk(given, nm, x, f)
 
 # What the functions' table says of the function g of the name x.
@@ -35899,11 +37461,11 @@ def Fs.booked.same(
 ) -> {d == g2 : nanobend.Fun}:
   match nm d:
     case nanobend.Names{ids, tab, len} nanobend.Fun{
-      name, arg, ret, tree, None{}, entry
+      name, arg, ret, tree, shape, None{}, entry
     }:
       -B = Bool
       -F = nanobend.Fun
-      -f = {nanobend.Fun{name, arg, ret, tree, None{}, entry} : F}
+      -f = {nanobend.Fun{name, arg, ret, tree, shape, None{}, entry} : F}
       Fs.booked.own(
         pen, tab, len, funs, x, o, f, g2, exo, at,
         (
@@ -35917,11 +37479,11 @@ def Fs.booked.same(
         )
       )
     case nanobend.Names{ids, tab, len} nanobend.Fun{
-      name, arg, ret, tree, Some{h}, entry
+      name, arg, ret, tree, shape, Some{h}, entry
     }:
       (link, (under, ready)) = form
       -F = nanobend.Fun
-      -f = {nanobend.Fun{name, arg, ret, tree, Some{h}, entry} : F}
+      -f = {nanobend.Fun{name, arg, ret, tree, shape, Some{h}, entry} : F}
       -nm0 = {nanobend.Names{ids, tab, len} : nanobend.Names}
       Equal.trans(
         F,
@@ -36417,9 +37979,11 @@ def K.upN.at(
   k: K(given, pen, nanobend.Names{ids, tab, len}, funs, x, d)
 ) -> K(given, pen, nanobend.Names{ids2, tab2, len2}, funs, x, d):
   match d:
-    case nanobend.Fun{+name, +arg, +ret, +tree, None{}, +entry}:
+    case nanobend.Fun{+name, +arg, +ret, +tree, +shape, None{}, +entry}:
       (wise, form) = k
-      +f = {nanobend.Fun{name, arg, ret, tree, None{}, entry} : nanobend.Fun}
+      +f = {
+        nanobend.Fun{name, arg, ret, tree, shape, None{}, entry} : nanobend.Fun
+      }
       (
         wise,
         Pick.map2(
@@ -36446,11 +38010,13 @@ def K.upN.at(
           form
         )
       )
-    case nanobend.Fun{+name, +arg, +ret, +tree, Some{+h}, +entry}:
+    case nanobend.Fun{+name, +arg, +ret, +tree, +shape, Some{+h}, +entry}:
       (kd, le) = ext
       (wise, (+link, (+under, ready))) = k
       -F = nanobend.Fun
-      +f = {nanobend.Fun{name, arg, ret, tree, Some{h}, entry} : nanobend.Fun}
+      +f = {
+        nanobend.Fun{name, arg, ret, tree, shape, Some{h}, entry} : nanobend.Fun
+      }
       (
         wise,
         (
@@ -36664,9 +38230,11 @@ def K.upF.at(
   k: K(given, pen, nm, funs, x, d)
 ) -> K(given, pen, nm, funs2, x, d):
   match d:
-    case nanobend.Fun{+name, +arg, +ret, +tree, None{}, +entry}:
+    case nanobend.Fun{+name, +arg, +ret, +tree, +shape, None{}, +entry}:
       (wise, form) = k
-      +f = {nanobend.Fun{name, arg, ret, tree, None{}, entry} : nanobend.Fun}
+      +f = {
+        nanobend.Fun{name, arg, ret, tree, shape, None{}, entry} : nanobend.Fun
+      }
       (
         wise,
         Pick.map2(
@@ -36680,7 +38248,7 @@ def K.upF.at(
           form
         )
       )
-    case nanobend.Fun{name, arg, ret, tree, Some{h}, entry}:
+    case nanobend.Fun{name, arg, ret, tree, shape, Some{h}, entry}:
       k
 
 def K.upF.go(
@@ -37038,8 +38606,9 @@ def K.booked.none(
   -arg: U32,
   +ret: U32,
   -tree: nanobend.Term,
+  -shape: nanobend.Mask,
   -entry: U32,
-  ws: Fun.wise(nanobend.Fun{name, arg, ret, tree, None{}, entry}),
+  ws: Fun.wise(nanobend.Fun{name, arg, ret, tree, shape, None{}, entry}),
   sh: Or.true(False{}, U32.is_zero(ret))
 ) -> K(
   given,
@@ -37047,14 +38616,18 @@ def K.booked.none(
   nm,
   funs,
   x,
-  nanobend.Fun{name, arg, ret, tree, None{}, entry}
+  nanobend.Fun{name, arg, ret, tree, shape, None{}, entry}
 ):
   match sh:
     case Inl{e}:
-      -f = {nanobend.Fun{name, arg, ret, tree, None{}, entry} : nanobend.Fun}
+      -f = {
+        nanobend.Fun{name, arg, ret, tree, shape, None{}, entry} : nanobend.Fun
+      }
       Empty.absurd(K(given, pen, nm, funs, x, f), Bool.differ(e))
     case Inr{z}:
-      -f = {nanobend.Fun{name, arg, ret, tree, None{}, entry} : nanobend.Fun}
+      -f = {
+        nanobend.Fun{name, arg, ret, tree, shape, None{}, entry} : nanobend.Fun
+      }
       (
         ws,
         (
@@ -37085,11 +38658,12 @@ def K.booked(
   }
 ) -> K(given, pen, nm, funs, x, nanobend.Fun.booked(f, v, alias)):
   match f alias:
-    case nanobend.Fun{name, arg, +ret, tree, None{}, entry} False{}:
+    case nanobend.Fun{name, arg, +ret, tree, shape, None{}, entry} False{}:
       K.booked.none(
-        given, pen, nm, funs, x, name, arg, ret, tree, (v + 1 : U32), ws, sh
+        given, pen, nm, funs, x, name, arg, ret, tree, shape, (v + 1 : U32), ws,
+        sh
       )
-    case nanobend.Fun{name, arg, +ret, tree, None{}, entry} True{}:
+    case nanobend.Fun{name, arg, +ret, tree, shape, None{}, entry} True{}:
       K.booked.none(
         given,
         pen,
@@ -37100,13 +38674,14 @@ def K.booked(
         arg,
         ret,
         tree,
+        shape,
         entry,
         ws,
         sh
       )
-    case nanobend.Fun{name, arg, ret, tree, Some{h}, entry} False{}:
+    case nanobend.Fun{name, arg, ret, tree, shape, Some{h}, entry} False{}:
       (ws, (link, (under, rd)))
-    case nanobend.Fun{name, arg, ret, tree, Some{h}, entry} True{}:
+    case nanobend.Fun{name, arg, ret, tree, shape, Some{h}, entry} True{}:
       (ws, (link, (under, rd)))
 
 # What the functions and the entries add, after a name of the Book is
@@ -38561,9 +40136,11 @@ def K.pen.at(
   k: K(given, 0, nanobend.Names{ids, tab, len}, funs, o, d)
 ) -> K(given, x, nanobend.Names{ids, tab, len}, funs, o, d):
   match d:
-    case nanobend.Fun{+name, +arg, +ret, +tree, None{}, +entry}:
+    case nanobend.Fun{+name, +arg, +ret, +tree, +shape, None{}, +entry}:
       (wise, form) = k
-      +f = {nanobend.Fun{name, arg, ret, tree, None{}, entry} : nanobend.Fun}
+      +f = {
+        nanobend.Fun{name, arg, ret, tree, shape, None{}, entry} : nanobend.Fun
+      }
       (
         wise,
         Pick.map2(
@@ -38577,7 +40154,7 @@ def K.pen.at(
           form
         )
       )
-    case nanobend.Fun{name, arg, ret, tree, Some{h}, entry}:
+    case nanobend.Fun{name, arg, ret, tree, shape, Some{h}, entry}:
       k
 
 def K.pen.go(
@@ -38780,9 +40357,11 @@ def K.unpen.at(
   s: Fun.at(funs, o, d, K(given, x, nm, funs, o, d))
 ) -> K(given, 0, nm, funs, o, d):
   match d:
-    case nanobend.Fun{+name, +arg, +ret, +tree, None{}, +entry}:
+    case nanobend.Fun{+name, +arg, +ret, +tree, +shape, None{}, +entry}:
       (se, (wise, form)) = s
-      +f = {nanobend.Fun{name, arg, ret, tree, None{}, entry} : nanobend.Fun}
+      +f = {
+        nanobend.Fun{name, arg, ret, tree, shape, None{}, entry} : nanobend.Fun
+      }
       (
         wise,
         Pick.map2(
@@ -38796,7 +40375,7 @@ def K.unpen.at(
           form
         )
       )
-    case nanobend.Fun{name, arg, ret, tree, Some{h}, entry}:
+    case nanobend.Fun{name, arg, ret, tree, shape, Some{h}, entry}:
       (se, k) = s
       k
 
@@ -39361,7 +40940,9 @@ def More4.set1.go(
       nanobend.Fun,
       fs,
       x,
-      nanobend.Fun{name, arg, ret, nanobend.Non{}, None{}, entry}
+      nanobend.Fun{
+        name, arg, ret, nanobend.Non{}, nanobend.MAny{}, None{}, entry
+      }
     ),
     sm
   }
@@ -39370,7 +40951,9 @@ def More4.set1.go(
   (+pl, op) = pr
   -F = nanobend.Fun
   -B = Bool
-  +g1 = {nanobend.Fun{name, arg, ret, nanobend.Non{}, None{}, entry} : F}
+  +g1 = {nanobend.Fun{
+    name, arg, ret, nanobend.Non{}, nanobend.MAny{}, None{}, entry
+  } : F}
   +fs2 = word.Tab.set(nanobend.Fun, fs, x, g1)
   +extw = ExtW.set.go(
     fs, Nil{}, fs, x, g1,
@@ -39471,7 +41054,9 @@ def More4.set1(
       nanobend.Fun,
       fs,
       x,
-      nanobend.Fun{name, arg, ret, nanobend.Non{}, None{}, entry}
+      nanobend.Fun{
+        name, arg, ret, nanobend.Non{}, nanobend.MAny{}, None{}, entry
+      }
     ),
     sm
   }
@@ -41434,9 +43019,9 @@ def Fun.booked.fine(
   fine: Fun.fine(len, f)
 ) -> Fun.fine(len, nanobend.Fun.booked(f, v, alias)):
   match f alias:
-    case nanobend.Fun{name, arg, ret, tree, book, entry} False{}:
+    case nanobend.Fun{name, arg, ret, tree, shape, book, entry} False{}:
       fine
-    case nanobend.Fun{name, arg, ret, tree, book, entry} True{}:
+    case nanobend.Fun{name, arg, ret, tree, shape, book, entry} True{}:
       fine
 
 # An alias set leaves what holds of the Book.
@@ -43947,24 +45532,27 @@ def Con.ment.none(
   +arg: U32,
   +ret: U32,
   +tree: nanobend.Term,
+  +shape: nanobend.Mask,
   -entry: U32,
   wh: {
     True{}
     == Bool.and(Bool.not(nanobend.Term.is_non(tree)), U32.is_zero(arg))
     : Bool
   },
-  wise: Fun.wise(nanobend.Fun{name, arg, ret, tree, None{}, entry}),
+  wise: Fun.wise(nanobend.Fun{name, arg, ret, tree, shape, None{}, entry}),
   form: Bool.pick(
     Data,
     U32.is_zero(ret),
     Unit,
-    K.own(pen, nm, fs, x, nanobend.Fun{name, arg, ret, tree, None{}, entry})
+    K.own(
+      pen, nm, fs, x, nanobend.Fun{name, arg, ret, tree, shape, None{}, entry}
+    )
   )
 ) -> Mn.at(
-  nanobend.Fun{name, arg, ret, tree, None{}, entry}, tree, Tf(fs, tree)
+  nanobend.Fun{name, arg, ret, tree, shape, None{}, entry}, tree, Tf(fs, tree)
 ):
   -B = Bool
-  -f = {nanobend.Fun{name, arg, ret, tree, None{}, entry} : nanobend.Fun}
+  -f = {nanobend.Fun{name, arg, ret, tree, shape, None{}, entry} : nanobend.Fun}
   -WN = {True{} == Bool.not(nanobend.Term.is_non(tree)) : B}
   -WZ = {True{} == U32.is_zero(arg) : B}
   +sp = And.split(Bool.not(nanobend.Term.is_non(tree)), U32.is_zero(arg), wh)
@@ -44016,10 +45604,12 @@ def Con.ment(
   k: K(given, pen, nm, fs, x, f0)
 ) -> Mn.at(f0, nanobend.Fun.tree(f0), Tf(fs, nanobend.Fun.tree(f0))):
   match f0:
-    case nanobend.Fun{name, +arg, +ret, +tree, None{}, entry}:
+    case nanobend.Fun{name, +arg, +ret, +tree, +shape, None{}, entry}:
       (wise, form) = k
-      Con.ment.none(pen, nm, fs, x, name, arg, ret, tree, entry, wh, wise, form)
-    case nanobend.Fun{name, +arg, +ret, +tree, Some{h}, entry}:
+      Con.ment.none(
+        pen, nm, fs, x, name, arg, ret, tree, shape, entry, wh, wise, form
+      )
+    case nanobend.Fun{name, +arg, +ret, +tree, +shape, Some{h}, entry}:
       (wise, form) = k
       -B = Bool
       -WN = {True{} == Bool.not(nanobend.Term.is_non(tree)) : B}
@@ -50121,14 +51711,16 @@ def Ps.set1.go(
   ) & (
     Fun.fine(
       nanobend.Book.types_len(nanobend.Load.book(s)),
-      nanobend.Fun{name, arg, ret, nanobend.Non{}, None{}, entry}
+      nanobend.Fun{
+        name, arg, ret, nanobend.Non{}, nanobend.MAny{}, None{}, entry
+      }
     ) & {False{} == U32.is_zero(x) : Bool}
   )
 ) -> Out.holds(
   Unit,
   nanobend.P.set_fun(
     x,
-    nanobend.Fun{name, arg, ret, nanobend.Non{}, None{}, entry}
+    nanobend.Fun{name, arg, ret, nanobend.Non{}, nanobend.MAny{}, None{}, entry}
   )(s),
   u => z => Parse.inv(given, n, k, kn, Ghost{St.none(), x, 0, Nil{}}, cs, z)
 ):
@@ -50162,6 +51754,7 @@ def Ps.set1.go(
                       arg,
                       ret,
                       nanobend.Non{},
+                      nanobend.MAny{},
                       None{},
                       entry
                     },
@@ -50203,6 +51796,7 @@ def Set2(
   +arg: U32,
   +ret: U32,
   +tree: nanobend.Term,
+  +shape: nanobend.Mask,
   +entry: U32,
   s: nanobend.Load
 ) -> Data:
@@ -50211,7 +51805,7 @@ def Set2(
   -three = +Sigma<{False{} == U32.is_zero(ret) : B}, _ => tq>
   -two = +Sigma<{False{} == U32.is_zero(x) : B}, _ => three>
   -tl = nanobend.Book.types_len(nanobend.Load.book(s))
-  -fine = Fun.fine(tl, nanobend.Fun{name, arg, ret, tree, None{}, entry})
+  -fine = Fun.fine(tl, nanobend.Fun{name, arg, ret, tree, shape, None{}, entry})
   +Sigma<fine, _ => two>
 
 # The second write: the function with its tree; no name is at hand.
@@ -50226,6 +51820,7 @@ def Ps.set2.go(
   +arg: U32,
   +ret: U32,
   +tree: nanobend.Term,
+  +shape: nanobend.Mask,
   +entry: U32,
   s: nanobend.Load,
   h: Parse.inv(
@@ -50236,10 +51831,12 @@ def Ps.set2.go(
     Ghost{St.none(), x, 0, Nil{}},
     cs,
     s
-  ) & Set2(x, name, arg, ret, tree, entry, s)
+  ) & Set2(x, name, arg, ret, tree, shape, entry, s)
 ) -> Out.holds(
   Unit,
-  nanobend.P.set_fun(x, nanobend.Fun{name, arg, ret, tree, None{}, entry})(s),
+  nanobend.P.set_fun(
+    x, nanobend.Fun{name, arg, ret, tree, shape, None{}, entry}
+  )(s),
   u => z => Parse.inv(
     given,
     n,
@@ -50255,7 +51852,7 @@ def Ps.set2.go(
       nanobend.Page.funs(nanobend.Load.page(z)),
       x
     )
-    == nanobend.Fun{name, arg, ret, tree, None{}, entry}
+    == nanobend.Fun{name, arg, ret, tree, shape, None{}, entry}
     : nanobend.Fun
   }
 ):
@@ -50274,7 +51871,7 @@ def Ps.set2.go(
       ) = h
       -F = nanobend.Fun
       -B = Bool
-      +g2 = {nanobend.Fun{name, arg, ret, tree, None{}, entry} : F}
+      +g2 = {nanobend.Fun{name, arg, ret, tree, shape, None{}, entry} : F}
       +fs2 = word.Tab.set(nanobend.Fun, fs, x, g2)
       ((
         (
@@ -51069,9 +52666,11 @@ def Kf.alias(
 # them: to says whether it has an argument's type, a, before its
 # result's, r.
 def Df.f2(
-  text: String, to: Bool, a: U32, r: U32, t: nanobend.Term
+  text: String, to: Bool, a: U32, r: U32, +t: nanobend.Term
 ) -> nanobend.Fun:
-  nanobend.Fun{text, Bool.pick(U32, to, a, 0), r, t, None{}, 0}
+  nanobend.Fun{
+    text, Bool.pick(U32, to, a, 0), r, t, nanobend.Term.shape(t), None{}, 0
+  }
 
 def Df.d(
   +text: String, +to: Bool, +a: U32, +r: U32, t: nanobend.Term
@@ -51360,7 +52959,7 @@ def Dn.set.at(
     given, n, k, kn, Con{
       r,
       Con{a, cs}
-    }, x, text, Bool.pick(U32, to, a, 0), r, t, 0, s,
+    }, x, text, Bool.pick(U32, to, a, 0), r, t, nanobend.Term.shape(t), 0, s,
     (inv, ((lr, arg), (nzx, (nzr, tq))))
   )
 
@@ -61915,11 +63514,13 @@ def Own.says.k(
 ) -> Own.says(nm, fs, x, g):
   match nm g:
     case nanobend.Names{ids, tab, len} nanobend.Fun{
-      name, arg, ret, tree, None{}, entry
+      name, arg, ret, tree, shape, None{}, entry
     }:
       (wise, form) = k
       -B = Bool
-      -f = {nanobend.Fun{name, arg, ret, tree, None{}, entry} : nanobend.Fun}
+      -f = {
+        nanobend.Fun{name, arg, ret, tree, shape, None{}, entry} : nanobend.Fun
+      }
       Own.says.own(
         ids, tab, len, fs, x, f,
         (
@@ -61935,9 +63536,11 @@ def Own.says.k(
         )
       )
     case nanobend.Names{ids, tab, len} nanobend.Fun{
-      name, arg, ret, tree, Some{h}, entry
+      name, arg, ret, tree, shape, Some{h}, entry
     }:
-      -f = {nanobend.Fun{name, arg, ret, tree, Some{h}, entry} : nanobend.Fun}
+      -f = {
+        nanobend.Fun{name, arg, ret, tree, shape, Some{h}, entry} : nanobend.Fun
+      }
       Empty.absurd(
         Own.says(nanobend.Names{ids, tab, len}, fs, x, f),
         Bool.differ(own)
@@ -62895,9 +64498,9 @@ def Fun.own.home(
   own: {True{} == nanobend.Fun.is_own(g) : Bool}
 ) -> {funs == nanobend.Fun.home(g, funs) : word.Tab<nanobend.Fun>}:
   match g:
-    case nanobend.Fun{name, arg, ret, tree, None{}, entry}:
+    case nanobend.Fun{name, arg, ret, tree, shape, None{}, entry}:
       {==}
-    case nanobend.Fun{name, arg, ret, tree, Some{h}, entry}:
+    case nanobend.Fun{name, arg, ret, tree, shape, Some{h}, entry}:
       -T = word.Tab<nanobend.Fun>
       Empty.absurd({funs == h : T}, Bool.differ(own))
 
@@ -63724,6 +65327,7 @@ def Own.typed.at(
   -arg: U32,
   -ret: U32,
   -tree: nanobend.Term,
+  -shape: nanobend.Mask,
   -entry: U32,
   +x: U32,
   +w: World,
@@ -63738,14 +65342,14 @@ def Own.typed.at(
   ),
   nz: {False{} == U32.is_zero(ret) : Bool},
   +eg: {
-    nanobend.Fun{name, arg, ret, tree, None{}, entry}
+    nanobend.Fun{name, arg, ret, tree, shape, None{}, entry}
     == word.Tab.get(nanobend.Fun, nanobend.Fun.none(), World.funs(w), x)
     : nanobend.Fun
   },
   f: Own.facts(w, k, x)
-) -> Own.goal(w, nanobend.Fun{name, arg, ret, tree, None{}, entry}):
+) -> Own.goal(w, nanobend.Fun{name, arg, ret, tree, shape, None{}, entry}):
   -F = nanobend.Fun
-  -g = {nanobend.Fun{name, arg, ret, tree, None{}, entry} : F}
+  -g = {nanobend.Fun{name, arg, ret, tree, shape, None{}, entry} : F}
   -g2 = word.Tab.get(nanobend.Fun, nanobend.Fun.none(), World.funs(w), x)
   Equal.move(
     F,
@@ -63787,10 +65391,11 @@ def Own.known(
   arg: U32,
   ret: U32,
   tree: nanobend.Term,
+  shape: nanobend.Mask,
   entry: U32
 ) -> Data:
   -eg = {
-    nanobend.Fun{name, arg, ret, tree, None{}, entry}
+    nanobend.Fun{name, arg, ret, tree, shape, None{}, entry}
     == word.Tab.get(nanobend.Fun, nanobend.Fun.none(), World.funs(w), x)
     : nanobend.Fun
   }
@@ -63802,11 +65407,13 @@ def Own.known(
 # so are its file's functions.
 def Fun.known(+w: World, +k: Nat, +x: U32, g: nanobend.Fun) -> Data:
   match g:
-    case nanobend.Fun{name, arg, +ret, tree, None{}, entry}:
-      own = Own.known(w, k, x, name, arg, ret, tree, entry)
+    case nanobend.Fun{name, arg, +ret, tree, shape, None{}, entry}:
+      own = Own.known(w, k, x, name, arg, ret, tree, shape, entry)
       Bool.pick(Data, U32.is_zero(ret), Unit, own)
-    case nanobend.Fun{name, arg, ret, tree, Some{+h}, entry}:
-      -g = {nanobend.Fun{name, arg, ret, tree, Some{h}, entry} : nanobend.Fun}
+    case nanobend.Fun{name, arg, ret, tree, shape, Some{+h}, entry}:
+      -g = {
+        nanobend.Fun{name, arg, ret, tree, shape, Some{h}, entry} : nanobend.Fun
+      }
       -own = Fun.typed(g, World.kept(w), World.funs(w))
       +Sigma<own, _ => Funs.typed.in(h, World.kept(w), h)>
 
@@ -63817,6 +65424,7 @@ def Own.typed.if(
   -arg: U32,
   -ret: U32,
   -tree: nanobend.Term,
+  -shape: nanobend.Mask,
   -entry: U32,
   +x: U32,
   +w: World,
@@ -63831,13 +65439,13 @@ def Own.typed.if(
   ),
   ez: {z == U32.is_zero(ret) : Bool},
   kn: Bool.pick(
-    Data, z, Unit, Own.known(w, k, x, name, arg, ret, tree, entry)
+    Data, z, Unit, Own.known(w, k, x, name, arg, ret, tree, shape, entry)
   )
 ) -> Bool.pick(
   Data,
   z,
   Unit,
-  Own.goal(w, nanobend.Fun{name, arg, ret, tree, None{}, entry})
+  Own.goal(w, nanobend.Fun{name, arg, ret, tree, shape, None{}, entry})
 ):
   match z:
     case True{}:
@@ -63849,6 +65457,7 @@ def Own.typed.if(
         arg,
         ret,
         tree,
+        shape,
         entry,
         x,
         w,
@@ -63898,7 +65507,7 @@ def Funs.walk(
         )
       )
     case word.Bin{
-      Some{nanobend.Fun{name, arg, +ret, tree, None{}, entry}}, lo, hi
+      Some{nanobend.Fun{name, arg, +ret, tree, shape, None{}, entry}}, lo, hi
     }:
       ((+o, (path, kn)), (l, r)) = all
       -L = List<&2, Nat>
@@ -63911,6 +65520,7 @@ def Funs.walk(
           arg,
           ret,
           tree,
+          shape,
           entry,
           o,
           w,
@@ -63930,7 +65540,7 @@ def Funs.walk(
         )
       )
     case word.Bin{
-      Some{nanobend.Fun{name, arg, ret, tree, Some{h}, entry}}, lo, hi
+      Some{nanobend.Fun{name, arg, ret, tree, shape, Some{h}, entry}}, lo, hi
     }:
       ((o, (path, kn)), (l, r)) = all
       -L = List<&2, Nat>
@@ -64027,6 +65637,7 @@ def Entry.no(
   -a: U32,
   -r: U32,
   -tree: nanobend.Term,
+  -shape: nanobend.Mask,
   -h: word.Tab<nanobend.Fun>,
   -entry: U32,
   +w: World,
@@ -64035,7 +65646,7 @@ def Entry.no(
     w,
     k,
     nanobend.Def{
-      name, typ, arg, ret, nanobend.Fun{text, a, r, tree, Some{h}, entry}
+      name, typ, arg, ret, nanobend.Fun{text, a, r, tree, shape, Some{h}, entry}
     }
   )
 ) -> Empty:
@@ -64043,7 +65654,7 @@ def Entry.no(
     case Inl{e}:
       (none, sig) = e
       -F = nanobend.Fun
-      -f = {nanobend.Fun{text, a, r, tree, Some{h}, entry} : F}
+      -f = {nanobend.Fun{text, a, r, tree, shape, Some{h}, entry} : F}
       Bool.differ(
         Equal.cong(F, Bool, v => Fun.is_some(v), f, nanobend.Fun.none(), none)
       )
@@ -64062,12 +65673,13 @@ def Entry.ok.none(
   -a: U32,
   -r: U32,
   -tree: nanobend.Term,
+  -shape: nanobend.Mask,
   -entry: U32,
   +w: World,
   whole: Funs.typed(World.kept(w), World.funs(w)),
   e: Def.empty(
     nanobend.Def{
-      name, typ, arg, ret, nanobend.Fun{text, a, r, tree, None{}, entry}
+      name, typ, arg, ret, nanobend.Fun{text, a, r, tree, shape, None{}, entry}
     }
   )
 ) -> Def.ok(
@@ -64077,12 +65689,12 @@ def Entry.ok.none(
     typ,
     arg,
     ret,
-    nanobend.Fun{text, a, r, tree, Some{World.funs(w)}, entry},
+    nanobend.Fun{text, a, r, tree, shape, Some{World.funs(w)}, entry},
   }
 ):
   (+none, (+ea, er)) = e
   -F = nanobend.Fun
-  -f = {nanobend.Fun{text, a, r, tree, None{}, entry} : F}
+  -f = {nanobend.Fun{text, a, r, tree, shape, None{}, entry} : F}
   -z = nanobend.Fun.none()
   (
     (
@@ -64147,6 +65759,7 @@ def Entry.ok.named(
   -a: U32,
   +r: U32,
   -tree: nanobend.Term,
+  -shape: nanobend.Mask,
   -entry: U32,
   +w: World,
   +ok: World.ok(w),
@@ -64163,7 +65776,7 @@ def Entry.ok.named(
     w,
     k,
     nanobend.Def{
-      name, typ, arg, ret, nanobend.Fun{text, a, r, tree, None{}, entry}
+      name, typ, arg, ret, nanobend.Fun{text, a, r, tree, shape, None{}, entry}
     }
   )
 ) -> Def.ok(
@@ -64173,7 +65786,7 @@ def Entry.ok.named(
     typ,
     arg,
     ret,
-    nanobend.Fun{text, a, r, tree, Some{World.funs(w)}, entry},
+    nanobend.Fun{text, a, r, tree, shape, Some{World.funs(w)}, entry},
   }
 ):
   (+x, (eg, (ea, (+er, (own, facts))))) = n
@@ -64186,6 +65799,7 @@ def Entry.ok.named(
           a,
           r,
           tree,
+          shape,
           entry,
           x,
           w,
@@ -64199,7 +65813,7 @@ def Entry.ok.named(
           {==},
           Pick.else(
             U32.is_zero(r),
-            Own.known(w, k, x, text, a, r, tree, entry),
+            Own.known(w, k, x, text, a, r, tree, shape, entry),
             (eg, facts)
           )
         ),
@@ -64228,6 +65842,7 @@ def Entry.ok(
   -a: U32,
   +r: U32,
   -tree: nanobend.Term,
+  -shape: nanobend.Mask,
   -entry: U32,
   +w: World,
   +ok: World.ok(w),
@@ -64244,7 +65859,7 @@ def Entry.ok(
     w,
     k,
     nanobend.Def{
-      name, typ, arg, ret, nanobend.Fun{text, a, r, tree, None{}, entry}
+      name, typ, arg, ret, nanobend.Fun{text, a, r, tree, shape, None{}, entry}
     }
   )
 ) -> Def.ok(
@@ -64254,13 +65869,13 @@ def Entry.ok(
     typ,
     arg,
     ret,
-    nanobend.Fun{text, a, r, tree, Some{World.funs(w)}, entry},
+    nanobend.Fun{text, a, r, tree, shape, Some{World.funs(w)}, entry},
   }
 ):
   match made:
     case Inl{e}:
       Entry.ok.none(
-        name, typ, arg, ret, text, a, r, tree, entry, w, whole, e
+        name, typ, arg, ret, text, a, r, tree, shape, entry, w, whole, e
       )
     case Inr{n}:
       Entry.ok.named(
@@ -64272,6 +65887,7 @@ def Entry.ok(
         a,
         r,
         tree,
+        shape,
         entry,
         w,
         ok,
@@ -64304,7 +65920,7 @@ def Def.made.ok(
 ) -> Def.ok(World.kept(w), nanobend.Def.close(d, World.funs(w))):
   match d:
     case nanobend.Def{
-      name, typ, arg, ret, nanobend.Fun{text, a, +r, tree, None{}, entry}
+      name, typ, arg, ret, nanobend.Fun{text, a, +r, tree, shape, None{}, entry}
     }:
       Entry.ok(
         name,
@@ -64315,6 +65931,7 @@ def Def.made.ok(
         a,
         r,
         tree,
+        shape,
         entry,
         w,
         ok,
@@ -64332,7 +65949,7 @@ def Def.made.ok(
       +typ,
       +arg,
       +ret,
-      nanobend.Fun{+text, +a, +r, +tree, Some{+h}, +entry},
+      nanobend.Fun{+text, +a, +r, +tree, +shape, Some{+h}, +entry},
     }:
       Empty.absurd(
         Def.ok(
@@ -64343,12 +65960,14 @@ def Def.made.ok(
               typ,
               arg,
               ret,
-              nanobend.Fun{text, a, r, tree, Some{h}, entry},
+              nanobend.Fun{text, a, r, tree, shape, Some{h}, entry},
             },
             World.funs(w)
           )
         ),
-        Entry.no(name, typ, arg, ret, text, a, r, tree, h, entry, w, k, made)
+        Entry.no(
+          name, typ, arg, ret, text, a, r, tree, shape, h, entry, w, k, made
+        )
       )
 
 # The entry of the number m, in the Book and with the functions that
@@ -64886,13 +66505,13 @@ def Ment.form(
 ) -> Ment(w, Names.turns(nm), c, b, Term.ments(b, w, Names.turns(nm))):
   match nm g:
     case nanobend.Names{ids, tab, +len} nanobend.Fun{
-      +name, +arg, +ret, +tree, None{}, +entry
+      +name, +arg, +ret, +tree, +shape, None{}, +entry
     }:
       (+nz, (eb, (az, (nn, rest)))) = mn
       (wise, form) = k
       -B = Bool
       -F = nanobend.Fun
-      +f = {nanobend.Fun{name, arg, ret, tree, None{}, entry} : F}
+      +f = {nanobend.Fun{name, arg, ret, tree, shape, None{}, entry} : F}
       Ment.own.of(
         w,
         ids,
@@ -64918,7 +66537,7 @@ def Ment.form(
         )
       )
     case nanobend.Names{ids, tab, len} nanobend.Fun{
-      +name, +arg, +ret, +tree, Some{+h}, +entry
+      +name, +arg, +ret, +tree, +shape, Some{+h}, +entry
     }:
       (nz, (eb, (az, rest))) = mn
       (wise, (link, (under, (ty, env)))) = k
@@ -64928,7 +66547,7 @@ def Ment.form(
       -L = List<&2, U32>
       -TU = word.Tab<U32>
       -TF = word.Tab<F>
-      +f = {nanobend.Fun{name, arg, ret, tree, Some{h}, entry} : F}
+      +f = {nanobend.Fun{name, arg, ret, tree, shape, Some{h}, entry} : F}
       Inl{
         (
           %eg : Term.typed(
@@ -65124,9 +66743,10 @@ def Known.fin(
   +arg: U32,
   +ret: U32,
   +tree: nanobend.Term,
+  +shape: nanobend.Mask,
   +entry: U32,
   +se: {
-    nanobend.Fun{name, arg, ret, tree, None{}, entry}
+    nanobend.Fun{name, arg, ret, tree, shape, None{}, entry}
     == word.Tab.get(nanobend.Fun, nanobend.Fun.none(), World.funs(w), o)
     : nanobend.Fun
   },
@@ -65134,7 +66754,7 @@ def Known.fin(
   tn: Turn.of(len, o),
   st: Tf.shut(World.funs(w), tree)
 ) -> Own.known(
-  w, U32.to_nat((len - 1 : U32)), o, name, arg, ret, tree, entry
+  w, U32.to_nat((len - 1 : U32)), o, name, arg, ret, tree, shape, entry
 ):
   (j, (under, nameq)) = tn
   (sh, tf) = st
@@ -65180,9 +66800,10 @@ def Known.own(
   +arg: U32,
   +ret: U32,
   +tree: nanobend.Term,
+  +shape: nanobend.Mask,
   +entry: U32,
   +se: {
-    nanobend.Fun{name, arg, ret, tree, None{}, entry}
+    nanobend.Fun{name, arg, ret, tree, shape, None{}, entry}
     == word.Tab.get(nanobend.Fun, nanobend.Fun.none(), World.funs(w), o)
     : nanobend.Fun
   },
@@ -65192,9 +66813,9 @@ def Known.own(
     nm,
     World.funs(w),
     o,
-    nanobend.Fun{name, arg, ret, tree, None{}, entry}
+    nanobend.Fun{name, arg, ret, tree, shape, None{}, entry}
   )
-) -> Own.known(w, Names.turns(nm), o, name, arg, ret, tree, entry):
+) -> Own.known(w, Names.turns(nm), o, name, arg, ret, tree, shape, entry):
   match nm:
     case nanobend.Names{+ids, +tab, +len}:
       ((+nzo, (lto, tp)), ei) = own
@@ -65213,6 +66834,7 @@ def Known.own(
         arg,
         ret,
         tree,
+        shape,
         entry,
         se,
         fk,
@@ -65242,27 +66864,28 @@ def Known.at(
   s: Fun.at(World.funs(w), o, d, K(given, 0, nm, World.funs(w), o, d))
 ) -> Fun.known(w, Names.turns(nm), o, d):
   match d:
-    case nanobend.Fun{+name, +arg, +ret, +tree, None{}, +entry}:
+    case nanobend.Fun{+name, +arg, +ret, +tree, +shape, None{}, +entry}:
       (+se, (wise, form)) = s
       -F = nanobend.Fun
-      +f = {nanobend.Fun{name, arg, ret, tree, None{}, entry} : F}
+      +f = {nanobend.Fun{name, arg, ret, tree, shape, None{}, entry} : F}
       +k = Names.turns(nm)
       Pick.map2(
         U32.is_zero(ret),
         Unit,
         K.own(0, nm, World.funs(w), o, f),
         Unit,
-        Own.known(w, k, o, name, arg, ret, tree, entry),
+        Own.known(w, k, o, name, arg, ret, tree, shape, entry),
         u => u,
         own => Known.own(
-          given, text, w, e, nm, o, name, arg, ret, tree, entry, se, fk, own
+          given, text, w, e, nm, o, name, arg, ret, tree, shape, entry, se, fk,
+          own
         ),
         form
       )
-    case nanobend.Fun{+name, +arg, +ret, +tree, Some{+h}, +entry}:
+    case nanobend.Fun{+name, +arg, +ret, +tree, +shape, Some{+h}, +entry}:
       (se, (wise, (link, (under, (ty, env))))) = s
       -F = nanobend.Fun
-      +f = {nanobend.Fun{name, arg, ret, tree, Some{h}, entry} : F}
+      +f = {nanobend.Fun{name, arg, ret, tree, shape, Some{h}, entry} : F}
       (
         Fun.typed.load(
           f, given, text, World.kept(w), World.funs(w), e, ty
@@ -65431,10 +67054,10 @@ def Facts.of(
   kn: Fun.known(w, k, x, g)
 ) -> Own.facts(w, k, x):
   match g:
-    case nanobend.Fun{name, arg, +ret, tree, None{}, entry}:
+    case nanobend.Fun{name, arg, +ret, tree, shape, None{}, entry}:
       -B = Bool
       -eg = {
-        nanobend.Fun{name, arg, ret, tree, None{}, entry}
+        nanobend.Fun{name, arg, ret, tree, shape, None{}, entry}
         == word.Tab.get(nanobend.Fun, nanobend.Fun.none(), World.funs(w), x)
         : nanobend.Fun
       }
@@ -65451,12 +67074,12 @@ def Facts.of(
             Data,
             _,
             Unit,
-            Own.known(w, k, x, name, arg, ret, tree, entry)
+            Own.known(w, k, x, name, arg, ret, tree, shape, entry)
           )
           kn
         )
       )
-    case nanobend.Fun{name, arg, ret, tree, Some{h}, entry}:
+    case nanobend.Fun{name, arg, ret, tree, shape, Some{h}, entry}:
       Empty.absurd(Own.facts(w, k, x), Bool.differ(own))
 
 def Facts.rd(
@@ -66490,13 +68113,17 @@ def Def.close.part(
   p: Def.part(lk, zk, m, d)
 ) -> Def.part(lk, zk, m, nanobend.Def.close(d, funs)):
   match d:
-    case nanobend.Def{name, typ, arg, ret, nanobend.Fun{text, a, r, t, b, e}}:
+    case nanobend.Def{
+      name, typ, arg, ret, nanobend.Fun{text, a, r, t, shape, b, e}
+    }:
       p
 
 def Def.close.shut(d: nanobend.Def, -funs: word.Tab<nanobend.Fun>) ->
   Def.shut(nanobend.Def.close(d, funs)):
   match d:
-    case nanobend.Def{name, typ, arg, ret, nanobend.Fun{text, a, r, t, b, e}}:
+    case nanobend.Def{
+      name, typ, arg, ret, nanobend.Fun{text, a, r, t, shape, b, e}
+    }:
       Inl{{==}}
 
 # The entry that `from` has under the number m, under its size, is in
@@ -67068,7 +68695,7 @@ def Fun.call.gave(
         Result.clash(&2, &2, String, nanobend.Run, why, run, e)
       )
     case nanobend.Has{+v, l}:
-      -a = {Done{nanobend.Run{v, l}} : laws.Ran()}
+      -a = {Done{nanobend.Run{v, nanobend.Heat.end(l)}} : laws.Ran()}
       -b = {Done{nanobend.Run{gave, last}} : laws.Ran()}
       %Equal.cong(laws.Ran(), nanobend.Val, x => Ran.gave(x, v), a, b, e) : P(
         _
@@ -67077,11 +68704,14 @@ def Fun.call.gave(
 
 # A function ready to be called, which has a result's type, called on a
 # value of its argument's type, gives, if its run ends, a value of its
-# result's type. A constant takes no value: its frame fits whatever it
-# holds.
+# result's type, whatever its lay and the code that its Tx reached. A
+# constant takes no value: its frame fits whatever it holds.
 def Fun.call.has(
   +book: nanobend.Book,
   +f: nanobend.Fun,
+  +lain: nanobend.Lain,
+  +lays: word.Tab<nanobend.Lain>,
+  +code: word.Tab<nanobend.Coded>,
   +arg: nanobend.Val,
   +heat: nanobend.Heat,
   -gave: nanobend.Val,
@@ -67090,26 +68720,17 @@ def Fun.call.has(
   nz: {False{} == U32.is_zero(nanobend.Fun.ret(f)) : Bool},
   ha: {True{} == laws.Val.has(book, arg, nanobend.Fun.arg(f)) : Bool},
   e: {
-    nanobend.Fun.call(f, arg, heat) == Done{nanobend.Run{gave, last}}
+    nanobend.Fun.call(f, lain, lays, code, arg, heat)
+    == Done{nanobend.Run{gave, last}}
     : laws.Ran()
   }
 ) -> {True{} == laws.Val.has(book, gave, nanobend.Fun.ret(f)) : Bool}:
   (ty, +env) = rd
   -B = Bool
   -L = List<&2, U32>
-  +home = {
-    nanobend.Frame{
-      nanobend.Fun.name(f),
-      nanobend.Fun.home(f, word.Tip{}),
-      word.Tip{},
-      0,
-      nanobend.Val.pair(
-        nanobend.Born.val(nanobend.Val.enter(arg, nanobend.Fun.shape(f))),
-        nanobend.VOne{}
-      ),
-    }
-    : nanobend.Frame
-  }
+  +shape = nanobend.Fun.shape(f)
+  +lay = nanobend.Lain.lay(lain)
+  +h = home(f, lays, code, nanobend.Born.val(nanobend.Val.enter(arg, shape)))
   -one = {Con{nanobend.Fun.arg(f), Nil{}} : L}
   -T = {
     c => Term.typed(
@@ -67126,29 +68747,33 @@ def Fun.call.has(
   -za = U32.is_zero(nanobend.Fun.arg(f))
   -zr = U32.is_zero(nanobend.Fun.ret(f))
   +gas = {1n+nanobend.Heat.left(heat) : Nat}
-  -run = nanobend.Term.run(
-    gas, nanobend.Fun.tree(f), home, True{}, nanobend.MAny{}
-  )
-  -read = nanobend.R.bind(
-    Unit,
-    nanobend.Val,
-    nanobend.R.enter(arg, nanobend.Fun.shape(f)),
-    u => run
-  )
+  +owed = nanobend.Heat.owed(heat)
   +paid = Nat.mul(
-    nanobend.KEPT_WORK(),
-    nanobend.Born.cells(nanobend.Val.enter(arg, nanobend.Fun.shape(f)))
+    nanobend.KEPT_WORK(), nanobend.Born.cells(nanobend.Val.enter(arg, shape))
   )
+  +far = Bool.pick(Nat, nanobend.Lain.far(lain), nanobend.FAR_WORK(), 0n)
+  -run = nanobend.Term.run(
+    gas, nanobend.Fun.tree(f), lay, h, 0n, True{}, nanobend.MAny{}
+  )
+  -marked = reads(nanobend.R.mark(), pay(far, run))
+  -read = reads(nanobend.R.enter(arg, shape), marked)
   -P = Val.is(book, nanobend.Fun.ret(f))
   Fun.call.gave(
     pay(
-      paid,
-      nanobend.R.bind(
-        Unit,
-        nanobend.Val,
-        nanobend.R.enter(arg, nanobend.Fun.shape(f)),
-        u => nanobend.Term.run(
-          gas, nanobend.Fun.tree(f), home, True{}, nanobend.MAny{}
+      owed,
+      pay(
+        paid,
+        reads(
+          nanobend.R.enter(arg, shape),
+          reads(
+            nanobend.R.mark(),
+            pay(
+              far,
+              nanobend.Term.run(
+                gas, nanobend.Fun.tree(f), lay, h, 0n, True{}, nanobend.MAny{}
+              )
+            )
+          )
         )
       )
     )(heat),
@@ -67156,62 +68781,84 @@ def Fun.call.has(
     gave,
     last,
     Run.gives.pay(
-      paid,
-      read,
+      owed,
+      pay(paid, read),
       P,
-      Run.gives.bind(
-        Unit,
-        nanobend.R.enter(arg, nanobend.Fun.shape(f)),
-        u => run,
+      Run.gives.pay(
+        paid,
+        read,
         P,
-        u => Bool.case(
-          U32.is_zero(nanobend.Fun.arg(f)),
-          c => T(c) -> Run.gives(run, P),
-          c => y => Term.run.has(
-            gas,
-            nanobend.Fun.tree(f),
-            {Nil{} : L},
-            home,
-            True{},
-            nanobend.MAny{},
-            book,
-            word.Tip{},
-            0,
-            nanobend.Fun.ret(f),
-            y,
-            ({==}, (Unit{}, Unit{})),
-            env
-          ),
-          c => y => Term.run.has(
-            gas,
-            nanobend.Fun.tree(f),
-            {Con{nanobend.Fun.arg(f), Nil{}} : L},
-            home,
-            True{},
-            nanobend.MAny{},
-            book,
-            word.Tip{},
-            0,
-            nanobend.Fun.ret(f),
-            y,
-            (
-              {==},
-              (
-                Unit{},
-                (
-                  Val.entered.is(
-                    book, nanobend.Fun.arg(f), arg, nanobend.Fun.shape(f), ha
+        Run.gives.bind(
+          Unit,
+          nanobend.R.enter(arg, shape),
+          u => marked,
+          P,
+          u => Run.gives.bind(
+            Unit,
+            nanobend.R.mark(),
+            u => pay(far, run),
+            P,
+            u => Run.gives.pay(
+              far,
+              run,
+              P,
+              Bool.case(
+                U32.is_zero(nanobend.Fun.arg(f)),
+                c => T(c) -> Run.gives(run, P),
+                c => y => Term.run.has(
+                  gas,
+                  nanobend.Fun.tree(f),
+                  {Nil{} : L},
+                  lay,
+                  h,
+                  0n,
+                  True{},
+                  nanobend.MAny{},
+                  book,
+                  word.Tip{},
+                  0,
+                  nanobend.Fun.ret(f),
+                  y,
+                  ({==}, (Unit{}, Unit{})),
+                  env
+                ),
+                c => y => Term.run.has(
+                  gas,
+                  nanobend.Fun.tree(f),
+                  {Con{nanobend.Fun.arg(f), Nil{}} : L},
+                  lay,
+                  h,
+                  0n,
+                  True{},
+                  nanobend.MAny{},
+                  book,
+                  word.Tip{},
+                  0,
+                  nanobend.Fun.ret(f),
+                  y,
+                  (
+                    {==},
+                    (
+                      Unit{},
+                      (
+                        Val.entered.is(
+                          book, nanobend.Fun.arg(f), arg, shape, ha
+                        ),
+                        Unit{}
+                      )
+                    )
                   ),
-                  Unit{}
+                  env
+                )
+              )(
+                (
+                  %Equal.sym(B, False{}, zr, nz) : Bool.pick(
+                    Data, _, Unit, T(za)
+                  )
+                  ty
                 )
               )
-            ),
-            env
-          )
-        )(
-          (
-            %Equal.sym(B, False{}, zr, nz) : Bool.pick(Data, _, Unit, T(za))
-            ty
+            )
           )
         )
       )
@@ -67224,6 +68871,9 @@ def Book.kept.typed(
   texts: List<&2, String>,
   +book: nanobend.Book,
   +n: U32,
+  +lain: nanobend.Lain,
+  +lays: word.Tab<nanobend.Lain>,
+  +code: word.Tab<nanobend.Coded>,
   +arg: nanobend.Val,
   +heat: nanobend.Heat,
   -gave: nanobend.Val,
@@ -67237,7 +68887,9 @@ def Book.kept.typed(
     : Bool
   },
   ends: {
-    nanobend.Fun.call(nanobend.Def.fun(nanobend.Book.def(book, n)), arg, heat)
+    nanobend.Fun.call(
+      nanobend.Def.fun(nanobend.Book.def(book, n)), lain, lays, code, arg, heat
+    )
     == Done{nanobend.Run{gave, last}}
     : laws.Ran()
   }
@@ -67271,6 +68923,9 @@ def Book.kept.typed(
     Fun.call.has(
       book,
       g,
+      lain,
+      lays,
+      code,
       arg,
       heat,
       gave,
@@ -67292,9 +68947,9 @@ def Book.kept.typed(
     )
   )
 
-def laws.value_typed(texts, book, n, arg, heat, gave, last):
+def laws.value_typed(texts, book, n, lain, lays, code, arg, heat, gave, last):
   kept => fits => ends => Book.kept.typed(
-    texts, book, n, arg, heat, gave, last, kept, fits, ends
+    texts, book, n, lain, lays, code, arg, heat, gave, last, kept, fits, ends
   )
 
 # walk_grows: a head put on a walk. With the peer opened, each of the five

@@ -71,33 +71,36 @@ def Tx.bytes(tx: Tx) -> Nat:
     case Tx{from, next, fees, work, size, salt, body, sign, name}:
       Nat.add(TX_BYTES(), bytes.Bytes.size(body))
 
-# Pushes the fields that are signed: all but the signature.
-def Tx.push_head(b: bytes.Bytes, tx: Tx) -> bytes.Bytes:
+def Tx.put_head(tx: Tx, rest: bytes.Bytes) -> bytes.Bytes:
   match tx:
     case Tx{from, next, fees, work, size, salt, +body, sign, name}:
-      b = hash.Bytes.push_hash(b, from)
-      b = hash.Bytes.push_hash(b, next)
-      b = bytes.Bytes.push_u64(b, fees)
-      b = bytes.Bytes.push_u64(b, work)
-      b = bytes.Bytes.push_u64(b, size)
-      b = bytes.Bytes.push_u64(b, salt)
       many = word.U64.from_nat(bytes.Bytes.size(body))
-      b = bytes.Bytes.push_u64(b, many)
-      bytes.Bytes.push(b, body)
+      rest = bytes.Bytes.push(body, rest)
+      rest = bytes.Bytes.put_u64(many, rest)
+      rest = bytes.Bytes.put_u64(salt, rest)
+      rest = bytes.Bytes.put_u64(size, rest)
+      rest = bytes.Bytes.put_u64(work, rest)
+      rest = bytes.Bytes.put_u64(fees, rest)
+      rest = hash.Bytes.put_hash(next, rest)
+      hash.Bytes.put_hash(from, rest)
 
-def Tx.push(b: bytes.Bytes, +tx: Tx) -> bytes.Bytes:
+def Tx.push_head(b: bytes.Bytes, tx: Tx) -> bytes.Bytes:
+  bytes.Bytes.push(b, Tx.put_head(tx, bytes.BNil{}))
+
+def Tx.put(+tx: Tx, rest: bytes.Bytes) -> bytes.Bytes:
   match tx:
     case Tx{from, next, fees, work, size, salt, body, sign.Sign{link}, name}:
-      sign.Bytes.push_hashes(32n, Tx.push_head(b, tx), link)
+      Tx.put_head(tx, sign.Bytes.put_hashes(32n, link, rest))
 
-# tx with its name: the hash of its bytes.
+def Tx.push(b: bytes.Bytes, tx: Tx) -> bytes.Bytes:
+  bytes.Bytes.push(b, Tx.put(tx, bytes.BNil{}))
+
 def Tx.named(+tx: Tx) -> Tx:
   match tx:
     case Tx{from, next, fees, work, size, salt, body, sign, _}:
       name = hash.Hash.of(Tx.push(bytes.BNil{}, tx))
       Tx{from, next, fees, work, size, salt, body, sign, name}
 
-# The bytes left to read, which stay: none once the reading is Over.
 def Reader.left(r: bytes.Reader) -> bytes.Bytes & bytes.Reader:
   match r:
     case bytes.Over{}:
@@ -105,7 +108,6 @@ def Reader.left(r: bytes.Reader) -> bytes.Bytes & bytes.Reader:
     case bytes.Left{+data}:
       (data, bytes.Left{data})
 
-# tx with its name, read from the start of data: the hash of its bytes there.
 def Tx.read.name(+tx: Tx, data: bytes.Bytes) -> Tx:
   match tx:
     case Tx{from, next, fees, work, size, salt, body, sign, _}:
@@ -119,8 +121,6 @@ def Tx.read.if(tx: Tx, data: bytes.Bytes, bad: Bool) -> Maybe<&2, Tx>:
     case False{}:
       Some{Tx.read.name(tx, data)}
 
-# Reads a Tx, which has the hash of the bytes read: None if the bytes
-# held none.
 def Tx.read() -> bytes.Read(Maybe<&2, Tx>):
   do bytes.Read<Maybe<&2, Tx>>:
     data : bytes.Bytes <- Reader.left
@@ -145,13 +145,21 @@ def Tx.digest(net: Net, tx: Tx) -> hash.Hash:
       b = bytes.Bytes.push_u64(b, level)
       hash.Hash.of(Tx.push_head(b, tx))
 
-# A Tx's name: the C's tx.hash.
 def Tx.hash(tx: Tx) -> hash.Hash:
   match tx:
     case Tx{from, next, fees, work, size, salt, body, sign, name}:
       name
 
-# tx with the salt after its own.
+def Tx.fees(tx: Tx) -> word.U64:
+  match tx:
+    case Tx{from, next, fees, work, size, salt, body, sign, name}:
+      fees
+
+def Tx.work(tx: Tx) -> word.U64:
+  match tx:
+    case Tx{from, next, fees, work, size, salt, body, sign, name}:
+      work
+
 def Tx.next(tx: Tx) -> Tx:
   match tx:
     case Tx{from, next, fees, work, size, salt, body, sign, name}:

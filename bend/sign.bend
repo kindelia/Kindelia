@@ -47,11 +47,9 @@ def Hash.sum.go(n: Nat, v: word.Vec(word.Byte, n)) -> Nat:
       (h, t) = v
       Nat.add(word.Byte.to_nat(h), Hash.sum.go(p, t))
 
-# The sum of a digest's 32 bytes.
 def Hash.sum(digest: hash.Hash) -> Nat:
   Hash.sum.go(32n, hash.Hash.bytes(digest))
 
-# x hashed n times.
 def Hash.chain(n: Nat, x: hash.Hash) -> hash.Hash:
   match n:
     case 0n:
@@ -59,23 +57,24 @@ def Hash.chain(n: Nat, x: hash.Hash) -> hash.Hash:
     case 1n+p:
       Hash.chain(p, hash.Hash.again(x))
 
-# The secret of chain i.
 def Sign.part(secret: hash.Hash, i: U32) -> hash.Hash:
   seed = hash.Bytes.push_hash(bytes.BNil{}, secret)
   last = word.Byte.from_u32(i)
   hash.Hash.of(bytes.Bytes.push(seed, bytes.BCon{last, bytes.BNil{}}))
 
-# Pushes n hashes.
-def Bytes.push_hashes(n: Nat, b: bytes.Bytes, v: word.Vec(hash.Hash, n)) ->
+def Bytes.put_hashes(n: Nat, v: word.Vec(hash.Hash, n), rest: bytes.Bytes) ->
   bytes.Bytes:
   match n:
     case 0n:
-      b
+      rest
     case 1n+p:
       (h, t) = v
-      Bytes.push_hashes(p, hash.Bytes.push_hash(b, h), t)
+      hash.Bytes.put_hash(h, Bytes.put_hashes(p, t, rest))
 
-# Reads n hashes.
+def Bytes.push_hashes(n: Nat, b: bytes.Bytes, v: word.Vec(hash.Hash, n)) ->
+  bytes.Bytes:
+  bytes.Bytes.push(b, Bytes.put_hashes(n, v, bytes.BNil{}))
+
 def Reader.hashes(n: Nat) -> bytes.Read(word.Vec(hash.Hash, n)):
   match n:
     case 0n:
@@ -86,7 +85,6 @@ def Reader.hashes(n: Nat) -> bytes.Read(word.Vec(hash.Hash, n)):
         t : word.Vec(hash.Hash, p) <- Reader.hashes(p)
         return (h, t)
 
-# The tops of the n chains from chain i on.
 def Sign.key.go(n: Nat, +secret: hash.Hash, +i: U32) ->
   word.Vec(hash.Hash, n):
   match n:
@@ -128,7 +126,6 @@ def Sign.open.go(
       top = Hash.chain(word.Byte.to_nat(word.Byte.not(d)), l)
       (top, Sign.open.go(p, link, digest))
 
-# The key whose secret made s for this digest, if a secret did.
 def Sign.open(s: Sign, digest: hash.Hash) -> hash.Hash:
   match s:
     case Sign{link}:
