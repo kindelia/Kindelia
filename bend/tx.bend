@@ -22,8 +22,8 @@
 # Bytes: from 32 | next 32 | fees 8 | work 8 | size 8 | salt 8 | the body's
 # length 8 | body | sign 1,024. A Tx's name is the hash of those bytes.
 #
-# The C hashes the bytes that it read; here a read Tx is given the hash
-# of the bytes that it pushes, which are those (law tx_one).
+# As the C, a read Tx is given the hash of the bytes that it was read
+# from, which are those that it pushes (law tx_one).
 #
 # Here the network's two numbers are no globals: they are a Net, which
 # comes first where it is needed. The search for a salt takes the most
@@ -71,43 +71,59 @@ def Tx.bytes(tx: Tx) -> Nat:
     case Tx{from, next, fees, work, size, salt, body, sign, name}:
       Nat.add(TX_BYTES(), bytes.Bytes.size(body))
 
-# Pushes the fields that are signed: all but the signature.
-def Tx.push_head(b: bytes.Bytes, tx: Tx) -> bytes.Bytes:
+def Tx.put_head(tx: Tx, rest: bytes.Bytes) -> bytes.Bytes:
   match tx:
     case Tx{from, next, fees, work, size, salt, +body, sign, name}:
-      b = hash.Bytes.push_hash(b, from)
-      b = hash.Bytes.push_hash(b, next)
-      b = bytes.Bytes.push_u64(b, fees)
-      b = bytes.Bytes.push_u64(b, work)
-      b = bytes.Bytes.push_u64(b, size)
-      b = bytes.Bytes.push_u64(b, salt)
       many = word.U64.from_nat(bytes.Bytes.size(body))
-      b = bytes.Bytes.push_u64(b, many)
-      bytes.Bytes.push(b, body)
+      rest = bytes.Bytes.push(body, rest)
+      rest = bytes.Bytes.put_u64(many, rest)
+      rest = bytes.Bytes.put_u64(salt, rest)
+      rest = bytes.Bytes.put_u64(size, rest)
+      rest = bytes.Bytes.put_u64(work, rest)
+      rest = bytes.Bytes.put_u64(fees, rest)
+      rest = hash.Bytes.put_hash(next, rest)
+      hash.Bytes.put_hash(from, rest)
 
-def Tx.push(b: bytes.Bytes, +tx: Tx) -> bytes.Bytes:
+def Tx.push_head(b: bytes.Bytes, tx: Tx) -> bytes.Bytes:
+  bytes.Bytes.push(b, Tx.put_head(tx, bytes.BNil{}))
+
+def Tx.put(+tx: Tx, rest: bytes.Bytes) -> bytes.Bytes:
   match tx:
     case Tx{from, next, fees, work, size, salt, body, sign.Sign{link}, name}:
-      sign.Bytes.push_hashes(32n, Tx.push_head(b, tx), link)
+      Tx.put_head(tx, sign.Bytes.put_hashes(32n, link, rest))
 
-# tx with its name: the hash of its bytes.
+def Tx.push(b: bytes.Bytes, tx: Tx) -> bytes.Bytes:
+  bytes.Bytes.push(b, Tx.put(tx, bytes.BNil{}))
+
 def Tx.named(+tx: Tx) -> Tx:
   match tx:
     case Tx{from, next, fees, work, size, salt, body, sign, _}:
       name = hash.Hash.of(Tx.push(bytes.BNil{}, tx))
       Tx{from, next, fees, work, size, salt, body, sign, name}
 
-def Tx.read.if(tx: Tx, bad: Bool) -> Maybe<&2, Tx>:
+def Reader.left(r: bytes.Reader) -> bytes.Bytes & bytes.Reader:
+  match r:
+    case bytes.Over{}:
+      (bytes.BNil{}, bytes.Over{})
+    case bytes.Left{+data}:
+      (data, bytes.Left{data})
+
+def Tx.read.name(+tx: Tx, data: bytes.Bytes) -> Tx:
+  match tx:
+    case Tx{from, next, fees, work, size, salt, body, sign, _}:
+      name = hash.Hash.of(bytes.Bytes.take(Tx.bytes(tx), data))
+      Tx{from, next, fees, work, size, salt, body, sign, name}
+
+def Tx.read.if(tx: Tx, data: bytes.Bytes, bad: Bool) -> Maybe<&2, Tx>:
   match bad:
     case True{}:
       None{}
     case False{}:
-      Some{tx}
+      Some{Tx.read.name(tx, data)}
 
-# Reads a Tx, which has the hash of the bytes read: None if the bytes
-# held none.
 def Tx.read() -> bytes.Read(Maybe<&2, Tx>):
   do bytes.Read<Maybe<&2, Tx>>:
+    data : bytes.Bytes <- Reader.left
     from : hash.Hash <- hash.Reader.hash()
     next : hash.Hash <- hash.Reader.hash()
     fees : word.U64 <- bytes.Reader.u64
@@ -120,7 +136,7 @@ def Tx.read() -> bytes.Read(Maybe<&2, Tx>):
     bad : Bool <- bytes.Reader.bad
     s : sign.Sign = sign.Sign{link}
     tx : Tx = Tx{from, next, fees, work, size, salt, body, s, hash.Hash.zero()}
-    return Tx.read.if(Tx.named(tx), bad)
+    return Tx.read.if(tx, data, bad)
 
 def Tx.digest(net: Net, tx: Tx) -> hash.Hash:
   match net:
@@ -129,13 +145,21 @@ def Tx.digest(net: Net, tx: Tx) -> hash.Hash:
       b = bytes.Bytes.push_u64(b, level)
       hash.Hash.of(Tx.push_head(b, tx))
 
-# A Tx's name: the C's tx.hash.
 def Tx.hash(tx: Tx) -> hash.Hash:
   match tx:
     case Tx{from, next, fees, work, size, salt, body, sign, name}:
       name
 
-# tx with the salt after its own.
+def Tx.fees(tx: Tx) -> word.U64:
+  match tx:
+    case Tx{from, next, fees, work, size, salt, body, sign, name}:
+      fees
+
+def Tx.work(tx: Tx) -> word.U64:
+  match tx:
+    case Tx{from, next, fees, work, size, salt, body, sign, name}:
+      work
+
 def Tx.next(tx: Tx) -> Tx:
   match tx:
     case Tx{from, next, fees, work, size, salt, body, sign, name}:
@@ -156,8 +180,7 @@ def Tx.sign.if(
     case _ False{}:
       rest(Unit{})
 
-# Signs tx with a secret: finds the salt, about 1,000 tries, from the one
-# it has; None if `tries` were not enough.
+# Finds the salt (about 1,000 tries); None if `tries` were not enough.
 def Tx.sign(tries: Nat, +net: Net, +tx: Tx, +secret: hash.Hash) ->
   Maybe<&2, Tx>:
   match tries:
@@ -188,9 +211,8 @@ def Tx.signed.if(
     case _ False{}:
       False{}
 
-# Whether tx is signed by the secret of `key`. `kept` is what its giver
-# remembers that the signature opened to: if it is `key`, that saves the
-# opening.
+# `kept` is what the giver remembers that the signature opened to: if it is
+# `key`, nothing is opened.
 def Tx.signed(net: Net, +tx: Tx, kept: hash.Hash, key: hash.Hash) -> Bool:
   +digest = Tx.digest(net, tx)
   fits = Nat.is_eq(sign.Hash.sum(digest), sign.SIGN_SUM())

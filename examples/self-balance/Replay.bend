@@ -81,4 +81,4 @@ def replay(turns: Nat, +h: U32, c: chain.Chain, payer: hash.Hash) -> IO(Unit):
         loaded(dat,h,c,payer,c => p => replay(more,(h+1 : U32),c,p))
 
 def main() -> IO(Unit):
-  replay(64n,0,chain.Chain.init(vm.Vm.init()),chain.Hash.none())
+  replay(64n,0,chain.Chain.init(vm.Vm.init()),hash.Hash.zero())

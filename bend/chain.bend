@@ -36,10 +36,11 @@
 # and of each block's keys, by where they lie (after the block); and
 # `end` is the file's length. The real file is not here: Chain.add
 # says Took, and who called it writes the block and its keys at the
-# file's end; Chain.load takes the file's bytes, so the C's `full` (the
-# file's length at start) is no field: the chain is given no record whose
-# keys do not end in those bytes. A height is under 2^32, and so is the
-# file's length. Each loop takes the most turns it may make.
+# file's end; who reads the file at a start (kindelia.bend) gives its
+# records one at a time, so the C's `full` (the file's length at start) is
+# no field: the chain is given no record whose keys do not end in the
+# file. A height is under 2^32, and so is the file's length. Each loop
+# takes the most turns it may make.
 
 import Base
 import ./word.bend as word
@@ -56,16 +57,13 @@ import ./nanobend.bend as nanobend
 # Types
 # -----
 
-# The state and the Book after a block.
 type Kept is Data:
   Kept{root: state.Tree, book: vm.Vm}
 
-# A block of the tree: where it lies in the file, its time, the hash of
-# its Txs (so that its head is said without hashing them again), its hash,
-# its height, the work that its line spent up to it and the height from
-# which that work still holds its line's states (once it is applied), the
-# summed difficulty up to it, its parent's place, whether it or one before
-# it is not valid, and the state and the Book after it if kept.
+# A block of the tree: it keeps the hash of its Txs (its head is said without
+# hashing them again), the work that its line spent up to it and the height from
+# which that work still holds the line's states, and whether it or one before it
+# is not valid.
 type Link is Data:
   Link{
     lies: word.U64,
@@ -81,20 +79,15 @@ type Link is Data:
     kept: Maybe<&2, Kept>
   }
 
-# A block applied: its place, the block, and why each of its Txs' bodies
-# failed ("" if it ran).
 type Near is Data:
   Near{place: U32, block: block.Block, why: List<&2, String>}
 
-# The index by hash: the slots, how many they are, and the links' room.
 type Index is Data:
   Index{slots: word.Tab<U32>, many: U32, room: U32}
 
-# The tree with its index by hash, the line that the state stands on by
-# height, the best block, the block the state stands after, whether Txs
-# were applied past it (a block being built), the state, the Book, the
-# Book before any block, the last block applied at each height of KEEP,
-# and the file: its blocks' bytes and their keys', and its length.
+# The tree, its index by hash, the line the state stands on, the best block, the
+# block the state stands after and whether Txs were applied past it (a block
+# being built), the last block applied at each height of KEEP, and the file.
 type Chain is Data:
   Chain{
     links: word.Tab<Link>,
@@ -112,10 +105,8 @@ type Chain is Data:
     end: word.U64
   }
 
-# What a block's Txs leave: the Book, the state, the fees, the work that
-# the line spent up to the last (what each Tx asked for, less what it
-# left), and why each body failed,
-# the last Tx's first.
+# What a block's Txs leave; the work is what each Tx asked for less what it
+# left; why each body failed, the last Tx's first.
 type After is Data:
   After{
     book: vm.Vm,
@@ -125,10 +116,9 @@ type After is Data:
     why: List<&2, String>
   }
 
-# What became of a block given to the chain: it took it; it has it
-# already; its parent is not known; it is not taken (it would not be the
-# best block, and is not wanted); its time is ahead of the clock; or it is
-# no block (the C's WAIT is Pass: Bend's Base has a Wait of its own).
+# What became of a block given: taken; had already; its parent not known; not
+# taken (neither the best nor wanted); its time ahead of the clock; no block.
+# (The C's WAIT is Pass here: Bend's Base has a Wait.)
 type Took is Data:
   Took{}
   Have{}
@@ -152,32 +142,25 @@ def LEAD() -> word.U64:
 def KEEP() -> U32:
   256
 
-# The cells that the blocks after a state may keep anew, by the work that
-# their Txs spent and 520 for each Tx and block (the unpaid path of a fee
-# or reward), while it is held: the states of the newest 127 blocks are
-# held whatever those wrote, and those at the heights that 2^15 divides,
-# for a deep change of line.
+# The cells that the blocks after a held state may keep anew, by the work their
+# Txs spent and 520 a Tx and a block (the unpaid path of a fee or reward). The
+# newest 127 blocks' states are held whatever, and those at heights that 2^15
+# divides.
 def HOLD() -> word.U64:
   word.U64{134217728, 0}
 
 # Link
 # ----
 
-# 32 zeros.
-def Hash.none() -> hash.Hash:
-  +z = word.U64.zero()
-  hash.Hash{z, z, z, z}
-
 def Block.none() -> block.Block:
   +z = word.U64.zero()
-  block.Block{Hash.none(), z, z, Hash.none(), Nil{}}
+  block.Block{hash.Hash.zero(), z, z, hash.Hash.zero(), Nil{}}
 
 def U128.none() -> word.U128:
   word.U128{word.U64.zero(), word.U64.zero()}
 
-# The link of no block.
 def Link.none() -> Link:
-  +h = Hash.none()
+  +h = hash.Hash.zero()
   +z = word.U64.zero()
   Link{z, z, h, h, z, z, 0, U128.none(), NOWHERE(), False{}, None{}}
 
@@ -268,7 +251,6 @@ def Block.txns(b: block.Block) -> List<&2, tx.Tx>:
     case block.Block{prev, time, nonc, mine, txns}:
       txns
 
-# The block applied of no place.
 def Near.none() -> Near:
   Near{NOWHERE(), Block.none(), Nil{}}
 
@@ -287,7 +269,6 @@ def Near.why(n: Near) -> List<&2, String>:
     case Near{place, block, why}:
       why
 
-# l, not valid.
 def Link.spoil(l: Link, more: Bool) -> Link:
   match l:
     case Link{
@@ -298,7 +279,6 @@ def Link.spoil(l: Link, more: Bool) -> Link:
         bad || more, kept
       }
 
-# l, its work holding its line's states from the height `since`.
 def Link.hold(l: Link, since: U32) -> Link:
   match l:
     case Link{lies, time, pack, hash, height, spent, _, work, prev, bad, kept}:
@@ -306,7 +286,6 @@ def Link.hold(l: Link, since: U32) -> Link:
         lies, time, pack, hash, height, spent, since, work, prev, bad, kept
       }
 
-# l, with what it keeps.
 def Link.keep(l: Link, kept: Maybe<&2, Kept>) -> Link:
   match l:
     case Link{lies, time, pack, hash, height, spent, since, work, prev, bad, _}:
@@ -315,10 +294,6 @@ def Link.keep(l: Link, kept: Maybe<&2, Kept>) -> Link:
 # Chain
 # -----
 
-# What the node reads and writes of a Chain's own fields: its best block
-# (tip), the place of its line's block at a height, the state and the Book
-# as they stand (after the Txs of the block being built), and both after
-# one more such Tx (built).
 def Chain.tip(c: Chain) -> U32:
   match c:
     case Chain{
@@ -327,7 +302,6 @@ def Chain.tip(c: Chain) -> U32:
     }:
       best
 
-# The place of the best line's block at a height.
 def Chain.line(c: Chain, h: U32) -> U32:
   match c:
     case Chain{
@@ -363,9 +337,8 @@ def Chain.built(c: Chain, book: vm.Vm, root: state.Tree) -> Chain:
       }
 
 def Hash.zero(h: hash.Hash) -> Bool:
-  hash.Hash.same(h, Hash.none())
+  hash.Hash.same(h, hash.Hash.zero())
 
-# The last block applied at a height's place of KEEP.
 def Chain.near(c: Chain, h: U32) -> Near:
   match c:
     case Chain{
@@ -374,8 +347,6 @@ def Chain.near(c: Chain, h: U32) -> Near:
     }:
       word.Tab.get(Near, Near.none(), near, (h % KEEP() : U32))
 
-# The bytes of the block that lies at `lies` in the file, after its
-# length.
 def Chain.bytes(c: Chain, lies: word.U64) -> bytes.Bytes:
   match c:
     case Chain{
@@ -392,8 +363,6 @@ def Chain.link(c: Chain, place: U32) -> Link:
     }:
       word.Tab.get(Link, Link.none(), links, place)
 
-# The place of the block of this hash among the slots from i on, or
-# NOWHERE.
 def Index.find(
   turns: Nat,
   +slots: word.Tab<U32>,
@@ -421,7 +390,6 @@ def Index.find(
         )
       )
 
-# Where a hash's slots start.
 def Index.start(hash: hash.Hash, many: U32) -> U32:
   numb = hash.Hash.numb(hash, 0n)
   word.U64.lo(word.U64.mod(numb, word.U64.from_u32(many)))
@@ -433,7 +401,6 @@ def Index.look(index: Index, links: word.Tab<Link>, +hash: hash.Hash) ->
       i = Index.start(hash, many)
       Index.find(U32.to_nat(many), slots, many, links, hash, i)
 
-# The place of the block of this hash, or NOWHERE.
 def Chain.find(c: Chain, hash: hash.Hash) -> U32:
   match c:
     case Chain{
@@ -442,7 +409,6 @@ def Chain.find(c: Chain, hash: hash.Hash) -> U32:
     }:
       Index.look(index, links, hash)
 
-# The slots with `place` in the first free one from i on.
 def Index.put(
   turns: Nat, slots: word.Tab<U32>, +many: U32, +i: U32, +place: U32
 ) -> word.Tab<U32>:
@@ -459,7 +425,6 @@ def Index.put(
         u => Index.put(turns, slots, many, (i + 1 : U32), place)
       )
 
-# The slots with the k places from `place` on.
 def Index.fill(
   k: Nat,
   slots: word.Tab<U32>,
@@ -498,35 +463,28 @@ def Index.grow(index: Index, +links: word.Tab<Link>, +size: U32) -> Index:
         }
       )
 
-# The block at `place`, read.
 def Chain.block(+c: Chain, place: U32) -> block.Block:
   data = Chain.bytes(c, Link.lies(Chain.link(c, place)))
   Maybe.default(&2, block.Block, block.Block.read(data), Block.none())
 
-# The keys that the file keeps for the block at `place`: what the
-# signature of each of its Txs opened to, 32 bytes a Tx, which lie after
-# the block. (The C writes them where it opens them, in chain_add: here
-# who writes the file asks for them.)
+# What each Tx's signature opened to, 32 bytes a Tx, after the block in the
+# file. (The C writes them where it opens them, in chain_add; here who writes
+# the file asks for them.)
 def Chain.keys(+c: Chain, place: U32) -> bytes.Bytes:
   +lies = Link.lies(Chain.link(c, place))
   size = Nat.add(8n, bytes.Bytes.size(Chain.bytes(c, lies)))
   Chain.bytes(c, word.U64.add(lies, word.U64.from_nat(size)))
 
-# The hash in a head's bytes from the byte `from` on.
 def Head.at(head: bytes.Bytes, from: Nat) -> hash.Hash:
   r = {bytes.Left{bytes.Bytes.drop(from, head)} : bytes.Reader}
   Pair.fst(hash.Hash, bytes.Reader, hash.Reader.hash()(r))
 
-# The key i of a block's keys.
 def Keys.at(keys: bytes.Bytes, i: Nat) -> hash.Hash:
   Head.at(keys, Nat.mul(i, 32n))
 
-# The key that the file keeps for the Tx i of the block at `place`.
 def Chain.key(c: Chain, place: U32, i: Nat) -> hash.Hash:
   Keys.at(Chain.keys(c, place), i)
 
-# Adds a link to the tree and to its index: the chain, and the link's
-# place.
 def Chain.push(c: Chain, l: Link) -> Chain & U32:
   match c:
     case Chain{
@@ -551,7 +509,6 @@ def Kept.root(k: Maybe<&2, Kept>) -> state.Tree:
     case Some{Kept{root, book}}:
       root
 
-# The state that is settled: the one after the best block.
 def Chain.root(+c: Chain) -> state.Tree:
   match c:
     case Chain{
@@ -560,7 +517,6 @@ def Chain.root(+c: Chain) -> state.Tree:
     }:
       Kept.root(Link.kept(Chain.link(c, best)))
 
-# Whether the block at `place` is on the line that the state stands on.
 def Chain.leads(+c: Chain, +place: U32) -> Bool:
   match c:
     case Chain{
@@ -573,7 +529,6 @@ def Chain.leads(+c: Chain, +place: U32) -> Bool:
       on = U32.is_eq(word.Tab.get(U32, NOWHERE(), line, height), place)
       inside && on
 
-# The links, the k blocks of the line from the height h on keeping none.
 def Chain.back.go(
   k: Nat, links: word.Tab<Link>, +line: word.Tab<U32>, +h: U32
 ) -> word.Tab<Link>:
@@ -587,7 +542,6 @@ def Chain.back.go(
       links = word.Tab.set(Link, links, place, l)
       Chain.back.go(k, links, line, (h + 1 : U32))
 
-# How many blocks a line has up to the block at `place`: 0 if NOWHERE.
 def Chain.count(+c: Chain, +place: U32) -> U32:
   top = (Link.height(Chain.link(c, place)) + 1 : U32)
   Bool.pick(U32, U32.is_eq(place, NOWHERE()), 0, top)
@@ -611,8 +565,8 @@ def Chain.back.kept(k: Maybe<&2, Kept>, origin: vm.Vm) -> Kept:
     case Some{k}:
       k
 
-# Puts the state back after the block `to` of its line, whose state is
-# kept (NOWHERE: before the first block). The blocks after it keep none.
+# The block `to` keeps its state (NOWHERE: before the first block); the blocks
+# after it keep none.
 def Chain.back(+c: Chain, +to: U32) -> Chain:
   match c:
     case Chain{
@@ -630,8 +584,7 @@ def Txns.apply.go(
   d: After,
   +fees: word.U64,
   +work: word.U64,
-  r: Result<&2, &2, String, exec.Land>,
-  rest: After -> Maybe<&2, After>
+  r: Result<&2, &2, String, exec.Land>
 ) -> Maybe<&2, After>:
   match d r:
     case d Fail{why}:
@@ -639,25 +592,13 @@ def Txns.apply.go(
     case After{_, _, sum, spent, whys} Done{exec.Land{book, root, why, left}}:
       sum = word.U64.add(sum, fees)
       used = word.U64.sub(work, word.U64.from_nat(left))
-      rest(After{book, root, sum, word.U64.add(spent, used), why <> whys})
-
-def Tx.fees(t: tx.Tx) -> word.U64:
-  match t:
-    case tx.Tx{from, next, fees, work, size, salt, body, sign, name}:
-      fees
-
-def Tx.work(t: tx.Tx) -> word.U64:
-  match t:
-    case tx.Tx{from, next, fees, work, size, salt, body, sign, name}:
-      work
+      Some{After{book, root, sum, word.U64.add(spent, used), why <> whys}}
 
 def Tx.sign(t: tx.Tx) -> sign.Sign:
   match t:
     case tx.Tx{from, next, fees, work, size, salt, body, sign, name}:
       sign
 
-# What the signature of each Tx opens to, after `keys`: the keys that the
-# file has after a block.
 def Txns.keys(txns: List<&2, tx.Tx>, +net: tx.Net, keys: bytes.Bytes) ->
   bytes.Bytes:
   match txns:
@@ -667,8 +608,6 @@ def Txns.keys(txns: List<&2, tx.Tx>, +net: tx.Net, keys: bytes.Bytes) ->
       key = sign.Sign.open(Tx.sign(t), tx.Tx.digest(net, t))
       Txns.keys(txns, net, hash.Bytes.push_hash(keys, key))
 
-# Applies the Txs of the block at `place`, from the Tx i on, in order,
-# each with the key that the file keeps for it: None if one is not valid.
 def Txns.apply(
   txns: List<&2, tx.Tx>,
   +c: Chain,
@@ -683,15 +622,12 @@ def Txns.apply(
       Some{d}
     case +t <> txns After{+book, +root, sum, spent, whys}:
       kept = Chain.key(c, place, i)
-      Txns.apply.go(
-        After{book, root, sum, spent, whys},
-        Tx.fees(t),
-        Tx.work(t),
-        exec.Tx.apply(net, book, root, t, kept, high),
-        d => Txns.apply(txns, c, place, 1n+i, net, high, d)
-      )
+      land = exec.Tx.apply(net, book, root, t, kept, high)
+      d = {After{book, root, sum, spent, whys} : After}
+      do Maybe<&2, After>:
+        d : After <- Txns.apply.go(d, tx.Tx.fees(t), tx.Tx.work(t), land)
+        Txns.apply(txns, c, place, 1n+i, net, high, d)
 
-# An entry with more coin: of no entry, the account of `addr`.
 def Entry.gain(e: Maybe<&2, state.Entry>, addr: hash.Hash, more: word.U64) ->
   state.Entry:
   match e:
@@ -711,7 +647,6 @@ def Link.high(l: Link) -> word.U64:
     }:
       height
 
-# l, applied: the work that its line spent up to it, and what it keeps.
 def Link.done(l: Link, kept: Kept, spent: word.U64) -> Link:
   match l:
     case Link{lies, time, pack, hash, height, _, since, work, prev, bad, _}:
@@ -720,16 +655,14 @@ def Link.done(l: Link, kept: Kept, spent: word.U64) -> Link:
         Some{kept}
       }
 
-# Whether the block of the line at the height `old`, `span` (KEEP * 2^j)
-# under a new one, still keeps its state: if 2 * 2^j divides `old`, and j
-# is under 8.
+# The block `span` (KEEP * 2^j) under a new one keeps its state if 2 * 2^j
+# divides its height and j is under 8.
 def Chain.thin.stay(+old: U32, +span: U32) -> Bool:
   +gap = (span / 128 : U32)
   U32.is_lt(span, 65536) && U32.is_eq((old % gap : U32), 0)
 
-# The links under a new block of the height h: for each j from this one
-# on (`left` of them, `span` is KEEP * 2^j, `more`: h is `span` or more),
-# the block `span` under h keeps its state only if it still may.
+# For each j, the block KEEP * 2^j under the new height keeps its state only if
+# it still may (Chain.thin.stay).
 def Chain.thin(
   left: Nat,
   more: Bool,
@@ -750,11 +683,9 @@ def Chain.thin(
       +next = (span * 2 : U32)
       Chain.thin(left, U32.is_ge(h, next), links, line, h, next)
 
-# The links, the states of the line's blocks from the height `old` on
-# held no more, while the blocks after one, up to the block at `top` that
-# has `spent`, spent more work than HOLD cells kept anew cost: but for
-# those at the heights that 2^15 divides. That block holds from where
-# this ends: the next one's `old`, so that no block is walked twice.
+# States are held no more from `old` up while the blocks after one spent more
+# work than HOLD cells kept anew cost, but at heights that 2^15 divides. The
+# walk ends where the next one starts: no block is walked twice.
 def Chain.hold(
   turns: Nat,
   links: word.Tab<Link>,
@@ -793,9 +724,6 @@ def Chain.hold(
         )
       )
 
-# The chain standing after the block at `place`, of the height h: its
-# line has the block, the block is near, and the older blocks keep their
-# states thinner, and no more than the work declared since lets them.
 def Chain.apply.put(
   c: Chain, +place: U32, +h: U32, +l: Link, k: Kept, n: Near
 ) -> Chain:
@@ -815,8 +743,6 @@ def Chain.apply.put(
         near, map, end
       }
 
-# The block at `place` applied: the reward and the fees go to `mine`, and
-# its link keeps the state and the Book.
 def Chain.apply.end(
   c: Chain, +place: U32, +l: Link, +b: block.Block, d: After
 ) -> Chain:
@@ -834,7 +760,6 @@ def Chain.apply.end(
       n = {Near{place, b, List.reverse(&2, String, whys)} : Near}
       Chain.apply.put(c, place, word.U64.lo(high), l, k, n)
 
-# c with a block near, at its height's place of KEEP.
 def Chain.apply.near(c: Chain, h: U32, n: Near) -> Chain:
   match c:
     case Chain{
@@ -857,9 +782,7 @@ def Chain.apply.go(
     case Some{d}:
       (Chain.apply.end(c, place, l, b, d), True{})
 
-# Applies the block at `place`, whose parent the state stands after: it
-# is read and is near from then on; each Tx in order, with the key that
-# the file keeps for it, then the reward and
+# Each Tx in order, with the key that the file keeps for it, then the reward and
 # the fees to `mine`. False, the state as it was, if a Tx is not valid.
 def Chain.apply(net: tx.Net, +c: Chain, +place: U32) -> Chain & Bool:
   match c:
@@ -876,7 +799,6 @@ def Chain.apply(net: tx.Net, +c: Chain, +place: U32) -> Chain & Bool:
       d = Txns.apply(Block.txns(b), c, place, 0n, net, Link.high(l), d)
       Chain.apply.go(c, place, l, b, d)
 
-# The links, each of the k from i on not valid if its parent is not.
 def Chain.bad.go(k: Nat, links: word.Tab<Link>, +i: U32) ->
   word.Tab<Link>:
   match k:
@@ -891,8 +813,7 @@ def Chain.bad.go(k: Nat, links: word.Tab<Link>, +i: U32) ->
       links = word.Tab.set(Link, links, i, Link.spoil(l, more))
       Chain.bad.go(k, links, (i + 1 : U32))
 
-# Marks the block at `place` and all that follow it as not valid. A block
-# comes after its parent in the tree, so one pass finds them.
+# A block comes after its parent in the tree, so one pass marks all that follow.
 def Chain.bad(+c: Chain, +place: U32) -> Chain:
   match c:
     case Chain{
@@ -908,8 +829,6 @@ def Chain.bad(+c: Chain, +place: U32) -> Chain:
         map, end
       }
 
-# The blocks from `to` back to the last that keeps its state, the oldest
-# first, before `path`; then that block's place.
 def Chain.path(turns: Nat, +c: Chain, +to: U32, +path: List<&2, U32>) ->
   List<&2, U32>:
   match turns:
@@ -925,8 +844,6 @@ def Chain.path(turns: Nat, +c: Chain, +to: U32, +path: List<&2, U32>) ->
         u => Chain.path(turns, c, Link.prev(l), to <> path)
       )
 
-# Applies the blocks of a path in order: False, the block marked and the
-# state before it, if one is not valid.
 def Chain.walk.go(
   p: Chain & Bool, +place: U32, rest: Chain -> Chain & Bool
 ) -> Chain & Bool:
@@ -945,7 +862,6 @@ def Chain.walk(path: List<&2, U32>, +net: tx.Net, c: Chain) -> Chain & Bool:
         Chain.apply(net, c, place), place, c => Chain.walk(path, net, c)
       )
 
-# Where the state stands, and whether Txs were applied past it.
 def Chain.at(c: Chain) -> U32:
   match c:
     case Chain{
@@ -980,9 +896,8 @@ def Chain.size(c: Chain) -> U32:
     }:
       size
 
-# Makes the state stand after the block `to`: back to the last kept block
-# of its line, then forward. False if a block on the way is not valid: it
-# is marked, and the state stands before it.
+# Back to the last kept block of the line, then forward. False if a block on the
+# way is not valid: it is marked, and the state stands before it.
 def Chain.stand(net: tx.Net, +c: Chain, to: U32) -> Chain & Bool:
   turns = U32.to_nat(Chain.size(c))
   Chain.stand.go(net, c, Chain.path(turns, c, to, Nil{}))
@@ -991,8 +906,7 @@ def Chain.stand(net: tx.Net, +c: Chain, to: U32) -> Chain & Bool:
 def Chain.work(+c: Chain) -> word.U128:
   Link.work(Chain.link(c, Chain.tip(c)))
 
-# The place, of the k from i on, of the block of most work that is not
-# known not valid, the first if two tie, after the one at `best`.
+# The block of most work not known not valid; of two that tie, the first.
 def Chain.most(k: Nat, +links: word.Tab<Link>, +i: U32, +best: U32) ->
   U32:
   match k:
@@ -1005,7 +919,6 @@ def Chain.most(k: Nat, +links: word.Tab<Link>, +i: U32, +best: U32) ->
       pick = Bool.not(Link.bad(l)) && more
       Chain.most(k, links, (i + 1 : U32), Bool.pick(U32, pick, i, best))
 
-# c with another best block.
 def Chain.best(c: Chain, best: U32) -> Chain:
   match c:
     case Chain{
@@ -1024,7 +937,6 @@ def Chain.lead.go(p: Chain & Bool, rest: Chain -> Chain) -> Chain:
     case (c, False{}):
       rest(c)
 
-# The links of the tree.
 def Chain.links(c: Chain) -> word.Tab<Link>:
   match c:
     case Chain{
@@ -1033,8 +945,7 @@ def Chain.links(c: Chain) -> word.Tab<Link>:
     }:
       links
 
-# Finds the best block and makes the state stand after it, until one
-# holds: a best that is found not valid is marked, and the next is tried.
+# A best block found not valid is marked, and the next is tried.
 def Chain.lead(turns: Nat, +net: tx.Net, +c: Chain) -> Chain:
   match turns:
     case 0n:
@@ -1047,10 +958,9 @@ def Chain.lead(turns: Nat, +net: tx.Net, +c: Chain) -> Chain:
         c => Chain.lead(turns, net, c)
       )
 
-# What a head is, as the head of the block at `height` whose parent's time
-# is `after`, at the clock's `now`: Void if its time is before that, or
-# its hash does not meet its difficulty; Soon if its time is over LEAD
-# seconds ahead of the clock; else Took.
+# Void if its time is before its parent's or its hash does not meet its
+# difficulty; Soon if its time is over LEAD seconds ahead of the clock; else
+# Took.
 def Head.fits(
   +d: block.Diff, +head: bytes.Bytes, +after: word.U64, now: word.U64
 ) -> Took:
@@ -1061,8 +971,8 @@ def Head.fits(
   soon = Bool.pick(Took, word.U64.is_lt(most, time), Soon{}, Took{})
   Bool.pick(Took, late || Bool.not(meets), Void{}, soon)
 
-# A block of the file passed the clock when it was written: while the
-# file is read back (`file` False), one ahead of the clock is taken.
+# A block of the file passed the clock when it was written: read back, one ahead
+# of the clock is taken.
 def Took.read(took: Took, file: Bool) -> Took:
   match took file:
     case Soon{} False{}:
@@ -1077,7 +987,6 @@ def Chain.add.lead(turns: Nat, +net: tx.Net, p: Chain & Bool) -> Chain:
     case (c, False{}):
       Chain.lead(turns, net, c)
 
-# c with a block's bytes where the file ends, and its keys after them.
 def Chain.lay(c: Chain, +data: bytes.Bytes, keys: bytes.Bytes) -> Chain:
   match c:
     case Chain{
@@ -1094,8 +1003,6 @@ def Chain.lay(c: Chain, +data: bytes.Bytes, keys: bytes.Bytes) -> Chain:
         map, end
       }
 
-# c with a file longer by a block and its keys, of `size` bytes in all,
-# and the block's length.
 def Chain.past(c: Chain, size: Nat) -> Chain:
   match c:
     case Chain{
@@ -1108,8 +1015,7 @@ def Chain.past(c: Chain, size: Nat) -> Chain:
         map, end
       }
 
-# A block taken goes to the file's end, before its Txs' keys, if the file
-# is written (`file`: not while it is read back): each signature is
+# A block taken goes to the file's end, before its Txs' keys: each signature is
 # opened here, once.
 def Chain.add.file(
   p: Chain & U32, net: tx.Net, +data: bytes.Bytes, b: block.Block, file: Bool
@@ -1122,8 +1028,8 @@ def Chain.add.file(
       size = Nat.add(bytes.Bytes.size(data), bytes.Bytes.size(keys))
       (Chain.past(Chain.lay(c, data, keys), size), place)
 
-# A block that is the best of the valid (`lead`): the state stands after
-# it, once the file is read (`file`): a start only names it the best.
+# The state stands after the best valid block only once the file is read: a
+# start just names it.
 def Chain.add.best(
   +net: tx.Net, +c: Chain, +place: U32, lead: Bool, file: Bool
 ) -> Chain:
@@ -1137,18 +1043,14 @@ def Chain.add.best(
       p = Chain.stand(net, Chain.best(c, place), place)
       Chain.add.lead(turns, net, p)
 
-# A block taken: it joins the tree; if it is now the best, the state
-# stands after it (once the file is read: a start applies the best line
-# only).
 def Chain.add.push(net: tx.Net, p: Chain & U32, lead: Bool, file: Bool) ->
   Chain:
   match p:
     case (c, place):
       Chain.add.best(net, c, place, lead, file)
 
-# What becomes of a block whose head is `took`: one that is Took is taken
-# if it is wanted or would be the best (`take`), and the state stands
-# after it if it is the best of the valid (`lead`).
+# A Took head is taken if it is wanted or would be the best; the state stands
+# after it if it is the best of the valid.
 def Chain.add.end(
   +net: tx.Net,
   +c: Chain,
@@ -1179,11 +1081,9 @@ def Chain.add.end(
     case took:
       (c, took)
 
-# Whether this work is more than the best block's.
 def Chain.add.more(c: Chain, work: word.U128) -> Bool:
   word.U128.is_lt(Chain.work(c), work)
 
-# Where the file ends.
 def Chain.end(c: Chain) -> word.U64:
   match c:
     case Chain{
@@ -1251,8 +1151,6 @@ def Chain.add.read(
     case _ _:
       (c, Void{})
 
-# Gives a block's bytes to the chain, at the clock's `now`, as chain_add
-# does while its file is written (`file`) or read back.
 def Chain.take(
   net: tx.Net,
   c: Chain,
@@ -1267,20 +1165,16 @@ def Chain.take(
   read = block.Block.read(data)
   Chain.add.read(net, c, data, want, now, file, read, whole && short)
 
-# Gives a block's bytes to the chain, at the clock's `now`: no block (Void)
-# unless its Txs read as Txs, in no more bytes than an applied block's (a
-# Tx's size is its bytes at the least). It is taken if its parent is in the
-# tree, its head is that of a block there, and it would be the best block
-# or is wanted (`want`: a block of the file, or of a line that a peer
-# proved). A block taken lies at the file's end from then on, before its
-# Txs' keys (Chain.keys of the tree's last block): who called writes both
-# there. If it is now the best, the state stands after it.
+# No block (Void) unless its Txs read as Txs, in no more bytes than an applied
+# block's. Taken if its parent is in the tree, its head fits, and it would be
+# the best block or is wanted (a block of the file, or of a line that a peer
+# proved). A block taken lies at the file's end, before its Txs' keys: who
+# called writes both there.
 def Chain.add(
   net: tx.Net, c: Chain, data: bytes.Bytes, want: Bool, now: word.U64
 ) -> Chain & Took:
   Chain.take(net, c, data, want, now, True{})
 
-# Starts a chain, empty, on the Book before any block.
 def Chain.init(+book: vm.Vm) -> Chain:
   index = {Index{word.Tip{}, 0, 0} : Index}
   Chain{
@@ -1299,103 +1193,15 @@ def Chain.init(+book: vm.Vm) -> Chain:
     word.U64.zero()
   }
 
-# A record of the file that the chain takes is past, its `size` bytes
-# after the length; the first that it does not take ends the file.
-def Chain.load.took(
-  r: Chain & Took,
-  +size: Nat,
-  whole: Nat,
-  left: bytes.Bytes,
-  rest: Chain -> bytes.Bytes -> Nat -> Chain & Nat
-) -> Chain & Nat:
-  match r:
-    case (c, Took{}):
-      rest(Chain.past(c, size))(left)(Nat.add(whole, Nat.add(8n, size)))
-    case (c, took):
-      (c, whole)
-
-# How many bytes of keys the file has after a block's bytes: 32 for each
-# Tx that the block says it holds.
+# 32 bytes of keys for each Tx that the block says it holds.
 def Block.keys(data: bytes.Bytes) -> word.U64:
   many = bytes.Bytes.vec(8n, bytes.Bytes.drop(80n, data))
   word.U64.shln(word.U64.from_bytes(many), 5n)
 
-# A block of the file, with its keys: a record whose keys do not end in
-# the file is none, and ends it, as one that the chain does not take.
-def Chain.load.keys(
-  +net: tx.Net,
-  c: Chain,
-  +now: word.U64,
-  whole: Nat,
-  +data: bytes.Bytes,
-  p: bytes.Bytes & bytes.Reader,
-  rest: Chain -> bytes.Bytes -> Nat -> Chain & Nat
-) -> Chain & Nat:
-  match p:
-    case (keys, bytes.Over{}):
-      (c, whole)
-    case (+keys, bytes.Left{left}):
-      size = Nat.add(bytes.Bytes.size(data), bytes.Bytes.size(keys))
-      c = Chain.lay(c, data, keys)
-      r = Chain.take(net, c, data, True{}, now, False{})
-      Chain.load.took(r, size, whole, left, rest)
-
-def Chain.load.go(
-  +net: tx.Net,
-  c: Chain,
-  +now: word.U64,
-  whole: Nat,
-  p: bytes.Bytes & bytes.Reader,
-  rest: Chain -> bytes.Bytes -> Nat -> Chain & Nat
-) -> Chain & Nat:
-  match p:
-    case (data, bytes.Over{}):
-      (c, whole)
-    case (+data, bytes.Left{left}):
-      keys = bytes.Reader.take_many(bytes.Left{left}, Block.keys(data))
-      Chain.load.keys(net, c, now, whole, data, keys, rest)
-
-def Chain.load.size(p: word.U64 & bytes.Reader) -> bytes.Bytes & bytes.Reader:
-  match p:
-    case (size, r):
-      bytes.Reader.take_many(r, size)
-
-# The chain with the blocks of its file, each after its length and
-# before its keys, added in
-# their order, each lying where the file has it, up to the first record
-# that the chain does not take again, and how many of the file's bytes
-# came before it (the chain's `end`): the file holds only blocks taken, in
-# the order they were (a node that died while it wrote left one cut
-# short).
-def Chain.load.all(
-  turns: Nat, +net: tx.Net, c: Chain, all: bytes.Bytes, +now: word.U64,
-  whole: Nat
-) -> Chain & Nat:
-  match turns:
-    case 0n:
-      (c, whole)
-    case 1n+turns:
-      p = Chain.load.size(bytes.Reader.u64(bytes.Left{all}))
-      Chain.load.go(
-        net,
-        c,
-        now,
-        whole,
-        p,
-        c => all => whole => Chain.load.all(turns, net, c, all, now, whole)
-      )
-
+# The state stands once, after the best block of the valid: a best found not
+# valid is marked with all that follow it, and the next is tried.
 def Chain.load.lead(net: tx.Net, r: Chain & Nat) -> Chain & Nat:
   match r:
     case (+c, whole):
       turns = Nat.add(1n, U32.to_nat(Chain.size(c)))
       (Chain.lead(turns, net, c), whole)
-
-# The chain of a file: its blocks join the tree (Chain.load.all), then the
-# state stands once, after the best block of the valid: a best that is
-# found not valid is marked with all that follow it, and the next is tried.
-def Chain.load(
-  turns: Nat, +net: tx.Net, c: Chain, all: bytes.Bytes, now: word.U64,
-  whole: Nat
-) -> Chain & Nat:
-  Chain.load.lead(net, Chain.load.all(turns, net, c, all, now, whole))

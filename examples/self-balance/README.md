@@ -1,0 +1,28 @@
+# SelfBalance validation
+
+PR head `5587ec9` was integrated on upstream `f549228`. C and Bend 2.0.40
+agreed on balances and work in the valid read, mixed-call and price fixtures.
+The read example ended with 40 coins in the contract and 40 in its state.
+The legacy control matched unmodified upstream through height 8, including
+the signed block bytes. These checks cover the listed fixtures.
+
+| Work charged | 0 iterations | 1 | 64 | 1,024 |
+| --- | ---: | ---: | ---: | ---: |
+| SelfBalance | 216,451 | 219,041 | 387,331 | 2,971,011 |
+| Legacy hash | 216,451 | 219,047 | 390,275 | 3,007,875 |
+
+Each transaction had a budget of 4,194,304. To reproduce the valid read
+example from the repository root, with Bend 2.0.40 on `PATH`:
+
+```sh
+repo=$PWD
+lab=$repo/examples/self-balance
+out=$(mktemp -d)
+cc -std=gnu11 -O2 -pthread -DCHECK_BALANCE -I clang "$lab/fixture.c" -lm -o "$out/fixture"
+python3 "$lab/cases.py" "$out" example
+(cd "$out" && ./fixture 4 > c.trace && bend "$lab/Replay.bend" > bend.trace && diff -u c.trace bend.trace)
+```
+
+With Lean 4.34.0 on `PATH`, run `bend bend/PROOF.bend --verdict` from the
+repository root. The kernel checked `balance_answer`, `balance_legacy`,
+`balance_forward` and `balance_body` on the Bend semantics.

@@ -78,9 +78,12 @@ static Sign sign_make(Hash secret, Hash digest) {
   return s;
 }
 
-// The key whose secret made s for this digest, if a secret did.
+// The key whose secret made s for this digest: zeros if it does not sum.
 static Hash sign_open(const Sign* s, Hash digest) {
   u8 tops[1024];
+  if (hash_sum(digest) != SIGN_SUM) {
+    return (Hash){{0}};
+  }
   for (u32 i = 0; i < 32; i++) {
     Hash link;
     memcpy(link.byte, s->byte + 32 * i, 32);

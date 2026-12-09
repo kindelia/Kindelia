@@ -82,9 +82,12 @@ def check(out):
                 assert rows[h][3:5]==[f"35/{word}","42/42"]
         else:
             assert all(w=="ok" for w in why)
-            work=[int(rows[h][1])-int(rows[h-1][1])-2*520*256 for h in (3,4,5,6)]
-            slope=1043 if family=="price" else 1046
-            assert work==[work[0]+slope*n for n in (0,1,64,1024)]
+            # Each one-transaction block adds twice the genesis path allowance.
+            path_work = 2 * int(rows[0][1])
+            work = [int(rows[h][1]) - int(rows[h-1][1]) - path_work for h in (3,4,5,6)]
+            expected = ([216451, 219041, 387331, 2971011] if family == "price"
+                        else [216451, 219047, 390275, 3007875])
+            assert work == expected
             print(family,"work for 0/1/64/1024 iterations",*work,flush=True)
         if family in ["main","legacy","near"]:
             old=out/(family+"-official")

@@ -131,7 +131,7 @@ a blockchain exists to remove.
 Kindelia produces 1-second blocks capped at 2^28 interactions per second,
 giving 12x faster blocks and roughly 160x Ethereum's raw arithmetic throughput.
 Dropping Merkle state hashing and garbage collection lets a single CPU core run
-a full 2^28-work arithmetic block in under 0.03 s.
+a full 2^28-work arithmetic block in 0.07 to 0.14 s.
 
                        Kindelia             Ethereum
     Block time         1 s                  12 s
@@ -347,38 +347,39 @@ Example contract that increments and returns a counter on every call:
 
 Execution time is bounded by `work`:
 
-    value-taking λ, branch, U64 operation  1
-    constructing a pair, choice, or U64    1
-    each extra use of a shared variable    1
-    function call that is not a tail call  1
-    tail call, erasure                     0
-    each read of a cell kept in the state  2^7
-    each new cell left in the state        2^8
-    each state-tree node an action walks   2^7
-    each call of a main                    2^10
-    Hash (per U64 word)                    2^8
-    Send                                   2^12
+    value-taking λ, U64 operation          1 (`*` 2, `/` and `%` 6)
+    opening a pair; branch                 2; 5
+    constructing a pair or U64; a choice   1; 2
+    function call that is not a tail call  8
+    tail call, erasure, shared variable    0
+    each read of a cell kept in the state  260
+    each new cell left in the state        2,304
+    each state-tree node an action walks   434
+    each call of a main                    2,560
+    Hash (per U64 word)                    325
+    Send                                   7,936
     Inst                                   2^13
-    Defn (plus 2^9 per U64 word of code)   2^12
+    Defn (plus 1,520 per U64 word of code) 2^12
 
 Every cell is made by a step that counts, so a run's memory is bounded by its
 work, and every call that deepens the stack counts, so its stack is too.
 
 State memory is priced as a cache miss, about 100 ns against 1 ns for a plain
-step, because no CPU cache holds it. A run pays 2^7 before reading a cell that
-was in the state before its transaction, the transaction pays 2^8 for each new
+step, because no CPU cache holds it. A run pays 260 before reading a cell that
+was in the state before its transaction, the transaction pays 2,304 for each new
 cell it leaves there, and each node of the state's binary tree (keyed by
 address bits) that a `Send`, an `Inst`, or a returning contract call walks
-costs 2^7. Copying, erasing or moving a stored value whole reads nothing and is
+costs 434. Copying, erasing or moving a stored value whole reads nothing and is
 free; a stored pair that every arm of a function opens or erases, one at least
 opening it, is read as the function is entered, whichever arm then runs.
 
 A run's own memory is priced too. No transaction is capped below a block's
 work; instead a read that misses the cache costs the work of the time it
-takes. A cell is near while it is among the last 2^18 born, or on one of the
-last 2^8 pages entered; any other read counts 2^8, and a transaction pays the
-larger of its work and that count. A file's code is not priced so yet: calls
-among functions far apart hold a node for up to 3.4 s.
+takes. A cell is near while it is among the last 2^11 born; on one of the last
+2^8 pages entered its read counts 46, and any other read 1,787 more. New memory
+is paid by the page: 2,560 for 256 cells, 3,072 for 4 KiB of stack past the
+first 256 KiB. A file's code is priced so too: past a transaction's first 128
+KiB of code, each function entered, branch taken or call returned counts 307.
 
 Storage growth is bounded by `size`: the transaction's byte length plus 16
 bytes per cell that the state grows by. The whole state is one value, and the
@@ -392,7 +393,7 @@ growth is its size after the transaction minus its size before:
   reward). A new contract costs 8 cells plus its initial state. A `Defn` costs
   1 cell per 16 bytes of code, 2 per definition and 1 per type node.
 - The chain keeps a file's text, never its machine code: a transaction that
-  calls into a file pays for compiling it (2^12 work and 2^6 per byte, once
+  calls into a file pays for compiling it (2^12 work and 190 per byte, once
   per transaction), so nothing a node keeps is unpaid.
 - There is no storage rent and no refunds. All fees go to the miner.
 
@@ -466,9 +467,9 @@ Single-core timings measured on an Apple M4:
     Winternitz sign / verify              1.8 ms
     Proof-of-work attempt                 487 ns (2.05M / s)
     Simple payment                        1,294 bytes, 1.9 ms
-    Full 2^28-work block, arithmetic      0.01 to 0.03 s
-    Full 2^28-work block, building memory 0.2 to 0.3 s
-    Worst 2^28-work transaction found     3.4 s (cache misses of code; unpriced)
+    Full 2^28-work block, arithmetic      0.07 to 0.14 s
+    Full 2^28-work block, building memory 0.01 to 0.12 s
+    Worst 2^28-work transaction found     0.15 s
 
 In a 105-second local test with 12 miners across two machines, all 12 nodes
 converged on one chain and confirmed all 80 submitted payments using roughly
@@ -483,8 +484,6 @@ explorer. Remaining work before launch:
 - **Formal verification:** The protocol laws, Bend and Lean proofs, and the
   Bend-to-NanoBend compilation pipeline are not built yet; the C client is
   tested, not proved.
-- **Metering:** The stack a run can use per unit of work is measured (under 16
-  bytes), not proved.
 - **Linear loading:** Loading code is measured linear in input size, not
   proved.
 - **Wire encoding:** Code currently travels as text; type-guided bit encoding
@@ -494,10 +493,9 @@ explorer. Remaining work before launch:
   at 571 million kept cells (57 million accounts) on 16 GB, 6.5 days of full
   blocks at the soonest. On a disk (a 28 GB state, 16 GB of memory) the
   worst block measured took 120 s by reads and 12.5 to 15 min by writes.
-  A run's stack is 2^33 bytes, more than a block's work opens by measure, so
-  no run ends "out of stack"; but which byte a run reaches is set by the
-  compiler's frames, not by the language: that bound must be proved before
-  launch.
+  A run's stack is 2^33 bytes; its frames are counted on what the program
+  writes and paid by the page, so a block's work opens 358 MB of it at most
+  and no run ends "out of stack".
 - **Calibration and audit:** Action work prices and mainnet launch constants
   are provisional. No external audit or open-Internet testnet has been run.
 

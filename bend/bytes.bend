@@ -44,7 +44,6 @@ def Read(-A: Type) -> Type:
 # Prelude
 # -------
 
-# Ends the process, saying why.
 def die(-A: Type, why: String) -> IO(A):
   IO.die(A, 1, "kindelia: " ++ why)
 
@@ -66,7 +65,6 @@ def Time.zero() -> IO(word.U64):
     now : Nat <- IO.now()
     Time.zero.end(now, said)
 
-# The clock, in milliseconds since 1970, and in seconds.
 def Time.ms(zero: word.U64) -> IO(word.U64):
   do IO<word.U64>:
     now : Nat <- IO.now()
@@ -94,7 +92,6 @@ def Bytes.push(b: Bytes, data: Bytes) -> Bytes:
     case BCon{h, t}:
       BCon{h, Bytes.push(t, data)}
 
-# The n bytes of a Vec.
 def Bytes.from_vec(n: Nat, v: word.Vec(word.Byte, n)) -> Bytes:
   match n:
     case 0n:
@@ -103,7 +100,6 @@ def Bytes.from_vec(n: Nat, v: word.Vec(word.Byte, n)) -> Bytes:
       (h, t) = v
       BCon{h, Bytes.from_vec(p, t)}
 
-# The first n bytes of b, with zeros where it ends before.
 def Bytes.vec(n: Nat, b: Bytes) -> word.Vec(word.Byte, n):
   match n b:
     case 0n _:
@@ -113,10 +109,17 @@ def Bytes.vec(n: Nat, b: Bytes) -> word.Vec(word.Byte, n):
     case 1n+p BCon{h, t}:
       (h, Bytes.vec(p, t))
 
+def Bytes.u32(a: word.Byte, b: word.Byte, c: word.Byte, d: word.Byte) -> U32:
+  word.U32.from_bytes((a, (b, (c, (d, Unit{})))))
+
 def Bytes.push_u64(b: Bytes, n: word.U64) -> Bytes:
   Bytes.push(b, Bytes.from_vec(8n, word.U64.bytes(n)))
 
-# The bytes of a text, a char a byte.
+# Parts are written from the last to the first: a push walks the bytes before
+# it.
+def Bytes.put_u64(n: word.U64, rest: Bytes) -> Bytes:
+  Bytes.push(Bytes.from_vec(8n, word.U64.bytes(n)), rest)
+
 def Bytes.print.go(text: String) -> Bytes:
   match text:
     case SNil{}:
@@ -124,7 +127,6 @@ def Bytes.print.go(text: String) -> Bytes:
     case SCon{c, t}:
       BCon{word.Byte.from_u32(Char.to_u32(c)), Bytes.print.go(t)}
 
-# Pushes text.
 def Bytes.print(b: Bytes, text: String) -> Bytes:
   Bytes.push(b, Bytes.print.go(text))
 
@@ -138,7 +140,6 @@ def Bytes.quote.if(+c: Char, mark: Bool, low: Bool) -> String:
     case False{} False{}:
       SCon{c, SNil{}}
 
-# A text as the inside of a JSON string.
 def Bytes.quote(text: String) -> String:
   match text:
     case SNil{}:
@@ -149,7 +150,6 @@ def Bytes.quote(text: String) -> String:
       c = Bytes.quote.if(c, mark, U32.is_lt(n, 32))
       String.append(c, Bytes.quote(t))
 
-# The bytes as Base's effects take them, and of what they give.
 def Bytes.list(b: Bytes) -> List<&2, U32>:
   match b:
     case BNil{}:
@@ -164,7 +164,6 @@ def Bytes.from_list(data: List<&2, U32>) -> Bytes:
     case h <> t:
       BCon{word.Byte.from_u32(h), Bytes.from_list(t)}
 
-# Whether b has n bytes or more.
 def Bytes.has(n: Nat, b: Bytes) -> Bool:
   match n b:
     case 0n _:
@@ -174,7 +173,6 @@ def Bytes.has(n: Nat, b: Bytes) -> Bool:
     case 1n+p BCon{h, t}:
       Bytes.has(p, t)
 
-# The first n bytes of b.
 def Bytes.take(n: Nat, b: Bytes) -> Bytes:
   match n b:
     case 0n _:
@@ -184,7 +182,6 @@ def Bytes.take(n: Nat, b: Bytes) -> Bytes:
     case 1n+p BCon{h, t}:
       BCon{h, Bytes.take(p, t)}
 
-# The bytes of b after its first n.
 def Bytes.drop(n: Nat, b: Bytes) -> Bytes:
   match n b:
     case 0n b:
@@ -230,7 +227,6 @@ def Bytes.load.go(file: Result<&1, &1, U32 & String, File>) ->
         size : File & Result<&1, &1, U32 & String, U32> <- File.size(file)
         Bytes.load.all(size)
 
-# The whole file at path; None if it cannot be read.
 def Bytes.load(path: String) -> IO(Maybe<&2, Bytes>):
   do IO<Maybe<&2, Bytes>>:
     file : Result<&1, &1, U32 & String, File> <- File.open(path, "r")
@@ -259,8 +255,7 @@ def Bytes.save.go(b: Bytes, file: Result<&1, &1, U32 & String, File>) ->
           File.write_bytes(file, Bytes.list(b))
         Bytes.save.end(wrote)
 
-# Writes b to the file at path, opened as `mode` says ("w": anew, "a":
-# after its end); False if it could not.
+# `mode`: "w" anew, "a" after the file's end.
 def Bytes.save(path: String, mode: String, b: Bytes) -> IO(Bool):
   do IO<Bool>:
     file : Result<&1, &1, U32 & String, File> <- File.open(path, mode)
@@ -292,13 +287,11 @@ def Bytes.random.go(+n: U32, file: Result<&1, &1, U32 & String, File>) ->
           File.read_bytes(file, n)
         Bytes.random.end(n, read)
 
-# n bytes of the system's own (/dev/urandom); None if it gives none.
 def Bytes.random(n: U32) -> IO(Maybe<&2, Bytes>):
   do IO<Maybe<&2, Bytes>>:
     file : Result<&1, &1, U32 & String, File> <- File.open("/dev/urandom", "r")
     Bytes.random.go(n, file)
 
-# Writes a line of text, as printf does: its bytes, as they are.
 def say(text: String) -> IO(Unit):
   line = Bytes.print(BNil{}, String.append(text, "\n"))
   do IO<Unit>:
@@ -329,8 +322,7 @@ def Reader.take.if(+data: Bytes, +size: Nat, has: Bool) -> Bytes & Reader:
     case False{}:
       (BNil{}, Over{})
 
-# The next `size` bytes; if there are not as many, the reading is Over from
-# then on, and gives no byte: who reads a number from them reads zeros.
+# Past the end the reading is Over for good, and a number read there is zeros.
 def Reader.take(r: Reader, +size: Nat) -> Bytes & Reader:
   match r:
     case Over{}:
@@ -345,14 +337,12 @@ def Reader.take_many.if(r: Reader, size: Nat, small: Bool) -> Bytes & Reader:
     case False{}:
       (BNil{}, Over{})
 
-# The next `size` bytes, of a size that was read: Over if it is 2^32 or
-# more, which no string of bytes here is.
+# Over if `size` is 2^32 or more: no string of bytes here is.
 def Reader.take_many(r: Reader, size: word.U64) -> Bytes & Reader:
   match size:
     case word.U64{a, b}:
       Reader.take_many.if(r, U32.to_nat(a), U32.is_eq(b, 0))
 
-# Whether more was asked of r than there was.
 def Reader.bad(r: Reader) -> Bool & Reader:
   match r:
     case Over{}:
@@ -360,7 +350,6 @@ def Reader.bad(r: Reader) -> Bool & Reader:
     case Left{data}:
       (False{}, Left{data})
 
-# Whether all was read, and no more than there was.
 def Reader.done(r: Reader) -> Bool & Reader:
   match r:
     case Left{BNil{}}:
@@ -368,40 +357,26 @@ def Reader.done(r: Reader) -> Bool & Reader:
     case r:
       (False{}, r)
 
-def Reader.u64.go(p: Bytes & Reader) -> word.U64 & Reader:
-  (b, r) = p
-  (word.U64.from_bytes(Bytes.vec(8n, b)), r)
-
 def Reader.u64(r: Reader) -> word.U64 & Reader:
-  Reader.u64.go(Reader.take(r, 8n))
+  match r:
+    case Left{BCon{a, BCon{b, BCon{c, BCon{d,
+      BCon{e, BCon{f, BCon{g, BCon{h, t}}}}}}}}}:
+      (word.U64{Bytes.u32(a, b, c, d), Bytes.u32(e, f, g, h)}, Left{t})
+    case _:
+      (word.U64.zero(), Over{})
 
 # Hex
 # ---
 
-# The hex digit of a number under 16.
-def Hex.digit(+n: U32) -> Char:
-  high = Bool.to_u32(U32.is_ge(n, 10))
-  Char.from_u32((n + 48 + 39 * high : U32))
-
-# Bytes as 2 hex digits each.
 def Hex.show(b: Bytes) -> String:
   match b:
     case BNil{}:
       SNil{}
     case BCon{h, t}:
       +n = word.Byte.to_u32(h)
-      a = Hex.digit((n >> 4n : U32))
-      b = Hex.digit((n .&. 15 : U32))
+      a = word.Hex.digit((n >> 4n : U32))
+      b = word.Hex.digit((n .&. 15 : U32))
       SCon{a, SCon{b, Hex.show(t)}}
-
-# What a hex digit stands for: 16 if c is none.
-def Hex.value(c: Char) -> U32:
-  +n = Char.to_u32(c)
-  +a = Bool.to_u32(U32.is_ge(n, 48) && U32.is_le(n, 57))
-  +b = Bool.to_u32(U32.is_ge(n, 97) && U32.is_le(n, 102))
-  +c = Bool.to_u32(U32.is_ge(n, 65) && U32.is_le(n, 70))
-  d = (1 - a - b - c : U32)
-  (a * (n - 48) + b * (n - 87) + c * (n - 55) + d * 16 : U32)
 
 def Hex.read.con(a: U32, b: U32, rest: Maybe<&2, Bytes>, ok: Bool) ->
   Maybe<&2, Bytes>:
@@ -414,7 +389,6 @@ def Hex.read.con(a: U32, b: U32, rest: Maybe<&2, Bytes>, ok: Bool) ->
 def Hex.read.two(+a: U32, +b: U32, rest: Maybe<&2, Bytes>) -> Maybe<&2, Bytes>:
   Hex.read.con(a, b, rest, U32.is_lt(a, 16) && U32.is_lt(b, 16))
 
-# Reads bytes from 2 hex digits each; None if text is not that.
 def Hex.read(text: String) -> Maybe<&2, Bytes>:
   match text:
     case SNil{}:
@@ -422,4 +396,4 @@ def Hex.read(text: String) -> Maybe<&2, Bytes>:
     case SCon{a, SNil{}}:
       None{}
     case SCon{a, SCon{b, t}}:
-      Hex.read.two(Hex.value(a), Hex.value(b), Hex.read(t))
+      Hex.read.two(word.Char.digit(a), word.Char.digit(b), Hex.read(t))
