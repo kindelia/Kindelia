@@ -1181,15 +1181,14 @@ law chain_keeps:
 
 # The chain lays the keys where it reads them: when Chain.add takes a
 # block (it says Took), the key that the chain reads for the Tx i of that
-# block (Chain.key: what Txns.apply gives Tx.apply) is what the signature
-# of the Tx i opens to. The block goes to the file's end, its keys after
-# it, and the rest of Chain.add (the best block named, the stand, the
-# lead) keeps the two records and where the block lies. `apart`: the
-# block and its keys are two records of the map (the low 32 bits of their
-# places in the file differ). It is said of the chain as Chain.add leaves
-# it: that a later block keeps the two records is not said here. Else the
-# chain could read, for a Tx of a block taken, the key kept for another
-# Tx, and land a Tx that its account never signed.
+# block (Chain.key) is what the signature of the Tx i opens to. The block
+# goes to the file's end, its keys after it, and the rest of Chain.add
+# (the best block named, the stand, the lead) keeps the two records and
+# where the block lies. `apart`, a premise: the block and its keys are
+# two records of the map (the low 32 bits of their places in the file
+# differ). It is said of the chain as Chain.add leaves it. Not said here:
+# that a later block keeps the two records; the keys of a chain read from
+# a file; that Txns.apply gives the key i to the Tx i.
 law chain_lays:
   for +net: tx.Net
   for +c: chain.Chain
