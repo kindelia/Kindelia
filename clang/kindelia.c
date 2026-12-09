@@ -14,8 +14,6 @@
 //   kindelia call ADDR KI [NUMBER]..          pays and calls a contract
 //                                             (an address is four NUMBERs)
 //   kindelia run FILE.nb                      a transaction with this body
-//   kindelia check FILE.nb                    would the Book take this file?
-//   kindelia get PATH                         asks the node (/info, /book ..)
 //
 // Those that send a Tx (send, deploy, make, call, run) take [--wallet FILE]
 // [--node HOST:PORT] [--fee UNITS] [--work N] [--size BYTES]: without
@@ -89,8 +87,6 @@ static const char* USAGE =
   "kindelia call ADDR KI [NUMBER]..         pays and calls a contract\n"
   "                                         (an address is four NUMBERs)\n"
   "kindelia run FILE.nb                     a transaction with this body\n"
-  "kindelia check FILE.nb                   would the Book take this file?\n"
-  "kindelia get PATH                        asks the node (/info, /book ..)\n"
   "wallet commands take [--wallet FILE] [--node HOST:PORT] [--fee UNITS]\n"
   "                     [--work N] [--size BYTES]: without --size, a Tx\n"
   "                     asks for its bytes and the cells its kind needs;\n"
@@ -307,11 +303,12 @@ static int node_run(Args* a) {
     FD_SET(n.job.wake[0], &fds);
     http_wait(&n, &fds, &out, &top);
     int woke = select(top + 1, &fds, &out, NULL, &wait);
+    u32 read = 0;
     if (woke > 0) {
       if (FD_ISSET(n.job.wake[0], &fds)) {
         node_mined(&n);
       }
-      for (u32 i = 0; FD_ISSET(n.net.sock, &fds) && i < 256; i++) {
+      for (; FD_ISSET(n.net.sock, &fds) && read < 256; read++) {
         u8     kind;
         Addr   from;
         Reader r;
@@ -321,7 +318,7 @@ static int node_run(Args* a) {
         node_hear(&n, kind, from, r);
       }
     }
-    left = node_turn(&n);
+    left = node_turn(&n, 0) | (read < 256 && node_turn(&n, 1));
     if (woke >= 0) {
       http_serve(&n, &fds, &out);
     }
@@ -672,10 +669,6 @@ int main(int argc, char** argv) {
     printf("%s\n", hash_text(sign_key(wallet_nth(wallet, 0))));
     return 0;
   }
-  if (!strcmp(verb, "get") && a.size == 1) {
-    printf("%s\n", wallet_ask(a.word[0], NULL));
-    return 0;
-  }
   // A send is a call with no number, which asks for the cells that its
   // address needs and no more.
   u32 send = !strcmp(verb, "send") && a.size == 2;
@@ -723,10 +716,6 @@ int main(int argc, char** argv) {
     a.cells = 0;
     wallet_size(&a, body);
     return wallet_check((char*)file.data, &a.cells) ? wallet_send(&a, body) : 1;
-  }
-  if (!strcmp(verb, "check") && a.size == 1) {
-    Bytes file = wallet_file(a.word[0]);
-    return !wallet_check((char*)file.data, &a.cells);
   }
   if (!strcmp(verb, "run") && a.size == 1) {
     Bytes file = wallet_file(a.word[0]);

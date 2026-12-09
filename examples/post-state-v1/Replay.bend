@@ -66,7 +66,7 @@ def Miner.check(+c: chain.Chain, +data: bytes.Bytes, b: Maybe<&2, block.Block>, 
       +parent = chain.Chain.find(c, prev)
       r = chain.Chain.stand(Home(), chain.Chain.best(c, parent), parent)
       c = Pair.fst(chain.Chain, Bool, r)
-      n = node.Node.init(Home(), c, net.Net.init(chain.Hash.none()), Some{mine})
+      n = node.Node.init(Home(), c, net.Net.init(hash.Hash.zero()), Some{mine})
       n = node.Node.set.now(n, word.U64.mul(time, word.U64{1000, 0}))
       +n = node.Node.fill.end(Miner.pool(ts, n))
       +built = node.Draft.block(node.Node.get.draft(n))

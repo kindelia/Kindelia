@@ -333,6 +333,28 @@ The test discards old in-memory state, not block bodies. It does not
 establish Bend retention parity or production latency. The proposal
 was not deployed; the profile stays disabled by default.
 
+### Native admission on upstream `f549228`
+
+With PR head `bc82284` integrated on `f549228`, native Bend admitted the
+15,976-byte block of eight valid payments in **107.5 ms median** (99–162 ms
+across ten runs after one warm-up). The measurement covers the full
+`Chain.add` call on one AMD EPYC 9V74 x86-64 core, using Bend 2.0.40
+and Zig 0.14.1 (Clang 19.1.7, `-O2`). The historical 32-transaction
+block uses a different workload and provides no direct speedup baseline.
+
+To reproduce the workload from the repository root with those tools on
+`PATH`, select record 38 and discard the first run:
+
+```sh
+BEND=bend NATIVE_CC='zig cc' RUNS=11 bash examples/post-state-v1/native.sh |
+  awk -F, '$1 == "admission" && $2 > 1 && $3 == 38'
+```
+
+All 39 admission traces matched C. In the three-block payment test, C and
+Bend recovered the same tip, account root and Book root. The verified
+payout proof and header matched the earlier fixture byte for byte.
+The profile defaults to off. Deep retention in Bend remains unverified.
+
 ### Validation against upstream `2cbf1d9`
 
 The C and Bend admission traces agreed on all 11 fixture blocks. Both

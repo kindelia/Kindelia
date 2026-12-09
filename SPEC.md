@@ -312,7 +312,7 @@ Slots count after a thing's parts, a call's first 1 + 2P before
 them; weight before them, a pair's and a sign row's after. A call not last starts its frame at its path's count before its
 own, 8 bytes a slot. Before it, if the frames and its 2 + 3P slots end
 over 2^18 bytes past the stack's mark (first 16 bytes under the first frame), the run
-pays 3,072 and the mark rises 4,096; if under the mark, it falls 4,096.
+pays 3,072 and the mark rises 4,096, until they do not; while under the mark, it falls 4,096.
 An entry, arm or return is far where the weight before it, its call's
 with it, is 2^17 or more: files weigh as a run reaches them, a file's
 definitions as first named, a `λ{}`'s `+` arm first if it is a `λ!` or a
@@ -716,10 +716,10 @@ without a walk [M]. Blocks fill best-paying first. Txs of blocks that
 left the best line go back first while it has room: one with none lands
 only when its sender, or a node that holds it, tells it again [M]. A Tx
 that comes builds no block: a miner builds at the second's tick or at a
-new best block, and no other runs a body that no block holds [M]. A Tx
-that a peer says waits at that peer, 16 blocks' bytes at most; a node
-takes each peer's first between two readings of its socket, so no peer's
-Txs keep it from the blocks that come [M].
+new best block, and no other runs a body that no block holds [M]. What
+a peer says waits at that peer, 64 blocks' bytes at most; between two
+readings of its socket a node does one message and at most one Tx, the
+peers in turn [M].
 
 **Storage.** Blocks go to one file (`DIR/blocks`), each after its length
 and before its Txs' keys: what each signature opened to, so it is opened

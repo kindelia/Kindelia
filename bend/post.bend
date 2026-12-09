@@ -19,7 +19,7 @@ def Book.files(files: List<&2, vm.Kept>) -> hash.Hash:
 
 def Book.commit(book: vm.Vm) -> hash.Hash:
   match book:
-    case vm.Vm{_, files}:
+    case vm.Vm{_, files, _, _}:
       Book.files(files)
 
 def State.commit(root: state.Tree, book: vm.Vm) -> hash.Hash:

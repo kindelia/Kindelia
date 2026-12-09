@@ -85,7 +85,7 @@ typedef struct {
   u32   known;
   u64   token;
   u32   sought;
-  Bytes waits;
+  Bytes waits[2];
   u64   asked;
   Part  parts[8];
   Hash* line;
@@ -177,11 +177,12 @@ static u32 addr_read(const char* text, Addr* addr) {
 }
 
 // Opens the socket of a net that is all zero (a static one) on a port,
-// and draws the secret of the tokens.
+// with its 4 MB buffer or not at all, and draws the secret of the tokens.
 static void net_init(Net* net, u32 port) {
-  Addr  addr   = {0};
-  int   big    = 1 << 22;
-  FILE* random = fopen("/dev/urandom", "rb");
+  Addr      addr   = {0};
+  int       big    = 1 << 22;
+  socklen_t size   = sizeof big;
+  FILE*     random = fopen("/dev/urandom", "rb");
   if (!random || fread(net->secret.byte, 1, 32, random) != 32) {
     die("cannot read /dev/urandom");
   }
@@ -192,6 +193,10 @@ static void net_init(Net* net, u32 port) {
   addr.sin_addr.s_addr = htonl(INADDR_ANY);
   setsockopt(net->sock, SOL_SOCKET, SO_RCVBUF, &big, sizeof big);
   setsockopt(net->sock, SOL_SOCKET, SO_SNDBUF, &big, sizeof big);
+  getsockopt(net->sock, SOL_SOCKET, SO_RCVBUF, &big, &size);
+  if (big < 1 << 22) {
+    die("the socket's buffer is under 4 MB (Linux: raise net.core.rmem_max)");
+  }
   if (bind(net->sock, (struct sockaddr*)&addr, sizeof addr)) {
     die("cannot listen on UDP port %u", port);
   }
@@ -267,7 +272,8 @@ static Peer* net_peer(Net* net, Addr addr, u32 fixed) {
   if (peer) {
     free(peer->line);
     free(peer->marks);
-    bytes_free(&peer->waits);
+    bytes_free(&peer->waits[0]);
+    bytes_free(&peer->waits[1]);
     memset(peer, 0, sizeof *peer);
     peer->addr  = addr;
     peer->came  = ++net->came;
