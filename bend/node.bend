@@ -2428,16 +2428,29 @@ def Node.serve.owed(
   to: net.Addr,
   +heads: Bool,
   +from: word.U64,
-  top: word.U64,
+  +top: word.U64,
   r: net.Net & U32
 ) -> Node:
   match r:
     case (+net, +i):
-      last = word.U64.add(from, word.U64.from_u32(SERVE_HEADS()))
+      +most = word.U64.from_u32(SERVE_HEADS())
+      +left = word.U64.sub(top, from)
+      want = Bool.pick(word.U64, word.U64.is_lt(left, most), left, most)
+      need = word.U64.mul(want, word.U64.from_nat(block.HEAD_BYTES()))
+      last = word.U64.add(from, most)
       c = Node.get.chain(n)
-      owed = Net.get.owed(net, i)
-      sent = Node.serve.go(4096n, c, owed, heads, from, top, last, 0n, Nil{})
-      Node.serve.send(Node.set.net(n, net), to, i, heads, sent)
+      +owed = Net.get.owed(net, i)
+      +n = Node.set.net(n, net)
+      short = heads && word.U64.is_lt(owed, need)
+      word.Bool.if(
+        Node,
+        short,
+        u => n,
+        u => Node.serve.send(
+          n, to, i, heads,
+          Node.serve.go(4096n, c, owed, heads, from, top, last, 0n, Nil{})
+        )
+      )
 
 def Node.serve.end(
   +n: Node, +to: net.Addr, kind: Char, top: word.U64, r: word.U64 & U32
@@ -2453,8 +2466,10 @@ def Node.serve.end(
 # message: the line's next heads ('d'), if it asked for heads ('n'), or if
 # that block is not the first that it named (the two lines part there, and
 # the heads say what this one is worth); else the line's next blocks
-# ('a'), each after its size, as many as a message holds. If the line
-# holds none of them, or no block after, nothing.
+# ('a'), each after its size, as many as a message holds. An answer of
+# heads is sent whole or not at all: a short one tells its reader that the
+# line ends there. If the line holds none of them, or no block after,
+# nothing.
 def Node.serve(+n: Node, to: net.Addr, kind: Char, +r: bytes.Bytes) -> Node:
   +top = Node.height(n)
   turns = Nat.add(1n, Nat.div(bytes.Bytes.size(r), 32n))

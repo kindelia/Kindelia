@@ -712,8 +712,10 @@ static u64* node_owes(Net* net, Addr to) {
 // message: the line's next heads ('d'), if it asked for heads ('n'), or if
 // that block is not the first that it named (the two lines part there, and
 // the heads say what this one is worth); else the line's next blocks
-// ('a'), each after its size, as many as a message holds. If the line
-// holds none of them, or no block after, nothing.
+// ('a'), each after its size, as many as a message holds. An answer of
+// heads is sent whole or not at all: a short one tells its reader that the
+// line ends there. If the line holds none of them, or no block after,
+// nothing.
 static void node_serve(Node* n, Addr to, u8 kind, Reader r) {
   Chain* c     = &n->chain;
   u64    top   = node_height(n);
@@ -729,6 +731,10 @@ static void node_serve(Node* n, Addr to, u8 kind, Reader r) {
     from = !held ? top : zero ? 0 : c->links[place].height + 1;
   }
   kind = kind == 'n' || named > 1 ? 'd' : 'a';
+  u64 want = top - from < SERVE_HEADS ? top - from : SERVE_HEADS;
+  if (kind == 'd' && *owed < want * HEAD_BYTES) {
+    return;
+  }
   for (u64 h = from; h < top && (kind == 'a' || h < from + SERVE_HEADS); h++) {
     Link*  l    = &c->links[c->line[h]];
     Reader b    = chain_bytes(c, l->lies);
