@@ -80,10 +80,6 @@ def USAGE() -> String:
     "kindelia call ADDR KI [NUMBER]..         pays and calls a contract\n",
     "                                         (an address is four NUMBERs)\n",
     "kindelia run FILE.nb                     a transaction with this body\n",
-    "kindelia check FILE.nb                   would the Book take this",
-    " file?\n",
-    "kindelia get PATH                        asks the node (/info, /book",
-    " ..)\n",
     "wallet commands take [--wallet FILE] [--node HOST:PORT] [--fee UNITS]\n",
     "                     [--work N] [--size BYTES]: without --size, a Tx\n",
     "                     asks for its bytes and the cells its kind needs\n"
@@ -2108,13 +2104,6 @@ def Main.key(+a: Args) -> IO(U32):
     read : tx.Net & hash.Hash <- Wallet.read(a, path)
     Main.key.end(read)
 
-# kindelia get PATH
-def Main.get(+a: Args) -> IO(U32):
-  do IO<U32>:
-    said : String <- Wallet.ask(a, Args.at(a, 0n), None{})
-    bytes.say(said)
-    return 0
-
 # The cells that a send or a call asks: a send's are those that its
 # address needs, and no more.
 def Main.call.room(+a: Args, send: Bool) -> IO(word.U64):
@@ -2191,14 +2180,6 @@ def Main.deploy(+a: Args) -> IO(U32):
     file : bytes.Bytes <- Wallet.file(Args.at(a, 0n))
     Main.deploy.go(a, file)
 
-# kindelia check FILE.nb
-def Main.check(+a: Args) -> IO(U32):
-  do IO<U32>:
-    file : bytes.Bytes <- Wallet.file(Args.at(a, 0n))
-    cells : Maybe<&2, word.U64> <-
-      Wallet.check(a, String.cut(exec.Bytes.text(file)))
-    return Bool.to_u32(Bool.not(Maybe.is_some(&2, word.U64, cells)))
-
 # kindelia run FILE.nb
 def Main.run(+a: Args) -> IO(U32):
   do IO<U32>:
@@ -2225,9 +2206,9 @@ def Main.code.go(verbs: List<&2, String>, +verb: String) -> Nat:
 
 # The verbs, in USAGE's order.
 def Main.verbs() -> List<&2, String>:
-  ["node", "key", "send", "deploy", "make", "call", "run", "check", "get"]
+  ["node", "key", "send", "deploy", "make", "call", "run"]
 
-# The number of a verb, in USAGE's order: 9 if it is none.
+# The number of a verb, in USAGE's order: 7 if it is none.
 def Main.code(verb: String) -> Nat:
   Main.code.go(Main.verbs(), verb)
 
@@ -2248,10 +2229,6 @@ def Main.fits(code: Nat, size: Nat) -> Bool:
       Nat.is_ge(size, 2n)
     case 6n:
       Nat.is_eq(size, 1n)
-    case 7n:
-      Nat.is_eq(size, 1n)
-    case 8n:
-      Nat.is_eq(size, 1n)
     case _:
       False{}
 
@@ -2271,10 +2248,6 @@ def Main.verb(a: Args, code: Nat, fits: Bool) -> IO(U32):
       Main.call(a, False{})
     case 6n True{}:
       Main.run(a)
-    case 7n True{}:
-      Main.check(a)
-    case 8n True{}:
-      Main.get(a)
     case _ _:
       Main.usage()
 

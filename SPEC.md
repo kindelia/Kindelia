@@ -700,10 +700,10 @@ without a walk [M]. Blocks fill best-paying first. Txs of blocks that
 left the best line go back first while it has room: one with none lands
 only when its sender, or a node that holds it, tells it again [M]. A Tx
 that comes builds no block: a miner builds at the second's tick or at a
-new best block, and no other runs a body that no block holds [M]. A Tx
-that a peer says waits at that peer, 16 blocks' bytes at most; a node
-takes one when its socket is empty, the peers in turn, so no peer's
-Txs keep it from the blocks that come [M].
+new best block, and no other runs a body that no block holds [M]. What
+a peer says waits at that peer, 64 blocks' bytes at most; between two
+readings of its socket a node does one message and at most one Tx, the
+peers in turn [M].
 
 **Storage.** Blocks go to one file (`DIR/blocks`), each after its length
 and before its Txs' keys: what each signature opened to, so it is opened

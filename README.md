@@ -33,3 +33,11 @@ Propose changes via PR. Chat about it in our [Discord](https://discord.bend-lang
 The current implementation is an early, AI-written testnet.
 
 So, just ask your AI how to use it :)
+
+A node answers over HTTP: `curl 127.0.0.1:8420/info` (the routes are listed
+at the top of `clang/http.c`). Would the Book take a file?
+`curl --data-binary @FILE.nb 127.0.0.1:8420/check`.
+
+On Linux, give a node its socket buffer first:
+`sudo sysctl -w net.core.rmem_max=4194304`. With the system's default a
+flood makes a node lose its blocks, so the node does not start.
