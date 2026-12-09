@@ -172,6 +172,28 @@ static void peer_start(Chain* c, Peer* p, u32 base) {
   p->full = p->goal ? p->full : 0;
 }
 
+// Steps a proved line past marks that the tree already has, moving a walk
+// that the tree already has whole after the last of them.
+static void peer_mark(Chain* c, Peer* p) {
+  u32 at = NOWHERE;
+  while (p->goal) {
+    u32 place = chain_find(c, p->marks[p->mark]);
+    if (place == NOWHERE) {
+      break;
+    }
+    at = place;
+    p->mark++;
+    if (p->mark == p->full) {
+      p->goal = 0;
+      p->full = 0;
+    }
+  }
+  if (at != NOWHERE &&
+      (!p->size || chain_find(c, p->line[p->size - 1]) != NOWHERE)) {
+    peer_start(c, p, at);
+  }
+}
+
 // Takes a head into a peer's walk: TOOK if it is the walk's next, or its
 // first, come again (the blocks of a walk come after its heads). The
 // head of a block of the tree that the walk does not hold starts the walk
@@ -203,6 +225,7 @@ static u32 peer_head(Chain* c, Peer* p, const u8* head) {
   if (p->size && hash_same(hash, p->line[0])) {
     return TOOK;
   }
+  peer_mark(c, p);
   if (!p->size || !hash_same(prev, p->line[p->size - 1])) {
     place = chain_find(c, prev);
     if (place == NOWHERE && !hash_zero(prev)) {
@@ -244,24 +267,24 @@ static u32 peer_head(Chain* c, Peer* p, const u8* head) {
 // Whether a block of a peer's walk is wanted: the tree lacks one (`took`
 // steps over those that it has), and the walk is worth more than the best
 // block; or, of a line with marks, its goal is, and the walk ends at its
-// mark. Once the tree has such a walk whole, the next starts after it.
+// mark. Once the tree has a mark, the line steps past it; once the best
+// block is worth its goal, or the walk itself is worth more than the best,
+// the proof is over.
 static u32 peer_wants(Chain* c, Peer* p) {
   while (p->took < p->size && chain_find(c, p->line[p->took]) != NOWHERE) {
     p->took++;
   }
+  if (p->goal && (p->goal <= chain_work(c) || p->work > chain_work(c))) {
+    p->goal = 0;
+    p->full = 0;
+  }
+  peer_mark(c, p);
   if (!p->goal) {
     return p->work > chain_work(c) && p->took < p->size;
   }
   Hash mark = p->marks[p->mark];
   u32  ends = p->size && hash_same(p->line[p->size - 1], mark);
-  if (p->goal <= chain_work(c)) {
-    p->goal = 0;
-  } else if (ends && p->took == p->size) {
-    p->mark++;
-    p->goal = p->mark < p->full ? p->goal : 0;
-    peer_start(c, p, chain_find(c, mark));
-  }
-  return p->goal && ends && p->took < p->size;
+  return ends && p->took < p->size;
 }
 
 // Node
