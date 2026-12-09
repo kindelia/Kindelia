@@ -307,6 +307,7 @@ static void node_job(Node* n) {
   n->job.core = block_core(n->block.data, n->block.size);
   n->job.diff = diff_at(node_height(n), last);
   n->job.turn++;
+  n->job.done = 0;
   pthread_mutex_unlock(&n->job.lock);
 }
 
@@ -1063,11 +1064,14 @@ static void* job_mine(void* arg) {
         continue;
       }
       pthread_mutex_lock(&job->lock);
-      job->done      = 1;
-      job->done_nonc = nonc;
-      job->done_turn = turn;
+      u32 won = turn == job->turn && !job->done;
+      if (won) {
+        job->done      = 1;
+        job->done_nonc = nonc;
+        job->done_turn = turn;
+      }
       pthread_mutex_unlock(&job->lock);
-      if (write(job->wake[1], "", 1) < 0) {
+      if (won && write(job->wake[1], "", 1) < 0) {
         return NULL;
       }
       break;
