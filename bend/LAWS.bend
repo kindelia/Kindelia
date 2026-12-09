@@ -224,11 +224,13 @@ def Txns.works(txns: List<&2, tx.Tx>, load: word.U64) -> word.U64:
     case tx.Tx{from, next, fees, +work, size, salt, body, sign, name} <> txns:
       Txns.works(txns, word.U64.add(load, work))
 
-# The Txs of a block within a block's limits have sizes that sum to no
-# more than 16,384 (2^14) bytes and work that sums to no more than
-# 268,435,456 (2^28): the room and the work of a block are these numbers,
-# by whatever names the client holds them. Else a node could take or
-# build a block that no other node takes.
+# The Txs of a block that is read (Block.fits, which the read alone
+# calls) have sizes that sum to no more than 16,384 (2^14) bytes and work
+# that sums to no more than 268,435,456 (2^28), as sums of 64 bits: a
+# bound from above, on blocks read. That these are the bounds (a smaller
+# room meets the law too), that a block the node builds is within them
+# (the build has its own sums), and how many Txs a block holds are not
+# said here.
 law block_room:
   for +txns: List<&2, tx.Tx>
   -zero: word.U64 = word.U64.zero()
@@ -1325,10 +1327,11 @@ law pool_joins:
 # The pool keeps each of its Txs with the key that its signature opens
 # to: a Tx given joins so (Node.tx puts the Tx that its read gave, as the
 # read gave it: pool_opens), and neither a Tx given nor a build
-# (Node.pack) changes a Tx that waits or the key kept for it. So of the
-# Txs given to a node, only one that its account signed lands in a block
-# that the node builds. The Txs that Node.fill takes back from blocks
-# left are kept with the keys of the node's file: not said here.
+# (Node.pack) changes a Tx that waits or the key kept for it. The law is
+# of Node.tx and Node.pack alone: the Txs that Node.fill takes back from
+# blocks left are kept with the keys of the node's file (Chain.key),
+# under no law. So that only a Tx its account signed lands in a block
+# that the node builds is not said here.
 law pool_opened:
   for +n: node.Node
   for +data: bytes.Bytes
@@ -1400,12 +1403,13 @@ def Laws.counted(+n: node.Node) -> Data:
 # place, the block being built starts with no count, and the build
 # (Node.pack) gives places to the Txs of the units that it takes, and
 # counts each of them: one Tx more, its work and its size; a unit that
-# it refuses leaves the counts as they were. Else a miner would write a
-# count, or a node would fill a block by sums, that the Txs placed deny.
-# The pool was no longer than POOL_SIZE, as in pool_lands. That the
-# counts hold after a Tx is given (Node.tx marks the block being built
-# as old, and a full pool may give up a Tx that has a place), and that
-# the Txs placed are the ones applied, are not said here.
+# it refuses leaves the counts as they were. The pool was no longer than
+# POOL_SIZE, as in pool_lands. The law is of the counts alone: which
+# place a Tx has, the bytes of the block that a miner is handed, that
+# the sums are within a block's room, that the counts hold after a Tx is
+# given (Node.tx marks the block being built as old, and a full pool may
+# give up a Tx that has a place), and that the Txs placed are the ones
+# applied, are not said here.
 law fill_counts:
   for +n: node.Node
   for +was: U32
