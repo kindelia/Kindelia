@@ -32304,6 +32304,45 @@ def Ps.drop(
 ) -> Keeps(Unit, nanobend.P.drop(d), given, n, k, kn, gh, cs):
   +s => h => Ps.drop.go(given, n, k, kn, gh, cs, d, s, h)
 
+def Ps.find.go(
+  +given: nanobend.Book,
+  +n: Nat,
+  +k: Nat,
+  +kn: Nat,
+  +gh: Ghost,
+  +cs: List<&2, U32>,
+  +w: String,
+  eat: Bool,
+  +s: nanobend.Load,
+  h: Parse.inv(given, n, k, kn, gh, cs, s)
+) -> Out.holds(
+  Bool, nanobend.P.find(w, eat)(s), x => Pi(given, n, k, kn, gh, cs)
+):
+  match eat:
+    case True{}:
+      Bool.case(
+        nanobend.Rest.has(nanobend.Load.rest(s), w),
+        c => Parse.inv(given, n, k, kn, gh, cs, s) -> Out.holds(
+          Bool,
+          nanobend.P.find.go(s, w, c, True{}),
+          x => Pi(given, n, k, kn, gh, cs)
+        ),
+        yes => h =>
+          Ps.drop.go(given, n, k, kn, gh, cs, String.length(w), s, h),
+        no => h => h
+      )(h)
+    case False{}:
+      Bool.case(
+        nanobend.Rest.has(nanobend.Load.rest(s), w),
+        c => Parse.inv(given, n, k, kn, gh, cs, s) -> Out.holds(
+          Bool,
+          nanobend.P.find.go(s, w, c, False{}),
+          x => Pi(given, n, k, kn, gh, cs)
+        ),
+        yes => h => h,
+        no => h => h
+      )(h)
+
 def Ps.find(
   +given: nanobend.Book,
   +n: Nat,
@@ -32314,59 +32353,7 @@ def Ps.find(
   +w: String,
   +eat: Bool
 ) -> Keeps(Bool, nanobend.P.find(w, eat), given, n, k, kn, gh, cs):
-  Keeps.bind(
-    Bool,
-    Bool,
-    +s => nanobend.Got{nanobend.Rest.has(nanobend.Load.rest(s), w), s},
-    hit => nanobend.P.bind(
-      Unit,
-      Bool,
-      nanobend.P.drop(
-        Bool.pick(Nat, Bool.and(hit, eat), String.length(w), 0n)
-      ),
-      u => nanobend.P.pure(Bool, hit)
-    ),
-    given,
-    n,
-    k,
-    kn,
-    gh,
-    cs,
-    Keeps.read(
-      Bool,
-      s => nanobend.Rest.has(nanobend.Load.rest(s), w),
-      given,
-      n,
-      k,
-      kn,
-      gh,
-      cs
-    ),
-    +hit => Keeps.bind(
-      Unit,
-      Bool,
-      nanobend.P.drop(
-        Bool.pick(Nat, Bool.and(hit, eat), String.length(w), 0n)
-      ),
-      u => nanobend.P.pure(Bool, hit),
-      given,
-      n,
-      k,
-      kn,
-      gh,
-      cs,
-      Ps.drop(
-        given,
-        n,
-        k,
-        kn,
-        gh,
-        cs,
-        Bool.pick(Nat, Bool.and(hit, eat), String.length(w), 0n)
-      ),
-      u => Keeps.pure(Bool, hit, given, n, k, kn, gh, cs)
-    )
-  )
+  +s => h => Ps.find.go(given, n, k, kn, gh, cs, w, eat, s, h)
 
 def Ps.take(
   +given: nanobend.Book,
@@ -32516,23 +32503,14 @@ def Ps.find.eats.go(
           vars,
           home
         ) ->
-          Parse.at(
-            given,
-            n,
-            Bool.pick(Nat, c, 1n+k, k),
-            kn,
-            gh,
-            cs,
-            nanobend.Rest{
-              String.drop(
-                src, Bool.pick(N, Bool.and(c, True{}), String.length(w), 0n)
-              ),
-              line,
-            },
-            book,
-            page,
-            vars,
-            home
+          Out.holds(
+            Bool,
+            nanobend.P.find.go(
+              nanobend.Load{r, book, page, vars, home}, w, c, True{}
+            ),
+            hit => z => Parse.inv(
+              given, n, Bool.pick(Nat, hit, 1n+k, k), kn, gh, cs, z
+            )
           ),
         yes => ew => h => Inv.eat(
           given,
@@ -32550,22 +32528,7 @@ def Ps.find.eats.go(
           String.starts.le(src, w, q, ew, yes),
           h
         ),
-        no => ew => h => Inv.rest(
-          given,
-          n,
-          k,
-          kn,
-          gh,
-          cs,
-          nanobend.Rest{src, line},
-          nanobend.Rest{String.drop(src, 0n), line},
-          book,
-          page,
-          vars,
-          home,
-          String.drop.le(src, 0n),
-          h
-        )
+        no => ew => h => h
       )(ew)(h)
 
 def Ps.take.eats(
@@ -32600,7 +32563,7 @@ def Ps.take.eats(
 # byte.
 def Ps.need.rest(
   ok: Bool,
-  -why: String,
+  -show: String,
   +given: nanobend.Book,
   +n: Nat,
   +k: Nat,
@@ -32609,9 +32572,7 @@ def Ps.need.rest(
   +cs: List<&2, U32>
 ) -> P.gives(
   Unit,
-  nanobend.P.bind(
-    U32, Unit, nanobend.P.line(), at => nanobend.P.must(ok, at, why)
-  ),
+  nanobend.P.need.end(ok, show),
   Pi(given, n, Bool.pick(Nat, ok, 1n+k, k), kn, gh, cs),
   u => Pi(given, n, 1n+k, kn, gh, cs)
 ):
@@ -32642,19 +32603,12 @@ def Ps.need.eats(
     Bool,
     Unit,
     nanobend.P.take(w),
-    ok => nanobend.P.bind(
-      U32,
-      Unit,
-      nanobend.P.line(),
-      at => nanobend.P.must(ok, at, String.append("expected ", show))
-    ),
+    ok => nanobend.P.need.end(ok, show),
     Pi(given, n, k, kn, gh, cs),
     ok => Pi(given, n, Bool.pick(Nat, ok, 1n+k, k), kn, gh, cs),
     u => Pi(given, n, 1n+k, kn, gh, cs),
     Ps.take.eats(given, n, k, kn, gh, cs, w, q, ew),
-    ok => Ps.need.rest(
-      ok, String.append("expected ", show), given, n, k, kn, gh, cs
-    )
+    ok => Ps.need.rest(ok, show, given, n, k, kn, gh, cs)
   )
 
 # And it keeps the invariant, with the spare bytes that there were.

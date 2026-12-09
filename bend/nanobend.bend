@@ -1729,13 +1729,16 @@ def P.code() -> P(U32):
 def P.drop(n: Nat) -> P(Unit):
   +s => Got{Unit{}, Load.set_rest(s, Rest.drop(Load.rest(s), n))}
 
+def P.find.go(+s: Load, w: String, hit: Bool, eat: Bool) -> Out<Bool>:
+  match hit eat:
+    case True{} True{}:
+      Got{True{}, Load.set_rest(s, Rest.drop(Load.rest(s), String.length(w)))}
+    case hit eat:
+      Got{hit, s}
+
 # Whether w comes next, with no skip: if so, and `eat`, takes it.
 def P.find(+w: String, eat: Bool) -> P(Bool):
-  do P<Bool>:
-    hit : Bool <- +s => Got{Rest.has(Load.rest(s), w), s}
-    +hit : Bool = hit
-    P.drop(Bool.pick(Nat, hit && eat, String.length(w), 0n))
-    return hit
+  +s => P.find.go(s, w, Rest.has(Load.rest(s), w), eat)
 
 # Whether w comes next, after spaces: if so, skips it.
 def P.take(w: String) -> P(Bool):
@@ -1743,12 +1746,20 @@ def P.take(w: String) -> P(Bool):
     P.skip()
     P.find(w, True{})
 
+def P.need.end(ok: Bool, show: String) -> P(Unit):
+  match ok:
+    case True{}:
+      P.unit()
+    case False{}:
+      do P<Unit>:
+        at : U32 <- P.line()
+        P.fail(Unit, at, String.append("expected ", show))
+
 # w comes next, or the load ends: `show` is w as the error writes it.
 def P.need(w: String, show: String) -> P(Unit):
   do P<Unit>:
     ok : Bool <- P.take(w)
-    at : U32 <- P.line()
-    P.must(ok, at, String.append("expected ", show))
+    P.need.end(ok, show)
 
 # Takes the bytes of the kind k that come next.
 def P.run(k: Nat) -> P(String):
