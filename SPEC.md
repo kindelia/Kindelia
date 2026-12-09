@@ -312,7 +312,7 @@ Slots count after a thing's parts, a call's first 1 + 2P before
 them; weight before them, a pair's and a sign row's after. A call not last starts its frame at its path's count before its
 own, 8 bytes a slot. Before it, if the frames and its 2 + 3P slots end
 over 2^18 bytes past the stack's mark (first 16 bytes under the first frame), the run
-pays 3,072 and the mark rises 4,096; if under the mark, it falls 4,096.
+pays 3,072 and the mark rises 4,096, until they do not; while under the mark, it falls 4,096.
 An entry, arm or return is far where the weight before it, its call's
 with it, is 2^17 or more: files weigh as a run reaches them, a file's
 definitions as first named, a `λ{}`'s `+` arm first if it is a `λ!` or a

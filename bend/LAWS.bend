@@ -207,6 +207,40 @@ law block_read:
   -read: block.Block = block.Block{prev, time, nonc, mine, Txns.named(txns)}
   (few -> fits -> small -> {block.Block.read(data) == Some{read} : Result})
 
+# The sizes of Txs added to `used` one by one, as Block.fits adds them: a
+# sum of 64 bits.
+def Txns.sizes(txns: List<&2, tx.Tx>, used: word.U64) -> word.U64:
+  match txns:
+    case Nil{}:
+      used
+    case tx.Tx{from, next, fees, work, +size, salt, body, sign, name} <> txns:
+      Txns.sizes(txns, word.U64.add(used, size))
+
+# Their work, added to `load` the same way.
+def Txns.works(txns: List<&2, tx.Tx>, load: word.U64) -> word.U64:
+  match txns:
+    case Nil{}:
+      load
+    case tx.Tx{from, next, fees, +work, size, salt, body, sign, name} <> txns:
+      Txns.works(txns, word.U64.add(load, work))
+
+# The Txs of a block within a block's limits have sizes that sum to no
+# more than 16,384 (2^14) bytes and work that sums to no more than
+# 268,435,456 (2^28): the room and the work of a block are these numbers,
+# by whatever names the client holds them. Else a node could take or
+# build a block that no other node takes.
+law block_room:
+  for +txns: List<&2, tx.Tx>
+  -zero: word.U64 = word.U64.zero()
+  -fits: Type = {block.Block.fits(txns, zero, zero) == True{} : Bool}
+  -sum: word.U64 = Txns.sizes(txns, zero)
+  -load: word.U64 = Txns.works(txns, zero)
+  -room: Type = {word.U64.is_le(sum, word.U64{16384, 0}) == True{} : Bool}
+  -light: Type = {
+    word.U64.is_le(load, word.U64{268435456, 0}) == True{} : Bool
+  }
+  (fits -> (room & light))
+
 # The coin of the blocks of the first `eras` eras: 2^26 blocks an era,
 # each paid what the first of its era is (a reward reads its height's era
 # alone).
@@ -434,47 +468,6 @@ law tx_bound:
   -lands: Type = {ran == Done{land} : Out}
   (lands -> Nat.le(rest, word.U64.size(work)))
 
-# A Tx grew the state by no more cells than its size pays, 16 bytes each,
-# over its own bytes, whether its body ran or failed. Else space would be
-# had for nothing.
-law tx_grows:
-  for +net: tx.Net
-  for +book: vm.Vm
-  for +root: state.Tree
-  for +from: hash.Hash
-  for +next: hash.Hash
-  for +fees: word.U64
-  for +work: word.U64
-  for +size: word.U64
-  for +salt: word.U64
-  for +body: bytes.Bytes
-  for +link: word.Vec(hash.Hash, 32n)
-  for +name: hash.Hash
-  for +high: word.U64
-  for +kept: hash.Hash
-  for +key: hash.Hash
-  for +coin: word.U64
-  for +left: vm.Vm
-  for +after: state.Tree
-  for +why: String
-  for +rest: Nat
-  -s: sign.Sign = sign.Sign{link}
-  -t: tx.Tx = tx.Tx{from, next, fees, work, size, salt, body, s, name}
-  -Got: Type = Maybe<&2, state.Entry>
-  -user: state.Entry = state.User{key, coin}
-  -payer: Type = {state.State.get(root, from) == Some{user} : Got}
-  -Out: Type = Result<&2, &2, String, exec.Land>
-  -land: exec.Land = exec.Land{left, after, why, rest}
-  -ran: Out = exec.Tx.apply(net, book, root, t, kept, high)
-  -lands: Type = {ran == Done{land} : Out}
-  -to: state.Entry = state.User{next, word.U64.sub(coin, fees)}
-  -paid: state.Tree = state.State.set(root, from, to)
-  -bytes: word.U64 = word.U64.from_nat(tx.Tx.bytes(t))
-  -room: Nat = word.U64.size(word.U64.shrn(word.U64.sub(size, bytes), 4n))
-  -most: Nat = Nat.add(state.Tree.size(paid), room)
-  -fits: Type = {Nat.is_le(state.Tree.size(after), most) == True{} : Bool}
-  (payer -> lands -> fits)
-
 # The coin of an entry, and of all the entries of a state, modulo 2^64
 # (all coin ever made is less: reward_sum).
 def Entry.coin(e: state.Entry) -> word.U64:
@@ -700,32 +693,308 @@ law size_signs_tup:
   -n: Nat = Nat.add(nanobend.Val.size(a), nanobend.Val.size(b))
   {nanobend.Val.size(v) == 1n+Nat.add(Nat.div(k, 20n), n) : Nat}
 
-# The bounded walk gives what the size says: the room left after v's
-# cells, exactly when v's cells are no more than the room. A node weighs
-# a state by this walk, so that a value that shares its parts without end
-# costs it no more than what the Tx paid: a walk that said otherwise
-# would take or refuse a Tx against the size.
-law left_size:
-  for +v: nanobend.Val
+# Whether a sign's cell is there: a bare sign has none.
+def Cell.there(c: nanobend.Cell) -> Bool:
+  match c:
+    case nanobend.CBare{}:
+      False{}
+    case nanobend.CKept{cells}:
+      True{}
+    case nanobend.CBorn{at}:
+      True{}
+
+# What a cell says of a value of n cells: a kept cell's count is n. A
+# cell that is not kept counts nothing.
+def Cell.says(c: nanobend.Cell, n: Nat) -> Data:
+  match c:
+    case nanobend.CBare{}:
+      Unit
+    case nanobend.CKept{cells}:
+      {cells == n : Nat}
+    case nanobend.CBorn{at}:
+      Unit
+
+# The marks of v are right: what its cells say of themselves is what its
+# shape says (SPEC.md, section 5). A kept cell's count is the size of the
+# pair, or of the sign, whose cell it is; a sign has a cell exactly where
+# a run puts one (nanobend's Val.boxed: over a number, or over a full
+# word, 20 signs since the last cell, 40 over `$`); and the parts of a
+# pair, and what is under a sign, are right too.
+def Val.right(v: nanobend.Val) -> Data:
+  match v:
+    case nanobend.VOne{}:
+      Unit
+    case nanobend.VNum{n}:
+      Unit
+    case nanobend.VTup{+c, +a, +b}:
+      -size: Nat = nanobend.Val.size(nanobend.VTup{c, a, b})
+      -parts: Data = +Sigma<Val.right(a), _ => Val.right(b)>
+      +Sigma<Cell.says(c, size), _ => parts>
+    case nanobend.VInj{+c, x, +a}:
+      -size: Nat = nanobend.Val.size(nanobend.VInj{c, x, a})
+      -cell: Data = {Cell.there(c) == nanobend.Val.boxed(a) : Bool}
+      -rest: Data = +Sigma<Cell.says(c, size), _ => Val.right(a)>
+      +Sigma<cell, _ => rest>
+
+# What an entry and a state weigh by their shape (SPEC.md, section 5):
+# an account 4 cells, a contract 2 and its state's size; a leaf 4 and
+# its entry's, a node 2 and its two sides'.
+def Entry.weight(e: state.Entry) -> Nat:
+  match e:
+    case state.User{key, coin}:
+      4n
+    case state.Cont{coin, main, stat}:
+      2n+nanobend.Val.size(stat)
+    case state.Busy{}:
+      0n
+
+def Tree.weight(t: state.Tree) -> Nat:
+  match t:
+    case state.Void{}:
+      0n
+    case state.Leaf{age, addr, body}:
+      4n+Entry.weight(body)
+    case state.Node{age, bit, zero, one}:
+      2n+Nat.add(Tree.weight(zero), Tree.weight(one))
+
+# What the age of a leaf or of a node says of a tree of n cells: an old
+# one's count is n. A new one counts nothing.
+def Age.says(a: state.Age, n: Nat) -> Data:
+  match a:
+    case state.New{}:
+      Unit
+    case state.Old{cells}:
+      {cells == n : Nat}
+
+# The marks of an entry are right: those of a contract's state.
+def Entry.right(e: state.Entry) -> Data:
+  match e:
+    case state.User{key, coin}:
+      Unit
+    case state.Cont{coin, main, stat}:
+      Val.right(stat)
+    case state.Busy{}:
+      Unit
+
+# The marks of a state are right: the count of each old leaf and of each
+# old node is the weight of the tree at it, and the marks of each
+# contract's state are right (Val.right).
+def Tree.right(t: state.Tree) -> Data:
+  match t:
+    case state.Void{}:
+      Unit
+    case state.Leaf{+age, addr, +body}:
+      -n: Nat = 4n+Entry.weight(body)
+      +Sigma<Age.says(age, n), _ => Entry.right(body)>
+    case state.Node{+age, bit, +zero, +one}:
+      -n: Nat = 2n+Nat.add(Tree.weight(zero), Tree.weight(one))
+      -sides: Data = +Sigma<Tree.right(zero), _ => Tree.right(one)>
+      +Sigma<Age.says(age, n), _ => sides>
+
+# A step of a chain, by chain.bend's own functions: a block given
+# (Chain.take: Chain.add is the one of a block not read from the file), a
+# block's bytes and keys laid in the file's map, the file's end moved
+# past them, the state stood after the best valid block once the file is
+# read (Chain.load.lead), the state stood after a block (Chain.stand),
+# the two steps that a stand is made of: back to a block that keeps its
+# state, and a block applied; and, by node.bend's own function, the
+# block that a node's pool builds ahead of the chain (Node.pack, of any
+# node, given the chain to hold: each unit of its pool that pays most is
+# applied to the state that the chain stands on, and the chain is given
+# what it left, Chain.built). And the three steps inside a take, a lead
+# and a stand, between which they apply blocks: a block's link put in
+# the tree (Chain.push, of a link that keeps no state yet, as a take
+# makes it), the best block set (Chain.best), and a block and those
+# after it marked bad (Chain.bad): so each chain that those pass
+# through is one that the steps make.
+type Move is Data:
+  Take{data: bytes.Bytes, want: Bool, now: word.U64, file: Bool}
+  Lay{data: bytes.Bytes, keys: bytes.Bytes}
+  Past{size: Nat}
+  Lead{}
+  Stand{to: U32}
+  Back{to: U32}
+  Apply{place: U32}
+  Pack{n: node.Node}
+  Push{
+    lies: word.U64,
+    time: word.U64,
+    pack: hash.Hash,
+    hash: hash.Hash,
+    height: word.U64,
+    spent: word.U64,
+    since: U32,
+    work: word.U128,
+    prev: U32,
+    bad: Bool
+  }
+  Best{to: U32}
+  Bad{place: U32}
+
+def Chain.move(+net: tx.Net, +c: chain.Chain, m: Move) -> chain.Chain:
+  match m:
+    case Take{data, want, now, file}:
+      r = chain.Chain.take(net, c, data, want, now, file)
+      Pair.fst(chain.Chain, chain.Took, r)
+    case Lay{data, keys}:
+      chain.Chain.lay(c, data, keys)
+    case Past{size}:
+      chain.Chain.past(c, size)
+    case Lead{}:
+      Pair.fst(chain.Chain, Nat, chain.Chain.load.lead(net, (c, 0n)))
+    case Stand{to}:
+      Pair.fst(chain.Chain, Bool, chain.Chain.stand(net, c, to))
+    case Back{to}:
+      chain.Chain.back(c, to)
+    case Apply{place}:
+      Pair.fst(chain.Chain, Bool, chain.Chain.apply(net, c, place))
+    case Pack{n}:
+      node.Node.get.chain(node.Node.pack(node.Node.set.chain(n, c)))
+    case Push{lies, time, pack, hash, height, spent, since, work, prev, bad}:
+      l = {
+        chain.Link{
+          lies, time, pack, hash, height, spent, since, work, prev, bad, None{}
+        } : chain.Link
+      }
+      Pair.fst(chain.Chain, U32, chain.Chain.push(c, l))
+    case Best{to}:
+      chain.Chain.best(c, to)
+    case Bad{place}:
+      chain.Chain.bad(c, place)
+
+# The chain that the steps `moves` made, the last one first, from the
+# chain of no block (Chain.init).
+def Chain.made(+net: tx.Net, +book: vm.Vm, moves: List<&2, Move>) ->
+  chain.Chain:
+  match moves:
+    case Nil{}:
+      chain.Chain.init(book)
+    case m <> moves:
+      Chain.move(net, Chain.made(net, book, moves), m)
+
+# Every state that a chain holds has right marks: the state that it
+# stands on, and the state that each block of its tree keeps (a block
+# that keeps none stands for the empty state), whatever steps made the
+# chain from the chain of no block. The empty state's marks are right; a
+# block's Txs in their order, each one valid, whether its body ran or
+# failed, keep them right (every value that a body's run holds has right
+# marks, and the keep at a Tx's end counts each new leaf and node as it
+# weighs), and so do the reward and the fees put to the miner's entry
+# and kept; a block that holds a Tx that is not valid is not valid, and
+# leaves the state as it was; a stand back takes a state that a block
+# kept, or the empty one; and the units of a node's pool, each Tx of
+# them valid, applied ahead of the chain keep them right. It is said of
+# the chains that these steps make: that a node holds no other chain is
+# read in node.bend, and is not said here. Else a Tx could leave a
+# value, or a count, that the next Tx's size denies.
+law chain_right:
+  for +net: tx.Net
+  for +book: vm.Vm
+  for +moves: List<&2, Move>
+  for +place: U32
+  -c: chain.Chain = Chain.made(net, book, moves)
+  -kept: Maybe<&2, chain.Kept> = chain.Link.kept(chain.Chain.link(c, place))
+  Tree.right(chain.Chain.state(c)) & Tree.right(chain.Kept.root(kept))
+
+# Every Tx of a block that a chain applies pays for the cells that it
+# leaves: from the state that a chain stands on, whatever steps made the
+# chain from the chain of no block, and after any Txs of a block applied
+# in their order as Chain.apply applies them (Txns.apply), a valid Tx
+# leaves a state that weighs, by its shape (SPEC.md, section 5), no more
+# than the state after the fee and the cells that the Tx's size pays, 16
+# bytes each, over its own bytes, whether its body ran or failed. The
+# size of a valid Tx covers its own bytes, so the room is what is left
+# of the size over them, 16 bytes a cell, and never a wrap of the
+# subtraction. The state's marks are right there (chain_right), so what
+# the node counts is what the state weighs: its own walk of that state
+# within n cells (Tree.left) leaves exactly n less what the state weighs
+# by its shape, or nothing if the state weighs more; so the bound is not
+# met by counting less. A Tx that lands has an account as its sender:
+# with no entry there, or one that is no account, Tx.apply fails (the
+# fee cannot be paid, and a block that holds the Tx is not valid), so no
+# Tx lands there and the law leaves none out; the state after the fee is
+# the one where that account holds its coin, read from the state, less
+# the fee, under its next key. It is said of the chains that the steps
+# make: that a node holds no other chain is read in node.bend, and is
+# not said here; and it is a bound from above, not the exact count. Else
+# space would be had for nothing.
+law chain_pays:
+  for +net: tx.Net
+  for +start: vm.Vm
+  for +moves: List<&2, Move>
+  for +place: U32
+  for +before: List<&2, tx.Tx>
+  for +spent: word.U64
+  for +book: vm.Vm
+  for +root: state.Tree
+  for +sum: word.U64
+  for +used: word.U64
+  for +said: List<&2, String>
+  for +from: hash.Hash
+  for +next: hash.Hash
+  for +fees: word.U64
+  for +work: word.U64
+  for +size: word.U64
+  for +salt: word.U64
+  for +body: bytes.Bytes
+  for +link: word.Vec(hash.Hash, 32n)
+  for +name: hash.Hash
+  for +high: word.U64
+  for +kept: hash.Hash
+  for +left: vm.Vm
+  for +after: state.Tree
+  for +why: String
+  for +rest: Nat
   for +n: Nat
-  {nanobend.Val.left(v, n) == nanobend.Nat.left(n, nanobend.Val.size(v))
-    : Maybe<&2, Nat>}
+  -c: chain.Chain = Chain.made(net, start, moves)
+  -A: Type = Maybe<&2, chain.After>
+  -zero: word.U64 = word.U64.zero()
+  -stood: state.Tree = chain.Chain.state(c)
+  -held: vm.Vm = chain.Chain.book(c)
+  -first: chain.After = chain.After{held, stood, zero, spent, Nil{}}
+  -then: chain.After = chain.After{book, root, sum, used, said}
+  -txns: A = chain.Txns.apply(before, c, place, 0n, net, high, first)
+  -reached: Type = {txns == Some{then} : A}
+  -s: sign.Sign = sign.Sign{link}
+  -t: tx.Tx = tx.Tx{from, next, fees, work, size, salt, body, s, name}
+  -got: Maybe<&2, state.Entry> = state.State.get(root, from)
+  -sender: state.Entry = Maybe.default(&2, state.Entry, got, state.Busy{})
+  -coin: word.U64 = Entry.coin(sender)
+  -Out: Type = Result<&2, &2, String, exec.Land>
+  -land: exec.Land = exec.Land{left, after, why, rest}
+  -ran: Out = exec.Tx.apply(net, book, root, t, kept, high)
+  -lands: Type = {ran == Done{land} : Out}
+  -to: state.Entry = state.User{next, word.U64.sub(coin, fees)}
+  -paid: state.Tree = state.State.set(root, from, to)
+  -bytes: word.U64 = word.U64.from_nat(tx.Tx.bytes(t))
+  -room: Nat = word.U64.size(word.U64.shrn(word.U64.sub(size, bytes), 4n))
+  -most: Nat = Nat.add(Tree.weight(paid), room)
+  -covers: Type = {word.U64.is_lt(size, bytes) == False{} : Bool}
+  -fits: Type = {Nat.is_le(Tree.weight(after), most) == True{} : Bool}
+  -Left: Type = Maybe<&2, Nat>
+  -walk: Left = state.Tree.left(root, n)
+  -exact: Type = {walk == nanobend.Nat.left(n, Tree.weight(root)) : Left}
+  (reached -> (exact & (lands -> (covers & fits))))
 
 # A run ends within its work: one that ends has left no more work than
 # it was given. Else a body could run past what its Tx paid.
 law work_bound:
   for +f: nanobend.Fun
+  for +n: nanobend.Lain
+  for +lays: word.Tab<nanobend.Lain>
+  for +code: word.Tab<nanobend.Coded>
   for +arg: nanobend.Val
   for +heat: nanobend.Heat
-  Run.within(nanobend.Fun.call(f, arg, heat), nanobend.Heat.left(heat))
+  -call: Ran() = nanobend.Fun.call(f, n, lays, code, arg, heat)
+  Run.within(call, nanobend.Heat.left(heat))
 
 # What a run has at hand, with `more` more work to spend: that much more
-# work left, and that much more spare; the cells born and the hot pages
-# as they are.
+# work left; the cells born, the hot pages, the cells paid and the
+# stack's mark as they are.
 def Heat.more(h: nanobend.Heat, +more: Nat) -> nanobend.Heat:
   match h:
-    case nanobend.Heat{left, cells, hot, spare}:
-      nanobend.Heat{Nat.add(left, more), cells, hot, Nat.add(spare, more)}
+    case nanobend.Heat{left, cells, hot, paid, mark}:
+      nanobend.Heat{Nat.add(left, more), cells, hot, paid, mark}
 
 # The work a run counts is its own: with more work to spend, a run that
 # ended ends with the same value, and has that much more left. So "out of
@@ -733,6 +1002,9 @@ def Heat.more(h: nanobend.Heat, +more: Nat) -> nanobend.Heat:
 # the limit that a sender writes would change what a body answers.
 law work_own:
   for +f: nanobend.Fun
+  for +n: nanobend.Lain
+  for +lays: word.Tab<nanobend.Lain>
+  for +code: word.Tab<nanobend.Coded>
   for +arg: nanobend.Val
   for +heat: nanobend.Heat
   for +more: Nat
@@ -740,26 +1012,39 @@ law work_own:
   for last: nanobend.Heat
   -ran: Ran() = Done{nanobend.Run{gave, last}}
   -got: Ran() = Done{nanobend.Run{gave, Heat.more(last, more)}}
-  -ends: Type = {nanobend.Fun.call(f, arg, heat) == ran : Ran()}
-  -call: Ran() = nanobend.Fun.call(f, arg, Heat.more(heat, more))
+  -ends: Type = {nanobend.Fun.call(f, n, lays, code, arg, heat) == ran : Ran()}
+  -heat: nanobend.Heat = Heat.more(heat, more)
+  -call: Ran() = nanobend.Fun.call(f, n, lays, code, arg, heat)
   ends -> {call == got : Ran()}
 
-# A run that bears few cells pays no far price: one that ends with under
-# 2^18 cells born in its Tx leaves its spare work as it found it. Else a
-# Tx that read nothing old could be charged, or refused, for cold reads
-# it never made.
-law far_free:
+# The hot pages that a run has at hand.
+def Heat.hot(h: nanobend.Heat) -> nanobend.Hot():
+  match h:
+    case nanobend.Heat{left, cells, hot, paid, mark}:
+      hot
+
+# A run that bears few cells enters no page: one that ends with under
+# 2^11 cells born in its Tx (the far rule's window: a cell is fresh while
+# fewer cells than that were born after it) leaves the hot pages as it
+# found them. So no cold read was made. It does NOT say that no read was
+# charged on a hot page, nor that the run pays no far price: that law,
+# far_free (the same work left as the run with both far prices at 0), is
+# not proved here.
+law far_hot_pages:
   for +f: nanobend.Fun
+  for +n: nanobend.Lain
+  for +lays: word.Tab<nanobend.Lain>
+  for +code: word.Tab<nanobend.Coded>
   for +arg: nanobend.Val
   for +heat: nanobend.Heat
   for gave: nanobend.Val
   for last: nanobend.Heat
   -ran: Ran() = Done{nanobend.Run{gave, last}}
-  -ends: Type = {nanobend.Fun.call(f, arg, heat) == ran : Ran()}
+  -ends: Type = {nanobend.Fun.call(f, n, lays, code, arg, heat) == ran : Ran()}
   -born: Nat = nanobend.Heat.cells(last)
   -near: Type = {Nat.is_lt(born, nanobend.WINDOW()) == True{} : Bool}
   ends -> near ->
-    {nanobend.Heat.spare(last) == nanobend.Heat.spare(heat) : Nat}
+    {Heat.hot(last) == Heat.hot(heat) : nanobend.Hot()}
 
 # A checked program's value has its type: the function of an entry of a
 # Book made of kept files, run on a value of its argument's type, gives,
@@ -769,13 +1054,17 @@ law value_typed:
   for texts: List<&2, String>
   for book: nanobend.Book
   for n: U32
+  for lain: nanobend.Lain
+  for lays: word.Tab<nanobend.Lain>
+  for code: word.Tab<nanobend.Coded>
   for arg: nanobend.Val
   for heat: nanobend.Heat
   for gave: nanobend.Val
   for last: nanobend.Heat
   -d: nanobend.Def = nanobend.Book.def(book, n)
   -ran: Ran() = Done{nanobend.Run{gave, last}}
-  -call: Ran() = nanobend.Fun.call(nanobend.Def.fun(d), arg, heat)
+  -f: nanobend.Fun = nanobend.Def.fun(d)
+  -call: Ran() = nanobend.Fun.call(f, lain, lays, code, arg, heat)
   -kept: Type = {Book.kept(texts, nanobend.Book.init()) == Some{book} : Kept()}
   -fits: Type = {Val.has(book, arg, Def.arg(d)) == True{} : Bool}
   -ends: Type = {call == ran : Ran()}
@@ -984,6 +1273,37 @@ law pool_lands:
   -pool: List<&2, node.Pend> = node.Node.get.pool(after)
   (small -> {Laws.lands(pool, after, 0n) == True{} : Bool})
 
+# A Tx of a pool is kept with the key that its signature opens to under
+# the net `home`.
+def Laws.opens(w: node.Pend, +home: tx.Net) -> Data:
+  match w:
+    case node.Pend{+t, key, used, late, told}:
+      -digest: hash.Hash = tx.Tx.digest(home, t)
+      {key == sign.Sign.open(chain.Tx.sign(t), digest) : hash.Hash}
+
+# Each Tx of a pool is.
+def Laws.opened(pool: List<&2, node.Pend>, +home: tx.Net) -> Data:
+  match pool:
+    case Nil{}:
+      Unit
+    case +w <> pool:
+      +Sigma<Laws.opens(w, home), _ => Laws.opened(pool, home)>
+
+# A Tx that a node reads from bytes given to it waits in the pool with
+# the key that its signature opens to, under the node's net: the pool
+# opens each signature that it is given, and keeps no other key for it.
+# Else a Tx that its account never signed could land in a block that the
+# node builds (a Tx kept with its account's key is asked no signature:
+# tx_signed).
+law pool_opens:
+  for +n: node.Node
+  for +data: bytes.Bytes
+  for +w: node.Pend
+  for +same: Maybe<&2, Nat>
+  -Read: Type = Result<&2, &2, String, node.Pend> & Maybe<&2, Nat>
+  -read: Type = {node.Pend.read(n, data) == (Done{w}, same) : Read}
+  (read -> Laws.opens(w, node.Node.get.home(n)))
+
 # A Tx that joins a pool that held only Txs that can land leaves it so,
 # whatever the read of the bytes gave: no Tx, one that the pool has and
 # may tell again, one that it refuses, one that joins, or one for which a
@@ -1001,6 +1321,90 @@ law pool_joins:
   -after: node.Node = Pair.fst(node.Node, Bool, took)
   -pool: List<&2, node.Pend> = node.Node.get.pool(after)
   (before -> {Laws.lands(pool, after, 0n) == True{} : Bool})
+
+# The pool keeps each of its Txs with the key that its signature opens
+# to: a Tx given joins so (Node.tx puts the Tx that its read gave, as the
+# read gave it: pool_opens), and neither a Tx given nor a build
+# (Node.pack) changes a Tx that waits or the key kept for it. So of the
+# Txs given to a node, only one that its account signed lands in a block
+# that the node builds. The Txs that Node.fill takes back from blocks
+# left are kept with the keys of the node's file: not said here.
+law pool_opened:
+  for +n: node.Node
+  for +data: bytes.Bytes
+  for +from: Maybe<&2, net.Addr>
+  -N: Type = node.Node
+  -before: Data = Laws.opened(node.Node.get.pool(n), node.Node.get.home(n))
+  -given: N = Pair.fst(N, Bool, node.Node.tx(n, data, from))
+  -built: N = node.Node.pack(n)
+  -a: Type = Laws.opened(node.Node.get.pool(given), node.Node.get.home(given))
+  -b: Type = Laws.opened(node.Node.get.pool(built), node.Node.get.home(built))
+  (before -> (a & b))
+
+# What a block being built counts of one more Tx: one Tx more, its work
+# and its size (sums of 64 bits, a count of 32); its bytes and its mark
+# are not counted.
+def Laws.count(+d: node.Draft, +t: tx.Tx) -> node.Draft:
+  node.Draft{
+    bytes.BNil{},
+    word.U64.add(node.Draft.work(d), tx.Tx.work(t)),
+    word.U64.add(node.Draft.size(d), node.Tx.size(t)),
+    (node.Draft.txns(d) + 1 : U32),
+    False{}
+  }
+
+# What a block being built counts: itself, less its bytes and its mark.
+def Laws.plain(+d: node.Draft) -> node.Draft:
+  node.Draft{
+    bytes.BNil{},
+    node.Draft.work(d),
+    node.Draft.size(d),
+    node.Draft.txns(d),
+    False{}
+  }
+
+# What the Txs of a pool that have a place in the block being built
+# count.
+def Laws.counts(pool: List<&2, node.Pend>) -> node.Draft:
+  match pool:
+    case Nil{}:
+      node.Draft{bytes.BNil{}, word.U64.zero(), word.U64.zero(), 0, False{}}
+    case +w <> pool:
+      +rest = Laws.counts(pool)
+      free = U32.is_eq(node.Pend.used(w), 0)
+      Bool.pick(node.Draft, free, rest, Laws.count(rest, node.Pend.tx(w)))
+
+# How many Txs of a pool have no place in it.
+def Laws.waits(pool: List<&2, node.Pend>) -> Nat:
+  match pool:
+    case Nil{}:
+      0n
+    case w <> pool:
+      +rest = Laws.waits(pool)
+      Bool.pick(Nat, U32.is_eq(node.Pend.used(w), 0), 1n+rest, rest)
+
+# The block that a node builds counts the Txs of its pool that have a
+# place in it; and the Txs that have none, were each given one, would
+# bring the count to POOL_SIZE at the most (a place is the count and
+# one: a count that wrapped would place a Tx at 0, the place of none).
+def Laws.counted(+n: node.Node) -> Data:
+  +pool = node.Node.get.pool(n)
+  +d = node.Node.get.draft(n)
+  -left: Nat = Nat.add(Laws.waits(pool), U32.to_nat(node.Draft.txns(d)))
+  -same: Data = {Laws.plain(d) == Laws.counts(pool) : node.Draft}
+  -room: Data = {Nat.is_le(left, node.POOL_SIZE()) == True{} : Bool}
+  +Sigma<same, _ => room>
+
+# The block that a node builds counts what it holds: a build (Node.pack)
+# gives places to the Txs of the units that it takes, and counts each
+# of them: one Tx more, its work and its size; a unit that it refuses
+# leaves the counts as they were. Else a miner would write a count, or
+# a node would fill a block by sums, that the Txs placed deny. That the
+# counts hold when a build starts, and that the Txs placed are the ones
+# applied, are not said here.
+law pack_counts:
+  for +n: node.Node
+  (Laws.counted(n) -> Laws.counted(node.Node.pack(n)))
 
 # A head put on a peer's walk leaves the walk with that head's hash at its
 # end, a head more, a block more, the head's time, and the head's work

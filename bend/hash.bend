@@ -32,7 +32,6 @@ type Hash is Data:
 # Constants
 # ---------
 
-# The low and the high half of round i's constant.
 def KECCAK_ROUND(i: Nat) -> U32 & U32:
   match i:
     case 0n:
@@ -87,8 +86,7 @@ def KECCAK_ROUND(i: Nat) -> U32 & U32:
 # Keccak
 # ------
 
-# The last n of the 24 rounds, k the constant of the first of them; then
-# the lanes are put in the array, lane i at slots 2i and 2i + 1.
+# Lane i is at slots 2i and 2i + 1.
 def Keccak.rounds(
   +n: Nat, k: U32 & U32, a: Array<U32>,
   +l0: U32, +l1: U32, +l2: U32, +l3: U32, +l4: U32,
@@ -168,8 +166,6 @@ def Keccak.rounds(
       +ch3 = (h3 .^. (h8 .^. (h13 .^. (h18 .^. h23))) : U32)
       +cl4 = (l4 .^. (l9 .^. (l14 .^. (l19 .^. l24))) : U32)
       +ch4 = (h4 .^. (h9 .^. (h14 .^. (h19 .^. h24))) : U32)
-      # d: c of the column before, mixed with c of the column after turned by
-      # one bit.
       +dl0 = (cl4 .^. ((cl1 << 1n) .|. (ch1 >> 31n)) : U32)
       +dh0 = (ch4 .^. ((ch1 << 1n) .|. (cl1 >> 31n)) : U32)
       +dl1 = (cl0 .^. ((cl2 << 1n) .|. (ch2 >> 31n)) : U32)
@@ -231,9 +227,7 @@ def Keccak.rounds(
       +th23 = (h23 .^. dh3 : U32)
       +tl24 = (l24 .^. dl4 : U32)
       +th24 = (h24 .^. dh4 : U32)
-      # Rho and pi. b: lane 0 as it is; each other lane is the lane of the step
-      # before, turned by the step's bits (KECCAK_TURN and KECCAK_LANE of
-      # clang/hash.c, the first step from lane 1).
+      # Rho and pi (KECCAK_TURN and KECCAK_LANE of clang/hash.c).
       +bl0 = tl0
       +bh0 = th0
       +bl10 = ((tl1 << 1n) .|. (th1 >> 31n) : U32)
@@ -284,8 +278,7 @@ def Keccak.rounds(
       +bh6 = ((th9 << 20n) .|. (tl9 >> 12n) : U32)
       +bl1 = ((th6 << 12n) .|. (tl6 >> 20n) : U32)
       +bh1 = ((tl6 << 12n) .|. (th6 >> 20n) : U32)
-      # Chi: each lane mixed with the lane two ahead in its row where the lane
-      # one ahead has no bit. Iota: lane 0 mixed with the round's constant.
+      # Chi, then iota.
       Keccak.rounds(
         p, KECCAK_ROUND(Nat.sub(24n, p)), a,
         (bl0 .^. (U32.not(bl1) .&. bl2) .^. kl : U32),
@@ -340,8 +333,7 @@ def Keccak.rounds(
         (bh24 .^. (U32.not(bh20) .&. bh21) : U32)
       )
 
-# r is slot i read, the n before it are read next, and x1 to x49 are the 49
-# after it: when all 50 are read, the m rounds.
+# Reads the state's 50 slots into locals, the last first, then runs m rounds.
 def Keccak.load(
   m: Nat, n: Nat, +i: U32, r: Array<U32> & U32,
   x1: U32, x2: U32, x3: U32, x4: U32, x5: U32, x6: U32, x7: U32,
@@ -380,12 +372,10 @@ def Keccak.keccak(a: Array<U32>) -> Array<U32>:
     0, 0, 0, 0, 0, 0
   )
 
-# Slot i mixed with v.
 def Keccak.mix(r: Array<U32> & U32, i: U32, v: U32) -> Array<U32>:
   (a, w) = r
   a[i] <- U32.xor(w, v)
 
-# The state with v mixed into its byte i: state[i] ^= v.
 def Keccak.byte(a: Array<U32>, +i: U32, v: U32) -> Array<U32>:
   +s = (i >> 2n : U32)
   n = U32.to_nat((8 * (i .&. 3) : U32))
@@ -394,12 +384,10 @@ def Keccak.byte(a: Array<U32>, +i: U32, v: U32) -> Array<U32>:
 # Hash
 # ----
 
-# The hash of 32 zeros: the C's (Hash){0}.
 def Hash.zero() -> Hash:
   Hash{word.U64.zero(), word.U64.zero(), word.U64.zero(), word.U64.zero()}
 
-# The hash that the state's first 8 slots are: r is the n-th read, at slot
-# i, the one before it is read next, and b to h are the 7 after it.
+# Reads the state's first 8 slots, the last first.
 def Hash.lanes(
   n: Nat, +i: U32, r: Array<U32> & U32, b: U32, c: U32, d: U32, e: U32,
   f: U32, g: U32, h: U32
@@ -413,26 +401,58 @@ def Hash.lanes(
       +j = (i - 1 : U32)
       Hash.lanes(p, j, a[j], v, b, c, d, e, f, g)
 
-# Absorbs data into the state a, at byte i of a block that lacks `left`
-# bytes and one; then pads, and the first 8 slots are the hash.
-def Hash.of.go(data: bytes.Bytes, +left: Nat, +i: U32, a: Array<U32>) ->
-  Hash:
-  match data left:
-    case bytes.BNil{} left:
-      a = Keccak.byte(a, i, 6)
-      a = Keccak.keccak(Keccak.byte(a, 135, 128))
-      Hash.lanes(7n, 7, a[7], 0, 0, 0, 0, 0, 0, 0)
-    case bytes.BCon{h, t} 0n:
-      a = Keccak.byte(a, 135, word.Byte.to_u32(h))
-      Hash.of.go(t, 135n, 0, Keccak.keccak(a))
-    case bytes.BCon{h, t} 1n+left:
+def Hash.soak.end(
+  out: Array<U32> -> Hash, data: bytes.Bytes, +i: U32, a: Array<U32>
+) -> Hash:
+  match data:
+    case bytes.BNil{}:
+      out(Keccak.byte(Keccak.byte(a, i, 6), 135, 128))
+    case bytes.BCon{h, t}:
       a = Keccak.byte(a, i, word.Byte.to_u32(h))
-      Hash.of.go(t, left, (i + 1 : U32), a)
+      Hash.soak.end(out, t, (i + 1 : U32), a)
 
-# SHA3-256 of data: absorbed 136 bytes at a time, padded with 0x06 and
-# 0x80, and the first 32 bytes of the state taken.
+# `left`: the slots that the block still lacks, less one.
+def Hash.soak(
+  out: Array<U32> -> Hash, data: bytes.Bytes, +left: Nat, +i: U32,
+  a: Array<U32>
+) -> Hash:
+  match data left:
+    case bytes.BCon{b, bytes.BCon{c, bytes.BCon{d, bytes.BCon{e, t}}}} 0n:
+      a = Keccak.mix(a[33], 33, bytes.Bytes.u32(b, c, d, e))
+      Hash.soak(out, t, 33n, 0, Keccak.keccak(a))
+    case bytes.BCon{b, bytes.BCon{c, bytes.BCon{d, bytes.BCon{e, t}}}} 1n+p:
+      a = Keccak.mix(a[i], i, bytes.Bytes.u32(b, c, d, e))
+      Hash.soak(out, t, p, (i + 1 : U32), a)
+    case data left:
+      Hash.soak.end(out, data, (4 * i : U32), a)
+
+def Hash.out(a: Array<U32>) -> Hash:
+  a = Keccak.keccak(a)
+  Hash.lanes(7n, 7, a[7], 0, 0, 0, 0, 0, 0, 0)
+
+# SHA3-256: 136 bytes a block, the pads 0x06 and 0x80, the state's first 32
+# bytes.
 def Hash.of(data: bytes.Bytes) -> Hash:
-  Hash.of.go(data, 135n, 0, [0 : U32^6n])
+  Hash.soak(a => Hash.out(a), data, 33n, 0, [0 : U32^6n])
+
+def Hash.again.lane(a: Array<U32>, +i: U32, x: word.U64) -> Array<U32>:
+  match x:
+    case word.U64{lo, hi}:
+      +j = (i + 1 : U32)
+      a = Keccak.mix(a[i], i, lo)
+      Keccak.mix(a[j], j, hi)
+
+def Hash.again.with(out: Array<U32> -> Hash, h: Hash) -> Hash:
+  match h:
+    case Hash{a, b, c, d}:
+      s = Hash.again.lane([0 : U32^6n], 0, a)
+      s = Hash.again.lane(s, 2, b)
+      s = Hash.again.lane(s, 4, c)
+      s = Hash.again.lane(s, 6, d)
+      out(Keccak.byte(Keccak.byte(s, 32, 6), 135, 128))
+
+def Hash.again(h: Hash) -> Hash:
+  Hash.again.with(a => Hash.out(a), h)
 
 def Hash.same(x: Hash, y: Hash) -> Bool:
   match x y:
@@ -441,7 +461,6 @@ def Hash.same(x: Hash, y: Hash) -> Bool:
       j = word.U64.is_eq(c, g) && word.U64.is_eq(d, h)
       i && j
 
-# The i-th of a hash's four numbers.
 def Hash.numb(h: Hash, i: Nat) -> word.U64:
   match h i:
     case Hash{a, b, c, d} 0n:
@@ -461,47 +480,48 @@ def Hash.word(h: Hash) -> Word(256n):
       w = word.Word.join(64n, 128n, word.U64.word(b), w)
       word.Word.join(64n, 192n, word.U64.word(a), w)
 
-# The i-th bit of a hash, from its first byte's low bit: False past its
-# last.
-def Hash.bit(h: Hash, i: Nat) -> Bool:
-  word.Word.bit(256n, Hash.word(h), i)
+def Hash.bit.of(x: word.U64, +j: Nat, in: Bool) -> Bool:
+  match x:
+    case word.U64{U32{lo}, U32{hi}}:
+      w = Bool.pick(Word(32n), Nat.is_lt(j, 32n), lo, hi)
+      in && word.Word.bit(32n, w, Nat.mod(j, 32n))
+
+# Bit i from the first byte's low bit, False past the last; read in one of the
+# four numbers: Hash.word is never made.
+def Hash.bit(h: Hash, +i: Nat) -> Bool:
+  match h:
+    case Hash{a, b, c, d}:
+      lo = Bool.pick(word.U64, Nat.is_lt(i, 64n), a, b)
+      hi = Bool.pick(word.U64, Nat.is_lt(i, 192n), c, d)
+      x = Bool.pick(word.U64, Nat.is_lt(i, 128n), lo, hi)
+      Hash.bit.of(x, Nat.mod(i, 64n), Nat.is_lt(i, 256n))
+
+def Bytes.put_hash(h: Hash, rest: bytes.Bytes) -> bytes.Bytes:
+  match h:
+    case Hash{a, b, c, d}:
+      rest = bytes.Bytes.put_u64(d, rest)
+      rest = bytes.Bytes.put_u64(c, rest)
+      rest = bytes.Bytes.put_u64(b, rest)
+      bytes.Bytes.put_u64(a, rest)
 
 def Bytes.push_hash(b: bytes.Bytes, h: Hash) -> bytes.Bytes:
-  match h:
-    case Hash{a, b4, c, d}:
-      b = bytes.Bytes.push_u64(b, a)
-      b = bytes.Bytes.push_u64(b, b4)
-      b = bytes.Bytes.push_u64(b, c)
-      bytes.Bytes.push_u64(b, d)
+  bytes.Bytes.push(b, Bytes.put_hash(h, bytes.BNil{}))
 
-# The hash of a hash and the number after it: 40 bytes.
 def Hash.with(h: Hash, n: word.U64) -> Hash:
   Hash.of(bytes.Bytes.push_u64(Bytes.push_hash(bytes.BNil{}, h), n))
 
-# The 32 bytes of a hash.
 def Hash.bytes(h: Hash) -> word.Vec(word.Byte, 32n):
   bytes.Bytes.vec(32n, Bytes.push_hash(bytes.BNil{}, h))
 
-# The hash that 32 bytes are: its four numbers, of 8 bytes each.
-def Hash.from_bytes(+v: word.Vec(word.Byte, 32n)) -> Hash:
-  a = word.U64.from_bytes(word.Vec.head(word.Byte, 8n, 24n, v))
-  +v = word.Vec.tail(word.Byte, 8n, 24n, v)
-  b = word.U64.from_bytes(word.Vec.head(word.Byte, 8n, 16n, v))
-  +v = word.Vec.tail(word.Byte, 8n, 16n, v)
-  c = word.U64.from_bytes(word.Vec.head(word.Byte, 8n, 8n, v))
-  d = word.U64.from_bytes(word.Vec.tail(word.Byte, 8n, 8n, v))
-  Hash{a, b, c, d}
-
-def Reader.hash.go(p: bytes.Bytes & bytes.Reader) -> Hash & bytes.Reader:
-  (b, r) = p
-  (Hash.from_bytes(bytes.Bytes.vec(32n, b)), r)
-
-# The hash that the next 32 bytes are; if there are not as many, the
-# reading is Over from then on, and the hash is 32 zeros, as the C's.
 def Reader.hash() -> bytes.Read(Hash):
-  r => Reader.hash.go(bytes.Reader.take(r, 32n))
+  do bytes.Read<Hash>:
+    a : word.U64 <- bytes.Reader.u64
+    b : word.U64 <- bytes.Reader.u64
+    c : word.U64 <- bytes.Reader.u64
+    d : word.U64 <- bytes.Reader.u64
+    bad : Bool <- bytes.Reader.bad
+    return Bool.pick(Hash, bad, Hash.zero(), Hash{a, b, c, d})
 
-# A hash as 64 hex digits.
 def Hash.text(h: Hash) -> String:
   bytes.Hex.show(Bytes.push_hash(bytes.BNil{}, h))
 

@@ -70,18 +70,21 @@ type Diff is Data:
 # Constants
 # ---------
 
-# A block's Txs may ask for this much work and this many bytes, in all.
 def BLOCK_WORK() -> word.U64:
   word.U64{268435456, 0}
 
+# The most bytes of a block's Txs, as a count; BLOCK_SIZE is the same as a
+# 64-bit word.
+def BLOCK_ROOM() -> Nat:
+  16384n
+
 def BLOCK_SIZE() -> word.U64:
-  word.U64{16384, 0}
+  word.U64.from_nat(BLOCK_ROOM())
 
 # The most Txs of a block: BLOCK_SIZE / TX_BYTES.
 def BLOCK_TXNS() -> Nat:
   14n
 
-# The bytes of a block with no Tx, and of a head.
 def BLOCK_BYTES() -> Nat:
   88n
 
@@ -102,7 +105,6 @@ def HALVE() -> Nat:
 # Diff
 # ----
 
-# floor(x / 1024), of an int64.
 def Diff.at.q(x: word.U64, under: Bool) -> word.U64:
   match under:
     case True{}:
@@ -111,21 +113,18 @@ def Diff.at.q(x: word.U64, under: Bool) -> word.U64:
     case False{}:
       word.U64.shrn(x, 10n)
 
-# The difficulty of the block at `height`, whose parent's time is `time`.
 def Diff.at(net: tx.Net, height: word.U64, time: word.U64) -> Diff:
   match net:
     case tx.Net{start, level}:
       +x = word.U64.sub(height, word.U64.sub(time, start))
       +q = Diff.at.q(x, word.U64.is_neg(x))
-      # The C writes x - (q << 10): the same number for every x (x less
-      # 1024 times its floor is its low 10 bits, in two's complement).
-      # This form is the one that a proof can read.
+      # The C writes x - (q << 10): the same number; this form is the one that a
+      # proof can read.
       r = word.U64.and(word.U64{1023, 0}, x)
       mant = word.U64.add(word.U64{1024, 0}, r)
       expo = word.U64.sub(word.U64.add(level, q), word.U64{10, 0})
       Diff{mant, expo}
 
-# The difficulty of an expo under 0: mant >> -expo, and 1 at the least.
 def Diff.work.low(mant: word.U64, expo: word.U64) -> word.U64:
   +by = word.U64.neg(expo)
   near = word.U64.is_lt(by, word.U64{64, 0})
@@ -133,7 +132,6 @@ def Diff.work.low(mant: word.U64, expo: word.U64) -> word.U64:
   +n = Bool.pick(word.U64, near, n, word.U64.zero())
   Bool.pick(word.U64, word.U64.is_zero(n), word.U64{1, 0}, n)
 
-# The difficulty of an expo of 0 or more: mant << expo, 2^127 at the most.
 def Diff.work.high(mant: word.U64, +expo: word.U64) -> word.U128:
   far = word.U64.is_lt(word.U64{116, 0}, expo)
   most = {word.U128{word.U64.zero(), word.U64{0, 2147483648}} : word.U128}
@@ -153,7 +151,6 @@ def Diff.work(d: Diff) -> word.U128:
     case Diff{mant, +expo}:
       Diff.work.if(mant, expo, word.U64.is_neg(expo))
 
-# The limbs of numbs * mult + carry, the low one first.
 def Diff.limbs(numbs: List<&2, word.U64>, +mult: word.U64, +carry: word.U64) ->
   List<&2, word.U64>:
   match numbs:
@@ -165,7 +162,6 @@ def Diff.limbs(numbs: List<&2, word.U64>, +mult: word.U64, +carry: word.U64) ->
       high = word.U64.add(word.U64.mulh(n, mult), word.U64.from_u32(over))
       limb <> Diff.limbs(numbs, mult, high)
 
-# Whether the number of these limbs is under 2^bits.
 def Diff.under(limbs: List<&2, word.U64>, bits: Nat) -> Bool:
   match limbs bits:
     case Nil{} _:
@@ -197,24 +193,27 @@ def Block.reward(height: word.U64) -> word.U64:
   coin = word.U64.shrn(coin, word.U64.size(era))
   Bool.pick(word.U64, early, coin, word.U64.zero())
 
-# Pushes the Txs: they come first, as Bend's proof that it ends wants.
-def Txns.push(txns: List<&2, tx.Tx>, b: bytes.Bytes) -> bytes.Bytes:
+def Txns.put(txns: List<&2, tx.Tx>, rest: bytes.Bytes) -> bytes.Bytes:
   match txns:
     case Nil{}:
-      b
+      rest
     case t <> txns:
-      Txns.push(txns, tx.Tx.push(b, t))
+      tx.Tx.put(t, Txns.put(txns, rest))
 
-# Pushes a block's bytes.
+# Pushes the Txs: they come first, as Bend's proof that it ends wants.
+def Txns.push(txns: List<&2, tx.Tx>, b: bytes.Bytes) -> bytes.Bytes:
+  bytes.Bytes.push(b, Txns.put(txns, bytes.BNil{}))
+
 def Block.push(b: bytes.Bytes, block: Block) -> bytes.Bytes:
   match block:
     case Block{prev, time, nonc, mine, +txns}:
-      b = hash.Bytes.push_hash(b, prev)
-      b = bytes.Bytes.push_u64(b, time)
-      b = bytes.Bytes.push_u64(b, nonc)
-      b = hash.Bytes.push_hash(b, mine)
       many = word.U64.from_nat(List.length(&2, tx.Tx, txns))
-      Txns.push(txns, bytes.Bytes.push_u64(b, many))
+      rest = Txns.put(txns, bytes.BNil{})
+      rest = bytes.Bytes.put_u64(many, rest)
+      rest = hash.Bytes.put_hash(mine, rest)
+      rest = bytes.Bytes.put_u64(nonc, rest)
+      rest = bytes.Bytes.put_u64(time, rest)
+      bytes.Bytes.push(b, hash.Bytes.put_hash(prev, rest))
 
 def Reader.txs.con(t: Maybe<&2, tx.Tx>, txns: Maybe<&2, List<&2, tx.Tx>>) ->
   Maybe<&2, List<&2, tx.Tx>>:
@@ -224,7 +223,6 @@ def Reader.txs.con(t: Maybe<&2, tx.Tx>, txns: Maybe<&2, List<&2, tx.Tx>>) ->
     case _ _:
       None{}
 
-# Reads n Txs: None if one is none.
 def Reader.txs(n: Nat) -> bytes.Read(Maybe<&2, List<&2, tx.Tx>>):
   match n:
     case 0n:
@@ -243,12 +241,9 @@ def Reader.txs.if(many: Nat, few: Bool) ->
     case False{}:
       bytes.Read.pure(Maybe<&2, List<&2, tx.Tx>>, None{})
 
-# Reads as many Txs as a block says it has: none if they are too many.
 def Reader.txs.most(+many: Nat) -> bytes.Read(Maybe<&2, List<&2, tx.Tx>>):
   Reader.txs.if(many, Nat.is_le(many, BLOCK_TXNS()))
 
-# Whether the Txs are within a block's limits, each and in all, after
-# those that ask for `work` and `used`.
 def Block.fits(txns: List<&2, tx.Tx>, work: word.U64, used: word.U64) -> Bool:
   match txns:
     case Nil{}:
@@ -290,29 +285,23 @@ def Block.read.all() -> bytes.Read(Maybe<&2, Block>):
     block : Block = Block{prev, time, nonc, mine, Nil{}}
     return Block.read.if(block, txns, done)
 
-# Reads a block: None if the bytes are not one, whole, and within a
-# block's limits of work and size.
 def Block.read(data: bytes.Bytes) -> Maybe<&2, Block>:
   Pair.fst(Maybe<&2, Block>, bytes.Reader, Block.read.all()(bytes.Left{data}))
 
-# The head of a block's bytes.
 def Block.head(+data: bytes.Bytes) -> bytes.Bytes:
   pack = hash.Hash.of(bytes.Bytes.drop(80n, data))
   hash.Bytes.push_hash(bytes.Bytes.take(80n, data), pack)
 
-# The hash of all of a head but its nonc.
 def Head.core(+head: bytes.Bytes) -> hash.Hash:
   seed = bytes.Bytes.take(40n, head)
   hash.Hash.of(bytes.Bytes.push(seed, bytes.Bytes.drop(48n, head)))
 
-# The hash of all of a block but its nonc.
 def Block.core(data: bytes.Bytes) -> hash.Hash:
   Head.core(Block.head(data))
 
 def Core.hash(core: hash.Hash, nonc: word.U64) -> hash.Hash:
   hash.Hash.with(core, nonc)
 
-# The time of a head.
 def Head.time(head: bytes.Bytes) -> word.U64:
   word.U64.from_bytes(bytes.Bytes.vec(8n, bytes.Bytes.drop(32n, head)))
 
