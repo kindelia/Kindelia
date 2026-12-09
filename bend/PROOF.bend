@@ -75662,6 +75662,127 @@ def Chain.push_right(
       (hr, all) = hc
       (hr, Links.put(links, size, l, all, hl))
 
+# A chain that holds the bytes of a block where the link of a place lies,
+# and after them the keys written of its Txs, reads for the Tx i of the
+# block at that place what the signature of the Tx i opens to.
+def Chain.key_opens(
+  -c: chain.Chain,
+  -place: U32,
+  +net: tx.Net,
+  -end: word.U64,
+  -data: bytes.Bytes,
+  b: block.Block,
+  i: Nat,
+  -t: tx.Tx,
+  lies: {chain.Link.lies(chain.Chain.link(c, place)) == end : word.U64},
+  held: {chain.Chain.bytes(c, end) == data : bytes.Bytes},
+  kept: {
+    chain.Chain.bytes(
+      c,
+      word.U64.add(end, word.U64.from_nat(Nat.add(8n, bytes.Bytes.size(data))))
+    )
+    == chain.Txns.keys(chain.Block.txns(b), net, bytes.BNil{})
+    : bytes.Bytes
+  },
+  read: {block.Block.read(data) == Some{b} : Maybe<&2, block.Block>},
+  there: {
+    List.get(&2, tx.Tx, chain.Block.txns(chain.Chain.block(c, place)), i)
+    == Some{t}
+    : Maybe<&2, tx.Tx>
+  }
+) -> {
+  chain.Chain.key(c, place, i)
+  == sign.Sign.open(chain.Tx.sign(t), tx.Tx.digest(net, t))
+  : hash.Hash
+}:
+  -B = bytes.Bytes
+  -H = hash.Hash
+  -K = block.Block
+  -W = word.U64
+  -M = Maybe<&2, block.Block>
+  -opens = sign.Sign.open(chain.Tx.sign(t), tx.Tx.digest(net, t))
+  -G = {chain.Chain.key(c, place, i) == opens : H}
+  -keys = chain.Txns.keys(chain.Block.txns(b), net, bytes.BNil{})
+  -at = {v => chain.Keys.at(v, i) : B -> H}
+  -past = {
+    d => word.U64.from_nat(Nat.add(8n, bytes.Bytes.size(d))) : B -> W
+  }
+  -f = {
+    x =>
+      at(chain.Chain.bytes(c, word.U64.add(x, past(chain.Chain.bytes(c, x)))))
+    : W -> H
+  }
+  -g = {d => at(chain.Chain.bytes(c, word.U64.add(end, past(d)))) : B -> H}
+  -blk = {m => Maybe.default(&2, K, m, chain.Block.none()) : M -> K}
+  -u = {x => blk(block.Block.read(chain.Chain.bytes(c, x))) : W -> K}
+  -v = {d => blk(block.Block.read(d)) : B -> K}
+  -P = {
+    x => {
+      List.get(&2, tx.Tx, chain.Block.txns(x), i) == Some{t}
+      : Maybe<&2, tx.Tx>
+    }
+    : K -> Type
+  }
+  -L = chain.Link.lies(chain.Chain.link(c, place))
+  -D = chain.Chain.bytes(c, end)
+  -E = chain.Chain.bytes(c, word.U64.add(end, past(data)))
+  Equal.twice(W, L, end, G, lies)(
+    lies => link => Equal.twice(B, D, data, G, held)(
+      held => hold =>
+        r = Equal.cong(W, K, u, L, end, link)
+        q = Equal.cong(B, K, v, D, data, hold)
+        r = Equal.trans(K, u(L), u(end), v(data), r, q)
+        q = Equal.cong(M, K, blk, block.Block.read(data), Some{b}, read)
+        r = Equal.trans(K, u(L), v(data), b, r, q)
+        o = Keys.at_opens(chain.Block.txns(b), net, i, t)(
+          Equal.move(K, P, u(L), b, r, there)
+        )
+        s = Equal.cong(W, H, f, L, end, lies)
+        p = Equal.cong(B, H, g, D, data, held)
+        s = Equal.trans(H, f(L), f(end), g(data), s, p)
+        p = Equal.cong(B, H, at, E, keys, kept)
+        s = Equal.trans(H, f(L), g(data), at(keys), s, p)
+        Equal.trans(H, f(L), at(keys), opens, s, o)
+    )
+  )
+
+def laws.chain_lays(net, c, l, data, b, i, t):
+  match c:
+    case chain.Chain{
+      +links, +size, index, line, best, at, ahead, root, book, origin, near,
+      +map, +end
+    }:
+      -B = bytes.Bytes
+      -W = word.U64
+      -none = chain.Link.none()
+      -c0 = {
+        chain.Chain{
+          links, size, index, line, best, at, ahead, root, book, origin, near,
+          map, end
+        } : chain.Chain
+      }
+      -pushed = chain.Chain.push(c0, l)
+      -laid = chain.Chain.add.file(pushed, net, data, b, True{})
+      -c1 = Pair.fst(chain.Chain, U32, laid)
+      +past = word.U64.from_nat(Nat.add(8n, bytes.Bytes.size(data)))
+      -keys = chain.Txns.keys(chain.Block.txns(b), net, bytes.BNil{})
+      -lies_of = {x => chain.Link.lies(x) : chain.Link -> W}
+      -link = chain.Chain.link(c1, size)
+      +lo = word.U64.lo(end)
+      +hi = word.U64.lo(word.U64.add(end, past))
+      +laid_map = word.Tab.set(B, map, lo, data)
+      lies => read => apart => there =>
+        a = Tab.set.same(chain.Link, links, size, l, none)
+        a = Equal.cong(chain.Link, W, lies_of, link, l, a)
+        a = Equal.trans(W, lies_of(link), lies_of(l), end, a, lies)
+        h = Tab.set.other(B, laid_map, hi, lo, keys, bytes.BNil{}, apart)
+        d = Tab.set.same(B, map, lo, data, bytes.BNil{})
+        -x = chain.Chain.bytes(c1, end)
+        -y = word.Tab.get(B, bytes.BNil{}, laid_map, lo)
+        h = Equal.trans(B, x, y, data, h, d)
+        k = Tab.set.same(B, laid_map, hi, keys, bytes.BNil{})
+        Chain.key_opens(c1, size, net, end, data, b, i, t, a, h, k, read, there)
+
 def Chain.add.file_right(
   p: chain.Chain & U32,
   +net: tx.Net,

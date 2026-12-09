@@ -1166,8 +1166,8 @@ law most_work:
 
 # The keys that the chain writes after a block, read back: the key of the
 # Tx i is what the signature of the Tx i opens to (tx_signed's opened).
-# It is a record's write, then its read: that Chain.add lays the keys
-# where Chain.key reads them is not said here. Else the file could keep,
+# It is a record's write, then its read: that the chain lays the keys
+# where Chain.key reads them is chain_lays. Else the file could keep,
 # for a Tx that no one signed, the key of its account.
 law chain_keeps:
   for +net: tx.Net
@@ -1178,6 +1178,40 @@ law chain_keeps:
   -there: Type = {List.get(&2, tx.Tx, txns, i) == Some{t} : Maybe<&2, tx.Tx>}
   -opens: hash.Hash = sign.Sign.open(chain.Tx.sign(t), tx.Tx.digest(net, t))
   (there -> {chain.Keys.at(keys, i) == opens : hash.Hash})
+
+# The chain lays the keys where it reads them: after a block taken goes
+# to the file's end (Chain.push of a link that lies at the end, then
+# Chain.add.file of its bytes), the key that the chain reads for the Tx i
+# of the block at that place (Chain.key: what Txns.apply gives Tx.apply)
+# is what the signature of the Tx i opens to. `apart`: the block and its
+# keys are two records of the map (the low 32 bits of their places in the
+# file differ). It is said of the chain as Chain.add.file leaves it: that
+# the rest of Chain.add, and a later block, keep the two records is not
+# said here. Else the chain could read, for a Tx of a block taken, the
+# key kept for another Tx, and land a Tx that its account never signed.
+law chain_lays:
+  for +net: tx.Net
+  for +c: chain.Chain
+  for +l: chain.Link
+  for +data: bytes.Bytes
+  for +b: block.Block
+  for +i: Nat
+  for +t: tx.Tx
+  -end: word.U64 = chain.Chain.end(c)
+  -past: word.U64 = word.U64.from_nat(Nat.add(8n, bytes.Bytes.size(data)))
+  -pushed: chain.Chain & U32 = chain.Chain.push(c, l)
+  -laid: chain.Chain & U32 = chain.Chain.add.file(pushed, net, data, b, True{})
+  -after: chain.Chain = Pair.fst(chain.Chain, U32, laid)
+  -place: U32 = Pair.snd(chain.Chain, U32, laid)
+  -lies: Type = {chain.Link.lies(l) == end : word.U64}
+  -read: Type = {block.Block.read(data) == Some{b} : Maybe<&2, block.Block>}
+  -keys: U32 = word.U64.lo(word.U64.add(end, past))
+  -apart: Type = {keys == word.U64.lo(end) : U32} -> Empty
+  -txns: List<&2, tx.Tx> = chain.Block.txns(chain.Chain.block(after, place))
+  -there: Type = {List.get(&2, tx.Tx, txns, i) == Some{t} : Maybe<&2, tx.Tx>}
+  -opens: hash.Hash = sign.Sign.open(chain.Tx.sign(t), tx.Tx.digest(net, t))
+  -key: hash.Hash = chain.Chain.key(after, place, i)
+  (lies -> read -> apart -> there -> {key == opens : hash.Hash})
 
 # Net
 # ---
