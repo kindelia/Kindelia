@@ -153,10 +153,11 @@ static void tx_sign(Tx* tx, Hash secret) {
 // Whether tx is signed by the secret of `key`: `kept`, what its giver
 // keeps as the opening of its signature, saves the opening if it is `key`.
 static u32 tx_signed(const Tx* tx, Hash kept, Hash key) {
+  static const Hash zero;
   Hash digest = tx_digest(tx);
   if (hash_sum(digest) != SIGN_SUM) {
     return 0;
   }
-  return hash_same(kept, key)
-      || hash_same(sign_open(&tx->sign, digest), key);
+  return (!hash_same(kept, zero) && hash_same(kept, key))
+      || hash_same(tx_key(tx), key);
 }
