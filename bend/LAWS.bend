@@ -712,16 +712,147 @@ law left_cells:
   {nanobend.Val.left(v, n) == nanobend.Nat.left(n, nanobend.Val.cells(v))
     : Maybe<&2, Nat>}
 
+# Whether a sign's cell is there: a bare sign has none.
+def Cell.there(c: nanobend.Cell) -> Bool:
+  match c:
+    case nanobend.CBare{}:
+      False{}
+    case nanobend.CKept{cells}:
+      True{}
+    case nanobend.CBorn{at}:
+      True{}
+
+# What a cell says of a value of n cells: a kept cell's count is n. A
+# cell that is not kept counts nothing.
+def Cell.says(c: nanobend.Cell, n: Nat) -> Data:
+  match c:
+    case nanobend.CBare{}:
+      Unit
+    case nanobend.CKept{cells}:
+      {cells == n : Nat}
+    case nanobend.CBorn{at}:
+      Unit
+
+# The marks of v are right: what its cells say of themselves is what its
+# shape says (SPEC.md, section 5). A kept cell's count is the size of the
+# pair, or of the sign, whose cell it is; a sign has a cell exactly where
+# a run puts one (nanobend's Val.boxed: over a number, or over a full
+# word, 20 signs since the last cell, 40 over `$`); and the parts of a
+# pair, and what is under a sign, are right too.
+def Val.right(v: nanobend.Val) -> Data:
+  match v:
+    case nanobend.VOne{}:
+      Unit
+    case nanobend.VNum{n}:
+      Unit
+    case nanobend.VTup{+c, +a, +b}:
+      -size: Nat = nanobend.Val.size(nanobend.VTup{c, a, b})
+      -parts: Data = +Sigma<Val.right(a), _ => Val.right(b)>
+      +Sigma<Cell.says(c, size), _ => parts>
+    case nanobend.VInj{+c, x, +a}:
+      -size: Nat = nanobend.Val.size(nanobend.VInj{c, x, a})
+      -cell: Data = {Cell.there(c) == nanobend.Val.boxed(a) : Bool}
+      -rest: Data = +Sigma<Cell.says(c, size), _ => Val.right(a)>
+      +Sigma<cell, _ => rest>
+
+# The cells of a value whose marks are right, counted by its cells
+# themselves (Val.cells), are its size. So what a node counts of a value
+# without walking what is kept in it is what the value weighs: else a Tx
+# would pay for fewer cells than it leaves in the state.
+law right_size:
+  for +v: nanobend.Val
+  Val.right(v) ->
+    {nanobend.Val.cells(v) == nanobend.Val.size(v) : Nat}
+
+# A value kept has the size it had: a keep changes cells, and no shape.
+law kept_size:
+  for +v: nanobend.Val
+  {nanobend.Val.size(nanobend.Val.kept(v)) == nanobend.Val.size(v) : Nat}
+
+# A value whose marks are right, kept, has right marks: each count that
+# the keep writes is the size of what it keeps, and no sign gains or
+# loses its cell. Else what a contract keeps would weigh in the state
+# otherwise than it did when its Tx paid for it.
+law right_kept:
+  for +v: nanobend.Val
+  Val.right(v) -> Val.right(nanobend.Val.kept(v))
+
+# What a hand makes has right marks, if its parts have: a hand's pair
+# has no count (nanobend's Val.pair has no cell yet; vm's is born), and
+# a hand puts a bare sign only over `$` or over a pair. Else a value that
+# no run made (a hash, an action's answer, a main's argument) would
+# enter a run or the state with marks that its size denies.
+law right_pair:
+  for a: nanobend.Val
+  for b: nanobend.Val
+  Val.right(a) -> Val.right(b) -> Val.right(nanobend.Val.pair(a, b))
+
+# The pair that the node's hand bears inside a Tx.
+law right_born:
+  for at: Nat
+  for a: nanobend.Val
+  for b: nanobend.Val
+  Val.right(a) -> Val.right(b) -> Val.right(vm.Val.pair(at, a, b))
+
+# A hash's value.
+law right_hash:
+  for h: hash.Hash
+  for +at: Nat
+  Val.right(vm.Hash.val(h, at))
+
+# An action's answer: the list of its numbers.
+law right_data:
+  for +numbs: List<&2, word.U64>
+  for +at: Nat
+  Val.right(vm.Data.val(numbs, at))
+
+# The argument of a main that waits, if its contract's state and what
+# the last step gave have right marks.
+law right_arg:
+  for self: hash.Hash
+  for from: hash.Hash
+  for n: word.U64
+  for coin: word.U64
+  for stat: nanobend.Val
+  for wait: List<&2, exec.Call>
+  for +at: Nat
+  for rest: nanobend.Val
+  -call: exec.Call = exec.Call{self, from, n, coin, stat}
+  Val.right(stat) -> Val.right(rest) ->
+    Val.right(exec.Call.arg(call <> wait, at, rest))
+
+# A run keeps the marks right: a function called on a value whose marks
+# are right gives, if its run ends, a value whose marks are right,
+# whatever the function, its lay and the code that its Tx reached. A run
+# puts a cell on a sign exactly where the size counts one, a pair that
+# it bears has no count, and what it takes apart of a right value is
+# right. Else a run could make a value that a node weighs for less than
+# its size, and a Tx would pay for fewer cells than it leaves.
+law right_run:
+  for +f: nanobend.Fun
+  for +n: nanobend.Lain
+  for +lays: word.Tab<nanobend.Lain>
+  for +code: word.Tab<nanobend.Coded>
+  for +arg: nanobend.Val
+  for +heat: nanobend.Heat
+  for gave: nanobend.Val
+  for last: nanobend.Heat
+  -ran: Ran() = Done{nanobend.Run{gave, last}}
+  -call: Ran() = nanobend.Fun.call(f, n, lays, code, arg, heat)
+  -ends: Type = {call == ran : Ran()}
+  Val.right(arg) -> ends -> Val.right(gave)
+
 # The bounded walk gives what the size says, of a value whose marks are
-# right: one whose cells, counted by its cells themselves, are its size
-# (SPEC.md, section 5). It holds for values whose marks are right; that
-# every value a run, a hand or a keep makes is one is NOT proved (open
-# law marks_right).
-law left_size_if_marks_right:
+# right: the room left after the cells that its shape says (SPEC.md,
+# section 5), exactly when they are no more than the room. A run on such
+# a value gives one (right_run), a keep keeps one (right_kept), and what
+# a hand makes is one (right_pair to right_arg). Of such a value, a node
+# that weighs by this walk weighs what the size says: else a Tx would
+# leave more cells than it paid for.
+law left_size:
   for +v: nanobend.Val
   for +n: Nat
-  -right: Type = {nanobend.Val.cells(v) == nanobend.Val.size(v) : Nat}
-  right ->
+  Val.right(v) ->
     {nanobend.Val.left(v, n) == nanobend.Nat.left(n, nanobend.Val.size(v))
       : Maybe<&2, Nat>}
 

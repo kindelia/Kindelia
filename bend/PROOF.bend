@@ -4626,12 +4626,6 @@ def Val.left.is(+v: nanobend.Val, +n: Nat) -> {
 def laws.left_cells(v, n):
   Val.left.is(v, n)
 
-def laws.left_size_if_marks_right(v, n):
-  -left = nanobend.Val.left(v, n)
-  e =>
-    %e : {left == nanobend.Nat.left(n, _) : Room()}
-    Val.left.is(v, n)
-
 # The work bound
 # --------------
 
@@ -68633,6 +68627,1606 @@ def Book.kept.good(
         +b => eb => gb => Book.kept.good(rest, b, book, eb, gb)
       )
 
+# The marks
+# ---------
+
+# The signs that still fit over v before one that has a cell: 40 over
+# `$`, none over a number, 20 over a pair, 19 over a sign that has a
+# cell, and one less than under it over a bare sign.
+def Val.room(v: nanobend.Val) -> Nat:
+  match v:
+    case nanobend.VOne{}:
+      40n
+    case nanobend.VNum{n}:
+      0n
+    case nanobend.VTup{c, a, b}:
+      20n
+    case nanobend.VInj{nanobend.CBare{}, x, a}:
+      Nat.pred(Val.room(a))
+    case nanobend.VInj{c, x, a}:
+      19n
+
+# The signs that v starts with, down to and with the first that has a
+# cell.
+def Val.bare(v: nanobend.Val) -> Nat:
+  match v:
+    case nanobend.VInj{nanobend.CBare{}, x, a}:
+      1n+Val.bare(a)
+    case nanobend.VInj{c, x, a}:
+      1n
+    case _:
+      0n
+
+# Whether those signs end over `$`, none of them with a cell.
+def Val.ends(v: nanobend.Val) -> Bool:
+  match v:
+    case nanobend.VOne{}:
+      True{}
+    case nanobend.VInj{nanobend.CBare{}, x, a}:
+      Val.ends(a)
+    case _:
+      False{}
+
+# The signs of a full word: 40 over `$`, 20 over all else; a number has
+# no word.
+def Val.most(v: nanobend.Val) -> Nat:
+  match v:
+    case nanobend.VNum{n}:
+      0n
+    case v:
+      Bool.pick(Nat, Val.ends(v), 40n, 20n)
+
+# The walk of v's word, with gas for its signs and more, counts them all
+# and says where they end.
+def Val.word.walk(+v: nanobend.Val, -d: Nat, +m: Nat) -> {
+  (Nat.add(Val.bare(v), m), Val.ends(v))
+  == nanobend.Val.word.go(Nat.add(Val.bare(v), 1n+d), v, m)
+  : Nat & Bool
+}:
+  match v:
+    case nanobend.VOne{}:
+      {==}
+    case nanobend.VNum{n}:
+      {==}
+    case nanobend.VTup{c, a, b}:
+      {==}
+    case nanobend.VInj{nanobend.CKept{n}, x, a}:
+      {==}
+    case nanobend.VInj{nanobend.CBare{}, x, +a}:
+      -gas = Nat.add(Val.bare(a), 1n+d)
+      %Nat.add_succ(Val.bare(a), m) : {
+        (_, Val.ends(a)) == nanobend.Val.word.go(gas, a, 1n+m) : Nat & Bool
+      }
+      Val.word.walk(a, d, 1n+m)
+    case nanobend.VInj{nanobend.CBorn{at}, x, a}:
+      {==}
+
+# And from no sign counted: the signs themselves.
+def Val.word.whole(+v: nanobend.Val, -d: Nat) -> {
+  (Val.bare(v), Val.ends(v))
+  == nanobend.Val.word.go(Nat.add(Val.bare(v), 1n+d), v, 0n)
+  : Nat & Bool
+}:
+  -gas = Nat.add(Val.bare(v), 1n+d)
+  %Nat.add.zero(Val.bare(v)) : {
+    (_, Val.ends(v)) == nanobend.Val.word.go(gas, v, 0n) : Nat & Bool
+  }
+  Val.word.walk(v, d, 0n)
+
+# n after k and q is k after n and q.
+def Nat.add.past(n: Nat, +k: Nat, -q: Nat) -> {
+  Nat.add(n, Nat.add(k, q)) == Nat.add(k, Nat.add(n, q)) : Nat
+}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+p:
+      -x = Nat.add(p, Nat.add(k, q))
+      -y = Nat.add(k, Nat.add(p, q))
+      Equal.trans(
+        Nat,
+        1n+x,
+        1n+y,
+        Nat.add(k, 1n+Nat.add(p, q)),
+        Equal.cong(Nat, Nat, z => 1n+z, x, y, Nat.add.past(p, k, q)),
+        Equal.sym(
+          Nat, Nat.add(k, 1n+Nat.add(p, q)), 1n+y,
+          Nat.add_succ(k, Nat.add(p, q))
+        )
+      )
+
+# n is n and q more only if q is none.
+def Nat.eq.sum(n: Nat, q: Nat) -> {
+  Nat.is_eq(n, Nat.add(n, q)) == Nat.is_eq(q, 0n) : Bool
+}:
+  match n q:
+    case 0n 0n:
+      {==}
+    case 0n 1n+r:
+      {==}
+    case 1n+p q:
+      Nat.eq.sum(p, q)
+
+# The sign over a value that is no number has a cell exactly when no
+# more sign fits over it: the walk of its word, which 42 of gas end,
+# counts a full word.
+def Val.boxed.walk(
+  +w: nanobend.Val,
+  fit: {
+    Nat.add(Val.bare(w), Val.room(w))
+    == Bool.pick(Nat, Val.ends(w), 40n, 20n)
+    : Nat
+  }
+) -> {
+  nanobend.Val.boxed.end(nanobend.Val.word.go(42n, w, 0n))
+  == Nat.is_eq(Val.room(w), 0n)
+  : Bool
+}:
+  +n = Val.bare(w)
+  +q = Val.room(w)
+  -B = Bool
+  -end = {r => nanobend.Val.boxed.end(r) : (Nat & Bool) -> Bool}
+  -none = Nat.is_eq(q, 0n)
+  Bool.case(
+    Val.ends(w),
+    f => {Nat.add(n, q) == Bool.pick(Nat, f, 40n, 20n) : Nat} ->
+      {end(nanobend.Val.word.go(42n, w, 0n)) == none : B},
+    ef => +e =>
+      %Equal.trans(
+        Nat,
+        Nat.add(n, 2n+q),
+        2n+Nat.add(n, q),
+        42n,
+        Nat.add.past(n, 2n, q),
+        Equal.cong(Nat, Nat, z => 2n+z, Nat.add(n, q), 40n, e)
+      ) : {end(nanobend.Val.word.go(_, w, 0n)) == none : B}
+      %Val.word.whole(w, 1n+q) : {end(_) == none : B}
+      %ef : {end((n, _)) == none : B}
+      %e : {Nat.is_eq(n, _) == none : B}
+      Nat.eq.sum(n, q),
+    ef => +e =>
+      %Equal.trans(
+        Nat,
+        Nat.add(n, 22n+q),
+        22n+Nat.add(n, q),
+        42n,
+        Nat.add.past(n, 22n, q),
+        Equal.cong(Nat, Nat, z => 22n+z, Nat.add(n, q), 20n, e)
+      ) : {end(nanobend.Val.word.go(_, w, 0n)) == none : B}
+      %Val.word.whole(w, 21n+q) : {end(_) == none : B}
+      %ef : {end((n, _)) == none : B}
+      %e : {Nat.is_eq(n, _) == none : B}
+      Nat.eq.sum(n, q)
+  )(fit)
+
+# The sign over v has a cell exactly when no more sign fits over v, if
+# v's signs and those that still fit are a full word.
+def Val.boxed.room(
+  +v: nanobend.Val,
+  fit: {Nat.add(Val.bare(v), Val.room(v)) == Val.most(v) : Nat}
+) -> {nanobend.Val.boxed(v) == Nat.is_eq(Val.room(v), 0n) : Bool}:
+  match v:
+    case nanobend.VOne{}:
+      {==}
+    case nanobend.VNum{n}:
+      {==}
+    case nanobend.VTup{c, a, b}:
+      {==}
+    case nanobend.VInj{c, x, a}:
+      Val.boxed.walk(nanobend.VInj{c, x, a}, fit)
+
+# Where a sign still fits, one fewer fits after it.
+def Val.fit.step(
+  n: Nat,
+  r: Nat,
+  -s: Nat,
+  e: {Nat.add(n, r) == s : Nat},
+  nz: {False{} == Nat.is_eq(r, 0n) : Bool}
+) -> {1n+Nat.add(n, Nat.pred(r)) == s : Nat}:
+  match r:
+    case 0n:
+      Empty.absurd({1n+Nat.add(n, 0n) == s : Nat}, Bool.clash(nz))
+    case 1n+p:
+      %e : {1n+Nat.add(n, p) == _ : Nat}
+      Equal.sym(Nat, Nat.add(n, 1n+p), 1n+Nat.add(n, p), Nat.add_succ(n, p))
+
+# A bare sign over a, which has a full word with what still fits, has
+# one too.
+def Val.fit.bare(
+  +a: nanobend.Val,
+  +fa: {Nat.add(Val.bare(a), Val.room(a)) == Val.most(a) : Nat},
+  eb: {False{} == nanobend.Val.boxed(a) : Bool}
+) -> {
+  1n+Nat.add(Val.bare(a), Nat.pred(Val.room(a)))
+  == Bool.pick(Nat, Val.ends(a), 40n, 20n)
+  : Nat
+}:
+  match a:
+    case nanobend.VOne{}:
+      {==}
+    case nanobend.VNum{n}:
+      Empty.absurd({1n == 20n : Nat}, Bool.clash(eb))
+    case nanobend.VTup{c, p, q}:
+      {==}
+    case nanobend.VInj{c, x, p}:
+      +w = {nanobend.VInj{c, x, p} : nanobend.Val}
+      -B = Bool
+      Val.fit.step(
+        Val.bare(w),
+        Val.room(w),
+        Bool.pick(Nat, Val.ends(w), 40n, 20n),
+        fa,
+        Equal.trans(
+          B, False{}, nanobend.Val.boxed(w), Nat.is_eq(Val.room(w), 0n), eb,
+          Val.boxed.room(w, fa)
+        )
+      )
+
+# The signs that a value whose marks are right starts with, and those
+# that still fit over it, are a full word: 20, or 40 over `$`.
+def Val.right.fit(+v: nanobend.Val, hv: laws.Val.right(v)) -> {
+  Nat.add(Val.bare(v), Val.room(v)) == Val.most(v) : Nat
+}:
+  match v:
+    case nanobend.VOne{}:
+      {==}
+    case nanobend.VNum{n}:
+      {==}
+    case nanobend.VTup{c, a, b}:
+      {==}
+    case nanobend.VInj{nanobend.CKept{n}, x, a}:
+      {==}
+    case nanobend.VInj{nanobend.CBare{}, x, +a}:
+      (eb, (u, ha)) = hv
+      Val.fit.bare(a, Val.right.fit(a, ha), eb)
+    case nanobend.VInj{nanobend.CBorn{at}, x, a}:
+      {==}
+
+# The sign over a value whose marks are right has a cell exactly when no
+# more sign fits over the value.
+def Val.right.boxed(+a: nanobend.Val, ha: laws.Val.right(a)) -> {
+  nanobend.Val.boxed(a) == Nat.is_eq(Val.room(a), 0n) : Bool
+}:
+  Val.boxed.room(a, Val.right.fit(a, ha))
+
+# The cells of k signs put over a value over which r still fit: one
+# for each 20 from the first that does not fit.
+def Val.more(r: Nat, k: Nat) -> Nat:
+  Nat.div(Nat.sub(Nat.add(19n, k), r), 20n)
+
+# No sign is no cell.
+def Val.more.none(r: Nat) -> {Val.more(r, 0n) == 0n : Nat}:
+  match r:
+    case 0n:
+      {==}
+    case 1n:
+      {==}
+    case 2n:
+      {==}
+    case 3n:
+      {==}
+    case 4n:
+      {==}
+    case 5n:
+      {==}
+    case 6n:
+      {==}
+    case 7n:
+      {==}
+    case 8n:
+      {==}
+    case 9n:
+      {==}
+    case 10n:
+      {==}
+    case 11n:
+      {==}
+    case 12n:
+      {==}
+    case 13n:
+      {==}
+    case 14n:
+      {==}
+    case 15n:
+      {==}
+    case 16n:
+      {==}
+    case 17n:
+      {==}
+    case 18n:
+      {==}
+    case 19n:
+      {==}
+    case 20n+q:
+      {==}
+
+# Over `$`, 1 + p signs are p / 20 - 1 cells.
+def Val.more.one(+p: Nat) -> {
+  Nat.sub(Nat.div(p, 20n), 1n) == Val.more(40n, 1n+p) : Nat
+}:
+  match p:
+    case 0n:
+      {==}
+    case 1n:
+      {==}
+    case 2n:
+      {==}
+    case 3n:
+      {==}
+    case 4n:
+      {==}
+    case 5n:
+      {==}
+    case 6n:
+      {==}
+    case 7n:
+      {==}
+    case 8n:
+      {==}
+    case 9n:
+      {==}
+    case 10n:
+      {==}
+    case 11n:
+      {==}
+    case 12n:
+      {==}
+    case 13n:
+      {==}
+    case 14n:
+      {==}
+    case 15n:
+      {==}
+    case 16n:
+      {==}
+    case 17n:
+      {==}
+    case 18n:
+      {==}
+    case 19n:
+      {==}
+    case 20n+q:
+      +d = Nat.div(q, 20n)
+      %Nat.sub_zero(q) : {
+        Nat.sub(Nat.div(20n+q, 20n), 1n) == Nat.div(_, 20n) : Nat
+      }
+      %Nat.div_more(q, 19n, 0n, 0n) : {Nat.sub(_, 1n) == d : Nat}
+      Equal.sym(Nat, d, Nat.sub(d, 0n), Nat.sub_zero(d))
+
+# One sign over a value over which one fits is under the signs put
+# after it as it was put with them.
+def Val.more.bare(
+  r: Nat, -k: Nat, nz: {False{} == Nat.is_eq(r, 0n) : Bool}
+) -> {Val.more(r, 1n+k) == Val.more(Nat.pred(r), k) : Nat}:
+  match r:
+    case 0n:
+      -G = {Val.more(0n, 1n+k) == Val.more(0n, k) : Nat}
+      Empty.absurd(G, Bool.clash(nz))
+    case 1n+p:
+      {==}
+
+# `$` under k signs.
+def Val.right.one(+k: Nat) -> {
+  cells(nanobend.VOne{}, k) == Nat.add(Val.more(40n, k), 0n) : Nat
+}:
+  match k:
+    case 0n:
+      {==}
+    case 1n+p:
+      +x = Val.more(40n, 1n+p)
+      Equal.trans(
+        Nat,
+        Nat.sub(Nat.div(p, 20n), 1n),
+        x,
+        Nat.add(x, 0n),
+        Val.more.one(p),
+        Equal.sym(Nat, Nat.add(x, 0n), x, Nat.add.zero(x))
+      )
+
+# A number under k signs.
+def Val.right.num(-n: word.U64, +k: Nat) -> {
+  cells(nanobend.VNum{n}, k) == Nat.add(Val.more(0n, k), 0n) : Nat
+}:
+  match k:
+    case 0n:
+      {==}
+    case 1n+p:
+      +x = Val.more(0n, 1n+p)
+      Equal.trans(
+        Nat,
+        1n+Nat.div(p, 20n),
+        x,
+        Nat.add(x, 0n),
+        Nat.div_more(p, 19n, 0n, 0n),
+        Equal.sym(Nat, Nat.add(x, 0n), x, Nat.add.zero(x))
+      )
+
+# A pair of n cells under k signs.
+def Val.right.tup(
+  -c: nanobend.Cell,
+  -a: nanobend.Val,
+  -b: nanobend.Val,
+  +k: Nat,
+  -n: Nat,
+  e: {1n+Nat.add(cells(a, 0n), cells(b, 0n)) == n : Nat}
+) -> {
+  cells(nanobend.VTup{c, a, b}, k) == Nat.add(Val.more(20n, k), n) : Nat
+}:
+  match k:
+    case 0n:
+      e
+    case 1n+p:
+      -s = Nat.add(cells(a, 0n), cells(b, 0n))
+      +d = Nat.div(p, 20n)
+      %e : {
+        1n+Nat.add(d, s) == Nat.add(Nat.div(Nat.sub(p, 0n), 20n), _) : Nat
+      }
+      %Nat.sub_zero(p) : {
+        1n+Nat.add(d, s) == Nat.add(Nat.div(_, 20n), 1n+s) : Nat
+      }
+      Equal.sym(Nat, Nat.add(d, 1n+s), 1n+Nat.add(d, s), Nat.add_succ(d, s))
+
+# Two parts whose sizes are their cells' counts.
+def Val.right.pair(
+  -a: nanobend.Val,
+  -b: nanobend.Val,
+  ea: {cells(a, 0n) == nanobend.Val.cells(a) : Nat},
+  eb: {cells(b, 0n) == nanobend.Val.cells(b) : Nat}
+) -> {
+  1n+Nat.add(cells(a, 0n), cells(b, 0n))
+  == 1n+Nat.add(nanobend.Val.cells(a), nanobend.Val.cells(b))
+  : Nat
+}:
+  -x = cells(a, 0n)
+  -y = cells(b, 0n)
+  %ea : {1n+Nat.add(x, y) == 1n+Nat.add(_, nanobend.Val.cells(b)) : Nat}
+  %eb : {1n+Nat.add(x, y) == 1n+Nat.add(x, _) : Nat}
+  {==}
+
+# A sign with a cell over a value of c cells over which no sign fits,
+# under k signs: its cell is one more, and 19 signs fit over it.
+def Val.right.box(
+  -a: nanobend.Val,
+  r: Nat,
+  +k: Nat,
+  -c: Nat,
+  z: {True{} == Nat.is_eq(r, 0n) : Bool},
+  e: {cells(a, 1n+k) == Nat.add(Val.more(r, 1n+k), c) : Nat}
+) -> {cells(a, 1n+k) == Nat.add(Val.more(19n, k), 1n+c) : Nat}:
+  match r:
+    case 0n:
+      +d = Nat.div(k, 20n)
+      -to = Pair.fst(Nat, Nat, Nat.divmod.go(k, 19n, 1n, 0n))
+      %Nat.sub_zero(k) : {
+        cells(a, 1n+k) == Nat.add(Nat.div(_, 20n), 1n+c) : Nat
+      }
+      %Equal.sym(
+        Nat, Nat.add(d, 1n+c), 1n+Nat.add(d, c), Nat.add_succ(d, c)
+      ) : {cells(a, 1n+k) == _ : Nat}
+      %Equal.sym(Nat, 1n+d, to, Nat.div_more(k, 19n, 0n, 0n)) : {
+        cells(a, 1n+k) == Nat.add(_, c) : Nat
+      }
+      e
+    case 1n+p:
+      -G = {cells(a, 1n+k) == Nat.add(Val.more(19n, k), 1n+c) : Nat}
+      Empty.absurd(G, Bool.differ(z))
+
+# The size of a value under no sign is its cells' count, if it is that
+# and the cells of no sign.
+def Val.right.flat(
+  +v: nanobend.Val,
+  e: {
+    cells(v, 0n)
+    == Nat.add(Val.more(Val.room(v), 0n), nanobend.Val.cells(v))
+    : Nat
+  }
+) -> {cells(v, 0n) == nanobend.Val.cells(v) : Nat}:
+  %Val.more.none(Val.room(v)) : {
+    cells(v, 0n) == Nat.add(_, nanobend.Val.cells(v)) : Nat
+  }
+  e
+
+# No sign fits over a value whose marks are right and whose sign has a
+# cell.
+def Val.right.full(
+  +a: nanobend.Val,
+  ha: laws.Val.right(a),
+  eb: {True{} == nanobend.Val.boxed(a) : Bool}
+) -> {True{} == Nat.is_eq(Val.room(a), 0n) : Bool}:
+  -B = Bool
+  -none = Nat.is_eq(Val.room(a), 0n)
+  Equal.trans(
+    B, True{}, nanobend.Val.boxed(a), none, eb, Val.right.boxed(a, ha)
+  )
+
+# The size of a value whose marks are right, under k signs, is its
+# cells' count and the cells of the k signs: form by form, and a kept
+# cell by its count.
+def Val.right.cells(+v: nanobend.Val, +k: Nat, +hv: laws.Val.right(v)) -> {
+  cells(v, k) == Nat.add(Val.more(Val.room(v), k), nanobend.Val.cells(v))
+  : Nat
+}:
+  match v:
+    case nanobend.VOne{}:
+      Val.right.one(k)
+    case nanobend.VNum{n}:
+      Val.right.num(n, k)
+    case nanobend.VTup{nanobend.CKept{n}, a, b}:
+      (says, (ha, hb)) = hv
+      -s = {1n+Nat.add(cells(a, 0n), cells(b, 0n)) : Nat}
+      Val.right.tup(
+        nanobend.CKept{n}, a, b, k, n, Equal.sym(Nat, n, s, says)
+      )
+    case nanobend.VTup{nanobend.CBare{}, +a, +b}:
+      (says, (ha, hb)) = hv
+      Val.right.tup(
+        nanobend.CBare{},
+        a,
+        b,
+        k,
+        1n+Nat.add(nanobend.Val.cells(a), nanobend.Val.cells(b)),
+        Val.right.pair(
+          a,
+          b,
+          Val.right.flat(a, Val.right.cells(a, 0n, ha)),
+          Val.right.flat(b, Val.right.cells(b, 0n, hb))
+        )
+      )
+    case nanobend.VTup{nanobend.CBorn{at}, +a, +b}:
+      (says, (ha, hb)) = hv
+      Val.right.tup(
+        nanobend.CBorn{at},
+        a,
+        b,
+        k,
+        1n+Nat.add(nanobend.Val.cells(a), nanobend.Val.cells(b)),
+        Val.right.pair(
+          a,
+          b,
+          Val.right.flat(a, Val.right.cells(a, 0n, ha)),
+          Val.right.flat(b, Val.right.cells(b, 0n, hb))
+        )
+      )
+    case nanobend.VInj{nanobend.CKept{n}, x, +a}:
+      (+eb, (says, +ha)) = hv
+      +r = Val.room(a)
+      -c = nanobend.Val.cells(a)
+      one = Val.right.box(
+        a, r, 0n, c, Val.right.full(a, ha, eb), Val.right.cells(a, 1n, ha)
+      )
+      %Equal.sym(
+        Nat, n, 1n+c, Equal.trans(Nat, n, cells(a, 1n), 1n+c, says, one)
+      ) : {cells(a, 1n+k) == Nat.add(Val.more(19n, k), _) : Nat}
+      Val.right.box(
+        a, r, k, c, Val.right.full(a, ha, eb), Val.right.cells(a, 1n+k, ha)
+      )
+    case nanobend.VInj{nanobend.CBare{}, x, +a}:
+      (eb, (u, +ha)) = hv
+      -B = Bool
+      +r = Val.room(a)
+      nz = Equal.trans(
+        B, False{}, nanobend.Val.boxed(a), Nat.is_eq(r, 0n), eb,
+        Val.right.boxed(a, ha)
+      )
+      %Val.more.bare(r, k, nz) : {
+        cells(a, 1n+k) == Nat.add(_, nanobend.Val.cells(a)) : Nat
+      }
+      Val.right.cells(a, 1n+k, ha)
+    case nanobend.VInj{nanobend.CBorn{at}, x, +a}:
+      (eb, (u, +ha)) = hv
+      Val.right.box(
+        a,
+        Val.room(a),
+        k,
+        nanobend.Val.cells(a),
+        Val.right.full(a, ha, eb),
+        Val.right.cells(a, 1n+k, ha)
+      )
+
+def laws.right_size(v):
+  hv => Equal.sym(
+    Nat,
+    cells(v, 0n),
+    nanobend.Val.cells(v),
+    Val.right.flat(v, Val.right.cells(v, 0n, hv))
+  )
+
+def laws.kept_size(v):
+  Val.kept_size(v, 0n)
+
+# The walk of a kept value's word is the walk of the value's: a keep
+# leaves a bare sign bare, and a cell where one was.
+def Val.word.kept(+v: nanobend.Val, +gas: Nat, +m: Nat) -> {
+  nanobend.Val.word.go(gas, nanobend.Val.kept(v), m)
+  == nanobend.Val.word.go(gas, v, m)
+  : Nat & Bool
+}:
+  match v gas:
+    case nanobend.VOne{} gas:
+      {==}
+    case nanobend.VNum{n} gas:
+      {==}
+    case nanobend.VTup{nanobend.CKept{n}, a, b} gas:
+      {==}
+    case nanobend.VTup{nanobend.CBare{}, a, b} 0n:
+      {==}
+    case nanobend.VTup{nanobend.CBare{}, a, b} 1n+g:
+      {==}
+    case nanobend.VTup{nanobend.CBorn{at}, a, b} 0n:
+      {==}
+    case nanobend.VTup{nanobend.CBorn{at}, a, b} 1n+g:
+      {==}
+    case nanobend.VInj{nanobend.CKept{n}, x, a} gas:
+      {==}
+    case nanobend.VInj{nanobend.CBare{}, x, a} 0n:
+      {==}
+    case nanobend.VInj{nanobend.CBare{}, x, a} 1n+g:
+      Val.word.kept(a, g, 1n+m)
+    case nanobend.VInj{nanobend.CBorn{at}, x, a} 0n:
+      {==}
+    case nanobend.VInj{nanobend.CBorn{at}, x, a} 1n+g:
+      {==}
+
+# The sign over a kept value has a cell exactly when the sign over the
+# value has.
+def Val.boxed.kept(+v: nanobend.Val) -> {
+  nanobend.Val.boxed(nanobend.Val.kept(v)) == nanobend.Val.boxed(v) : Bool
+}:
+  match v:
+    case nanobend.VOne{}:
+      {==}
+    case nanobend.VNum{n}:
+      {==}
+    case nanobend.VTup{nanobend.CKept{n}, a, b}:
+      {==}
+    case nanobend.VTup{nanobend.CBare{}, a, b}:
+      {==}
+    case nanobend.VTup{nanobend.CBorn{at}, a, b}:
+      {==}
+    case nanobend.VInj{nanobend.CKept{n}, x, a}:
+      {==}
+    case nanobend.VInj{nanobend.CBare{}, x, a}:
+      -S = Nat & Bool
+      Equal.cong(
+        S,
+        Bool,
+        r => nanobend.Val.boxed.end(r),
+        nanobend.Val.word.go(41n, nanobend.Val.kept(a), 1n),
+        nanobend.Val.word.go(41n, a, 1n),
+        Val.word.kept(a, 41n, 1n)
+      )
+    case nanobend.VInj{nanobend.CBorn{at}, x, a}:
+      {==}
+
+# The count that a keep writes on a pair is the pair's size, if its
+# kept parts have right marks.
+def Val.kept.pair(
+  +a: nanobend.Val,
+  +b: nanobend.Val,
+  +ha: laws.Val.right(a),
+  +hb: laws.Val.right(b)
+) -> {
+  1n+Nat.add(nanobend.Val.cells(a), nanobend.Val.cells(b))
+  == 1n+Nat.add(cells(a, 0n), cells(b, 0n))
+  : Nat
+}:
+  Equal.sym(
+    Nat,
+    1n+Nat.add(cells(a, 0n), cells(b, 0n)),
+    1n+Nat.add(nanobend.Val.cells(a), nanobend.Val.cells(b)),
+    Val.right.pair(
+      a,
+      b,
+      Val.right.flat(a, Val.right.cells(a, 0n, ha)),
+      Val.right.flat(b, Val.right.cells(b, 0n, hb))
+    )
+  )
+
+# The count that a keep writes on a sign that has a cell is the sign's
+# size, if what is kept under it has right marks.
+def Val.kept.sign(
+  +a: nanobend.Val,
+  +ha: laws.Val.right(a),
+  eb: {True{} == nanobend.Val.boxed(a) : Bool}
+) -> {1n+nanobend.Val.cells(a) == cells(a, 1n) : Nat}:
+  Equal.sym(
+    Nat,
+    cells(a, 1n),
+    1n+nanobend.Val.cells(a),
+    Val.right.box(
+      a,
+      Val.room(a),
+      0n,
+      nanobend.Val.cells(a),
+      Val.right.full(a, ha, eb),
+      Val.right.cells(a, 1n, ha)
+    )
+  )
+
+# A value whose marks are right, kept, has right marks.
+def Val.right.kept(+v: nanobend.Val, +hv: laws.Val.right(v)) ->
+  laws.Val.right(nanobend.Val.kept(v)):
+  match v:
+    case nanobend.VOne{}:
+      Unit{}
+    case nanobend.VNum{n}:
+      Unit{}
+    case nanobend.VTup{nanobend.CKept{n}, a, b}:
+      hv
+    case nanobend.VTup{nanobend.CBare{}, +a, +b}:
+      (says, (ha, hb)) = hv
+      +ka = Val.right.kept(a, ha)
+      +kb = Val.right.kept(b, hb)
+      (
+        Val.kept.pair(nanobend.Val.kept(a), nanobend.Val.kept(b), ka, kb),
+        (ka, kb)
+      )
+    case nanobend.VTup{nanobend.CBorn{at}, +a, +b}:
+      (says, (ha, hb)) = hv
+      +ka = Val.right.kept(a, ha)
+      +kb = Val.right.kept(b, hb)
+      (
+        Val.kept.pair(nanobend.Val.kept(a), nanobend.Val.kept(b), ka, kb),
+        (ka, kb)
+      )
+    case nanobend.VInj{nanobend.CKept{n}, x, a}:
+      hv
+    case nanobend.VInj{nanobend.CBare{}, x, +a}:
+      (eb, (u, ha)) = hv
+      -B = Bool
+      -was = nanobend.Val.boxed(a)
+      -now = nanobend.Val.boxed(nanobend.Val.kept(a))
+      (
+        Equal.trans(
+          B, False{}, was, now, eb, Equal.sym(B, now, was, Val.boxed.kept(a))
+        ),
+        (Unit{}, Val.right.kept(a, ha))
+      )
+    case nanobend.VInj{nanobend.CBorn{at}, x, +a}:
+      (eb, (u, ha)) = hv
+      -B = Bool
+      -was = nanobend.Val.boxed(a)
+      -now = nanobend.Val.boxed(nanobend.Val.kept(a))
+      +ka = Val.right.kept(a, ha)
+      +to = Equal.trans(
+        B, True{}, was, now, eb, Equal.sym(B, now, was, Val.boxed.kept(a))
+      )
+      (to, (Val.kept.sign(nanobend.Val.kept(a), ka, to), ka))
+
+def laws.right_kept(v):
+  hv => Val.right.kept(v, hv)
+
+def laws.right_pair(a, b):
+  ha => hb => (Unit{}, (ha, hb))
+
+def laws.right_born(at, a, b):
+  ha => hb => (Unit{}, (ha, hb))
+
+# A hash's value has right marks: three born pairs of numbers.
+def Val.right.hash(h: hash.Hash, +at: Nat) ->
+  laws.Val.right(vm.Hash.val(h, at)):
+  match h:
+    case hash.Hash{a, b, c, d}:
+      (Unit{}, (Unit{}, (Unit{}, (Unit{}, (Unit{}, (Unit{}, Unit{}))))))
+
+def laws.right_hash(h, at):
+  Val.right.hash(h, at)
+
+# A list of numbers, made by hand, has right marks: each of its signs is
+# bare over `$` or over a pair.
+def Val.right.data(+numbs: List<&2, word.U64>, +at: Nat) ->
+  laws.Val.right(vm.Data.val(numbs, at)):
+  match numbs:
+    case Nil{}:
+      ({==}, (Unit{}, Unit{}))
+    case Con{n, rest}:
+      ({==}, (Unit{}, (Unit{}, (Unit{}, Val.right.data(rest, at)))))
+
+def laws.right_data(numbs, at):
+  Val.right.data(numbs, at)
+
+def laws.right_arg(self, from, n, coin, stat, wait, at, rest):
+  hs => hr => (Unit{}, (hs, (Unit{}, (Val.right.hash(from, at), hr))))
+
+# The marks of a run
+# ------------------
+
+# The marks of a value are right.
+def Right() -> nanobend.Val -> Type:
+  v => laws.Val.right(v)
+
+# A variable's place holds no value, or one whose marks are right.
+def Slot.right(at: Maybe<&2, nanobend.Val>) -> Data:
+  match at:
+    case None{}:
+      Unit
+    case Some{v}:
+      laws.Val.right(v)
+
+# Every value of the variables has right marks.
+def Vars.right(vals: word.Tab<nanobend.Val>) -> Data:
+  match vals:
+    case word.Tip{}:
+      Unit
+    case word.Bin{at, lo, hi}:
+      -rest = +Sigma<Vars.right(lo), _ => Vars.right(hi)>
+      +Sigma<Slot.right(at), _ => rest>
+
+# What is read at a place has right marks: its value, or the value
+# given for none.
+def Slot.right.get(
+  at: Maybe<&2, nanobend.Val>,
+  -d: nanobend.Val,
+  hat: Slot.right(at),
+  hd: laws.Val.right(d)
+) -> laws.Val.right(Maybe.default(&2, nanobend.Val, at, d)):
+  match at:
+    case None{}:
+      hd
+    case Some{v}:
+      hat
+
+# The value of a variable has right marks, and so has what is read
+# where there is none.
+def Vars.right.get(
+  n: Nat,
+  t: word.Tab<nanobend.Val>,
+  +i: U32,
+  -d: nanobend.Val,
+  k: Nat,
+  hd: laws.Val.right(d),
+  ht: Vars.right(t)
+) -> laws.Val.right(word.Tab.get.go(nanobend.Val, n, t, i, d, k)):
+  match n t k:
+    case 0n t k:
+      hd
+    case 1n+p word.Tip{} k:
+      hd
+    case 1n+p word.Bin{at, lo, hi} 0n:
+      (hat, (hlo, hhi)) = ht
+      Slot.right.get(at, d, hat, hd)
+    case 1n+p word.Bin{at, lo, hi} 1n:
+      (hat, (hlo, hhi)) = ht
+      +j = (i >> 1n : U32)
+      Vars.right.get(p, lo, j, d, word.U32.turn(j), hd, hlo)
+    case 1n+p word.Bin{at, lo, hi} 2n+q:
+      (hat, (hlo, hhi)) = ht
+      +j = (i >> 1n : U32)
+      Vars.right.get(p, hi, j, d, word.U32.turn(j), hd, hhi)
+
+# The variables with one more, whose value has right marks.
+def Vars.right.set(
+  n: Nat,
+  t: word.Tab<nanobend.Val>,
+  +i: U32,
+  -x: nanobend.Val,
+  k: Nat,
+  hx: laws.Val.right(x),
+  ht: Vars.right(t)
+) -> Vars.right(word.Tab.set.go(nanobend.Val, n, t, i, x, k)):
+  match n t k:
+    case 0n t k:
+      ht
+    case 1n+p word.Tip{} 0n:
+      (hx, (Unit{}, Unit{}))
+    case 1n+p word.Tip{} 1n:
+      +j = (i >> 1n : U32)
+      -T = word.Tab<nanobend.Val>
+      (
+        Unit{},
+        (
+          Vars.right.set(
+            p, {word.Tip{} : T}, j, x, word.U32.turn(j), hx, Unit{}
+          ),
+          Unit{}
+        )
+      )
+    case 1n+p word.Tip{} 2n+q:
+      +j = (i >> 1n : U32)
+      -T = word.Tab<nanobend.Val>
+      (
+        Unit{},
+        (
+          Unit{},
+          Vars.right.set(
+            p, {word.Tip{} : T}, j, x, word.U32.turn(j), hx, Unit{}
+          )
+        )
+      )
+    case 1n+p word.Bin{at, lo, hi} 0n:
+      (hat, (hlo, hhi)) = ht
+      (hx, (hlo, hhi))
+    case 1n+p word.Bin{at, lo, hi} 1n:
+      (hat, (hlo, hhi)) = ht
+      +j = (i >> 1n : U32)
+      (hat, (Vars.right.set(p, lo, j, x, word.U32.turn(j), hx, hlo), hhi))
+    case 1n+p word.Bin{at, lo, hi} 2n+q:
+      (hat, (hlo, hhi)) = ht
+      +j = (i >> 1n : U32)
+      (hat, (hlo, Vars.right.set(p, hi, j, x, word.U32.turn(j), hx, hhi)))
+
+# The frame's values have right marks: its variables', and those still
+# to take.
+def Frame.right(f: nanobend.Frame) -> Data:
+  match f:
+    case nanobend.Frame{name, funs, lays, code, vals, size, td}:
+      +Sigma<Vars.right(vals), _ => laws.Val.right(td)>
+
+# What a λ! or a λ{} takes of a value whose marks are right has right
+# marks: a pair's first part, or what is under a sign.
+def Val.right.a(v: nanobend.Val, hv: laws.Val.right(v)) ->
+  laws.Val.right(nanobend.Val.a(v)):
+  match v:
+    case nanobend.VOne{}:
+      Unit{}
+    case nanobend.VNum{n}:
+      Unit{}
+    case nanobend.VTup{c, a, b}:
+      (says, (ha, hb)) = hv
+      ha
+    case nanobend.VInj{c, x, a}:
+      (cell, (says, ha)) = hv
+      ha
+
+# And a pair's second part.
+def Val.right.b(v: nanobend.Val, hv: laws.Val.right(v)) ->
+  laws.Val.right(nanobend.Val.b(v)):
+  match v:
+    case nanobend.VOne{}:
+      Unit{}
+    case nanobend.VNum{n}:
+      Unit{}
+    case nanobend.VTup{c, a, b}:
+      (says, (ha, hb)) = hv
+      hb
+    case nanobend.VInj{c, x, a}:
+      Unit{}
+
+# A value as a function finds it at its entry has right marks, if it
+# had: a pair of the shape has no cell there, and its parts are as they
+# were found.
+def Val.right.enter(
+  v: nanobend.Val, m: nanobend.Mask, hv: laws.Val.right(v)
+) -> laws.Val.right(nanobend.Born.val(nanobend.Val.enter(v, m))):
+  match v m:
+    case nanobend.VOne{} nanobend.MAny{}:
+      Unit{}
+    case nanobend.VOne{} nanobend.MTup{p, q}:
+      Unit{}
+    case nanobend.VNum{k} nanobend.MAny{}:
+      Unit{}
+    case nanobend.VNum{k} nanobend.MTup{p, q}:
+      Unit{}
+    case nanobend.VInj{c, x, a} nanobend.MAny{}:
+      hv
+    case nanobend.VInj{c, x, a} nanobend.MTup{p, q}:
+      hv
+    case nanobend.VTup{c, a, b} nanobend.MAny{}:
+      hv
+    case nanobend.VTup{nanobend.CKept{kn}, a, b} nanobend.MTup{p, q}:
+      (says, (ha, hb)) = hv
+      (Unit{}, (Val.right.enter(a, p, ha), Val.right.enter(b, q, hb)))
+    case nanobend.VTup{nanobend.CBare{}, a, b} nanobend.MTup{p, q}:
+      (says, (ha, hb)) = hv
+      (Unit{}, (Val.right.enter(a, p, ha), Val.right.enter(b, q, hb)))
+    case nanobend.VTup{nanobend.CBorn{at}, a, b} nanobend.MTup{p, q}:
+      (says, (ha, hb)) = hv
+      (Unit{}, (Val.right.enter(a, p, ha), Val.right.enter(b, q, hb)))
+
+# What an operation gives has right marks: a number, or a bare sign
+# over `$`.
+def Oper.apply.right(o: nanobend.Oper, -x: word.U64, -y: word.U64) ->
+  laws.Val.right(nanobend.Oper.apply(o, x, y)):
+  match o:
+    case nanobend.OAdd{}:
+      Unit{}
+    case nanobend.OSub{}:
+      Unit{}
+    case nanobend.OMlh{}:
+      Unit{}
+    case nanobend.OMul{}:
+      Unit{}
+    case nanobend.ODiv{}:
+      Unit{}
+    case nanobend.OMod{}:
+      Unit{}
+    case nanobend.OAnd{}:
+      Unit{}
+    case nanobend.OIor{}:
+      Unit{}
+    case nanobend.OXor{}:
+      Unit{}
+    case nanobend.OShl{}:
+      Unit{}
+    case nanobend.OShr{}:
+      Unit{}
+    case nanobend.OEql{}:
+      ({==}, (Unit{}, Unit{}))
+    case nanobend.OLth{}:
+      ({==}, (Unit{}, Unit{}))
+
+# A sign over v, with a cell exactly when z says, has right marks, if
+# z is what the run's rule says of v (Val.boxed) and v's marks are
+# right.
+def Run.inj.right(
+  z: Bool,
+  +x: Bool,
+  +v: nanobend.Val,
+  +ez: {z == nanobend.Val.boxed(v) : Bool},
+  +hv: laws.Val.right(v)
+) -> Run.gives(
+  Bool.pick(
+    nanobend.R(nanobend.Val),
+    z,
+    born(n => nanobend.VInj{nanobend.CBorn{n}, x, v}),
+    nanobend.R.pure(nanobend.Val, nanobend.VInj{nanobend.CBare{}, x, v})
+  ),
+  Right()
+):
+  match z:
+    case True{}:
+      Run.gives.born(
+        n => nanobend.VInj{nanobend.CBorn{n}, x, v}, Right(),
+        n => (ez, (Unit{}, hv))
+      )
+    case False{}:
+      R.pure.gives(
+        nanobend.VInj{nanobend.CBare{}, x, v}, Right(), (ez, (Unit{}, hv))
+      )
+
+# The sign that a run puts over a value whose marks are right has right
+# marks: its cell is born exactly where Val.boxed says.
+def Run.sign.right(
+  +x: Bool, +v: nanobend.Val, +c: Nat, +hv: laws.Val.right(v)
+) -> Run.gives(nanobend.Term.run.sign(x, v, c), Right()):
+  +box = nanobend.Val.boxed(v)
+  full = Nat.is_lt(20n, Nat.add(nanobend.Val.word(v), c))
+  help = Bool.pick(Nat, full, nanobend.HELP_WORK(), 0n)
+  more = Bool.pick(Nat, nanobend.Val.is_num(v), 0n, Bool.pick(Nat, box, 2n, 1n))
+  Run.gives.pay(
+    Nat.add(help, more),
+    Bool.pick(
+      nanobend.R(nanobend.Val),
+      box,
+      born(n => nanobend.VInj{nanobend.CBorn{n}, x, v}),
+      nanobend.R.pure(nanobend.Val, nanobend.VInj{nanobend.CBare{}, x, v})
+    ),
+    Right(),
+    Run.inj.right(box, x, v, {==}, hv)
+  )
+
+# A row of signs, put from the innermost over a value whose marks are
+# right, gives one whose marks are right.
+def Run.row.right(
+  +sides: List<&2, Bool>,
+  +j: Nat,
+  +c0: Nat,
+  +v: nanobend.Val,
+  +hv: laws.Val.right(v)
+) -> Run.gives(nanobend.Term.run.row(sides, j, c0, v), Right()):
+  match sides:
+    case Nil{}:
+      R.pure.gives(v, Right(), hv)
+    case Con{+x, +rest}:
+      Run.gives.seq(
+        nanobend.Term.run.sign(x, v, nanobend.Term.row.group(j, c0)),
+        u => nanobend.Term.run.row(rest, 1n+j, c0, u),
+        Right(),
+        Right(),
+        Run.sign.right(x, v, nanobend.Term.row.group(j, c0), hv),
+        +u => hu => Run.row.right(rest, 1n+j, c0, u, hu)
+      )
+
+# A pair of two values whose marks are right, born or handed, has right
+# marks: its cell has no count.
+def Run.tup.right(
+  m: nanobend.Mask,
+  +v: nanobend.Val,
+  +w: nanobend.Val,
+  +hv: laws.Val.right(v),
+  +hw: laws.Val.right(w)
+) -> Run.gives(nanobend.Term.run.tup(m, v, w), Right()):
+  match m:
+    case nanobend.MAny{}:
+      Run.gives.born(
+        n => nanobend.VTup{nanobend.CBorn{n}, v, w}, Right(),
+        n => (Unit{}, (hv, hw))
+      )
+    case nanobend.MTup{a, b}:
+      R.pure.gives(
+        nanobend.VTup{nanobend.CBare{}, v, w}, Right(), (Unit{}, (hv, hw))
+      )
+
+# A term, run in a frame whose values have right marks, gives, if its
+# run ends, a value whose marks are right: form by form, as Term.run is
+# written, whatever the term. A sign's cell is where Val.boxed says, a
+# born pair has no count, and what a λ takes of the frame is a part of a
+# right value. A call's function and a row's core run with one gas less;
+# all else is a part of the term.
+def Term.run.right(
+  +gas: Nat,
+  +t: nanobend.Term,
+  +l: nanobend.Lay,
+  +f: nanobend.Frame,
+  +deep: Nat,
+  +last: Bool,
+  +m: nanobend.Mask,
+  +hf: Frame.right(f)
+) -> Run.gives(nanobend.Term.run(gas, t, l, f, deep, last, m), Right()):
+  match gas t f:
+    case 0n t f:
+      R.fail.gives("out of work", Right())
+    case 1n+p nanobend.Non{} f:
+      R.pure.gives(nanobend.VOne{}, Right(), Unit{})
+    case 1n+p nanobend.Var{at, +x, b} nanobend.Frame{
+      name, funs, lays, code, +vals, size, td
+    }:
+      (hv, ht) = hf
+      -V = nanobend.Val
+      R.pure.gives(
+        word.Tab.get(V, nanobend.VOne{}, vals, x),
+        Right(),
+        Vars.right.get(
+          33n, vals, x, nanobend.VOne{}, word.U32.turn(x), Unit{}, hv
+        )
+      )
+    case 1n+p nanobend.One{at} f:
+      R.pure.gives(nanobend.VOne{}, Right(), Unit{})
+    case 1n+p nanobend.Inj{at, +x, +a} f:
+      -P = Right()
+      +k = {1n+nanobend.Term.signs(a) : Nat}
+      +c0 = Nat.sub(k, Nat.mul(16n, Nat.div(Nat.sub(k, 1n), 16n)))
+      +core = nanobend.Term.core(a)
+      +sides = nanobend.Term.sides(a, {[x] : List<&2, Bool>})
+      Run.gives.pay(
+        k,
+        seq(
+          nanobend.Term.run(p, core, l, f, deep, False{}, any()),
+          v => nanobend.Term.run.row(sides, 1n, c0, v)
+        ),
+        P,
+        Run.gives.seq(
+          nanobend.Term.run(p, core, l, f, deep, False{}, any()),
+          v => nanobend.Term.run.row(sides, 1n, c0, v),
+          P,
+          P,
+          Term.run.right(p, core, l, f, deep, False{}, any(), hf),
+          +v => hv => Run.row.right(sides, 1n, c0, v, hv)
+        )
+      )
+    case 1n+p nanobend.Tup{at, +a, +b} f:
+      -P = Right()
+      +la = nanobend.Lay.a(l)
+      +lb = nanobend.Lay.b(l)
+      +ma = nanobend.Mask.a(m)
+      +mb = nanobend.Mask.b(m)
+      Run.gives.pay(
+        1n,
+        seq(
+          nanobend.Term.run(gas, a, la, f, deep, False{}, ma),
+          v => seq(
+            nanobend.Term.run(gas, b, lb, f, deep, False{}, mb),
+            w => nanobend.Term.run.tup(m, v, w)
+          )
+        ),
+        P,
+        Run.gives.seq(
+          nanobend.Term.run(gas, a, la, f, deep, False{}, ma),
+          v => seq(
+            nanobend.Term.run(gas, b, lb, f, deep, False{}, mb),
+            w => nanobend.Term.run.tup(m, v, w)
+          ),
+          P,
+          P,
+          Term.run.right(gas, a, la, f, deep, False{}, ma, hf),
+          +v => hv => Run.gives.seq(
+            nanobend.Term.run(gas, b, lb, f, deep, False{}, mb),
+            w => nanobend.Term.run.tup(m, v, w),
+            P,
+            P,
+            Term.run.right(gas, b, lb, f, deep, False{}, mb, hf),
+            +w => hw => Run.tup.right(m, v, w, hv, hw)
+          )
+        )
+      )
+    case 1n+p nanobend.Cal{at, +x, +a, +b} nanobend.Frame{
+      +name, +funs, +lays, +code, +vals, +size, +td
+    }:
+      -V = nanobend.Val
+      +f = {
+        nanobend.Frame{name, funs, lays, code, vals, size, td} : nanobend.Frame
+      }
+      +g = word.Tab.get(nanobend.Fun, nanobend.Fun.none(), funs, x)
+      +cd = nanobend.Frame.coded(f, g, x)
+      +ln = nanobend.Coded.lain(cd)
+      +own = nanobend.Coded.lays(cd)
+      +hands = nanobend.Fun.hands(g, a)
+      +shape = nanobend.Fun.shape(g)
+      +tree = nanobend.Fun.tree(g)
+      +la = nanobend.Lay.a(l)
+      +lb = nanobend.Lain.lay(ln)
+      +back = Bool.pick(Nat, nanobend.Lay.far(l), nanobend.FAR_WORK(), 0n)
+      +far = Bool.pick(Nat, nanobend.Lain.far(ln), nanobend.FAR_WORK(), 0n)
+      slots = Nat.add(
+        nanobend.Lay.up(l), Nat.add(4n, Nat.mul(3n, nanobend.Mask.pairs(hands)))
+      )
+      +ends = Nat.add(deep, Nat.mul(8n, slots))
+      +under = Bool.pick(
+        Nat, last, deep, Nat.add(deep, Nat.mul(8n, nanobend.Lay.up(l)))
+      )
+      +c = nanobend.Frame.call(f, g, own, nanobend.VOne{})
+      -P = Right()
+      -stack = Bool.pick(
+        nanobend.R(Unit), last, nanobend.R.pure(Unit, Unit{}),
+        nanobend.R.deep(ends)
+      )
+      -kw = {
+        w => Nat.add(
+          Bool.pick(Nat, last, Bool.pick(Nat, w, 1n, 0n), Nat.add(8n, back)),
+          far
+        )
+        : Bool -> Nat
+      }
+      -rest = {
+        w => u2 => reads(
+          stack,
+          either(
+            w,
+            later(gas, b, lb, c, under),
+            later(p, tree, lb, arg(f, g, own, u2), under)
+          )
+        )
+        : Bool -> V -> Step()
+      }
+      -step = {
+        w => v => Step.enter(v, shape, u2 => rest(w)(u2))
+        : Bool -> V -> Step()
+      }
+      Bool.case(
+        nanobend.Term.is_non(a),
+        w => Run.gives(
+          pay(
+            kw(w),
+            seq(
+              nanobend.Term.run(gas, a, la, f, deep, False{}, hands),
+              v => step(w)(v)
+            )
+          ),
+          P
+        ),
+        e => Run.gives.pay(
+          Nat.add(Bool.pick(Nat, last, 1n, Nat.add(8n, back)), far),
+          seq(
+            nanobend.Term.run(gas, a, la, f, deep, False{}, hands),
+            v => step(True{})(v)
+          ),
+          P,
+          Run.gives.seq(
+            nanobend.Term.run(gas, a, la, f, deep, False{}, hands),
+            v => step(True{})(v),
+            v => Unit,
+            P,
+            Run.gives.any(
+              nanobend.Term.run(gas, a, la, f, deep, False{}, hands)
+            ),
+            +v => u => Run.gives.enter(
+              v,
+              shape,
+              u2 => rest(True{})(u2),
+              P,
+              Run.gives.bind(
+                Unit,
+                Bool.pick(
+                  nanobend.R(Unit), last, nanobend.R.pure(Unit, Unit{}),
+                  nanobend.R.deep(ends)
+                ),
+                u3 => later(gas, b, lb, c, under),
+                P,
+                u3 => Run.gives.later(
+                  gas,
+                  b,
+                  lb,
+                  c,
+                  under,
+                  P,
+                  Term.run.right(
+                    gas, b, lb, c, under, True{}, nanobend.MAny{},
+                    (Unit{}, Unit{})
+                  )
+                )
+              )
+            )
+          )
+        ),
+        e => Run.gives.pay(
+          Nat.add(Bool.pick(Nat, last, 0n, Nat.add(8n, back)), far),
+          seq(
+            nanobend.Term.run(gas, a, la, f, deep, False{}, hands),
+            v => step(False{})(v)
+          ),
+          P,
+          Run.gives.seq(
+            nanobend.Term.run(gas, a, la, f, deep, False{}, hands),
+            v => step(False{})(v),
+            P,
+            P,
+            Term.run.right(gas, a, la, f, deep, False{}, hands, hf),
+            +v => hv =>
+              +w = nanobend.Born.val(nanobend.Val.enter(v, shape))
+              Run.gives.enter(
+                v,
+                shape,
+                u2 => rest(False{})(u2),
+                P,
+                Run.gives.bind(
+                  Unit,
+                  Bool.pick(
+                    nanobend.R(Unit), last, nanobend.R.pure(Unit, Unit{}),
+                    nanobend.R.deep(ends)
+                  ),
+                  u3 => later(p, tree, lb, arg(f, g, own, w), under),
+                  P,
+                  u3 => Run.gives.later(
+                    p,
+                    tree,
+                    lb,
+                    arg(f, g, own, w),
+                    under,
+                    P,
+                    Term.run.right(
+                      p,
+                      tree,
+                      lb,
+                      arg(f, g, own, w),
+                      under,
+                      True{},
+                      nanobend.MAny{},
+                      (
+                        Unit{},
+                        (Unit{}, (Val.right.enter(v, shape, hv), Unit{}))
+                      )
+                    )
+                  )
+                )
+              )
+          )
+        )
+      )
+    case 1n+p nanobend.Num{at, x} f:
+      Run.gives.ret(1n, nanobend.VNum{x}, Right(), Unit{})
+    case 1n+p nanobend.Opr{at, +o, +a, +b} f:
+      +la = nanobend.Lay.a(l)
+      +lb = nanobend.Lay.b(l)
+      Term.run.opr.gives(
+        o,
+        nanobend.Term.run(gas, a, la, f, deep, False{}, nanobend.MAny{}),
+        nanobend.Term.run(gas, b, lb, f, deep, False{}, nanobend.MAny{}),
+        Right(),
+        Run.gives.any(
+          nanobend.Term.run(gas, a, la, f, deep, False{}, nanobend.MAny{})
+        ),
+        Run.gives.any(
+          nanobend.Term.run(gas, b, lb, f, deep, False{}, nanobend.MAny{})
+        ),
+        x => y => Oper.apply.right(
+          o, nanobend.Val.numb(x), nanobend.Val.numb(y)
+        )
+      )
+    case 1n+p nanobend.Lam{at, x, +a, b} nanobend.Frame{
+      name, +funs, +lays, +code, +vals, +size, +td
+    }:
+      (hv, +ht) = hf
+      -V = nanobend.Val
+      +la = nanobend.Lay.a(l)
+      +g = {
+        nanobend.Frame{
+          name,
+          funs,
+          lays,
+          code,
+          word.Tab.set(V, vals, size, nanobend.Val.a(td)),
+          (size + 1 : U32),
+          nanobend.Val.b(td)
+        }
+        : nanobend.Frame
+      }
+      Run.gives.pay(
+        1n,
+        nanobend.Term.run(gas, a, la, g, deep, True{}, nanobend.MAny{}),
+        Right(),
+        Term.run.right(
+          gas,
+          a,
+          la,
+          g,
+          deep,
+          True{},
+          nanobend.MAny{},
+          (
+            Vars.right.set(
+              33n,
+              vals,
+              size,
+              nanobend.Val.a(td),
+              word.U32.turn(size),
+              Val.right.a(td, ht),
+              hv
+            ),
+            Val.right.b(td, ht)
+          )
+        )
+      )
+    case 1n+p nanobend.Uni{at, +a} nanobend.Frame{
+      name, +funs, +lays, +code, +vals, +size, +td
+    }:
+      (hv, ht) = hf
+      +la = nanobend.Lay.a(l)
+      +g = {
+        nanobend.Frame{name, funs, lays, code, vals, size, nanobend.Val.b(td)}
+        : nanobend.Frame
+      }
+      Run.gives.pay(
+        1n,
+        nanobend.Term.run(gas, a, la, g, deep, True{}, nanobend.MAny{}),
+        Right(),
+        Term.run.right(
+          gas, a, la, g, deep, True{}, nanobend.MAny{},
+          (hv, Val.right.b(td, ht))
+        )
+      )
+    case 1n+p nanobend.Get{at, +a} nanobend.Frame{
+      name, +funs, +lays, +code, +vals, +size, +td
+    }:
+      (hv, +ht) = hf
+      +la = nanobend.Lay.a(l)
+      +v = nanobend.Val.a(td)
+      +top = Val.right.a(td, ht)
+      +g = {
+        nanobend.Frame{
+          name,
+          funs,
+          lays,
+          code,
+          vals,
+          size,
+          nanobend.Val.pair(
+            nanobend.Val.a(v),
+            nanobend.Val.pair(nanobend.Val.b(v), nanobend.Val.b(td))
+          )
+        }
+        : nanobend.Frame
+      }
+      Run.gives.pay(
+        2n+nanobend.Val.open_work(v),
+        Step.far(
+          nanobend.Val.cell(v),
+          nanobend.Term.run(gas, a, la, g, deep, True{}, nanobend.MAny{})
+        ),
+        Right(),
+        Run.gives.far(
+          nanobend.Val.cell(v),
+          nanobend.Term.run(gas, a, la, g, deep, True{}, nanobend.MAny{}),
+          Right(),
+          Term.run.right(
+            gas,
+            a,
+            la,
+            g,
+            deep,
+            True{},
+            nanobend.MAny{},
+            (
+              hv,
+              (
+                Unit{},
+                (
+                  Val.right.a(v, top),
+                  (Unit{}, (Val.right.b(v, top), Val.right.b(td, ht)))
+                )
+              )
+            )
+          )
+        )
+      )
+    case 1n+p nanobend.Mat{at, +a, +b} nanobend.Frame{
+      +name, +funs, +lays, +code, +vals, +size, +td
+    }:
+      (+hv, +ht) = hf
+      -P = Right()
+      +la = nanobend.Lay.a(l)
+      +lb = nanobend.Lay.b(l)
+      +v = nanobend.Val.a(td)
+      +g = {
+        nanobend.Frame{
+          name,
+          funs,
+          lays,
+          code,
+          vals,
+          size,
+          nanobend.Val.pair(
+            nanobend.Val.a(nanobend.Val.a(td)), nanobend.Val.b(td)
+          )
+        }
+        : nanobend.Frame
+      }
+      +hg = {
+        (
+          hv,
+          (
+            Unit{},
+            (Val.right.a(v, Val.right.a(td, ht)), Val.right.b(td, ht))
+          )
+        )
+        : Frame.right(g)
+      }
+      -halt = {
+        w => nanobend.R.fail(nanobend.Val, nanobend.Term.run.halt(name, w))
+        : Bool -> Step()
+      }
+      -M = {
+        w => either(
+          nanobend.Term.is_non(Bool.pick(nanobend.Term, w, b, a)),
+          halt(w),
+          either(w, later(gas, b, lb, g, deep), later(gas, a, la, g, deep))
+        )
+        : Bool -> Step()
+      }
+      +way = Bool.pick(nanobend.Term, nanobend.Val.x(v), b, a)
+      +gone = {nanobend.Term.is_non(way) || nanobend.Term.drops(way) : Bool}
+      +cell = Bool.pick(
+        nanobend.Cell, gone, nanobend.CBare{}, nanobend.Val.cell(v)
+      )
+      read = Nat.add(nanobend.Val.peel_work(v), nanobend.Val.box_work(v))
+      far = Bool.pick(
+        Nat, nanobend.Lay.arm(l, nanobend.Val.x(v)), nanobend.FAR_WORK(), 0n
+      )
+      Run.gives.pay(
+        Nat.add(5n+Bool.pick(Nat, gone, 0n, read), far),
+        Step.far(cell, M(nanobend.Val.x(v))),
+        P,
+        Run.gives.far(cell, M(nanobend.Val.x(v)), P, Bool.case(
+          nanobend.Val.x(v),
+          w => Run.gives(M(w), P),
+          e => Bool.case(
+            nanobend.Term.is_non(b),
+            c => Run.gives(
+              either(c, halt(True{}), later(gas, b, lb, g, deep)), P
+            ),
+            k => R.fail.gives(nanobend.Term.run.halt(name, True{}), P),
+            k => Run.gives.later(
+              gas,
+              b,
+              lb,
+              g,
+              deep,
+              P,
+              Term.run.right(
+                gas, b, lb, g, deep, True{}, nanobend.MAny{}, hg
+              )
+            )
+          ),
+          e => Bool.case(
+            nanobend.Term.is_non(a),
+            c => Run.gives(
+              either(c, halt(False{}), later(gas, a, la, g, deep)), P
+            ),
+            k => R.fail.gives(nanobend.Term.run.halt(name, False{}), P),
+            k => Run.gives.later(
+              gas,
+              a,
+              la,
+              g,
+              deep,
+              P,
+              Term.run.right(
+                gas, a, la, g, deep, True{}, nanobend.MAny{}, hg
+              )
+            )
+          )
+        ))
+      )
+
 # The law
 # -------
 
@@ -68951,6 +70545,119 @@ def laws.value_typed(texts, book, n, lain, lays, code, arg, heat, gave, last):
   kept => fits => ends => Book.kept.typed(
     texts, book, n, lain, lays, code, arg, heat, gave, last, kept, fits, ends
   )
+
+# A function called on a value whose marks are right gives, if its run
+# ends, a value whose marks are right, whatever its lay and the code
+# that its Tx reached.
+def Fun.call.right(
+  +f: nanobend.Fun,
+  +lain: nanobend.Lain,
+  +lays: word.Tab<nanobend.Lain>,
+  +code: word.Tab<nanobend.Coded>,
+  +arg: nanobend.Val,
+  +heat: nanobend.Heat,
+  -gave: nanobend.Val,
+  -last: nanobend.Heat,
+  ha: laws.Val.right(arg),
+  e: {
+    nanobend.Fun.call(f, lain, lays, code, arg, heat)
+    == Done{nanobend.Run{gave, last}}
+    : laws.Ran()
+  }
+) -> laws.Val.right(gave):
+  +shape = nanobend.Fun.shape(f)
+  +lay = nanobend.Lain.lay(lain)
+  +h = home(f, lays, code, nanobend.Born.val(nanobend.Val.enter(arg, shape)))
+  +gas = {1n+nanobend.Heat.left(heat) : Nat}
+  +owed = nanobend.Heat.owed(heat)
+  +paid = Nat.mul(
+    nanobend.KEPT_WORK(), nanobend.Born.cells(nanobend.Val.enter(arg, shape))
+  )
+  +far = Bool.pick(Nat, nanobend.Lain.far(lain), nanobend.FAR_WORK(), 0n)
+  -run = nanobend.Term.run(
+    gas, nanobend.Fun.tree(f), lay, h, 0n, True{}, nanobend.MAny{}
+  )
+  -marked = reads(nanobend.R.mark(), pay(far, run))
+  -read = reads(nanobend.R.enter(arg, shape), marked)
+  -P = Right()
+  Fun.call.gave(
+    pay(
+      owed,
+      pay(
+        paid,
+        reads(
+          nanobend.R.enter(arg, shape),
+          reads(
+            nanobend.R.mark(),
+            pay(
+              far,
+              nanobend.Term.run(
+                gas, nanobend.Fun.tree(f), lay, h, 0n, True{}, nanobend.MAny{}
+              )
+            )
+          )
+        )
+      )
+    )(heat),
+    Right(),
+    gave,
+    last,
+    Run.gives.pay(
+      owed,
+      pay(paid, read),
+      P,
+      Run.gives.pay(
+        paid,
+        read,
+        P,
+        Run.gives.bind(
+          Unit,
+          nanobend.R.enter(arg, shape),
+          u => marked,
+          P,
+          u => Run.gives.bind(
+            Unit,
+            nanobend.R.mark(),
+            u => pay(far, run),
+            P,
+            u => Run.gives.pay(
+              far,
+              run,
+              P,
+              Term.run.right(
+                gas,
+                nanobend.Fun.tree(f),
+                lay,
+                h,
+                0n,
+                True{},
+                nanobend.MAny{},
+                (
+                  Unit{},
+                  (Unit{}, (Val.right.enter(arg, shape, ha), Unit{}))
+                )
+              )
+            )
+          )
+        )
+      )
+    )(heat),
+    e
+  )
+
+def laws.right_run(f, n, lays, code, arg, heat, gave, last):
+  ha => e => Fun.call.right(f, n, lays, code, arg, heat, gave, last, ha, e)
+
+def laws.left_size(v, n):
+  -left = nanobend.Val.left(v, n)
+  hv =>
+    %Equal.sym(
+      Nat,
+      cells(v, 0n),
+      nanobend.Val.cells(v),
+      Val.right.flat(v, Val.right.cells(v, 0n, hv))
+    ) : {left == nanobend.Nat.left(n, _) : Room()}
+    Val.left.is(v, n)
 
 # walk_grows: a head put on a walk. With the peer opened, each of the five
 # is read off the peer that the put builds.
