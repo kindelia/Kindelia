@@ -241,6 +241,32 @@ static u32 peer_head(Chain* c, Peer* p, const u8* head) {
   return TOOK;
 }
 
+// The heads of an answer that a peer's walk is yet to take. An answer
+// starts after the newest block that the question named and the peer's
+// line holds. When that block is the walk's base, the answer brings again
+// the heads that the walk holds, from its first on. If it brings them all,
+// the heads after them are the walk's next. If it leaves them before the
+// walk's last and goes on, the peer's line is another from there: the walk
+// starts anew after its base, and takes the answer whole. An answer that
+// ends before the walk's last says nothing new, and a line with marks is
+// walked as it was.
+static Reader peer_again(Chain* c, Peer* p, Reader r) {
+  Reader rest = r;
+  u32    same = 0;
+  while (rest.size >= HEAD_BYTES && same < p->size &&
+         hash_same(head_hash(rest.data), p->line[same])) {
+    reader_take(&rest, HEAD_BYTES);
+    same++;
+  }
+  if (same == p->size && !p->full) {
+    return rest;
+  }
+  if (same && rest.size >= HEAD_BYTES && !p->full) {
+    peer_start(c, p, p->base);
+  }
+  return r;
+}
+
 // Whether a block of a peer's walk is wanted: the tree lacks one (`took`
 // steps over those that it has), and the walk is worth more than the best
 // block; or, of a line with marks, its goal is, and the walk ends at its
@@ -929,6 +955,7 @@ static void node_take(Node* n, Peer* p, u8 kind, Reader r) {
     case 'd': {
       u32 full = r.size == SERVE_HEADS * HEAD_BYTES;
       u32 took = TOOK;
+      r = peer_again(c, p, r);
       while (r.size >= HEAD_BYTES && took <= HAVE) {
         took = peer_head(c, p, reader_take(&r, HEAD_BYTES));
       }
