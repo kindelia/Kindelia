@@ -1243,6 +1243,22 @@ law pool_lands:
   -pool: List<&2, node.Pend> = node.Node.get.pool(after)
   (small -> {Laws.lands(pool, after, 0n) == True{} : Bool})
 
+# A Tx of a pool is kept with the key that its signature opens to under
+# the net `home`.
+def Laws.opens(w: node.Pend, +home: tx.Net) -> Data:
+  match w:
+    case node.Pend{+t, key, used, late, told}:
+      -digest: hash.Hash = tx.Tx.digest(home, t)
+      {key == sign.Sign.open(chain.Tx.sign(t), digest) : hash.Hash}
+
+# Each Tx of a pool is.
+def Laws.opened(pool: List<&2, node.Pend>, +home: tx.Net) -> Data:
+  match pool:
+    case Nil{}:
+      Unit
+    case +w <> pool:
+      +Sigma<Laws.opens(w, home), _ => Laws.opened(pool, home)>
+
 # A Tx that a node reads from bytes given to it waits in the pool with
 # the key that its signature opens to, under the node's net: the pool
 # opens each signature that it is given, and keeps no other key for it.
@@ -1252,18 +1268,11 @@ law pool_lands:
 law pool_opens:
   for +n: node.Node
   for +data: bytes.Bytes
-  for +t: tx.Tx
-  for +key: hash.Hash
-  for +used: U32
-  for +late: U32
-  for +told: word.U64
+  for +w: node.Pend
   for +same: Maybe<&2, Nat>
   -Read: Type = Result<&2, &2, String, node.Pend> & Maybe<&2, Nat>
-  -w: node.Pend = node.Pend{t, key, used, late, told}
   -read: Type = {node.Pend.read(n, data) == (Done{w}, same) : Read}
-  -digest: hash.Hash = tx.Tx.digest(node.Node.get.home(n), t)
-  -opened: hash.Hash = sign.Sign.open(chain.Tx.sign(t), digest)
-  (read -> {key == opened : hash.Hash})
+  (read -> Laws.opens(w, node.Node.get.home(n)))
 
 # A Tx that joins a pool that held only Txs that can land leaves it so,
 # whatever the read of the bytes gave: no Tx, one that the pool has and
@@ -1282,6 +1291,25 @@ law pool_joins:
   -after: node.Node = Pair.fst(node.Node, Bool, took)
   -pool: List<&2, node.Pend> = node.Node.get.pool(after)
   (before -> {Laws.lands(pool, after, 0n) == True{} : Bool})
+
+# The pool keeps each of its Txs with the key that its signature opens
+# to: a Tx given joins so (Node.tx puts the Tx that its read gave, as the
+# read gave it: pool_opens), and neither a Tx given nor a build
+# (Node.pack) changes a Tx that waits or the key kept for it. So of the
+# Txs given to a node, only one that its account signed lands in a block
+# that the node builds. The Txs that Node.fill takes back from blocks
+# left are kept with the keys of the node's file: not said here.
+law pool_opened:
+  for +n: node.Node
+  for +data: bytes.Bytes
+  for +from: Maybe<&2, net.Addr>
+  -N: Type = node.Node
+  -before: Data = Laws.opened(node.Node.get.pool(n), node.Node.get.home(n))
+  -given: N = Pair.fst(N, Bool, node.Node.tx(n, data, from))
+  -built: N = node.Node.pack(n)
+  -a: Type = Laws.opened(node.Node.get.pool(given), node.Node.get.home(given))
+  -b: Type = Laws.opened(node.Node.get.pool(built), node.Node.get.home(built))
+  (before -> (a & b))
 
 # A head put on a peer's walk leaves the walk with that head's hash at its
 # end, a head more, a block more, the head's time, and the head's work

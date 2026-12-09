@@ -21870,13 +21870,12 @@ def Node.read_lands(
 # What a read of a Tx gives has the key that its signature opens to.
 def Pend.Opens(
   +n: node.Node, r: Result<&2, &2, String, node.Pend> & Maybe<&2, Nat>
-) -> Type:
+) -> Data:
   match r:
     case (Fail{why}, same):
       Unit
-    case (Done{node.Pend{+t, key, used, late, told}}, same):
-      -digest = tx.Tx.digest(node.Node.get.home(n), t)
-      {key == sign.Sign.open(chain.Tx.sign(t), digest) : hash.Hash}
+    case (Done{w}, same):
+      laws.Laws.opens(w, node.Node.get.home(n))
 
 def Pend.end_opens(+n: node.Node, +t: tx.Tx, same: Maybe<&2, Nat>) ->
   Pend.Opens(
@@ -21925,7 +21924,7 @@ def Pend.tx_opens(
       holds = word.U64.is_le(word.U64.from_nat(tx.Tx.bytes(t)), size)
       Pend.sum_opens(n, t, small && done && light && short && holds)
 
-def laws.pool_opens(n, data, t, key, used, late, told, same):
+def laws.pool_opens(n, data, w, same):
   -Read = Result<&2, &2, String, node.Pend> & Maybe<&2, Nat>
   size = word.U64.from_nat(bytes.Bytes.size(data))
   small = word.U64.is_le(size, block.BLOCK_SIZE())
@@ -21933,7 +21932,7 @@ def laws.pool_opens(n, data, t, key, used, late, told, same):
     Read,
     r => Pend.Opens(n, r),
     node.Pend.read(n, data),
-    (Done{node.Pend{t, key, used, late, told}}, same),
+    (Done{w}, same),
     read,
     Pend.tx_opens(n, small, tx.Tx.read()(bytes.Left{data}))
   )
@@ -22545,6 +22544,421 @@ def Node.pack_lands(turns: Nat, +n: node.Node, +lost: word.U128) -> (
       was => Node.best_lands(
         n, lost, rest, best, m => l => q => Node.pack_lands(turns, m, l)(q)
       )(was)
+
+# The keys of the pool
+# --------------------
+
+# Each Tx of a node's pool is kept with the key that its signature opens
+# to under the node's net.
+def Node.Opened(+n: node.Node) -> Data:
+  laws.Laws.opened(node.Node.get.pool(n), node.Node.get.home(n))
+
+# So of the node that a step gave.
+def Node.Opens(r: node.Node & Bool) -> Data:
+  Node.Opened(Pair.fst(node.Node, Bool, r))
+
+# It is said of the Txs of a pool and their keys alone.
+def Pool.opened_bare(
+  pool: Pool(), +home: tx.Net, h: laws.Laws.opened(pool, home)
+) -> laws.Laws.opened(Pool.bare(pool), home):
+  match pool:
+    case Nil{}:
+      h
+    case node.Pend{+t, k, u, l, s} <> p:
+      (a, rest) = h
+      (a, Pool.opened_bare(p, home, rest))
+
+def Pool.bare_opened(
+  pool: Pool(), +home: tx.Net, h: laws.Laws.opened(Pool.bare(pool), home)
+) -> laws.Laws.opened(pool, home):
+  match pool:
+    case Nil{}:
+      h
+    case node.Pend{+t, k, u, l, s} <> p:
+      (a, rest) = h
+      (a, Pool.bare_opened(p, home, rest))
+
+# So of another pool, the same bare.
+def Pool.same_opened(+p: Pool(), +q: Pool(), +home: tx.Net) -> (
+  {Pool.bare(p) == Pool.bare(q) : Pool()} ->
+  laws.Laws.opened(p, home) ->
+  laws.Laws.opened(q, home)
+):
+  -P = {x => laws.Laws.opened(x, home) : Pool() -> Type}
+  e => h => Pool.bare_opened(
+    q,
+    home,
+    Equal.move(
+      Pool(), P, Pool.bare(p), Pool.bare(q), e, Pool.opened_bare(p, home, h)
+    )
+  )
+
+# Of a pool less a Tx.
+def Pool.drop_opened(
+  pool: Pool(), place: Nat, +home: tx.Net, h: laws.Laws.opened(pool, home)
+) -> laws.Laws.opened(node.Pool.drop.go(pool, place), home):
+  match pool place:
+    case Nil{} place:
+      h
+    case w <> p 0n:
+      (a, rest) = h
+      rest
+    case w <> p 1n+place:
+      (a, rest) = h
+      (a, Pool.drop_opened(p, place, home, rest))
+
+# And of a pool with one more at its end, kept so.
+def Pool.put_opened(
+  pool: Pool(),
+  +w: node.Pend,
+  +home: tx.Net,
+  h: laws.Laws.opened(pool, home),
+  new: laws.Laws.opens(w, home)
+) -> laws.Laws.opened(List.append(&2, node.Pend, pool, w <> Nil{}), home):
+  match pool:
+    case Nil{}:
+      (new, Unit{})
+    case v <> p:
+      (a, rest) = h
+      (a, Pool.put_opened(p, w, home, rest, new))
+
+# A Tx told keeps its key.
+def Pend.tell_opens(
+  w: node.Pend, -time: word.U64, +home: tx.Net, h: laws.Laws.opens(w, home)
+) -> laws.Laws.opens(node.Pend.tell(w, time), home):
+  match w:
+    case node.Pend{+t, k, u, l, s}:
+      h
+
+# A node that says why keeps its pool and its net.
+def Node.why_opened(n: node.Node, -why: String) -> (
+  Node.Opened(n) ->
+  Node.Opened(node.Node.set.why(n, why))
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+# A node with another pool, the same bare.
+def Node.same_opened(n: node.Node, +q: Pool()) -> (
+  {Pool.bare(node.Node.get.pool(n)) == Pool.bare(q) : Pool()} ->
+  Node.Opened(n) ->
+  Node.Opened(node.Node.set.pool(n, q))
+):
+  match n:
+    case node.Node{_, _, +pool, _, _, _, _, _, _, +home, _, _}:
+      e => was => Pool.same_opened(pool, q, home)(e)(was)
+
+# A node that tells a Tx keeps its pool and its net.
+def Node.tell_opened(
+  n: node.Node, -data: bytes.Bytes, -from: Maybe<&2, net.Addr>
+) -> (
+  Node.Opened(n) ->
+  Node.Opens(node.Node.tx.tell(n, data, from))
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+# A Tx that the pool has, told again or not.
+def Node.again_opened(
+  +n: node.Node,
+  -data: bytes.Bytes,
+  from: Maybe<&2, net.Addr>,
+  same: Maybe<&2, Nat>
+) -> (
+  Node.Opened(n) ->
+  Node.Opens(node.Node.tx.same(n, data, from, same))
+):
+  match from same:
+    case None{} Some{+place}:
+      -T = node.Node & Bool
+      +pool = node.Node.get.pool(n)
+      +time = node.Node.clock(n)
+      +told = node.Pool.tell(pool, place, time)
+      +m = node.Node.set.pool(n, told)
+      -P = {x => Node.Opens(word.Bool.if(
+        T,
+        x,
+        u => (n, False{}),
+        u => node.Node.tx.tell(m, data, None{})
+      )) : Bool -> Type}
+      +was => Bool.case(
+        word.U64.is_eq(node.Pool.told(pool, place), time),
+        P,
+        y => was,
+        y => Node.tell_opened(m, data, None{})(
+          Node.same_opened(n, told)(Pool.tell_bare(pool, place, time))(was)
+        )
+      )
+    case None{} None{}:
+      was => was
+    case Some{a} same:
+      was => was
+
+# A Tx kept with the key that its signature opens to, put after the
+# pool's, told in this second.
+def Node.put_opened(
+  n: node.Node,
+  -data: bytes.Bytes,
+  -from: Maybe<&2, net.Addr>,
+  +w: node.Pend
+) -> (
+  Node.Opened(n) ->
+  laws.Laws.opens(w, node.Node.get.home(n)) ->
+  Node.Opens(node.Node.tx.put(n, data, from, w))
+):
+  match n:
+    case node.Node{c, e, +pool, h, x, i, d, j, y, +o, t, z}:
+      -N = node.Node
+      n = {node.Node{c, e, pool, h, x, i, d, j, y, o, t, z} : N}
+      +time = node.Node.clock(n)
+      was => new => Pool.put_opened(
+        pool,
+        node.Pend.tell(w, time),
+        o,
+        was,
+        Pend.tell_opens(w, time, o, new)
+      )
+
+# A pool less a Tx.
+def Node.drop_opened(n: node.Node, r: Nat) -> (
+  Node.Opened(n) ->
+  Node.Opened(node.Pool.drop(n, r))
+):
+  match n:
+    case node.Node{_, _, pool, _, _, _, _, _, _, +home, _, _}:
+      was => Pool.drop_opened(pool, r, home, was)
+
+# Such a Tx joins the pool, or gives up for the pool is full: one may
+# leave for it.
+def Node.full_opened(
+  n: node.Node,
+  full: Bool,
+  -data: bytes.Bytes,
+  -from: Maybe<&2, net.Addr>,
+  +w: node.Pend,
+  +least: Nat
+) -> (
+  Node.Opened(n) ->
+  laws.Laws.opens(w, node.Node.get.home(n)) ->
+  Node.Opens(node.Node.tx.full(n, data, from, w, least, full))
+):
+  match n full:
+    case node.Node{c, e, pool, h, x, i, d, j, y, o, t, z} False{}:
+      -N = node.Node
+      n = {node.Node{c, e, pool, h, x, i, d, j, y, o, t, z} : N}
+      was => new => Node.put_opened(n, data, from, w)(was)(new)
+    case node.Node{c, e, +pool, h, x, i, d, j, y, o, t, z} True{}:
+      -B = Bool
+      -N = node.Node
+      -T = node.Node & Bool
+      +why = {"the pool is full, and pays more" : String}
+      +m = {node.Node{c, e, pool, h, x, i, d, j, why, o, t, z} : N}
+      +size = List.length(&2, node.Pend, pool)
+      -P = {x => Node.Opens(word.Bool.if(
+        T,
+        x,
+        u => node.Node.tx.put(node.Pool.drop(m, least), data, from, w),
+        u => (m, False{})
+      )) : B -> Type}
+      +was => new => Bool.case(
+        Nat.is_lt(least, size),
+        P,
+        y => Node.put_opened(node.Pool.drop(m, least), data, from, w)(
+          Node.drop_opened(m, least)(was)
+        )(new),
+        x => was
+      )
+
+# So of what Pool.takes said of it.
+def Node.takes_opened(
+  +n: node.Node,
+  -data: bytes.Bytes,
+  -from: Maybe<&2, net.Addr>,
+  +w: node.Pend,
+  why: Maybe<&2, String>
+) -> (
+  Node.Opened(n) ->
+  laws.Laws.opens(w, node.Node.get.home(n)) ->
+  Node.Opens(node.Node.tx.takes(n, data, from, w, why))
+):
+  match why:
+    case None{}:
+      +size = List.length(&2, node.Pend, node.Node.get.pool(n))
+      was => new => Node.full_opened(
+        n,
+        Nat.is_eq(size, node.POOL_SIZE()),
+        data,
+        from,
+        w,
+        node.Pool.least(n, w)
+      )(was)(new)
+    case Some{y}:
+      was => new => Node.why_opened(n, y)(was)
+
+# And of what was read of its bytes, which has the key that the
+# signature opens to (Pend.tx_opens).
+def Node.read_opened(
+  +n: node.Node,
+  -data: bytes.Bytes,
+  from: Maybe<&2, net.Addr>,
+  w: Result<&2, &2, String, node.Pend>,
+  same: Maybe<&2, Nat>
+) -> (
+  Pend.Opens(n, (w, same)) ->
+  Node.Opened(n) ->
+  Node.Opens(node.Node.tx.read(n, data, from, (w, same)))
+):
+  match w:
+    case Fail{+why}:
+      new => was =>
+        Node.again_opened(node.Node.set.why(n, why), data, from, same)(
+          Node.why_opened(n, why)(was)
+        )
+    case Done{+w}:
+      +size = List.length(&2, node.Pend, node.Node.get.pool(n))
+      new => was => Node.takes_opened(
+        n, data, from, w, node.Pool.takes(n, w, size)
+      )(was)(new)
+
+def Node.given_opened(
+  +n: node.Node,
+  -data: bytes.Bytes,
+  from: Maybe<&2, net.Addr>,
+  r: Result<&2, &2, String, node.Pend> & Maybe<&2, Nat>
+) -> (
+  Pend.Opens(n, r) ->
+  Node.Opened(n) ->
+  Node.Opens(node.Node.tx.read(n, data, from, r))
+):
+  match r:
+    case (w, same):
+      Node.read_opened(n, data, from, w, same)
+
+# A node after its block being built took a unit keeps the Txs of its
+# pool and their keys.
+def Node.landed_opened(
+  n: node.Node,
+  +from: hash.Hash,
+  +last: hash.Hash,
+  -book: vm.Vm,
+  -root: state.Tree,
+  -txs: List<&2, node.Pend>,
+  -why: String
+) -> (
+  Node.Opened(n) ->
+  Node.Opened(Node.landed(n, from, last, book, root, txs, why))
+):
+  match n:
+    case node.Node{_, _, +pool, _, _, _, +d, _, _, +home, _, _}:
+      -P = Pool()
+      +landed = node.Pool.land(pool, from, last, node.Draft.txns(d), True{})
+      +fell = node.Pool.fall(landed)
+      same = Equal.trans(
+        P,
+        Pool.bare(pool),
+        Pool.bare(landed),
+        Pool.bare(fell),
+        Pool.land_bare(pool, from, last, node.Draft.txns(d), True{}),
+        Pool.fall_bare(landed)
+      )
+      was => Pool.same_opened(pool, fell, home)(same)(was)
+
+# So what Node.pack.took gives, if what follows it does.
+def Node.took_opened(
+  +n: node.Node,
+  u: node.Bid,
+  +lost: word.U128,
+  -rest: node.Node -> word.U128 -> node.Node,
+  +txs: List<&2, node.Pend>,
+  land: Result<&2, &2, hash.Hash, exec.Land>,
+  h: @m: node.Node -> @l: word.U128 -> Node.Opened(m) -> Node.Opened(rest(m)(l))
+) -> (
+  Node.Opened(n) ->
+  Node.Opened(node.Node.pack.took(n, u, lost, rest, txs, land))
+):
+  match u land:
+    case node.Bid{from, last, fees, work, room, +many, out, late} Fail{+name}:
+      +bit = Bool.pick(U32, many, 1, 2)
+      +pool = node.Pool.late(node.Node.get.pool(n), name, bit)
+      more = word.U128.add(lost, node.Pool.share(work, room))
+      was => h(node.Node.set.pool(n, pool))(
+        Bool.pick(word.U128, many, more, lost)
+      )(
+        Node.same_opened(n, pool)(
+          Pool.late_bare(node.Node.get.pool(n), name, bit)
+        )(was)
+      )
+    case node.Bid{+from, +last, _, _, _, _, _, _} Done{exec.Land{b, r, y, _}}:
+      was => h(Node.landed(n, from, last, b, r, txs, y))(lost)(
+        Node.landed_opened(n, from, last, b, r, txs, y)(was)
+      )
+
+# And Node.pack.put.
+def Node.best_opened(
+  +n: node.Node,
+  +lost: word.U128,
+  -rest: node.Node -> word.U128 -> node.Node,
+  best: Maybe<&2, node.Bid>,
+  h: @m: node.Node -> @l: word.U128 -> Node.Opened(m) -> Node.Opened(rest(m)(l))
+) -> (
+  Node.Opened(n) ->
+  Node.Opened(node.Node.pack.put(n, lost, rest, best))
+):
+  match best:
+    case None{}:
+      was => was
+    case Some{+u}:
+      +c = node.Node.get.chain(n)
+      +txs = node.Node.pack.txs(node.Node.get.pool(n), u)
+      land = node.Bid.land(
+        txs,
+        node.Node.get.home(n),
+        node.Node.height(n),
+        exec.Land{chain.Chain.book(c), chain.Chain.state(c), "", 0n}
+      )
+      was => Node.took_opened(n, u, lost, rest, txs, land, h)(was)
+
+# And Node.pack.go: the block being built, with all the units that it
+# takes.
+def Node.pack_opened(turns: Nat, +n: node.Node, +lost: word.U128) -> (
+  Node.Opened(n) ->
+  Node.Opened(node.Node.pack.go(turns, n, lost))
+):
+  match turns:
+    case 0n:
+      was => was
+    case 1n+turns:
+      +d = node.Node.get.draft(n)
+      best = node.Node.pack.best(
+        node.Node.get.pool(n),
+        Nil{},
+        node.Draft.work(d),
+        node.Draft.size(d),
+        lost,
+        None{}
+      )
+      -rest = {
+        m => l => node.Node.pack.go(turns, m, l)
+        : node.Node -> word.U128 -> node.Node
+      }
+      was => Node.best_opened(
+        n, lost, rest, best, m => l => q => Node.pack_opened(turns, m, l)(q)
+      )(was)
+
+def laws.pool_opened(n, data, from):
+  size = word.U64.from_nat(bytes.Bytes.size(data))
+  small = word.U64.is_le(size, block.BLOCK_SIZE())
+  turns = List.length(&2, node.Pend, node.Node.get.pool(n))
+  +was => (
+    Node.given_opened(n, data, from, node.Pend.read(n, data))(
+      Pend.tx_opens(n, small, tx.Tx.read()(bytes.Left{data}))
+    )(was),
+    Node.pack_opened(
+      1n+Nat.mul(3n, turns), n, word.U128.wide(word.U64.zero(), 0n)
+    )(was)
+  )
 
 # A node that hands the block to its miners keeps its pool and its
 # chain.
