@@ -12828,27 +12828,76 @@ def Tx.grows_of(
       }
       Tx.fits_le(root, code, paid, room)(fits)
 
-def laws.tx_grows(
-  net,
-  book,
-  root,
-  from,
-  next,
-  fees,
-  work,
-  size,
-  salt,
-  body,
-  link,
-  name,
-  high,
-  kept,
-  key,
-  coin,
-  left,
-  after,
-  why,
-  rest
+# A Tx grew the state by no more cells than its size pays, 16 bytes each,
+# over its own bytes, whether its body ran or failed: by the count that
+# each state's root holds (Tree.size).
+def Tx.grows(
+  +net: tx.Net,
+  +book: vm.Vm,
+  +root: state.Tree,
+  +from: hash.Hash,
+  +next: hash.Hash,
+  +fees: word.U64,
+  +work: word.U64,
+  +size: word.U64,
+  +salt: word.U64,
+  +body: bytes.Bytes,
+  +link: word.Vec(hash.Hash, 32n),
+  +name: hash.Hash,
+  +high: word.U64,
+  +kept: hash.Hash,
+  +key: hash.Hash,
+  +coin: word.U64,
+  +left: vm.Vm,
+  +after: state.Tree,
+  +why: String,
+  +rest: Nat
+) -> (
+  {
+    state.State.get(root, from)
+    == Some{state.User{key, coin}}
+    : Maybe<&2, state.Entry>
+  } ->
+  {
+    exec.Tx.apply(
+      net,
+      book,
+      root,
+      tx.Tx{from, next, fees, work, size, salt, body, sign.Sign{link}, name},
+      kept,
+      high
+    )
+    == Done{exec.Land{left, after, why, rest}}
+    : Result<&2, &2, String, exec.Land>
+  } ->
+  {
+    Nat.is_le(
+      state.Tree.size(after),
+      Nat.add(
+        state.Tree.size(
+          state.State.set(
+            root, from, state.User{next, word.U64.sub(coin, fees)}
+          )
+        ),
+        word.U64.size(
+          word.U64.shrn(
+            word.U64.sub(
+              size,
+              word.U64.from_nat(
+                tx.Tx.bytes(
+                  tx.Tx{
+                    from, next, fees, work, size, salt, body, sign.Sign{link},
+                    name
+                  }
+                )
+              )
+            ),
+            4n
+          )
+        )
+      )
+    ) == True{} : Bool
+  }
 ):
   +s = {sign.Sign{link} : sign.Sign}
   +t = {tx.Tx{from, next, fees, work, size, salt, body, s, name} : tx.Tx}
@@ -70673,17 +70722,6 @@ def Fun.call.right(
     e
   )
 
-def laws.left_size(v, n):
-  -left = nanobend.Val.left(v, n)
-  hv =>
-    %Equal.sym(
-      Nat,
-      cells(v, 0n),
-      nanobend.Val.cells(v),
-      Val.right.flat(v, Val.right.cells(v, 0n, hv))
-    ) : {left == nanobend.Nat.left(n, _) : Room()}
-    Val.left.is(v, n)
-
 # The marks of a state
 # --------------------
 
@@ -72223,80 +72261,58 @@ def laws.tx_right(
       hr
     )
 
-# The size of a state whose marks are right
-# -----------------------------------------
-
-# The bounded walk of an entry whose marks are right gives what the
-# entry weighs: left_size, at the one place where a state's walk enters
-# a value (Entry.left, of a new leaf's contract).
-def Entry.right.left(+e: state.Entry, +n: Nat, +he: laws.Entry.right(e)) -> {
-  state.Entry.left(e, n) == nanobend.Nat.left(n, laws.Entry.weight(e))
-  : Room()
-}:
-  match e:
-    case state.User{key, coin}:
-      {==}
-    case state.Cont{coin, main, +stat}:
-      +c = nanobend.Val.size(stat)
-      -e = {state.Cont{coin, main, stat} : state.Entry}
-      -all = state.Entry.left(e, n)
-      +two = nanobend.Nat.left(n, 2n)
-      %Nat.left.add(2n, n, c) : {all == _ : Room()}
-      Maybe.bind.ext(
-        two, walk(stat), take(c), r => laws.left_size(stat, r)(he)
+def laws.tx_pays(
+  net,
+  book,
+  root,
+  from,
+  next,
+  fees,
+  work,
+  size,
+  salt,
+  body,
+  link,
+  name,
+  high,
+  kept,
+  key,
+  coin,
+  left,
+  after,
+  why,
+  rest
+):
+  +to = {state.User{next, word.U64.sub(coin, fees)} : state.Entry}
+  +paid = state.State.set(root, from, to)
+  -s = {sign.Sign{link} : sign.Sign}
+  -t = {tx.Tx{from, next, fees, work, size, salt, body, s, name} : tx.Tx}
+  -bytes = word.U64.from_nat(tx.Tx.bytes(t))
+  -room = word.U64.size(word.U64.shrn(word.U64.sub(size, bytes), 4n))
+  -cells = state.Tree.size(after)
+  -weight = laws.Tree.weight
+  -most = Nat.add(weight(paid), room)
+  -Fits = {Nat.is_le(weight(after), most) == True{} : Bool}
+  -Out = Result<&2, &2, String, exec.Land>
+  -land = {exec.Land{left, after, why, rest} : exec.Land}
+  -ran = exec.Tx.apply(net, book, root, t, kept, high)
+  +hr => payer => lands => Equal.twice(Out, ran, Done{land}, Fits, lands)(
+    right => grows =>
+      ha = Tree.right.size(
+        after,
+        laws.tx_right(
+          net, book, root, from, next, fees, work, size, salt, body, link,
+          name, high, kept, left, after, why, rest
+        )(hr)(right)
       )
-    case state.Busy{}:
-      Equal.sym(Room(), nanobend.Nat.left(n, 0n), Some{n}, Nat.left.zero(n))
-
-# The bounded walk of a state whose marks are right gives what the state
-# weighs: an old leaf's and an old node's count is the weight of the
-# tree at it.
-def Tree.right.left(+t: state.Tree, +n: Nat, +ht: laws.Tree.right(t)) -> {
-  state.Tree.left(t, n) == nanobend.Nat.left(n, laws.Tree.weight(t)) : Room()
-}:
-  match t:
-    case state.Void{}:
-      Equal.sym(Room(), nanobend.Nat.left(n, 0n), Some{n}, Nat.left.zero(n))
-    case state.Leaf{state.Old{k}, addr, body}:
-      (says, hb) = ht
-      %says : {nanobend.Nat.left(n, k) == nanobend.Nat.left(n, _) : Room()}
-      {==}
-    case state.Leaf{state.New{}, addr, +body}:
-      (says, +hb) = ht
-      +c = laws.Entry.weight(body)
-      -t = {state.Leaf{state.New{}, addr, body} : state.Tree}
-      -all = state.Tree.left(t, n)
-      -f = {r => state.Entry.left(body, r) : Nat -> Room()}
-      +four = nanobend.Nat.left(n, 4n)
-      %Nat.left.add(4n, n, c) : {all == _ : Room()}
-      Maybe.bind.ext(four, f, take(c), r => Entry.right.left(body, r, hb))
-    case state.Node{state.Old{k}, bit, zero, one}:
-      (says, sides) = ht
-      %says : {nanobend.Nat.left(n, k) == nanobend.Nat.left(n, _) : Room()}
-      {==}
-    case state.Node{state.New{}, bit, +zero, +one}:
-      (says, (+hz, +ho)) = ht
-      +x = laws.Tree.weight(zero)
-      +y = laws.Tree.weight(one)
-      -t = {state.Node{state.New{}, bit, zero, one} : state.Tree}
-      -all = state.Tree.left(t, n)
-      -g = {q => state.Tree.left(one, q) : Nat -> Room()}
-      -f = {r => then(state.Tree.left(zero, r), g) : Nat -> Room()}
-      +two = nanobend.Nat.left(n, 2n)
-      %Nat.left.add(2n, n, Nat.add(x, y)) : {all == _ : Room()}
-      Maybe.bind.ext(two, f, take(Nat.add(x, y)), +r =>
-        -a = then(state.Tree.left(zero, r), g)
-        +l = nanobend.Nat.left(r, x)
-        %Nat.left.add(x, r, y) : {a == _ : Room()}
-        %Maybe.bind.ext(l, g, take(y), q => Tree.right.left(one, q, ho)) : {
-          a == _ : Room()
-        }
-        %Tree.right.left(zero, r, hz) : {a == then(_, g) : Room()}
-        {==}
-      )
-
-def laws.state_size(t, n):
-  +ht => Tree.right.left(t, n, ht)
+      hp = Tree.right.size(paid, Tree.right.put(root, from, to, hr, Unit{}))
+      %ha : {Nat.is_le(_, most) == True{} : Bool}
+      %hp : {Nat.is_le(cells, Nat.add(_, room)) == True{} : Bool}
+      Tx.grows(
+        net, book, root, from, next, fees, work, size, salt, body, link, name,
+        high, kept, key, coin, left, after, why, rest
+      )(payer)(grows)
+  )
 
 # walk_grows: a head put on a walk. With the peer opened, each of the five
 # is read off the peer that the put builds.

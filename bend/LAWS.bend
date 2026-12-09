@@ -434,47 +434,6 @@ law tx_bound:
   -lands: Type = {ran == Done{land} : Out}
   (lands -> Nat.le(rest, word.U64.size(work)))
 
-# A Tx grew the state by no more cells than its size pays, 16 bytes each,
-# over its own bytes, whether its body ran or failed. Else space would be
-# had for nothing.
-law tx_grows:
-  for +net: tx.Net
-  for +book: vm.Vm
-  for +root: state.Tree
-  for +from: hash.Hash
-  for +next: hash.Hash
-  for +fees: word.U64
-  for +work: word.U64
-  for +size: word.U64
-  for +salt: word.U64
-  for +body: bytes.Bytes
-  for +link: word.Vec(hash.Hash, 32n)
-  for +name: hash.Hash
-  for +high: word.U64
-  for +kept: hash.Hash
-  for +key: hash.Hash
-  for +coin: word.U64
-  for +left: vm.Vm
-  for +after: state.Tree
-  for +why: String
-  for +rest: Nat
-  -s: sign.Sign = sign.Sign{link}
-  -t: tx.Tx = tx.Tx{from, next, fees, work, size, salt, body, s, name}
-  -Got: Type = Maybe<&2, state.Entry>
-  -user: state.Entry = state.User{key, coin}
-  -payer: Type = {state.State.get(root, from) == Some{user} : Got}
-  -Out: Type = Result<&2, &2, String, exec.Land>
-  -land: exec.Land = exec.Land{left, after, why, rest}
-  -ran: Out = exec.Tx.apply(net, book, root, t, kept, high)
-  -lands: Type = {ran == Done{land} : Out}
-  -to: state.Entry = state.User{next, word.U64.sub(coin, fees)}
-  -paid: state.Tree = state.State.set(root, from, to)
-  -bytes: word.U64 = word.U64.from_nat(tx.Tx.bytes(t))
-  -room: Nat = word.U64.size(word.U64.shrn(word.U64.sub(size, bytes), 4n))
-  -most: Nat = Nat.add(state.Tree.size(paid), room)
-  -fits: Type = {Nat.is_le(state.Tree.size(after), most) == True{} : Bool}
-  (payer -> lands -> fits)
-
 # The coin of an entry, and of all the entries of a state, modulo 2^64
 # (all coin ever made is less: reward_sum).
 def Entry.coin(e: state.Entry) -> word.U64:
@@ -743,19 +702,6 @@ def Val.right(v: nanobend.Val) -> Data:
       -rest: Data = +Sigma<Cell.says(c, size), _ => Val.right(a)>
       +Sigma<cell, _ => rest>
 
-# The bounded walk gives what the size says, of a value whose marks are
-# right: the room left after the cells that its shape says (SPEC.md,
-# section 5), exactly when they are no more than the room. Every value
-# that a Tx holds is one, if the state before the Tx is (tx_right). Of
-# such a value, a node that weighs by this walk weighs what the size
-# says: else a Tx would leave more cells than it paid for.
-law left_size:
-  for +v: nanobend.Val
-  for +n: Nat
-  Val.right(v) ->
-    {nanobend.Val.left(v, n) == nanobend.Nat.left(n, nanobend.Val.size(v))
-      : Maybe<&2, Nat>}
-
 # What an entry and a state weigh by their shape (SPEC.md, section 5):
 # an account 4 cells, a contract 2 and its state's size; a leaf 4 and
 # its entry's, a node 2 and its two sides'.
@@ -848,18 +794,49 @@ law tx_right:
   -lands: Type = {ran == Done{land} : Out}
   (Tree.right(root) -> lands -> Tree.right(after))
 
-# The bounded walk of a state gives what the state weighs, if its marks
-# are right: the room left after the cells of its shape (SPEC.md,
-# section 5), exactly when they are no more than the room. A node
-# weighs the state that a Tx left by this walk (tx_grows): so the cells
-# that a Tx's size pays are the cells that the state grew by. Else a Tx
-# would leave more cells than it paid for.
-law state_size:
-  for +t: state.Tree
-  for +n: Nat
-  Tree.right(t) ->
-    {state.Tree.left(t, n) == nanobend.Nat.left(n, Tree.weight(t))
-      : Maybe<&2, Nat>}
+# A Tx pays for the cells that it leaves: applied to a state whose marks
+# are right, a valid Tx leaves a state that weighs, by its shape (SPEC.md,
+# section 5), no more than the state after the fee and the cells that the
+# Tx's size pays, 16 bytes each, over its own bytes, whether its body ran
+# or failed. It is said of one Tx from a state whose marks are right
+# (tx_right), not of a chain. Else space would be had for nothing.
+law tx_pays:
+  for +net: tx.Net
+  for +book: vm.Vm
+  for +root: state.Tree
+  for +from: hash.Hash
+  for +next: hash.Hash
+  for +fees: word.U64
+  for +work: word.U64
+  for +size: word.U64
+  for +salt: word.U64
+  for +body: bytes.Bytes
+  for +link: word.Vec(hash.Hash, 32n)
+  for +name: hash.Hash
+  for +high: word.U64
+  for +kept: hash.Hash
+  for +key: hash.Hash
+  for +coin: word.U64
+  for +left: vm.Vm
+  for +after: state.Tree
+  for +why: String
+  for +rest: Nat
+  -s: sign.Sign = sign.Sign{link}
+  -t: tx.Tx = tx.Tx{from, next, fees, work, size, salt, body, s, name}
+  -Got: Type = Maybe<&2, state.Entry>
+  -user: state.Entry = state.User{key, coin}
+  -payer: Type = {state.State.get(root, from) == Some{user} : Got}
+  -Out: Type = Result<&2, &2, String, exec.Land>
+  -land: exec.Land = exec.Land{left, after, why, rest}
+  -ran: Out = exec.Tx.apply(net, book, root, t, kept, high)
+  -lands: Type = {ran == Done{land} : Out}
+  -to: state.Entry = state.User{next, word.U64.sub(coin, fees)}
+  -paid: state.Tree = state.State.set(root, from, to)
+  -bytes: word.U64 = word.U64.from_nat(tx.Tx.bytes(t))
+  -room: Nat = word.U64.size(word.U64.shrn(word.U64.sub(size, bytes), 4n))
+  -most: Nat = Nat.add(Tree.weight(paid), room)
+  -fits: Type = {Nat.is_le(Tree.weight(after), most) == True{} : Bool}
+  (Tree.right(root) -> payer -> lands -> fits)
 
 # A run ends within its work: one that ends has left no more work than
 # it was given. Else a body could run past what its Tx paid.
