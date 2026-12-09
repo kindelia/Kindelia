@@ -700,18 +700,6 @@ law size_signs_tup:
   -n: Nat = Nat.add(nanobend.Val.size(a), nanobend.Val.size(b))
   {nanobend.Val.size(v) == 1n+Nat.add(Nat.div(k, 20n), n) : Nat}
 
-# The bounded walk gives what the cells say: the room left after v's
-# cells (Val.cells: a pair's cell, a sign's cell, a kept cell's count),
-# exactly when they are no more than the room. A node weighs a state by
-# this walk, so that a value that shares its parts without end costs it
-# no more than what the Tx paid: a walk that said otherwise would take
-# or refuse a Tx against the count.
-law left_cells:
-  for +v: nanobend.Val
-  for +n: Nat
-  {nanobend.Val.left(v, n) == nanobend.Nat.left(n, nanobend.Val.cells(v))
-    : Maybe<&2, Nat>}
-
 # Whether a sign's cell is there: a bare sign has none.
 def Cell.there(c: nanobend.Cell) -> Bool:
   match c:
@@ -755,105 +743,122 @@ def Val.right(v: nanobend.Val) -> Data:
       -rest: Data = +Sigma<Cell.says(c, size), _ => Val.right(a)>
       +Sigma<cell, _ => rest>
 
-# The cells of a value whose marks are right, counted by its cells
-# themselves (Val.cells), are its size. So what a node counts of a value
-# without walking what is kept in it is what the value weighs: else a Tx
-# would pay for fewer cells than it leaves in the state.
-law right_size:
-  for +v: nanobend.Val
-  Val.right(v) ->
-    {nanobend.Val.cells(v) == nanobend.Val.size(v) : Nat}
-
-# A value kept has the size it had: a keep changes cells, and no shape.
-law kept_size:
-  for +v: nanobend.Val
-  {nanobend.Val.size(nanobend.Val.kept(v)) == nanobend.Val.size(v) : Nat}
-
-# A value whose marks are right, kept, has right marks: each count that
-# the keep writes is the size of what it keeps, and no sign gains or
-# loses its cell. Else what a contract keeps would weigh in the state
-# otherwise than it did when its Tx paid for it.
-law right_kept:
-  for +v: nanobend.Val
-  Val.right(v) -> Val.right(nanobend.Val.kept(v))
-
-# What a hand makes has right marks, if its parts have: a hand's pair
-# has no count (nanobend's Val.pair has no cell yet; vm's is born), and
-# a hand puts a bare sign only over `$` or over a pair. Else a value that
-# no run made (a hash, an action's answer, a main's argument) would
-# enter a run or the state with marks that its size denies.
-law right_pair:
-  for a: nanobend.Val
-  for b: nanobend.Val
-  Val.right(a) -> Val.right(b) -> Val.right(nanobend.Val.pair(a, b))
-
-# The pair that the node's hand bears inside a Tx.
-law right_born:
-  for at: Nat
-  for a: nanobend.Val
-  for b: nanobend.Val
-  Val.right(a) -> Val.right(b) -> Val.right(vm.Val.pair(at, a, b))
-
-# A hash's value.
-law right_hash:
-  for h: hash.Hash
-  for +at: Nat
-  Val.right(vm.Hash.val(h, at))
-
-# An action's answer: the list of its numbers.
-law right_data:
-  for +numbs: List<&2, word.U64>
-  for +at: Nat
-  Val.right(vm.Data.val(numbs, at))
-
-# The argument of a main that waits, if its contract's state and what
-# the last step gave have right marks.
-law right_arg:
-  for self: hash.Hash
-  for from: hash.Hash
-  for n: word.U64
-  for coin: word.U64
-  for stat: nanobend.Val
-  for wait: List<&2, exec.Call>
-  for +at: Nat
-  for rest: nanobend.Val
-  -call: exec.Call = exec.Call{self, from, n, coin, stat}
-  Val.right(stat) -> Val.right(rest) ->
-    Val.right(exec.Call.arg(call <> wait, at, rest))
-
-# A run keeps the marks right: a function called on a value whose marks
-# are right gives, if its run ends, a value whose marks are right,
-# whatever the function, its lay and the code that its Tx reached. A run
-# puts a cell on a sign exactly where the size counts one, a pair that
-# it bears has no count, and what it takes apart of a right value is
-# right. Else a run could make a value that a node weighs for less than
-# its size, and a Tx would pay for fewer cells than it leaves.
-law right_run:
-  for +f: nanobend.Fun
-  for +n: nanobend.Lain
-  for +lays: word.Tab<nanobend.Lain>
-  for +code: word.Tab<nanobend.Coded>
-  for +arg: nanobend.Val
-  for +heat: nanobend.Heat
-  for gave: nanobend.Val
-  for last: nanobend.Heat
-  -ran: Ran() = Done{nanobend.Run{gave, last}}
-  -call: Ran() = nanobend.Fun.call(f, n, lays, code, arg, heat)
-  -ends: Type = {call == ran : Ran()}
-  Val.right(arg) -> ends -> Val.right(gave)
-
 # The bounded walk gives what the size says, of a value whose marks are
 # right: the room left after the cells that its shape says (SPEC.md,
-# section 5), exactly when they are no more than the room. A run on such
-# a value gives one (right_run), a keep keeps one (right_kept), and what
-# a hand makes is one (right_pair to right_arg). Of such a value, a node
-# that weighs by this walk weighs what the size says: else a Tx would
-# leave more cells than it paid for.
+# section 5), exactly when they are no more than the room. Every value
+# that a Tx holds is one, if the state before the Tx is (tx_right). Of
+# such a value, a node that weighs by this walk weighs what the size
+# says: else a Tx would leave more cells than it paid for.
 law left_size:
   for +v: nanobend.Val
   for +n: Nat
   Val.right(v) ->
     {nanobend.Val.left(v, n) == nanobend.Nat.left(n, nanobend.Val.size(v))
+      : Maybe<&2, Nat>}
+
+# What an entry and a state weigh by their shape (SPEC.md, section 5):
+# an account 4 cells, a contract 2 and its state's size; a leaf 4 and
+# its entry's, a node 2 and its two sides'.
+def Entry.weight(e: state.Entry) -> Nat:
+  match e:
+    case state.User{key, coin}:
+      4n
+    case state.Cont{coin, main, stat}:
+      2n+nanobend.Val.size(stat)
+    case state.Busy{}:
+      0n
+
+def Tree.weight(t: state.Tree) -> Nat:
+  match t:
+    case state.Void{}:
+      0n
+    case state.Leaf{age, addr, body}:
+      4n+Entry.weight(body)
+    case state.Node{age, bit, zero, one}:
+      2n+Nat.add(Tree.weight(zero), Tree.weight(one))
+
+# What the age of a leaf or of a node says of a tree of n cells: an old
+# one's count is n. A new one counts nothing.
+def Age.says(a: state.Age, n: Nat) -> Data:
+  match a:
+    case state.New{}:
+      Unit
+    case state.Old{cells}:
+      {cells == n : Nat}
+
+# The marks of an entry are right: those of a contract's state.
+def Entry.right(e: state.Entry) -> Data:
+  match e:
+    case state.User{key, coin}:
+      Unit
+    case state.Cont{coin, main, stat}:
+      Val.right(stat)
+    case state.Busy{}:
+      Unit
+
+# The marks of a state are right: the count of each old leaf and of each
+# old node is the weight of the tree at it, and the marks of each
+# contract's state are right (Val.right).
+def Tree.right(t: state.Tree) -> Data:
+  match t:
+    case state.Void{}:
+      Unit
+    case state.Leaf{+age, addr, +body}:
+      -n: Nat = 4n+Entry.weight(body)
+      +Sigma<Age.says(age, n), _ => Entry.right(body)>
+    case state.Node{+age, bit, +zero, +one}:
+      -n: Nat = 2n+Nat.add(Tree.weight(zero), Tree.weight(one))
+      -sides: Data = +Sigma<Tree.right(zero), _ => Tree.right(one)>
+      +Sigma<Age.says(age, n), _ => sides>
+
+# A Tx keeps the marks of the state right: applied to a state whose
+# marks are right, a valid Tx leaves one whose marks are right, whether
+# its body ran or failed. Every value that the body's run holds has
+# right marks: what a step gave, the state of each main that waits, each
+# contract's state as it is read from the tree and as it is put back,
+# and the body's own; and the keep at the Tx's end counts each new leaf
+# and node as it weighs. The empty state's marks are right. It is said
+# of one Tx: that every state of a chain is right, the fold of this law
+# over a block's Txs and over the blocks, is not said here. Else a Tx
+# could leave a value, or a count, that the next Tx's size denies.
+law tx_right:
+  for +net: tx.Net
+  for +book: vm.Vm
+  for +root: state.Tree
+  for +from: hash.Hash
+  for +next: hash.Hash
+  for +fees: word.U64
+  for +work: word.U64
+  for +size: word.U64
+  for +salt: word.U64
+  for +body: bytes.Bytes
+  for +link: word.Vec(hash.Hash, 32n)
+  for +name: hash.Hash
+  for +high: word.U64
+  for +kept: hash.Hash
+  for +left: vm.Vm
+  for +after: state.Tree
+  for +why: String
+  for +rest: Nat
+  -s: sign.Sign = sign.Sign{link}
+  -t: tx.Tx = tx.Tx{from, next, fees, work, size, salt, body, s, name}
+  -Out: Type = Result<&2, &2, String, exec.Land>
+  -land: exec.Land = exec.Land{left, after, why, rest}
+  -ran: Out = exec.Tx.apply(net, book, root, t, kept, high)
+  -lands: Type = {ran == Done{land} : Out}
+  (Tree.right(root) -> lands -> Tree.right(after))
+
+# The bounded walk of a state gives what the state weighs, if its marks
+# are right: the room left after the cells of its shape (SPEC.md,
+# section 5), exactly when they are no more than the room. A node
+# weighs the state that a Tx left by this walk (tx_grows): so the cells
+# that a Tx's size pays are the cells that the state grew by. Else a Tx
+# would leave more cells than it paid for.
+law state_size:
+  for +t: state.Tree
+  for +n: Nat
+  Tree.right(t) ->
+    {state.Tree.left(t, n) == nanobend.Nat.left(n, Tree.weight(t))
       : Maybe<&2, Nat>}
 
 # A run ends within its work: one that ends has left no more work than

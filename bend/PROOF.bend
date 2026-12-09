@@ -4623,9 +4623,6 @@ def Val.left.is(+v: nanobend.Val, +n: Nat) -> {
       %Nat.left.add(1n, n, y) : {all == _ : Room()}
       Maybe.bind.ext(nanobend.Nat.left(n, 1n), walk(a), take(y), ha)
 
-def laws.left_cells(v, n):
-  Val.left.is(v, n)
-
 # The work bound
 # --------------
 
@@ -7024,6 +7021,35 @@ def R.far.free(c: nanobend.Cell) -> R.free(Unit, nanobend.R.far(c)):
       R.pure.free(Unit, Unit{})
     case nanobend.CBorn{+at}:
       +h => R.far.go.free(at, h)
+
+# The far rule's step under the window: while fewer than WINDOW() cells
+# were born in its Tx, one step of the far rule (R.far) charges nothing
+# far and returns the Heat unchanged, whatever the cell. The Heat holds
+# the work left, so this says both: no far price, and the cells and the
+# hot pages as they were. A born cell's read is fresh there; and of a
+# bare sign and of a kept cell R.far is no step at all (a kept cell's
+# read counts KEPT_WORK where a value is entered, in Fun.call, not
+# here). It is said of one step. The law far_free (the same work left
+# as the run with both far prices at 0) is not stated, and not proved:
+# the client has no run with other prices.
+def R.far.fresh(c: nanobend.Cell, h: nanobend.Heat, few: Heat.near(h)) -> {
+  nanobend.R.far(c)(h) == nanobend.Has{Unit{}, h} : nanobend.Ran<Unit>
+}:
+  match c h:
+    case nanobend.CBare{} h:
+      {==}
+    case nanobend.CKept{n} h:
+      {==}
+    case nanobend.CBorn{+at} nanobend.Heat{+left, +cells, +hot, +paid, +mark}:
+      -R = nanobend.Ran<Unit>
+      -B = Bool
+      -heat = {nanobend.Heat{left, cells, hot, paid, mark} : nanobend.Heat}
+      -to = {nanobend.Has{Unit{}, heat} : R}
+      -fresh = Nat.is_lt(Nat.sub(cells, at), nanobend.WINDOW())
+      %Equal.sym(
+        B, fresh, True{}, Nat.sub.lt(cells, at, nanobend.WINDOW(), few)
+      ) : {nanobend.R.far.new(left, cells, hot, paid, mark, at, _) == to : R}
+      {==}
 
 # The stack's test and the mark's start move no hot page and bear no
 # cell; one of two steps makes no far read, if neither does.
@@ -69223,16 +69249,17 @@ def Val.right.cells(+v: nanobend.Val, +k: Nat, +hv: laws.Val.right(v)) -> {
         Val.right.cells(a, 1n+k, ha)
       )
 
-def laws.right_size(v):
-  hv => Equal.sym(
+# The cells of a value whose marks are right, counted by its cells
+# themselves (Val.cells), are its size.
+def Val.right.size(+v: nanobend.Val, hv: laws.Val.right(v)) -> {
+  nanobend.Val.cells(v) == nanobend.Val.size(v) : Nat
+}:
+  Equal.sym(
     Nat,
     cells(v, 0n),
     nanobend.Val.cells(v),
     Val.right.flat(v, Val.right.cells(v, 0n, hv))
   )
-
-def laws.kept_size(v):
-  Val.kept_size(v, 0n)
 
 # The walk of a kept value's word is the walk of the value's: a keep
 # leaves a bare sign bare, and a cell where one was.
@@ -69393,14 +69420,24 @@ def Val.right.kept(+v: nanobend.Val, +hv: laws.Val.right(v)) ->
       )
       (to, (Val.kept.sign(nanobend.Val.kept(a), ka, to), ka))
 
-def laws.right_kept(v):
-  hv => Val.right.kept(v, hv)
+# What a hand makes has right marks, if its parts have: its pair has no
+# count (nanobend's Val.pair has no cell yet; vm's is born).
+def Val.right.bare(
+  -a: nanobend.Val,
+  -b: nanobend.Val,
+  ha: laws.Val.right(a),
+  hb: laws.Val.right(b)
+) -> laws.Val.right(nanobend.Val.pair(a, b)):
+  (Unit{}, (ha, hb))
 
-def laws.right_pair(a, b):
-  ha => hb => (Unit{}, (ha, hb))
-
-def laws.right_born(at, a, b):
-  ha => hb => (Unit{}, (ha, hb))
+def Val.right.born(
+  -at: Nat,
+  -a: nanobend.Val,
+  -b: nanobend.Val,
+  ha: laws.Val.right(a),
+  hb: laws.Val.right(b)
+) -> laws.Val.right(vm.Val.pair(at, a, b)):
+  (Unit{}, (ha, hb))
 
 # A hash's value has right marks: three born pairs of numbers.
 def Val.right.hash(h: hash.Hash, +at: Nat) ->
@@ -69408,9 +69445,6 @@ def Val.right.hash(h: hash.Hash, +at: Nat) ->
   match h:
     case hash.Hash{a, b, c, d}:
       (Unit{}, (Unit{}, (Unit{}, (Unit{}, (Unit{}, (Unit{}, Unit{}))))))
-
-def laws.right_hash(h, at):
-  Val.right.hash(h, at)
 
 # A list of numbers, made by hand, has right marks: each of its signs is
 # bare over `$` or over a pair.
@@ -69421,12 +69455,6 @@ def Val.right.data(+numbs: List<&2, word.U64>, +at: Nat) ->
       ({==}, (Unit{}, Unit{}))
     case Con{n, rest}:
       ({==}, (Unit{}, (Unit{}, (Unit{}, Val.right.data(rest, at)))))
-
-def laws.right_data(numbs, at):
-  Val.right.data(numbs, at)
-
-def laws.right_arg(self, from, n, coin, stat, wait, at, rest):
-  hs => hr => (Unit{}, (hs, (Unit{}, (Val.right.hash(from, at), hr))))
 
 # The marks of a run
 # ------------------
@@ -70645,9 +70673,6 @@ def Fun.call.right(
     e
   )
 
-def laws.right_run(f, n, lays, code, arg, heat, gave, last):
-  ha => e => Fun.call.right(f, n, lays, code, arg, heat, gave, last, ha, e)
-
 def laws.left_size(v, n):
   -left = nanobend.Val.left(v, n)
   hv =>
@@ -70658,6 +70683,1620 @@ def laws.left_size(v, n):
       Val.right.flat(v, Val.right.cells(v, 0n, hv))
     ) : {left == nanobend.Nat.left(n, _) : Room()}
     Val.left.is(v, n)
+
+# The marks of a state
+# --------------------
+
+# The empty state's marks are right.
+def Tree.right.void() -> laws.Tree.right(state.Void{}):
+  Unit{}
+
+# An entry whose marks are right has the cells that it weighs.
+def Entry.right.size(e: state.Entry, he: laws.Entry.right(e)) -> {
+  state.Entry.size(e) == laws.Entry.weight(e) : Nat
+}:
+  match e:
+    case state.User{key, coin}:
+      {==}
+    case state.Cont{coin, main, +stat}:
+      -x = nanobend.Val.cells(stat)
+      %Val.right.size(stat, he) : {2n+x == 2n+_ : Nat}
+      {==}
+    case state.Busy{}:
+      {==}
+
+# So has its leaf.
+def Entry.right.leaf(+e: state.Entry, he: laws.Entry.right(e)) -> {
+  4n+state.Entry.size(e) == 4n+laws.Entry.weight(e) : Nat
+}:
+  -x = state.Entry.size(e)
+  %Entry.right.size(e, he) : {4n+x == 4n+_ : Nat}
+  {==}
+
+# A state whose marks are right has the cells that it weighs.
+def Tree.right.size(t: state.Tree, ht: laws.Tree.right(t)) -> {
+  state.Tree.size(t) == laws.Tree.weight(t) : Nat
+}:
+  match t:
+    case state.Void{}:
+      {==}
+    case state.Leaf{state.Old{k}, addr, body}:
+      (says, hb) = ht
+      says
+    case state.Leaf{state.New{}, addr, +body}:
+      (says, hb) = ht
+      Entry.right.leaf(body, hb)
+    case state.Node{state.Old{k}, bit, zero, one}:
+      (says, sides) = ht
+      says
+    case state.Node{state.New{}, bit, +zero, +one}:
+      (says, (hz, ho)) = ht
+      -x = state.Tree.size(zero)
+      -y = state.Tree.size(one)
+      -w = laws.Tree.weight(one)
+      %Tree.right.size(zero, hz) : {
+        2n+Nat.add(x, y) == 2n+Nat.add(_, w) : Nat
+      }
+      %Tree.right.size(one, ho) : {2n+Nat.add(x, y) == 2n+Nat.add(x, _) : Nat}
+      {==}
+
+# So has a node over two such states.
+def Tree.right.node(
+  +zero: state.Tree,
+  +one: state.Tree,
+  hz: laws.Tree.right(zero),
+  ho: laws.Tree.right(one)
+) -> {
+  2n+Nat.add(state.Tree.size(zero), state.Tree.size(one))
+  == 2n+Nat.add(laws.Tree.weight(zero), laws.Tree.weight(one))
+  : Nat
+}:
+  -x = state.Tree.size(zero)
+  -y = state.Tree.size(one)
+  -w = laws.Tree.weight(one)
+  %Tree.right.size(zero, hz) : {2n+Nat.add(x, y) == 2n+Nat.add(_, w) : Nat}
+  %Tree.right.size(one, ho) : {2n+Nat.add(x, y) == 2n+Nat.add(x, _) : Nat}
+  {==}
+
+# An entry kept has right marks, if it had.
+def Entry.right.kept(e: state.Entry, +he: laws.Entry.right(e)) ->
+  laws.Entry.right(state.Entry.kept(e)):
+  match e:
+    case state.User{key, coin}:
+      Unit{}
+    case state.Cont{coin, main, +stat}:
+      Val.right.kept(stat, he)
+    case state.Busy{}:
+      Unit{}
+
+# A state kept has right marks, if it had: the keep writes on each new
+# leaf and node the cells of the tree at it, which are what it weighs.
+def Tree.right.kept(t: state.Tree, +ht: laws.Tree.right(t)) ->
+  laws.Tree.right(state.Tree.kept(t)):
+  match t:
+    case state.Void{}:
+      Unit{}
+    case state.Leaf{state.Old{k}, addr, body}:
+      ht
+    case state.Leaf{state.New{}, addr, +body}:
+      (says, +hb) = ht
+      +kb = Entry.right.kept(body, hb)
+      (Entry.right.leaf(state.Entry.kept(body), kb), kb)
+    case state.Node{state.Old{k}, bit, zero, one}:
+      ht
+    case state.Node{state.New{}, bit, +zero, +one}:
+      (says, (+hz, +ho)) = ht
+      +kz = Tree.right.kept(zero, hz)
+      +ko = Tree.right.kept(one, ho)
+      (
+        Tree.right.node(state.Tree.kept(zero), state.Tree.kept(one), kz, ko),
+        (kz, ko)
+      )
+
+# The leaf that an address leads to in a state whose marks are right
+# has right marks.
+def Tree.right.near(t: state.Tree, +addr: hash.Hash, ht: laws.Tree.right(t)) ->
+  laws.Tree.right(state.Tree.near(t, addr)):
+  match t:
+    case state.Void{}:
+      Unit{}
+    case state.Leaf{k, a, b}:
+      ht
+    case state.Node{k, +bit, +zero, +one}:
+      (says, (hz, ho)) = ht
+      -P = {x => laws.Tree.right(x) : state.Tree -> Data}
+      Bool.if_both(
+        state.Tree,
+        hash.Hash.bit(addr, bit),
+        u => state.Tree.near(one, addr),
+        u => state.Tree.near(zero, addr),
+        P,
+        Tree.right.near(one, addr, ho),
+        Tree.right.near(zero, addr, hz)
+      )
+
+# What is got at an address has right marks, if there is an entry.
+def Got.right(at: Maybe<&2, state.Entry>) -> Data:
+  match at:
+    case None{}:
+      Unit
+    case Some{e}:
+      laws.Entry.right(e)
+
+def Tree.right.if(-body: state.Entry, same: Bool, hb: laws.Entry.right(body)) ->
+  Got.right(state.Tree.get.if(body, same)):
+  match same:
+    case True{}:
+      hb
+    case False{}:
+      Unit{}
+
+def Tree.right.go(
+  leaf: state.Tree, +addr: hash.Hash, hl: laws.Tree.right(leaf)
+) ->
+  Got.right(state.Tree.get.go(leaf, addr)):
+  match leaf:
+    case state.Void{}:
+      Unit{}
+    case state.Leaf{k, +a, b}:
+      (says, hb) = hl
+      Tree.right.if(b, hash.Hash.same(a, addr), hb)
+    case state.Node{k, bit, zero, one}:
+      Unit{}
+
+# What a state whose marks are right holds at an address has right
+# marks.
+def Tree.right.get(+t: state.Tree, +addr: hash.Hash, ht: laws.Tree.right(t)) ->
+  Got.right(state.State.get(t, addr)):
+  Tree.right.go(state.Tree.near(t, addr), addr, Tree.right.near(t, addr, ht))
+
+# A new leaf beside a tree, under a new node: its marks are right, if
+# the tree's and the entry's are.
+def Tree.right.new(
+  -whole: state.Tree,
+  -split: Nat,
+  -addr: hash.Hash,
+  -body: state.Entry,
+  side: Bool,
+  hw: laws.Tree.right(whole),
+  hb: laws.Entry.right(body)
+) -> laws.Tree.right(
+  state.Tree.set.new(
+    whole, split, state.Leaf{state.New{}, addr, body}, side
+  )
+):
+  match side:
+    case True{}:
+      (Unit{}, (hw, (Unit{}, hb)))
+    case False{}:
+      (Unit{}, ((Unit{}, hb), hw))
+
+# A new leaf put where a tree was: in the place of its leaf, or beside
+# the tree.
+def Tree.right.end(
+  whole: state.Tree,
+  +split: Nat,
+  +addr: hash.Hash,
+  -body: state.Entry,
+  same: Bool,
+  hw: laws.Tree.right(whole),
+  hb: laws.Entry.right(body)
+) -> laws.Tree.right(state.Tree.set.end(whole, split, addr, body, same)):
+  match whole same:
+    case state.Void{} same:
+      Tree.right.new(
+        state.Void{}, split, addr, body, hash.Hash.bit(addr, split), hw, hb
+      )
+    case state.Leaf{k, a, b} True{}:
+      (Unit{}, hb)
+    case state.Leaf{k, a, b} False{}:
+      Tree.right.new(
+        state.Leaf{k, a, b},
+        split,
+        addr,
+        body,
+        hash.Hash.bit(addr, split),
+        hw,
+        hb
+      )
+    case state.Node{k, bit, zero, one} same:
+      Tree.right.new(
+        state.Node{k, bit, zero, one},
+        split,
+        addr,
+        body,
+        hash.Hash.bit(addr, split),
+        hw,
+        hb
+      )
+
+# A set at a node: into the side of the address, under the node made
+# new; or the new leaf beside the node.
+def Tree.right.at(
+  +kept: state.Age,
+  +bit: Nat,
+  +zero: state.Tree,
+  +one: state.Tree,
+  +split: Nat,
+  +addr: hash.Hash,
+  -body: state.Entry,
+  -in_zero: Unit -> state.Tree,
+  -in_one: Unit -> state.Tree,
+  below: Bool,
+  side: Bool,
+  hn: laws.Tree.right(state.Node{kept, bit, zero, one}),
+  hb: laws.Entry.right(body),
+  hz: laws.Tree.right(in_zero(Unit{})),
+  ho: laws.Tree.right(in_one(Unit{}))
+) -> laws.Tree.right(
+  state.Tree.set.if(
+    kept, bit, zero, one, split, addr, body, in_zero, in_one, below, side
+  )
+):
+  match below side:
+    case True{} True{}:
+      (says, (rz, ro)) = hn
+      (Unit{}, (rz, ho))
+    case True{} False{}:
+      (says, (rz, ro)) = hn
+      (Unit{}, (hz, ro))
+    case False{} side:
+      Tree.right.end(
+        state.Node{kept, bit, zero, one},
+        split,
+        addr,
+        body,
+        Nat.is_eq(split, 256n),
+        hn,
+        hb
+      )
+
+# A set keeps the marks of a state right, if the marks of the entry that
+# it puts are right: the leaf and the nodes that it makes are new, and
+# what it leaves is as it was.
+def Tree.right.set(
+  t: state.Tree,
+  +split: Nat,
+  +addr: hash.Hash,
+  +body: state.Entry,
+  +ht: laws.Tree.right(t),
+  +hb: laws.Entry.right(body)
+) -> laws.Tree.right(state.Tree.set(t, split, addr, body)):
+  match t:
+    case state.Void{}:
+      (Unit{}, hb)
+    case state.Leaf{+k, +a, +b}:
+      Tree.right.end(
+        state.Leaf{k, a, b}, split, addr, body, Nat.is_eq(split, 256n), ht, hb
+      )
+    case state.Node{+k, +bit, +zero, +one}:
+      (says, (+rz, +ro)) = ht
+      Tree.right.at(
+        k,
+        bit,
+        zero,
+        one,
+        split,
+        addr,
+        body,
+        u => state.Tree.set(zero, split, addr, body),
+        u => state.Tree.set(one, split, addr, body),
+        Nat.is_lt(bit, split),
+        hash.Hash.bit(addr, bit),
+        ht,
+        hb,
+        Tree.right.set(zero, split, addr, body, rz, hb),
+        Tree.right.set(one, split, addr, body, ro, hb)
+      )
+
+# So does State.set.
+def Tree.right.put(
+  +t: state.Tree,
+  +addr: hash.Hash,
+  +body: state.Entry,
+  +ht: laws.Tree.right(t),
+  +hb: laws.Entry.right(body)
+) -> laws.Tree.right(state.State.set(t, addr, body)):
+  Tree.right.set(
+    t,
+    state.State.set.go(state.Tree.near(t, addr), addr),
+    addr,
+    body,
+    ht,
+    hb
+  )
+
+# The marks of a body's run
+# -------------------------
+
+# The state of each main that waits has right marks.
+def Calls.right(w: List<&2, exec.Call>) -> Data:
+  match w:
+    case Nil{}:
+      Unit
+    case exec.Call{self, from, n, coin, +stat} <> +rest:
+      +Sigma<laws.Val.right(stat), _ => Calls.right(rest)>
+
+# What a run holds has right marks: its state, the state of each main
+# that waits, and what its last step gave.
+def Exec.right(e: exec.Exec) -> Data:
+  match e:
+    case exec.Exec{book, +root, high, heat, code, +wait, main, +gave, sent, m}:
+      -held = +Sigma<Calls.right(wait), _ => laws.Val.right(gave)>
+      +Sigma<laws.Tree.right(root), _ => held>
+
+# So has what the run that r ended with holds, if it did.
+def Exec.rights(r: Exec.Out()) -> Data:
+  match r:
+    case Fail{w}:
+      Unit
+    case Done{x}:
+      Exec.right(x)
+
+# If a step gave a run that holds right marks, and so does the next from
+# any such run, so do the two.
+def Exec.bind_rights(m: Exec.Out(), -f: exec.Exec -> Exec.Out()) -> (
+  Exec.rights(m) ->
+  (@x: exec.Exec -> Exec.right(x) -> Exec.rights(f(x))) ->
+  Exec.rights(Exec.then(m, f))
+):
+  match m:
+    case Fail{w}:
+      a => h => Unit{}
+    case Done{x}:
+      a => h => h(x)(a)
+
+# The step that gives x or fails; and the one that fails or gives x.
+def Exec.must_rights(-x: exec.Exec, ok: Bool, -why: String) -> (
+  Exec.right(x) ->
+  Exec.rights(exec.Exec.must(x, ok, why))
+):
+  match ok:
+    case False{}:
+      a => Unit{}
+    case True{}:
+      a => a
+
+def Exec.fail_rights(c: Bool, -w: String, -x: exec.Exec) -> (
+  Exec.right(x) ->
+  Exec.rights(Bool.pick(Exec.Out(), c, Fail{w}, Done{x}))
+):
+  match c:
+    case True{}:
+      a => Unit{}
+    case False{}:
+      a => a
+
+# A failure's why, said again.
+def Exec.why_rights(-what: String, r: Exec.Out()) -> (
+  Exec.rights(r) ->
+  Exec.rights(exec.Exec.why(what, r))
+):
+  match r:
+    case Fail{w}:
+      a => Unit{}
+    case Done{e}:
+      a => a
+
+# What a run holds, read off it.
+def Exec.gave_right(e: exec.Exec, a: Exec.right(e)) ->
+  laws.Val.right(exec.Exec.gave(e)):
+  match e:
+    case exec.Exec{_, _, _, _, _, _, _, _, _, _}:
+      (ht, (hw, hg)) = a
+      hg
+
+def Exec.calls_right(e: exec.Exec, a: Exec.right(e)) ->
+  Calls.right(exec.Exec.calls(e)):
+  match e:
+    case exec.Exec{_, _, _, _, _, _, _, _, _, _}:
+      (ht, (hw, hg)) = a
+      hw
+
+def Exec.got_right(e: exec.Exec, +addr: hash.Hash, a: Exec.right(e)) ->
+  Got.right(state.State.get(exec.Exec.tree(e), addr)):
+  match e:
+    case exec.Exec{book, +root, high, heat, code, wait, main, gave, sent, met}:
+      (ht, held) = a
+      Tree.right.get(root, addr, ht)
+
+# The steps that leave the state, the mains and what was given: the
+# birth of cells by hand, a walk of the state, a call's price and end.
+def Exec.born_right(e: exec.Exec, -more: Nat) -> (
+  Exec.right(e) ->
+  Exec.right(exec.Exec.born(e, more))
+):
+  match e:
+    case exec.Exec{_, _, _, _, _, _, _, _, _, _}:
+      a => a
+
+def Exec.get_right(e: exec.Exec, -addr: hash.Hash) -> (
+  Exec.right(e) ->
+  Exec.right(exec.Exec.get(e, addr))
+):
+  match e:
+    case exec.Exec{_, _, _, _, _, _, _, _, _, _}:
+      a => a
+
+def Exec.call_paid_right(e: exec.Exec) -> (
+  Exec.right(e) ->
+  Exec.right(exec.Exec.call.paid(e))
+):
+  match e:
+    case exec.Exec{_, _, _, _, _, _, _, _, _, _}:
+      a => a
+
+def Exec.call_end_right(e: exec.Exec) -> (
+  Exec.right(e) ->
+  Exec.right(exec.Exec.call.end(e))
+):
+  match e:
+    case exec.Exec{_, _, _, _, _, _, _, _, _, _}:
+      a => a
+
+def Exec.defn_put_right(e: exec.Exec, -book: vm.Vm, -more: Nat) -> (
+  Exec.right(e) ->
+  Exec.right(exec.Exec.defn.put(e, book, more))
+):
+  match e:
+    case exec.Exec{_, _, _, _, _, _, _, _, _, _}:
+      a => a
+
+# Paying work.
+def Exec.pay_rights(e: exec.Exec, +work: Nat) -> (
+  Exec.right(e) ->
+  Exec.rights(exec.Exec.pay(e, work))
+):
+  match e:
+    case exec.Exec{book, root, high, +heat, code, wait, main, gave, sent, met}:
+      +left = nanobend.Heat.left(heat)
+      -rest = exec.Heat.work(heat, Nat.sub(left, work))
+      -E = exec.Exec
+      -x = {
+        exec.Exec{book, root, high, rest, code, wait, main, gave, sent, met} : E
+      }
+      a => Exec.must_rights(x, Nat.is_le(work, left), "out of work")(a)
+
+def Exec.pay_many_rights(+e: exec.Exec, +price: Nat, +many: Nat) -> (
+  Exec.right(e) ->
+  Exec.rights(exec.Exec.pay.many(e, price, many))
+):
+  -O = Exec.Out()
+  +work = Nat.mul(many, price)
+  -pay = {u => exec.Exec.pay(e, work) : Unit -> O}
+  -not = {u => Fail{"out of work"} : Unit -> O}
+  -P = {r => Exec.rights(r) : O -> Data}
+  +c = Nat.is_le(many, Nat.div(exec.Exec.work(e), price))
+  a => Bool.if_both(O, c, pay, not, P, Exec.pay_rights(e, work)(a), Unit{})
+
+# What a step gives, if its marks are right.
+def Exec.give_right(
+  e: exec.Exec, -v: nanobend.Val, a: Exec.right(e), hv: laws.Val.right(v)
+) -> Exec.right(exec.Exec.give(e, v)):
+  match e:
+    case exec.Exec{_, _, _, _, _, _, _, _, _, _}:
+      (ht, (hw, hg)) = a
+      (ht, (hw, hv))
+
+# The mains that wait, if the state of each has right marks.
+def Exec.wait_right(
+  e: exec.Exec,
+  -wait: List<&2, exec.Call>,
+  a: Exec.right(e),
+  hc: Calls.right(wait)
+) -> Exec.right(exec.Exec.wait(e, wait)):
+  match e:
+    case exec.Exec{_, _, _, _, _, _, _, _, _, _}:
+      (ht, (hw, hg)) = a
+      (ht, (hc, hg))
+
+# An entry put in the state, if its marks are right (Tree.right.put).
+def Exec.put_right(
+  e: exec.Exec,
+  +addr: hash.Hash,
+  +entry: state.Entry,
+  a: Exec.right(e),
+  +hb: laws.Entry.right(entry)
+) -> Exec.right(exec.Exec.put(e, addr, entry)):
+  match e:
+    case exec.Exec{book, +root, high, heat, code, wait, main, gave, sent, met}:
+      (+ht, held) = a
+      (Tree.right.put(root, addr, entry, ht, hb), held)
+
+# An action's answer: a list of numbers that a hand makes.
+def Exec.answer_right(
+  e: exec.Exec, +numbs: List<&2, word.U64>, a: Exec.right(e)
+) -> Exec.right(exec.Exec.answer(e, numbs)):
+  match e:
+    case exec.Exec{book, root, high, +heat, code, wait, main, gave, sent, met}:
+      (ht, (hw, hg)) = a
+      (ht, (hw, Val.right.data(numbs, nanobend.Heat.cells(heat))))
+
+# A function's run on a value whose marks are right: what it gives has
+# right marks (Fun.call.right).
+def Exec.run_go_rights(
+  e: exec.Exec,
+  r: Result<&2, &2, String, nanobend.Run>,
+  hr: @g: nanobend.Val -> @l: nanobend.Heat ->
+    {r == Done{nanobend.Run{g, l}} : laws.Ran()} -> laws.Val.right(g),
+  a: Exec.right(e)
+) -> Exec.rights(exec.Exec.run.go(e, r)):
+  match e r:
+    case exec.Exec{_, _, _, _, _, _, _, _, _, _} Fail{w}:
+      Unit{}
+    case exec.Exec{_, _, _, _, _, _, _, _, _, _} Done{nanobend.Run{g, l}}:
+      (ht, (hw, hg)) = a
+      (ht, (hw, hr(g)(l)({==})))
+
+def Exec.run_rights(
+  +e: exec.Exec,
+  +fun: nanobend.Fun,
+  +key: U32,
+  +arg: nanobend.Val
+) -> (
+  Exec.right(e) ->
+  laws.Val.right(arg) ->
+  Exec.rights(exec.Exec.run(e, fun, key, arg))
+):
+  +code = exec.Exec.codes(e)
+  +c = word.Tab.get(nanobend.Coded, nanobend.Coded.none(), code, key)
+  +lain = nanobend.Coded.lain(c)
+  +lays = nanobend.Coded.lays(c)
+  +heat = exec.Exec.heat(e)
+  a => ha => Exec.run_go_rights(
+    e,
+    nanobend.Fun.call(fun, lain, lays, code, arg, heat),
+    g => l => eq =>
+      Fun.call.right(fun, lain, lays, code, arg, heat, g, l, ha, eq),
+    a
+  )
+
+# The reaching of a file's code.
+def Exec.code_end_rights(e: exec.Exec, r: Maybe<&2, vm.Reach>) -> (
+  Exec.right(e) ->
+  Exec.rights(exec.Exec.code.end(e, r))
+):
+  match e r:
+    case exec.Exec{_, _, _, _, _, _, _, _, _, _} None{}:
+      a => Unit{}
+    case exec.Exec{_, _, _, _, _, _, _, _, _, _} Some{vm.Reach{book, work}}:
+      a => a
+
+def Exec.code_rights(e: exec.Exec, +k: U32) -> (
+  Exec.right(e) ->
+  Exec.rights(exec.Exec.code(e, k))
+):
+  match e:
+    case exec.Exec{+book, root, high, +heat, code, wait, f, g, s, m}:
+      -E = exec.Exec
+      +work = nanobend.Heat.left(heat)
+      x = {exec.Exec{book, root, high, heat, code, wait, f, g, s, m} : E}
+      a => Exec.code_end_rights(x, vm.Vm.reach(book, [k], work))(a)
+
+def Exec.call_reach_rights(+e: exec.Exec, wait: List<&2, exec.Call>) -> (
+  Exec.right(e) ->
+  Exec.rights(exec.Exec.call.reach(e, wait))
+):
+  match wait:
+    case Nil{}:
+      a => a
+    case exec.Call{self, from, word.U64{k, m}, coin, stat} <> Nil{}:
+      a => a
+    case exec.Call{self, from, word.U64{k, m}, coin, stat} <> d <> rest:
+      Exec.code_rights(e, k)
+
+# The argument of the main that waits last has right marks: the pairs
+# that a hand bears over its contract's state and what the last step
+# gave.
+def Calls.arg_right(
+  wait: List<&2, exec.Call>,
+  +at: Nat,
+  -rest: nanobend.Val,
+  hw: Calls.right(wait),
+  hr: laws.Val.right(rest)
+) -> laws.Val.right(exec.Call.arg(wait, at, rest)):
+  match wait:
+    case Nil{}:
+      Unit{}
+    case exec.Call{self, from, n, coin, stat} <> more:
+      (hs, hm) = hw
+      (Unit{}, (hs, (Unit{}, (Val.right.hash(from, at), hr))))
+
+def Exec.arg_right(e: exec.Exec, a: Exec.right(e)) ->
+  laws.Val.right(exec.Exec.call.arg(e)):
+  match e:
+    case exec.Exec{book, root, high, +heat, code, wait, main, gave, sent, met}:
+      (ht, (hw, hg)) = a
+      +at = nanobend.Heat.cells(heat)
+      -v = vm.Val.pair(3n+at, nanobend.VNum{high}, gave)
+      Calls.arg_right(
+        wait,
+        at,
+        vm.Val.pair(4n+at, nanobend.VNum{sent}, v),
+        hw,
+        (Unit{}, (Unit{}, (Unit{}, (Unit{}, hg))))
+      )
+
+# The call of the main that waits last.
+def Exec.call_rights(+e: exec.Exec) -> (
+  Exec.right(e) ->
+  Exec.rights(exec.Exec.call(e))
+):
+  -E = exec.Exec
+  -O = Exec.Out()
+  -end = {x => Result.pure(&2, &2, String, E, exec.Exec.call.end(x)) : E -> O}
+  -go = {x => Exec.then(exec.Exec.call.go(x), end) : E -> O}
+  -cr = {x => exec.Exec.call.reach(x, exec.Exec.calls(x)) : E -> O}
+  -rc = {x => Exec.then(cr(exec.Exec.call.paid(x)), go) : E -> O}
+  +work = exec.Exec.call.work(e)
+  a => Exec.bind_rights(exec.Exec.pay(e, work), rc)(
+    Exec.pay_rights(e, work)(a)
+  )(
+    +w => b =>
+    +x = exec.Exec.call.paid(w)
+    Exec.bind_rights(exec.Exec.call.reach(x, exec.Exec.calls(x)), go)(
+      Exec.call_reach_rights(x, exec.Exec.calls(x))(
+        Exec.call_paid_right(w)(b)
+      )
+    )(
+      +y => +c =>
+      +w = exec.Exec.born(y, exec.CALL_CELLS())
+      Exec.bind_rights(exec.Exec.call.go(y), end)(
+        Exec.run_rights(
+          w,
+          exec.Exec.call.code(y),
+          exec.Exec.call.key(y),
+          exec.Exec.call.arg(y)
+        )(
+          Exec.born_right(y, exec.CALL_CELLS())(c)
+        )(
+          Exec.arg_right(y, c)
+        )
+      )(
+        z => d => Exec.call_end_right(z)(d)
+      )
+    )
+  )
+
+# Defn: a file kept or not; its answer is a number.
+def Exec.defn_end_rights(
+  +e: exec.Exec,
+  +many: Nat,
+  kept: Result<&2, &2, String, vm.Vm>
+) -> (
+  Exec.right(e) ->
+  Exec.rights(exec.Exec.defn.end(e, many, kept))
+):
+  match kept:
+    case Fail{w}:
+      a => Unit{}
+    case Done{+b}:
+      +was = exec.Exec.book(e)
+      +more = vm.Defn.cells(many, was, vm.Vm.book(b))
+      +from = word.U64.from_u32(nanobend.Book.size(was))
+      a => Exec.answer_right(
+        exec.Exec.defn.put(e, b, more),
+        [from],
+        Exec.defn_put_right(e, b, more)(a)
+      )
+
+def Exec.defn_go_rights(
+  e: exec.Exec,
+  numbs: List<&2, word.U64>,
+  +many: Nat
+) -> (
+  Exec.right(e) ->
+  Exec.rights(exec.Exec.defn.go(e, numbs, many))
+):
+  match e:
+    case exec.Exec{+book, +root, +high, +work, +code, +wait, +f, +g, +s, +m}:
+      -E = exec.Exec
+      +x = {exec.Exec{book, root, high, work, code, wait, f, g, s, m} : E}
+      text = exec.Bytes.text(exec.Data.bytes(numbs, bytes.BNil{}))
+      Exec.defn_end_rights(x, many, vm.Vm.keep(book, text))
+
+def Exec.defn_rights(+e: exec.Exec, code: nanobend.Val) -> (
+  Exec.right(e) ->
+  Exec.rights(exec.Exec.defn(e, code))
+):
+  -E = exec.Exec
+  -O = Exec.Out()
+  +numbs = exec.Data.numbs(code)
+  +many = List.length(&2, word.U64, numbs)
+  -go = {x => exec.Exec.defn.go(x, numbs, many) : E -> O}
+  +each = Nat.mul(8n, nanobend.REACH_BYTE())
+  -rest = {x => Exec.then(exec.Exec.pay.many(x, each, many), go) : E -> O}
+  +work = nanobend.REACH_WORK()
+  a => Exec.bind_rights(exec.Exec.pay(e, work), rest)(
+    Exec.pay_rights(e, work)(a)
+  )(
+    +x => b => Exec.bind_rights(exec.Exec.pay.many(x, each, many), go)(
+      Exec.pay_many_rights(x, each, many)(b)
+    )(
+      y => c => Exec.defn_go_rights(y, numbs, many)(c)
+    )
+  )
+
+# Hash: its answer is four numbers.
+def Exec.hash_rights(+e: exec.Exec, data: nanobend.Val) -> (
+  Exec.right(e) ->
+  Exec.rights(exec.Exec.hash(e, data))
+):
+  -E = exec.Exec
+  -O = Exec.Out()
+  +numbs = exec.Data.numbs(data)
+  +many = List.length(&2, word.U64, numbs)
+  +h = exec.Hash.numbs(hash.Hash.of(exec.Data.bytes(numbs, bytes.BNil{})))
+  -gv = {x => Result.pure(&2, &2, String, E, exec.Exec.answer(x, h)) : E -> O}
+  +each = exec.WORK_HASH()
+  a => Exec.bind_rights(exec.Exec.pay.many(e, each, many), gv)(
+    Exec.pay_many_rights(e, each, many)(a)
+  )(
+    x => b => Exec.answer_right(x, h, b)
+  )
+
+# The parts of a value whose marks are right have right marks.
+def Vals.right(vs: List<&2, nanobend.Val>) -> Data:
+  match vs:
+    case Nil{}:
+      Unit
+    case +v <> +rest:
+      +Sigma<laws.Val.right(v), _ => Vals.right(rest)>
+
+def Vals.right.parts(n: Nat, v: nanobend.Val, hv: laws.Val.right(v)) ->
+  Vals.right(exec.Val.parts(n, v)):
+  match n v:
+    case 0n v:
+      (hv, Unit{})
+    case 1n+p nanobend.VOne{}:
+      (Unit{}, Unit{})
+    case 1n+p nanobend.VNum{k}:
+      (Unit{}, Unit{})
+    case 1n+p nanobend.VTup{c, a, b}:
+      (says, (ha, hb)) = hv
+      (ha, Vals.right.parts(p, b, hb))
+    case 1n+p nanobend.VInj{c, x, a}:
+      (hv, Unit{})
+
+# Inst: the init's run gives the contract's first state, which is put
+# at its address.
+def Exec.inst_end_right(
+  +e: exec.Exec, +addr: hash.Hash, +coin: word.U64, +main: word.U64
+) -> (
+  Exec.right(e) ->
+  Exec.right(exec.Exec.inst.end(e, addr, coin, main))
+):
+  +st = {state.Cont{coin, main, exec.Exec.gave(e)} : state.Entry}
+  +a => Exec.answer_right(
+    exec.Exec.put(e, addr, st),
+    exec.Hash.numbs(addr),
+    Exec.put_right(e, addr, st, a, Exec.gave_right(e, a))
+  )
+
+def Exec.inst_go_rights(
+  +e: exec.Exec,
+  +main: word.U64,
+  +init: word.U64,
+  salt: word.U64,
+  +argm: nanobend.Val
+) -> (
+  Exec.right(e) ->
+  laws.Val.right(argm) ->
+  Exec.rights(exec.Exec.inst.go(e, main, init, salt, argm))
+):
+  -E = exec.Exec
+  -O = Exec.Out()
+  +bk = exec.Exec.book(e)
+  +size = word.U64.from_u32(nanobend.Book.size(bk))
+  +known = word.U64.is_lt(main, size) && word.U64.is_lt(init, size)
+  +d = nanobend.Book.def(bk, word.U64.lo(init))
+  stat = vm.Def.main(bk, nanobend.Book.def(bk, word.U64.lo(main)))
+  +fits = exec.Exec.inst.fits(bk, d, stat)
+  +addr = hash.Hash.with(exec.Exec.self(e), salt)
+  +at = state.State.get(exec.Exec.tree(e), addr)
+  +free = exec.Exec.inst.free(at)
+  +w1 = {"Inst: the Book has no such entry" : String}
+  +w2 = {"Inst: not a main and the init of its state" : String}
+  +w3 = {"Inst: the address is taken" : String}
+  +c = exec.Exec.inst.coin(at)
+  -end = {x => exec.Exec.inst.end(x, addr, c, main) : E -> E}
+  -f5 = {x => Result.pure(&2, &2, String, E, end(x)) : E -> O}
+  -run = {
+    x => exec.Exec.run(x, nanobend.Def.fun(d), word.U64.lo(init), argm) : E -> O
+  }
+  -f4 = {x => Exec.then(exec.Exec.why("Inst: ", run(x)), f5) : E -> O}
+  -cd = {x => exec.Exec.code(x, word.U64.lo(init)) : E -> O}
+  -fc = {x => Exec.then(exec.Exec.why("Inst: ", cd(x)), f4) : E -> O}
+  -f3 = {x => Exec.then(exec.Exec.must(x, free, w3), fc) : E -> O}
+  -f2 = {x => Exec.then(exec.Exec.must(x, fits, w2), f3) : E -> O}
+  -gt = {x => exec.Exec.get(x, addr) : E -> E}
+  -f1 = {x => Exec.then(exec.Exec.must(gt(x), known, w1), f2) : E -> O}
+  +cost = exec.WORK_INST()
+  a => ha => Exec.bind_rights(exec.Exec.pay(e, cost), f1)(
+    Exec.pay_rights(e, cost)(a)
+  )(
+    +x0 => b0 =>
+    +x1 = exec.Exec.get(x0, addr)
+    Exec.bind_rights(exec.Exec.must(x1, known, w1), f2)(
+      Exec.must_rights(x1, known, w1)(Exec.get_right(x0, addr)(b0))
+    )(
+      x2 => b2 => Exec.bind_rights(exec.Exec.must(x2, fits, w2), f3)(
+        Exec.must_rights(x2, fits, w2)(b2)
+      )(
+        x3 => b3 => Exec.bind_rights(exec.Exec.must(x3, free, w3), fc)(
+          Exec.must_rights(x3, free, w3)(b3)
+        )(
+          +xc => bc =>
+          +rc = exec.Exec.code(xc, word.U64.lo(init))
+          Exec.bind_rights(exec.Exec.why("Inst: ", rc), f4)(
+            Exec.why_rights("Inst: ", rc)(
+              Exec.code_rights(xc, word.U64.lo(init))(bc)
+            )
+          )(
+            +x4 => b4 =>
+            +r = exec.Exec.run(x4, nanobend.Def.fun(d), word.U64.lo(init), argm)
+            Exec.bind_rights(exec.Exec.why("Inst: ", r), f5)(
+              Exec.why_rights("Inst: ", r)(
+                Exec.run_rights(
+                  x4, nanobend.Def.fun(d), word.U64.lo(init), argm
+                )(b4)(ha)
+              )
+            )(
+              +x5 => b5 => Exec.inst_end_right(x5, addr, c, main)(b5)
+            )
+          )
+        )
+      )
+    )
+  )
+
+def Exec.inst_of_rights(
+  +e: exec.Exec,
+  parts: List<&2, nanobend.Val>,
+  a: Exec.right(e),
+  hp: Vals.right(parts)
+) -> Exec.rights(exec.Exec.inst.of(e, parts)):
+  match parts:
+    case Nil{}:
+      Unit{}
+    case m <> Nil{}:
+      Unit{}
+    case m <> i <> Nil{}:
+      Unit{}
+    case m <> i <> t <> Nil{}:
+      Unit{}
+    case m <> i <> t <> g <> Nil{}:
+      (hm, (hi, (ht, (hg, u)))) = hp
+      +main = nanobend.Val.numb(m)
+      +init = nanobend.Val.numb(i)
+      Exec.inst_go_rights(e, main, init, nanobend.Val.numb(t), g)(a)(hg)
+    case m <> i <> t <> g <> x <> y:
+      Unit{}
+
+# Send: the coin taken from the sender, and given.
+def Exec.from_right(self: Maybe<&2, state.Entry>, +coin: word.U64) ->
+  Got.right(exec.Exec.send.from(self, coin)):
+  match self:
+    case None{}:
+      Unit{}
+    case Some{state.User{key, +have}}:
+      -M = Maybe<&2, state.Entry>
+      -P = {m => Got.right(m) : M -> Data}
+      -left = {Some{state.User{key, word.U64.sub(have, coin)}} : M}
+      Bool.pick_both(
+        M, word.U64.is_lt(have, coin), None{}, left, P, Unit{}, Unit{}
+      )
+    case Some{state.Cont{c, m, s}}:
+      Unit{}
+    case Some{state.Busy{}}:
+      Unit{}
+
+def Exec.send_put_rights(
+  +e: exec.Exec, +self: hash.Hash, left: Maybe<&2, state.Entry>
+) -> (
+  Exec.right(e) ->
+  Got.right(left) ->
+  Exec.rights(exec.Exec.send.put(e, self, left))
+):
+  match left:
+    case None{}:
+      a => h => Unit{}
+    case Some{+l}:
+      a => +h => Exec.put_right(e, self, l, a, h)
+
+def Exec.take_rights(
+  +e: exec.Exec,
+  +coin: word.U64,
+  wait: List<&2, exec.Call>
+) -> (
+  Exec.right(e) ->
+  Calls.right(wait) ->
+  Exec.rights(exec.Exec.send.take.go(e, coin, wait))
+):
+  match wait:
+    case Nil{}:
+      a => hw => Unit{}
+    case exec.Call{+self, from, k, have, stat} <> Nil{}:
+      +at = state.State.get(exec.Exec.tree(e), self)
+      a => hw => Exec.send_put_rights(
+        exec.Exec.get(e, self), self, exec.Exec.send.from(at, coin)
+      )(
+        Exec.get_right(e, self)(a)
+      )(
+        Exec.from_right(at, coin)
+      )
+    case exec.Call{self, from, k, +have, stat} <> d <> rest:
+      -L = List<&2, exec.Call>
+      -left = word.U64.sub(have, coin)
+      -w = {exec.Call{self, from, k, left, stat} <> d <> rest : L}
+      -x = exec.Exec.wait(e, w)
+      a => hw => Exec.fail_rights(
+        word.U64.is_lt(have, coin), "Send: not enough coin", x
+      )(Exec.wait_right(e, w, a, hw))
+
+# A contract is entered: its main waits last from now, with the state
+# that the tree held, and is called next with the argm.
+def Exec.into_right(
+  e: exec.Exec,
+  -coin: word.U64,
+  -argm: nanobend.Val,
+  -self: hash.Hash,
+  -from: hash.Hash,
+  -n: word.U64,
+  -have: word.U64,
+  -stat: nanobend.Val,
+  a: Exec.right(e),
+  ha: laws.Val.right(argm),
+  hs: laws.Val.right(stat)
+) -> Exec.right(
+  exec.Exec.send.into(e, coin, argm, exec.Call{self, from, n, have, stat})
+):
+  match e:
+    case exec.Exec{_, _, _, _, _, _, _, _, _, _}:
+      (ht, (hw, hg)) = a
+      (ht, ((hs, hw), ha))
+
+def Exec.send_give_rights(
+  +e: exec.Exec,
+  +addr: hash.Hash,
+  +coin: word.U64,
+  -argm: nanobend.Val,
+  to: Maybe<&2, state.Entry>
+) -> (
+  Exec.right(e) ->
+  laws.Val.right(argm) ->
+  Got.right(to) ->
+  Exec.rights(exec.Exec.send.give(e, addr, coin, argm, to))
+):
+  match to:
+    case None{}:
+      +u = {state.User{addr, coin} : state.Entry}
+      a => ha => ht => Exec.answer_right(
+        exec.Exec.put(e, addr, u), Nil{}, Exec.put_right(e, addr, u, a, Unit{})
+      )
+    case Some{state.User{+key, +have}}:
+      +u = {state.User{key, word.U64.add(have, coin)} : state.Entry}
+      a => ha => ht => Exec.answer_right(
+        exec.Exec.put(e, addr, u), Nil{}, Exec.put_right(e, addr, u, a, Unit{})
+      )
+    case Some{state.Cont{have, n, stat}}:
+      a => ha => hs => Exec.into_right(
+        exec.Exec.take(e, addr),
+        coin,
+        argm,
+        addr,
+        exec.Exec.self(e),
+        n,
+        word.U64.add(have, coin),
+        stat,
+        Exec.put_right(e, addr, state.Busy{}, a, Unit{}),
+        ha,
+        hs
+      )
+    case Some{state.Busy{}}:
+      a => ha => ht => Unit{}
+
+def Exec.to_rights(
+  +e: exec.Exec, +addr: hash.Hash, +coin: word.U64, -argm: nanobend.Val
+) -> (
+  Exec.right(e) ->
+  laws.Val.right(argm) ->
+  Exec.rights(exec.Exec.send.to(e, addr, coin, argm))
+):
+  +a => ha => Exec.send_give_rights(
+    exec.Exec.get(e, addr),
+    addr,
+    coin,
+    argm,
+    state.State.get(exec.Exec.tree(e), addr)
+  )(
+    Exec.get_right(e, addr)(a)
+  )(ha)(
+    Exec.got_right(e, addr, a)
+  )
+
+def Exec.send_go_rights(
+  +e: exec.Exec,
+  +addr: hash.Hash,
+  +coin: word.U64,
+  -argm: nanobend.Val
+) -> (
+  Exec.right(e) ->
+  laws.Val.right(argm) ->
+  Exec.rights(exec.Exec.send.go(e, addr, coin, argm))
+):
+  -E = exec.Exec
+  -O = Exec.Out()
+  -to = {x => exec.Exec.send.to(x, addr, coin, argm) : E -> O}
+  -tk = {x => Exec.then(exec.Exec.send.take(x, coin), to) : E -> O}
+  +work = exec.WORK_SEND()
+  a => ha => Exec.bind_rights(exec.Exec.pay(e, work), tk)(
+    Exec.pay_rights(e, work)(a)
+  )(
+    +x => +b => Exec.bind_rights(exec.Exec.send.take(x, coin), to)(
+      Exec.take_rights(x, coin, exec.Exec.calls(x))(b)(Exec.calls_right(x, b))
+    )(
+      +y => c => Exec.to_rights(y, addr, coin, argm)(c)(ha)
+    )
+  )
+
+def Exec.send_of_rights(
+  +e: exec.Exec,
+  parts: List<&2, nanobend.Val>,
+  a: Exec.right(e),
+  hp: Vals.right(parts)
+) -> Exec.rights(exec.Exec.send.of(e, parts)):
+  match parts:
+    case Nil{}:
+      Unit{}
+    case x <> Nil{}:
+      Unit{}
+    case x <> y <> Nil{}:
+      Unit{}
+    case x <> y <> z <> Nil{}:
+      (hx, (hy, (hz, u))) = hp
+      Exec.send_go_rights(e, vm.Val.hash(x), nanobend.Val.numb(y), z)(a)(hz)
+    case x <> y <> z <> u <> v:
+      Unit{}
+
+# Whatever action a main asks for, by a value whose marks are right.
+def Exec.actn_rights(
+  actn: nanobend.Val,
+  +e: exec.Exec,
+  way: Nat,
+  a: Exec.right(e),
+  hv: laws.Val.right(actn)
+) -> Exec.rights(exec.Exec.actn(actn, e, way)):
+  match actn way:
+    case nanobend.VOne{} way:
+      Unit{}
+    case nanobend.VNum{k} way:
+      Unit{}
+    case nanobend.VTup{_, x, y} way:
+      Unit{}
+    case nanobend.VInj{_, False{}, v} 0n:
+      Exec.defn_rights(e, v)(a)
+    case nanobend.VInj{_, False{}, +v} 1n:
+      (cell, (says, hx)) = hv
+      Exec.inst_of_rights(
+        e, exec.Val.parts(3n, v), a, Vals.right.parts(3n, v, hx)
+      )
+    case nanobend.VInj{_, False{}, +v} 2n:
+      (cell, (says, hx)) = hv
+      Exec.send_of_rights(
+        e, exec.Val.parts(2n, v), a, Vals.right.parts(2n, v, hx)
+      )
+    case nanobend.VInj{_, False{}, v} 3n+w:
+      Unit{}
+    case nanobend.VInj{_, True{}, v} 0n:
+      (cell, (says, hx)) = hv
+      Exec.actn_rights(v, e, 1n, a, hx)
+    case nanobend.VInj{_, True{}, v} 1n:
+      (cell, (says, hx)) = hv
+      Exec.actn_rights(v, e, 2n, a, hx)
+    case nanobend.VInj{_, True{}, v} 2n:
+      Exec.hash_rights(e, v)(a)
+    case nanobend.VInj{_, True{}, v} 3n+w:
+      (cell, (says, hx)) = hv
+      Exec.actn_rights(v, e, 4n+w, a, hx)
+
+# The main that waits last keeps the state that its step gave.
+def Calls.keep_right(
+  wait: List<&2, exec.Call>,
+  -stat: nanobend.Val,
+  hw: Calls.right(wait),
+  hs: laws.Val.right(stat)
+) -> Calls.right(exec.Call.keep(wait, stat)):
+  match wait:
+    case Nil{}:
+      Unit{}
+    case exec.Call{self, from, n, coin, old} <> more:
+      (ho, hm) = hw
+      (hs, hm)
+
+def Exec.keep_right(
+  e: exec.Exec, -stat: nanobend.Val, a: Exec.right(e), hs: laws.Val.right(stat)
+) -> Exec.right(exec.Exec.keep(e, stat)):
+  match e:
+    case exec.Exec{book, root, high, heat, code, wait, main, gave, sent, met}:
+      (ht, (hw, hg)) = a
+      (ht, (Calls.keep_right(wait, stat, hw, hs), hg))
+
+# A main that is Done: a contract's leaves its state at its address, and
+# the main that waited for it is called with the answer.
+def Exec.done_rights(
+  +e: exec.Exec,
+  +stat: nanobend.Val,
+  +retr: nanobend.Val,
+  wait: List<&2, exec.Call>,
+  a: Exec.right(e),
+  hw: Calls.right(wait),
+  +hs: laws.Val.right(stat),
+  hr: laws.Val.right(retr)
+) -> Exec.rights(exec.Exec.done.go(e, stat, retr, wait)):
+  match wait:
+    case Nil{}:
+      Exec.wait_right(e, Nil{}, a, Unit{})
+    case exec.Call{_, _, _, _, _} <> Nil{}:
+      Exec.wait_right(e, Nil{}, a, Unit{})
+    case exec.Call{+self, from, +k, +coin, st} <> +d <> +more:
+      (ho, hm) = hw
+      -L = List<&2, exec.Call>
+      +body = {state.Cont{coin, k, stat} : state.Entry}
+      +rest = {d <> more : L}
+      +x1 = exec.Exec.put(e, self, body)
+      +x2 = exec.Exec.wait(x1, rest)
+      Exec.call_rights(exec.Exec.give(x2, retr))(
+        Exec.give_right(
+          x2,
+          retr,
+          Exec.wait_right(x1, rest, Exec.put_right(e, self, body, a, hs), hm),
+          hr
+        )
+      )
+
+# A step of the run: the IO that the last main gave is followed.
+def Exec.step_exec_rights(
+  +e: exec.Exec,
+  +actn: nanobend.Val,
+  +stat: nanobend.Val
+) -> (
+  Exec.right(e) ->
+  laws.Val.right(actn) ->
+  laws.Val.right(stat) ->
+  Exec.rights(exec.Exec.step.exec(e, actn, stat))
+):
+  -E = exec.Exec
+  -O = Exec.Out()
+  -call = {x => exec.Exec.call(x) : E -> O}
+  +x = exec.Exec.keep(e, stat)
+  a => hc => hs => Exec.bind_rights(exec.Exec.actn(actn, x, 0n), call)(
+    Exec.actn_rights(actn, x, 0n, Exec.keep_right(e, stat, a, hs), hc)
+  )(
+    +y => b => Exec.call_rights(y)(b)
+  )
+
+def Exec.step_rights(
+  +e: exec.Exec,
+  io: nanobend.Val,
+  +a: Exec.right(e),
+  h: laws.Val.right(io)
+) -> Exec.rights(exec.Exec.step.go(e, io)):
+  match io:
+    case nanobend.VOne{}:
+      Unit{}
+    case nanobend.VNum{k}:
+      Unit{}
+    case nanobend.VTup{_, x, y}:
+      Unit{}
+    case nanobend.VInj{_, True{}, nanobend.VOne{}}:
+      Unit{}
+    case nanobend.VInj{_, True{}, nanobend.VNum{k}}:
+      Unit{}
+    case nanobend.VInj{_, True{}, nanobend.VTup{_, actn, stat}}:
+      (cell, (says, (count, (hc, hs)))) = h
+      Exec.step_exec_rights(e, actn, stat)(a)(hc)(hs)
+    case nanobend.VInj{_, True{}, nanobend.VInj{_, x, y}}:
+      Unit{}
+    case nanobend.VInj{_, False{}, nanobend.VOne{}}:
+      Unit{}
+    case nanobend.VInj{_, False{}, nanobend.VNum{k}}:
+      Unit{}
+    case nanobend.VInj{_, False{}, nanobend.VTup{_, stat, retr}}:
+      (cell, (says, (count, (hs, hr)))) = h
+      Exec.done_rights(
+        e, stat, retr, exec.Exec.calls(e), a, Exec.calls_right(e, a), hs, hr
+      )
+    case nanobend.VInj{_, False{}, nanobend.VInj{_, x, y}}:
+      Unit{}
+
+# The loop: a turn ends the run or goes on.
+def Exec.loop_go_rights(
+  r: Exec.Out(),
+  -rest: exec.Exec -> Exec.Out(),
+  ih: @x: exec.Exec -> Exec.right(x) -> Exec.rights(rest(x))
+) -> (
+  Exec.rights(r) ->
+  Exec.rights(exec.Exec.loop.go(r, rest))
+):
+  match r:
+    case Fail{w}:
+      b => Unit{}
+    case Done{exec.Exec{_, _, _, _, _, Nil{}, _, _, _, _}}:
+      b => b
+    case Done{exec.Exec{book, root, high, work, code, c <> d, f, g, s, m}}:
+      -E = exec.Exec
+      x = {exec.Exec{book, root, high, work, code, c <> d, f, g, s, m} : E}
+      b => ih(x)(b)
+
+def Exec.loop_rights(turns: Nat, +e: exec.Exec) -> (
+  Exec.right(e) ->
+  Exec.rights(exec.Exec.loop(turns, e))
+):
+  match turns:
+    case 0n:
+      a => Unit{}
+    case 1n+t:
+      -E = exec.Exec
+      -O = Exec.Out()
+      -rest = {x => exec.Exec.loop(t, x) : E -> O}
+      +a => Exec.loop_go_rights(
+        exec.Exec.step(e),
+        rest,
+        +x => b => Exec.loop_rights(t, x)(b)
+      )(Exec.step_rights(e, exec.Exec.gave(e), a, Exec.gave_right(e, a)))
+
+# A body's whole run: what it ends with holds right marks.
+def Tx.run_rights(+e: exec.Exec, +turns: Nat) -> (
+  Exec.right(e) ->
+  Exec.rights(exec.Tx.apply.run(e, turns))
+):
+  -E = exec.Exec
+  -O = Exec.Out()
+  -loop = {x => exec.Exec.loop(turns, x) : E -> O}
+  a => Exec.bind_rights(exec.Exec.call(e), loop)(
+    Exec.call_rights(e)(a)
+  )(
+    +x => b => Exec.loop_rights(turns, x)(b)
+  )
+
+# The marks of the state that a Tx leaves
+# ---------------------------------------
+
+# The marks of the state that a Tx left are right; so are those of the
+# state that r left, if the Tx was valid.
+def Land.right(l: exec.Land) -> Data:
+  match l:
+    case exec.Land{book, +root, why, left}:
+      laws.Tree.right(root)
+
+def Land.rights(r: Result<&2, &2, String, exec.Land>) -> Data:
+  match r:
+    case Fail{w}:
+      Unit
+    case Done{l}:
+      Land.right(l)
+
+# What a body's run leaves: the state `paid`, or its own, kept.
+def Tx.end_right(
+  -book: vm.Vm,
+  paid: state.Tree,
+  room: Nat,
+  r: Exec.Out(),
+  +hp: laws.Tree.right(paid),
+  hr: Exec.rights(r)
+) -> Land.right(exec.Tx.apply.end(book, paid, room, r)):
+  match r:
+    case Fail{why}:
+      hp
+    case Done{exec.Exec{
+      next,
+      +root,
+      _,
+      nanobend.Heat{+work, cells, hot, _, _},
+      code,
+      _,
+      _,
+      _,
+      _,
+      _
+    }}:
+      (+ht, held) = hr
+      -L = exec.Land
+      -P = {l => Land.right(l) : L -> Data}
+      most = Nat.add(state.Tree.size(paid), room)
+      +fits = exec.Tx.apply.fits(root, nanobend.Nat.left(most, code))
+      +new = Nat.div(work, nanobend.KEEP_WORK())
+      rest = Maybe.default(&2, Nat, state.Tree.news(root, new), new)
+      +cost = Nat.mul(nanobend.KEEP_WORK(), Nat.sub(new, rest))
+      +left = Nat.sub(work, cost)
+      -ran = {exec.Land{next, state.Tree.kept(root), "", left} : L}
+      -big = {exec.Land{book, paid, "out of size", 0n} : L}
+      -yes = {u => Bool.pick(L, fits, ran, big) : Unit -> L}
+      -no = {u => exec.Land{book, paid, "out of work", 0n} : Unit -> L}
+      Bool.if_both(L, state.Tree.pay(root, work), yes, no, P, (
+        Bool.pick_both(L, fits, ran, big, P, Tree.right.kept(root, ht), hp)
+      ), hp)
+
+# A body that loaded: its run starts with the state `paid`, one main
+# waiting, whose state is `-$`, and no answer: all with right marks.
+def Tx.reached_right(
+  +book: vm.Vm,
+  +paid: state.Tree,
+  +from: hash.Hash,
+  +high: word.U64,
+  +work: Nat,
+  +room: Nat,
+  body: nanobend.Body,
+  reached: Maybe<&2, vm.Reach>,
+  +hp: laws.Tree.right(paid)
+) -> Land.right(
+  exec.Tx.apply.reached(book, paid, from, high, work, room, body, reached)
+):
+  match body reached:
+    case nanobend.Body{b, last} None{}:
+      hp
+    case nanobend.Body{b, None{}} Some{r}:
+      hp
+    case nanobend.Body{+b, Some{+last}} Some{vm.Reach{next, left}}:
+      -L = exec.Land
+      -P = {l => Land.right(l) : L -> Data}
+      main = exec.Tx.apply.main(b, vm.Def.main(b, last))
+      +zero = word.U64.zero()
+      stat = nanobend.Val.sign(nanobend.VOne{}, False{})
+      wait = {[exec.Call{from, from, zero, zero, stat}] : List<&2, exec.Call>}
+      +turns = Nat.add(2n, Nat.div(work, exec.WORK_CALL()))
+      fun = nanobend.Def.fun(last)
+      none = vm.Data.val([], 0n)
+      heat = exec.Heat.work(nanobend.Heat.start(work), left)
+      -E = exec.Exec
+      +e = {
+        exec.Exec{next, paid, high, heat, 0n, wait, fun, none, zero, 0n} : E
+      }
+      +r = exec.Tx.apply.run(e, turns)
+      -yes = {u => exec.Tx.apply.end(book, paid, room, r) : Unit -> L}
+      -why = {"body: its last definition is not a main" : String}
+      -no = {u => exec.Land{book, paid, why, 0n} : Unit -> L}
+      Bool.if_both(L, main, yes, no, P, (
+        Tx.end_right(book, paid, room, r, hp, Tx.run_rights(e, turns)(
+          (hp, ((({==}, (Unit{}, Unit{})), Unit{}), ({==}, (Unit{}, Unit{}))))
+        ))
+      ), hp)
+
+# A body, loaded or not.
+def Tx.body_right(
+  book: vm.Vm,
+  +paid: state.Tree,
+  +from: hash.Hash,
+  +high: word.U64,
+  +work: Nat,
+  +room: Nat,
+  body: Result<&2, &2, String, nanobend.Body>,
+  +hp: laws.Tree.right(paid)
+) -> Land.right(
+  exec.Tx.apply.body(book, paid, from, high, work, room, body)
+):
+  match book body:
+    case book Fail{why}:
+      hp
+    case vm.Vm{+old, +files, at, code} Done{nanobend.Body{+b, +last}}:
+      +book = {vm.Vm{old, files, at, code} : vm.Vm}
+      +laid = nanobend.Lay.body(last)
+      +next = vm.Vm.start(book, b, laid)
+      +body = {nanobend.Body{b, last} : nanobend.Body}
+      +calls = nanobend.Booked.waits(laid)
+      Tx.reached_right(
+        book,
+        paid,
+        from,
+        high,
+        work,
+        room,
+        body,
+        vm.Vm.reach(next, calls, work),
+        hp
+      )
+
+# A Tx applied to a state whose marks are right: valid or not. The fee
+# is paid by a set of an account, and that state is kept.
+def Tx.go_right(
+  +net: tx.Net,
+  +book: vm.Vm,
+  +root: state.Tree,
+  +from: hash.Hash,
+  +next: hash.Hash,
+  +fees: word.U64,
+  +work: word.U64,
+  +size: word.U64,
+  +salt: word.U64,
+  +body: bytes.Bytes,
+  +sign: sign.Sign,
+  +name: hash.Hash,
+  +high: word.U64,
+  +kept: hash.Hash,
+  got: Maybe<&2, state.Entry>,
+  +hr: laws.Tree.right(root)
+) -> Land.rights(
+  exec.Tx.apply.go(
+    net,
+    book,
+    root,
+    tx.Tx{from, next, fees, work, size, salt, body, sign, name},
+    kept,
+    high,
+    fees,
+    size,
+    got
+  )
+):
+  match got:
+    case None{}:
+      Unit{}
+    case Some{state.User{+key, +coin}}:
+      -R = Result<&2, &2, String, exec.Land>
+      -P = {r => Land.rights(r) : R -> Data}
+      +t = {tx.Tx{from, next, fees, work, size, salt, body, sign, name} : tx.Tx}
+      +bytes = word.U64.from_nat(tx.Tx.bytes(t))
+      +user = {state.User{next, word.U64.sub(coin, fees)} : state.Entry}
+      +set = state.State.set(root, from, user)
+      +paid = state.Tree.kept(set)
+      room = word.U64.size(word.U64.shrn(word.U64.sub(size, bytes), 4n))
+      load = nanobend.Book.body(vm.Vm.book(book), exec.Bytes.text(body))
+      -poor = {u => Fail{"the account cannot pay the fee"} : Unit -> R}
+      -less = {
+        u => Fail{"size is less than the bytes of the transaction"} : Unit -> R
+      }
+      -ran = {
+        u => Done{exec.Tx.apply.paid(book, root, t, high, coin)} : Unit -> R
+      }
+      -not = {
+        u => Fail{"the signature is not of the account's key"} : Unit -> R
+      }
+      -sig = {
+        u => word.Bool.if(R, tx.Tx.signed(net, t, kept, key), ran, not)
+        : Unit -> R
+      }
+      -fit = {
+        u => word.Bool.if(R, word.U64.is_lt(size, bytes), less, sig) : Unit -> R
+      }
+      Bool.if_both(R, word.U64.is_lt(coin, fees), poor, fit, P, Unit{}, (
+        Bool.if_both(R, word.U64.is_lt(size, bytes), less, sig, P, Unit{}, (
+          Bool.if_both(R, tx.Tx.signed(net, t, kept, key), ran, not, P, (
+            Tx.body_right(
+              book,
+              paid,
+              from,
+              high,
+              word.U64.size(work),
+              room,
+              load,
+              Tree.right.kept(
+                set, Tree.right.put(root, from, user, hr, Unit{})
+              )
+            )
+          ), Unit{})
+        ))
+      ))
+    case Some{state.Cont{c, m, s}}:
+      Unit{}
+    case Some{state.Busy{}}:
+      Unit{}
+
+def laws.tx_right(
+  net,
+  book,
+  root,
+  from,
+  next,
+  fees,
+  work,
+  size,
+  salt,
+  body,
+  link,
+  name,
+  high,
+  kept,
+  left,
+  after,
+  why,
+  rest
+):
+  +hr => lands =>
+    %lands : Land.rights(_)
+    Tx.go_right(
+      net,
+      book,
+      root,
+      from,
+      next,
+      fees,
+      work,
+      size,
+      salt,
+      body,
+      sign.Sign{link},
+      name,
+      high,
+      kept,
+      state.State.get(root, from),
+      hr
+    )
+
+# The size of a state whose marks are right
+# -----------------------------------------
+
+# The bounded walk of an entry whose marks are right gives what the
+# entry weighs: left_size, at the one place where a state's walk enters
+# a value (Entry.left, of a new leaf's contract).
+def Entry.right.left(+e: state.Entry, +n: Nat, +he: laws.Entry.right(e)) -> {
+  state.Entry.left(e, n) == nanobend.Nat.left(n, laws.Entry.weight(e))
+  : Room()
+}:
+  match e:
+    case state.User{key, coin}:
+      {==}
+    case state.Cont{coin, main, +stat}:
+      +c = nanobend.Val.size(stat)
+      -e = {state.Cont{coin, main, stat} : state.Entry}
+      -all = state.Entry.left(e, n)
+      +two = nanobend.Nat.left(n, 2n)
+      %Nat.left.add(2n, n, c) : {all == _ : Room()}
+      Maybe.bind.ext(
+        two, walk(stat), take(c), r => laws.left_size(stat, r)(he)
+      )
+    case state.Busy{}:
+      Equal.sym(Room(), nanobend.Nat.left(n, 0n), Some{n}, Nat.left.zero(n))
+
+# The bounded walk of a state whose marks are right gives what the state
+# weighs: an old leaf's and an old node's count is the weight of the
+# tree at it.
+def Tree.right.left(+t: state.Tree, +n: Nat, +ht: laws.Tree.right(t)) -> {
+  state.Tree.left(t, n) == nanobend.Nat.left(n, laws.Tree.weight(t)) : Room()
+}:
+  match t:
+    case state.Void{}:
+      Equal.sym(Room(), nanobend.Nat.left(n, 0n), Some{n}, Nat.left.zero(n))
+    case state.Leaf{state.Old{k}, addr, body}:
+      (says, hb) = ht
+      %says : {nanobend.Nat.left(n, k) == nanobend.Nat.left(n, _) : Room()}
+      {==}
+    case state.Leaf{state.New{}, addr, +body}:
+      (says, +hb) = ht
+      +c = laws.Entry.weight(body)
+      -t = {state.Leaf{state.New{}, addr, body} : state.Tree}
+      -all = state.Tree.left(t, n)
+      -f = {r => state.Entry.left(body, r) : Nat -> Room()}
+      +four = nanobend.Nat.left(n, 4n)
+      %Nat.left.add(4n, n, c) : {all == _ : Room()}
+      Maybe.bind.ext(four, f, take(c), r => Entry.right.left(body, r, hb))
+    case state.Node{state.Old{k}, bit, zero, one}:
+      (says, sides) = ht
+      %says : {nanobend.Nat.left(n, k) == nanobend.Nat.left(n, _) : Room()}
+      {==}
+    case state.Node{state.New{}, bit, +zero, +one}:
+      (says, (+hz, +ho)) = ht
+      +x = laws.Tree.weight(zero)
+      +y = laws.Tree.weight(one)
+      -t = {state.Node{state.New{}, bit, zero, one} : state.Tree}
+      -all = state.Tree.left(t, n)
+      -g = {q => state.Tree.left(one, q) : Nat -> Room()}
+      -f = {r => then(state.Tree.left(zero, r), g) : Nat -> Room()}
+      +two = nanobend.Nat.left(n, 2n)
+      %Nat.left.add(2n, n, Nat.add(x, y)) : {all == _ : Room()}
+      Maybe.bind.ext(two, f, take(Nat.add(x, y)), +r =>
+        -a = then(state.Tree.left(zero, r), g)
+        +l = nanobend.Nat.left(r, x)
+        %Nat.left.add(x, r, y) : {a == _ : Room()}
+        %Maybe.bind.ext(l, g, take(y), q => Tree.right.left(one, q, ho)) : {
+          a == _ : Room()
+        }
+        %Tree.right.left(zero, r, hz) : {a == then(_, g) : Room()}
+        {==}
+      )
+
+def laws.state_size(t, n):
+  +ht => Tree.right.left(t, n, ht)
 
 # walk_grows: a head put on a walk. With the peer opened, each of the five
 # is read off the peer that the put builds.
