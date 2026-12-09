@@ -1413,6 +1413,28 @@ law fill_counts:
   -small: Type = {Nat.is_le(size, node.POOL_SIZE()) == True{} : Bool}
   (small -> Laws.counted(node.Node.fill(n, was)))
 
+# The block that a node builds counts what it holds, unless it is marked
+# as old.
+def Laws.fresh(+n: node.Node) -> Type:
+  -stale: Bool = node.Draft.stale(node.Node.get.draft(n))
+  ({stale == False{} : Bool} -> Laws.counted(n))
+
+# A Tx given leaves the block that a node builds counting what it holds,
+# or marked as old: a Tx that joins the pool is not of the block, and a
+# full pool may give up for it a Tx that has a place in the block, so
+# Node.tx marks the block as old (Draft.old); one that does not join
+# leaves the pool's Txs and their places. Else a miner would be handed a
+# block whose count the Txs placed deny: Node.job hands no block marked
+# as old, and the pool's next fill builds one that counts (fill_counts).
+# That Node.job hands none is not said here.
+law tx_counts:
+  for +n: node.Node
+  for +data: bytes.Bytes
+  for +from: Maybe<&2, net.Addr>
+  -N: Type = node.Node
+  -given: N = Pair.fst(N, Bool, node.Node.tx(n, data, from))
+  (Laws.fresh(n) -> Laws.fresh(given))
+
 # A head put on a peer's walk leaves the walk with that head's hash at its
 # end, a head more, a block more, the head's time, and the head's work
 # more. The next head is checked against the walk's height and last time:

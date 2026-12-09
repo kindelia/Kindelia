@@ -29338,6 +29338,377 @@ def laws.fill_counts(n, was):
   stood = chain.Chain.stand(node.Node.get.home(n), c, chain.Chain.tip(c))
   small => Node.go_counted(n, was, stood)(small)
 
+# The counts after a Tx is given
+# ------------------------------
+
+# A node whose block is not marked as old.
+def Node.Unmarked(n: node.Node) -> Type:
+  {node.Draft.stale(node.Node.get.draft(n)) == False{} : Bool}
+
+# So of the node that a step gave; and that its block counts what it
+# holds.
+def Node.Unmarks(r: node.Node & Bool) -> Type:
+  Node.Unmarked(Pair.fst(node.Node, Bool, r))
+
+def Node.Stays(r: node.Node & Bool) -> Type:
+  laws.Laws.counted(Pair.fst(node.Node, Bool, r))
+
+# A Tx told at another time counts the same.
+def Pend.tell_counts(w: node.Pend, -time: word.U64, -rest: Pool()) -> {
+  laws.Laws.counts(node.Pend.tell(w, time) <> rest)
+  == laws.Laws.counts(w <> rest)
+  : node.Draft
+}:
+  match w:
+    case node.Pend{t, k, u, l, s}:
+      {==}
+
+def Pend.tell_waits(w: node.Pend, -time: word.U64, -rest: Pool()) -> {
+  laws.Laws.waits(node.Pend.tell(w, time) <> rest)
+  == laws.Laws.waits(w <> rest)
+  : Nat
+}:
+  match w:
+    case node.Pend{t, k, u, l, s}:
+      {==}
+
+# So a pool with a Tx told again counts the same.
+def Pool.tell_counts(pool: Pool(), place: Nat, -time: word.U64) -> {
+  laws.Laws.counts(node.Pool.tell(pool, place, time))
+  == laws.Laws.counts(pool)
+  : node.Draft
+}:
+  match pool place:
+    case Nil{} place:
+      {==}
+    case w <> p 0n:
+      Pend.tell_counts(w, time, p)
+    case +w <> p 1n+place:
+      -D = node.Draft
+      -free = U32.is_eq(node.Pend.used(w), 0)
+      -f = {
+        r => Bool.pick(D, free, r, laws.Laws.count(r, node.Pend.tx(w)))
+        : D -> D
+      }
+      Equal.cong(
+        D,
+        D,
+        f,
+        laws.Laws.counts(node.Pool.tell(p, place, time)),
+        laws.Laws.counts(p),
+        Pool.tell_counts(p, place, time)
+      )
+
+def Pool.tell_waits(pool: Pool(), place: Nat, -time: word.U64) -> {
+  laws.Laws.waits(node.Pool.tell(pool, place, time)) == laws.Laws.waits(pool)
+  : Nat
+}:
+  match pool place:
+    case Nil{} place:
+      {==}
+    case w <> p 0n:
+      Pend.tell_waits(w, time, p)
+    case +w <> p 1n+place:
+      -free = U32.is_eq(node.Pend.used(w), 0)
+      -f = {r => Bool.pick(Nat, free, 1n+r, r) : Nat -> Nat}
+      Equal.cong(
+        Nat,
+        Nat,
+        f,
+        laws.Laws.waits(node.Pool.tell(p, place, time)),
+        laws.Laws.waits(p),
+        Pool.tell_waits(p, place, time)
+      )
+
+# A node whose pool has a Tx told again counts as it did.
+def Node.told_counted(
+  n: node.Node, +place: Nat, -time: word.U64, was: laws.Laws.counted(n)
+) -> laws.Laws.counted(
+  node.Node.set.pool(n, node.Pool.tell(node.Node.get.pool(n), place, time))
+):
+  match n:
+    case node.Node{_, _, +pool, _, _, _, +d, _, _, _, _, _}:
+      (same, room) = was
+      -D = node.Draft
+      -told = node.Pool.tell(pool, place, time)
+      -x = U32.to_nat(node.Draft.txns(d))
+      -P = {
+        y => {Nat.is_le(Nat.add(y, x), node.POOL_SIZE()) == True{} : Bool}
+        : Nat -> Type
+      }
+      (
+        Equal.trans(
+          D,
+          laws.Laws.plain(d),
+          laws.Laws.counts(pool),
+          laws.Laws.counts(told),
+          same,
+          Equal.sym(
+            D,
+            laws.Laws.counts(told),
+            laws.Laws.counts(pool),
+            Pool.tell_counts(pool, place, time)
+          )
+        ),
+        Equal.move(
+          Nat,
+          P,
+          laws.Laws.waits(pool),
+          laws.Laws.waits(told),
+          Equal.sym(
+            Nat,
+            laws.Laws.waits(told),
+            laws.Laws.waits(pool),
+            Pool.tell_waits(pool, place, time)
+          ),
+          room
+        )
+      )
+
+# And its block, unless marked as old, counts what it holds, if it did.
+def Node.told_fresh(
+  n: node.Node,
+  +place: Nat,
+  -time: word.U64,
+  was: laws.Laws.fresh(n),
+  q: Node.Unmarked(
+    node.Node.set.pool(n, node.Pool.tell(node.Node.get.pool(n), place, time))
+  )
+) -> laws.Laws.counted(
+  node.Node.set.pool(n, node.Pool.tell(node.Node.get.pool(n), place, time))
+):
+  match n:
+    case node.Node{c, e, pool, h, x, i, d, j, y, o, t, z}:
+      -N = node.Node
+      n = {node.Node{c, e, pool, h, x, i, d, j, y, o, t, z} : N}
+      Node.told_counted(n, place, time, was(q))
+
+# So does a node that says why.
+def Node.why_fresh(
+  n: node.Node,
+  -why: String,
+  was: laws.Laws.fresh(n),
+  q: Node.Unmarked(node.Node.set.why(n, why))
+) -> laws.Laws.counted(node.Node.set.why(n, why)):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was(q)
+
+# And a node that tells a Tx.
+def Node.tell_fresh(
+  n: node.Node,
+  -data: bytes.Bytes,
+  -from: Maybe<&2, net.Addr>,
+  was: laws.Laws.fresh(n),
+  q: Node.Unmarks(node.Node.tx.tell(n, data, from))
+) -> Node.Stays(node.Node.tx.tell(n, data, from)):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was(q)
+
+# What a Tx that the pool has leaves: the node as it was if the Tx was
+# told at this second already, else the node that tells it again.
+def Node.Again(
+  +n: node.Node, data: bytes.Bytes, +place: Nat, told: Bool
+) -> node.Node & Bool:
+  +pool = node.Node.get.pool(n)
+  +time = node.Node.clock(n)
+  +m = node.Node.set.pool(n, node.Pool.tell(pool, place, time))
+  word.Bool.if(
+    node.Node & Bool,
+    told,
+    u => (n, False{}),
+    u => node.Node.tx.tell(m, data, None{})
+  )
+
+def Node.again_told(
+  +n: node.Node,
+  -data: bytes.Bytes,
+  +place: Nat,
+  told: Bool,
+  was: laws.Laws.fresh(n),
+  q: Node.Unmarks(Node.Again(n, data, place, told))
+) -> Node.Stays(Node.Again(n, data, place, told)):
+  match told:
+    case True{}:
+      was(q)
+    case False{}:
+      +pool = node.Node.get.pool(n)
+      +time = node.Node.clock(n)
+      +m = node.Node.set.pool(n, node.Pool.tell(pool, place, time))
+      Node.tell_fresh(
+        m, data, None{}, p => Node.told_fresh(n, place, time, was, p), q
+      )
+
+# A Tx that the pool has, told again or not.
+def Node.again_fresh(
+  +n: node.Node,
+  -data: bytes.Bytes,
+  from: Maybe<&2, net.Addr>,
+  same: Maybe<&2, Nat>,
+  was: laws.Laws.fresh(n),
+  q: Node.Unmarks(node.Node.tx.same(n, data, from, same))
+) -> Node.Stays(node.Node.tx.same(n, data, from, same)):
+  match from same:
+    case None{} Some{+place}:
+      +pool = node.Node.get.pool(n)
+      +time = node.Node.clock(n)
+      Node.again_told(
+        n,
+        data,
+        place,
+        word.U64.is_eq(node.Pool.told(pool, place), time),
+        was,
+        q
+      )
+    case None{} None{}:
+      was(q)
+    case Some{a} same:
+      was(q)
+
+# A block marked as old is marked.
+def Draft.old_stale(d: node.Draft) -> {
+  True{} == node.Draft.stale(node.Draft.old(d)) : Bool
+}:
+  match d:
+    case node.Draft{_, _, _, _, _}:
+      {==}
+
+# A Tx put after the pool's: the block is marked as old, whatever it
+# counts.
+def Node.put_fresh(
+  n: node.Node,
+  -data: bytes.Bytes,
+  -from: Maybe<&2, net.Addr>,
+  -w: node.Pend,
+  q: Node.Unmarks(node.Node.tx.put(n, data, from, w))
+) -> Node.Stays(node.Node.tx.put(n, data, from, w)):
+  match n:
+    case node.Node{c, e, pool, h, x, i, +d, j, y, o, t, z}:
+      -B = Bool
+      -N = node.Node
+      -n = {node.Node{c, e, pool, h, x, i, d, j, y, o, t, z} : N}
+      -G = Node.Stays(node.Node.tx.put(n, data, from, w))
+      -old = node.Draft.stale(node.Draft.old(d))
+      Empty.absurd(
+        G,
+        Bool.differ(
+          Equal.trans(B, True{}, old, False{}, Draft.old_stale(d), q)
+        )
+      )
+
+# What a Tx leaves at a full pool: put in the place of the one that pays
+# least, if one pays less (low), else the node that says why.
+def Node.Full(
+  n: node.Node,
+  data: bytes.Bytes,
+  from: Maybe<&2, net.Addr>,
+  w: node.Pend,
+  least: Nat,
+  low: Bool
+) -> node.Node & Bool:
+  why = {"the pool is full, and pays more" : String}
+  +m = node.Node.set.why(n, why)
+  word.Bool.if(
+    node.Node & Bool,
+    low,
+    u => node.Node.tx.put(node.Pool.drop(m, least), data, from, w),
+    u => (m, False{})
+  )
+
+def Node.full_low(
+  n: node.Node,
+  -data: bytes.Bytes,
+  -from: Maybe<&2, net.Addr>,
+  -w: node.Pend,
+  least: Nat,
+  low: Bool,
+  was: laws.Laws.fresh(n),
+  q: Node.Unmarks(Node.Full(n, data, from, w, least, low))
+) -> Node.Stays(Node.Full(n, data, from, w, least, low)):
+  match low:
+    case True{}:
+      why = {"the pool is full, and pays more" : String}
+      +m = node.Node.set.why(n, why)
+      Node.put_fresh(node.Pool.drop(m, least), data, from, w, q)
+    case False{}:
+      why = {"the pool is full, and pays more" : String}
+      Node.why_fresh(n, why, was, q)
+
+# Such a Tx joins the pool, or gives up for the pool is full: one may
+# leave for it, counted or not.
+def Node.full_fresh(
+  +n: node.Node,
+  full: Bool,
+  -data: bytes.Bytes,
+  -from: Maybe<&2, net.Addr>,
+  -w: node.Pend,
+  +least: Nat,
+  was: laws.Laws.fresh(n),
+  q: Node.Unmarks(node.Node.tx.full(n, data, from, w, least, full))
+) -> Node.Stays(node.Node.tx.full(n, data, from, w, least, full)):
+  match full:
+    case False{}:
+      Node.put_fresh(n, data, from, w, q)
+    case True{}:
+      +size = List.length(&2, node.Pend, node.Node.get.pool(n))
+      Node.full_low(n, data, from, w, least, Nat.is_lt(least, size), was, q)
+
+# So of what Pool.takes said of it.
+def Node.takes_fresh(
+  +n: node.Node,
+  -data: bytes.Bytes,
+  -from: Maybe<&2, net.Addr>,
+  +w: node.Pend,
+  why: Maybe<&2, String>,
+  was: laws.Laws.fresh(n),
+  q: Node.Unmarks(node.Node.tx.takes(n, data, from, w, why))
+) -> Node.Stays(node.Node.tx.takes(n, data, from, w, why)):
+  match why:
+    case None{}:
+      +size = List.length(&2, node.Pend, node.Node.get.pool(n))
+      Node.full_fresh(
+        n,
+        Nat.is_eq(size, node.POOL_SIZE()),
+        data,
+        from,
+        w,
+        node.Pool.least(n, w),
+        was,
+        q
+      )
+    case Some{y}:
+      Node.why_fresh(n, y, was, q)
+
+# And of what was read of its bytes.
+def Node.read_fresh(
+  +n: node.Node,
+  -data: bytes.Bytes,
+  from: Maybe<&2, net.Addr>,
+  r: Result<&2, &2, String, node.Pend> & Maybe<&2, Nat>,
+  was: laws.Laws.fresh(n),
+  q: Node.Unmarks(node.Node.tx.read(n, data, from, r))
+) -> Node.Stays(node.Node.tx.read(n, data, from, r)):
+  match r:
+    case (Fail{+why}, same):
+      Node.again_fresh(
+        node.Node.set.why(n, why),
+        data,
+        from,
+        same,
+        p => Node.why_fresh(n, why, was, p),
+        q
+      )
+    case (Done{+w}, same):
+      +size = List.length(&2, node.Pend, node.Node.get.pool(n))
+      Node.takes_fresh(
+        n, data, from, w, node.Pool.takes(n, w, size), was, q
+      )
+
+def laws.tx_counts(n, data, from):
+  was => q =>
+    Node.read_fresh(n, data, from, node.Pend.read(n, data), was, q)
+
 # The name of a Tx read
 # ---------------------
 
