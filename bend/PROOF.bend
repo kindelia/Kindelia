@@ -73882,6 +73882,135 @@ def laws.chain_right(net, book, moves, place):
     laws.Chain.made(net, book, moves), place, Chain.made_right(net, book, moves)
   )
 
+# What chain_pays says of a Tx applied to a state: the node's walk of
+# the state is exact, and if the Tx lands, its size covers its bytes and
+# what it left weighs no more than the state after the fee and the cells
+# that its size pays.
+def Tx.pays.Says(
+  +net: tx.Net,
+  +book: vm.Vm,
+  +root: state.Tree,
+  +from: hash.Hash,
+  +next: hash.Hash,
+  +fees: word.U64,
+  +work: word.U64,
+  +size: word.U64,
+  +salt: word.U64,
+  +body: bytes.Bytes,
+  +link: word.Vec(hash.Hash, 32n),
+  +name: hash.Hash,
+  +high: word.U64,
+  +kept: hash.Hash,
+  +left: vm.Vm,
+  +after: state.Tree,
+  +why: String,
+  +rest: Nat,
+  +n: Nat
+) -> Type:
+  -E = Maybe<&2, state.Entry>
+  -s = {sign.Sign{link} : sign.Sign}
+  -t = {tx.Tx{from, next, fees, work, size, salt, body, s, name} : tx.Tx}
+  -land = {exec.Land{left, after, why, rest} : exec.Land}
+  -Out = Result<&2, &2, String, exec.Land>
+  -ran = exec.Tx.apply(net, book, root, t, kept, high)
+  -bytes = word.U64.from_nat(tx.Tx.bytes(t))
+  -room = word.U64.size(word.U64.shrn(word.U64.sub(size, bytes), 4n))
+  -got = state.State.get(root, from)
+  -coin = laws.Entry.coin(Maybe.default(&2, state.Entry, got, state.Busy{}))
+  -paid = state.State.set(
+    root, from, state.User{next, word.U64.sub(coin, fees)}
+  )
+  -most = Nat.add(laws.Tree.weight(paid), room)
+  -walk = state.Tree.left(root, n)
+  {walk == nanobend.Nat.left(n, laws.Tree.weight(root)) : Maybe<&2, Nat>} &
+  (
+    {ran == Done{land} : Out} ->
+    (
+      {word.U64.is_lt(size, bytes) == False{} : Bool} &
+      {Nat.is_le(laws.Tree.weight(after), most) == True{} : Bool}
+    )
+  )
+
+# It holds from every state whose marks are right.
+def Tx.pays.says(
+  +net: tx.Net,
+  +book: vm.Vm,
+  +root: state.Tree,
+  +from: hash.Hash,
+  +next: hash.Hash,
+  +fees: word.U64,
+  +work: word.U64,
+  +size: word.U64,
+  +salt: word.U64,
+  +body: bytes.Bytes,
+  +link: word.Vec(hash.Hash, 32n),
+  +name: hash.Hash,
+  +high: word.U64,
+  +kept: hash.Hash,
+  +left: vm.Vm,
+  +after: state.Tree,
+  +why: String,
+  +rest: Nat,
+  +n: Nat
+) -> (
+  laws.Tree.right(root) ->
+  Tx.pays.Says(
+    net, book, root, from, next, fees, work, size, salt, body, link, name,
+    high, kept, left, after, why, rest, n
+  )
+):
+  -E = Maybe<&2, state.Entry>
+  +s = {sign.Sign{link} : sign.Sign}
+  +t = {tx.Tx{from, next, fees, work, size, salt, body, s, name} : tx.Tx}
+  -land = {exec.Land{left, after, why, rest} : exec.Land}
+  -Out = Result<&2, &2, String, exec.Land>
+  -ran = exec.Tx.apply(net, book, root, t, kept, high)
+  -bytes = word.U64.from_nat(tx.Tx.bytes(t))
+  -room = word.U64.size(word.U64.shrn(word.U64.sub(size, bytes), 4n))
+  -coin = {
+    x => laws.Entry.coin(Maybe.default(&2, state.Entry, x, state.Busy{}))
+    : E -> word.U64
+  }
+  -paid = {
+    x => state.State.set(
+      root, from, state.User{next, word.U64.sub(coin(x), fees)}
+    ) : E -> state.Tree
+  }
+  -T = {
+    x => (
+      {word.U64.is_lt(size, bytes) == False{} : Bool} &
+      {
+        Nat.is_le(
+          laws.Tree.weight(after), Nat.add(laws.Tree.weight(paid(x)), room)
+        ) == True{} : Bool
+      }
+    ) : E -> Type
+  }
+  -G = {x => ({state.State.get(root, from) == x : E} -> T(x)) : E -> Type}
+  -R = T(state.State.get(root, from))
+  +hr =>
+    (
+      (
+        %Tree.right.size(root, hr) : {
+          state.Tree.left(root, n) == nanobend.Nat.left(n, _) : Maybe<&2, Nat>
+        }
+        Tree.left_size(root, n)
+      ),
+      lands => Equal.twice(Out, ran, Done{land}, R, lands)(
+        l => m =>
+          p = Tx.lands_payer(
+            net, book, root, t, kept, high, fees, size,
+            state.State.get(root, from), land, G
+          )(l)(
+            key => coin => payer => Tx.pays(
+              net, book, root, from, next, fees, work, size, salt, body, link,
+              name, high, kept, key, coin, left, after, why, rest
+            )(hr)(payer)(m)
+          )
+          p({==})
+      )
+    )
+
 def laws.chain_pays(
   net,
   start,
@@ -73918,35 +74047,6 @@ def laws.chain_pays(
     : chain.After
   }
   +hs = Chain.right.state(c, Chain.made_right(net, start, moves))
-  -E = Maybe<&2, state.Entry>
-  +s = {sign.Sign{link} : sign.Sign}
-  +t = {tx.Tx{from, next, fees, work, size, salt, body, s, name} : tx.Tx}
-  -land = {exec.Land{left, after, why, rest} : exec.Land}
-  -Out = Result<&2, &2, String, exec.Land>
-  -ran = exec.Tx.apply(net, book, root, t, kept, high)
-  -bytes = word.U64.from_nat(tx.Tx.bytes(t))
-  -room = word.U64.size(word.U64.shrn(word.U64.sub(size, bytes), 4n))
-  -coin = {
-    x => laws.Entry.coin(Maybe.default(&2, state.Entry, x, state.Busy{}))
-    : E -> word.U64
-  }
-  -paid = {
-    x => state.State.set(
-      root, from, state.User{next, word.U64.sub(coin(x), fees)}
-    ) : E -> state.Tree
-  }
-  -T = {
-    x => (
-      {word.U64.is_lt(size, bytes) == False{} : Bool} &
-      {
-        Nat.is_le(
-          laws.Tree.weight(after), Nat.add(laws.Tree.weight(paid(x)), room)
-        ) == True{} : Bool
-      }
-    ) : E -> Type
-  }
-  -G = {x => ({state.State.get(root, from) == x : E} -> T(x)) : E -> Type}
-  -R = T(state.State.get(root, from))
   reached =>
     +hr = {
       (
@@ -73954,27 +74054,82 @@ def laws.chain_pays(
         Txns.right(before, c, place, 0n, net, high, first)(hs)
       ) : laws.Tree.right(root)
     }
-    (
+    Tx.pays.says(
+      net, book, root, from, next, fees, work, size, salt, body, link, name,
+      high, kept, left, after, why, rest, n
+    )(hr)
+
+# Every Tx that the pool applies in one build pays. The pool applies
+# the Txs of a unit one after another (Bid.land) from the state that its
+# chain stands on: the state that those before a Tx left, if each
+# landed, has right marks (Bid.land_right), so chain_pays' words hold of
+# the Tx applied there, whatever the Tx and the key kept for it. That
+# the state before each Tx of a unit is Bid.land of those before it is
+# read in node.bend (Bid.land.one), not said here. A lemma, under no
+# law: no wrong node was found that passes the laws and fails it (what
+# it uses is under chain_right, by the move Pack, and under chain_pays).
+def Pool.pays(
+  +base: tx.Net,
+  +start: vm.Vm,
+  +moves: List<&2, laws.Move>,
+  +before: List<&2, node.Pend>,
+  +said: String,
+  +spare: Nat,
+  +net: tx.Net,
+  +book: vm.Vm,
+  +root: state.Tree,
+  +from: hash.Hash,
+  +next: hash.Hash,
+  +fees: word.U64,
+  +work: word.U64,
+  +size: word.U64,
+  +salt: word.U64,
+  +body: bytes.Bytes,
+  +link: word.Vec(hash.Hash, 32n),
+  +name: hash.Hash,
+  +high: word.U64,
+  +kept: hash.Hash,
+  +left: vm.Vm,
+  +after: state.Tree,
+  +why: String,
+  +rest: Nat,
+  +n: Nat
+) -> (
+  {
+    node.Bid.land(
+      before,
+      net,
+      high,
+      exec.Land{
+        chain.Chain.book(laws.Chain.made(base, start, moves)),
+        chain.Chain.state(laws.Chain.made(base, start, moves)),
+        "",
+        0n
+      }
+    ) == Done{exec.Land{book, root, said, spare}}
+    : Result<&2, &2, hash.Hash, exec.Land>
+  } ->
+  Tx.pays.Says(
+    net, book, root, from, next, fees, work, size, salt, body, link, name,
+    high, kept, left, after, why, rest, n
+  )
+):
+  +c = laws.Chain.made(base, start, moves)
+  +first = {
+    exec.Land{chain.Chain.book(c), chain.Chain.state(c), "", 0n} : exec.Land
+  }
+  +hs = Chain.right.state(c, Chain.made_right(base, start, moves))
+  reached =>
+    +hr = {
       (
-        %Tree.right.size(root, hr) : {
-          state.Tree.left(root, n) == nanobend.Nat.left(n, _) : Maybe<&2, Nat>
-        }
-        Tree.left_size(root, n)
-      ),
-      lands => Equal.twice(Out, ran, Done{land}, R, lands)(
-        l => m =>
-          p = Tx.lands_payer(
-            net, book, root, t, kept, high, fees, size,
-            state.State.get(root, from), land, G
-          )(l)(
-            key => coin => payer => Tx.pays(
-              net, book, root, from, next, fees, work, size, salt, body, link,
-              name, high, kept, key, coin, left, after, why, rest
-            )(hr)(payer)(m)
-          )
-          p({==})
-      )
-    )
+        %reached : Bid.rights(_)
+        Bid.land_right(before, net, high, first)(hs)
+      ) : laws.Tree.right(root)
+    }
+    Tx.pays.says(
+      net, book, root, from, next, fees, work, size, salt, body, link, name,
+      high, kept, left, after, why, rest, n
+    )(hr)
 
 # The steps make chains past the chain of no block. From it, a stand
 # back before the first block and then the block of place 0 applied (a
