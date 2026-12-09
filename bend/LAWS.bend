@@ -207,6 +207,26 @@ law block_read:
   -read: block.Block = block.Block{prev, time, nonc, mine, Txns.named(txns)}
   (few -> fits -> small -> {block.Block.read(data) == Some{read} : Result})
 
+# The sizes of Txs added to `used` one by one, as Block.fits adds them: a
+# sum of 64 bits.
+def Txns.sizes(txns: List<&2, tx.Tx>, used: word.U64) -> word.U64:
+  match txns:
+    case Nil{}:
+      used
+    case tx.Tx{from, next, fees, work, +size, salt, body, sign, name} <> txns:
+      Txns.sizes(txns, word.U64.add(used, size))
+
+# The Txs of a block within a block's limits have sizes that sum to no
+# more than 16,384 (2^14) bytes: the room of a block is this number, by
+# whatever name the client holds it. Else a node could take or build a
+# block that no other node takes.
+law block_room:
+  for +txns: List<&2, tx.Tx>
+  -zero: word.U64 = word.U64.zero()
+  -fits: Type = {block.Block.fits(txns, zero, zero) == True{} : Bool}
+  -sum: word.U64 = Txns.sizes(txns, zero)
+  (fits -> {word.U64.is_le(sum, word.U64{16384, 0}) == True{} : Bool})
+
 # The coin of the blocks of the first `eras` eras: 2^26 blocks an era,
 # each paid what the first of its era is (a reward reads its height's era
 # alone).

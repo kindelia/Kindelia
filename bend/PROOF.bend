@@ -4400,6 +4400,39 @@ def laws.block_read(prev, time, nonc, mine, txns):
       )
     )
 
+# Txs within a block's limits after `used` bytes end at no more than 2^14.
+def Block.fits_room(
+  txns: List<&2, tx.Tx>, work: word.U64, used: word.U64
+) -> (
+  {block.Block.fits(txns, work, used) == True{} : Bool} ->
+  {
+    word.U64.is_le(laws.Txns.sizes(txns, used), word.U64{16384, 0}) == True{}
+    : Bool
+  }
+):
+  match txns:
+    case Nil{}:
+      a = word.U64.is_le(work, block.BLOCK_WORK())
+      -b = word.U64.is_le(used, block.BLOCK_SIZE())
+      -R = {word.U64.is_le(used, word.U64{16384, 0}) == True{} : Bool}
+      e => Bool.and_both(a, b, R)(e)(x => y => y)
+    case tx.Tx{from, next, fees, +w, +s, salt, body, sign, name} <> ts:
+      a = word.U64.is_le(w, block.BLOCK_WORK())
+      b = word.U64.is_le(s, block.BLOCK_SIZE())
+      -x = word.U64.add(work, w)
+      -y = word.U64.add(used, s)
+      -c = block.Block.fits(ts, x, y)
+      -R = {
+        word.U64.is_le(laws.Txns.sizes(ts, y), word.U64{16384, 0}) == True{}
+        : Bool
+      }
+      e => Bool.and_both(a && b, c, R)(e)(p => q =>
+        Block.fits_room(ts, word.U64.add(work, w), word.U64.add(used, s))(q)
+      )
+
+def laws.block_room(txns):
+  Block.fits_room(txns, word.U64.zero(), word.U64.zero())
+
 def laws.reward_sum():
   {==}
 
