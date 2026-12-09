@@ -73,8 +73,13 @@ type Diff is Data:
 def BLOCK_WORK() -> word.U64:
   word.U64{268435456, 0}
 
+# The most bytes of a block's Txs, as a count; BLOCK_SIZE is the same as a
+# 64-bit word.
+def BLOCK_ROOM() -> Nat:
+  16384n
+
 def BLOCK_SIZE() -> word.U64:
-  word.U64{16384, 0}
+  word.U64.from_nat(BLOCK_ROOM())
 
 # The most Txs of a block: BLOCK_SIZE / TX_BYTES.
 def BLOCK_TXNS() -> Nat:

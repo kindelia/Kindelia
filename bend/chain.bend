@@ -755,8 +755,9 @@ def Chain.apply.end(
       root = state.Tree.kept(state.State.set(root, mine, to))
       +k = {Kept{root, book} : Kept}
       many = Nat.add(1n, List.length(&2, tx.Tx, Block.txns(b)))
-      path = Nat.mul(many, Nat.mul(520n, nanobend.KEEP_WORK()))
-      l = Link.done(l, k, word.U64.add(spent, word.U64.from_nat(path)))
+      each = word.U64.from_nat(Nat.mul(520n, nanobend.KEEP_WORK()))
+      path = word.U64.mul(word.U64.from_nat(many), each)
+      l = Link.done(l, k, word.U64.add(spent, path))
       n = {Near{place, b, List.reverse(&2, String, whys)} : Near}
       Chain.apply.put(c, place, word.U64.lo(high), l, k, n)
 
@@ -1159,7 +1160,7 @@ def Chain.take(
   now: word.U64,
   file: Bool
 ) -> Chain & Took:
-  most = Nat.add(block.BLOCK_BYTES(), word.U64.to_nat(block.BLOCK_SIZE()))
+  most = Nat.add(block.BLOCK_BYTES(), block.BLOCK_ROOM())
   whole = bytes.Bytes.has(block.BLOCK_BYTES(), data)
   short = Bool.not(bytes.Bytes.has(1n+most, data))
   read = block.Block.read(data)
