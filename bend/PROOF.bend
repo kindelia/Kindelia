@@ -29037,11 +29037,306 @@ def Node.pack_counted(turns: Nat, +n: node.Node, +lost: word.U128) -> (
         n, lost, rest, best, m => l => q => Node.pack_counted(turns, m, l)(q)
       )(was)
 
-def laws.pack_counts(n):
+# A build keeps the counts (Node.pack, with every turn that it has).
+def Node.pack_counts(+n: node.Node) -> (
+  laws.Laws.counted(n) ->
+  laws.Laws.counted(node.Node.pack(n))
+):
   turns = List.length(&2, node.Pend, node.Node.get.pool(n))
   was => Node.pack_counted(
     1n+Nat.mul(3n, turns), n, word.U128.wide(word.U64.zero(), 0n)
   )(was)
+
+# The counts when a build starts
+# ------------------------------
+
+# What the Txs of a pool count when none has a place.
+def Draft.zero() -> node.Draft:
+  node.Draft{bytes.BNil{}, word.U64.zero(), word.U64.zero(), 0, False{}}
+
+# A Tx with no place, put last in a pool, is not counted.
+def Pool.snoc_counts(
+  pool: Pool(), t: tx.Tx, k: hash.Hash, l: U32, s: word.U64
+) -> {
+  laws.Laws.counts(
+    List.append(&2, node.Pend, pool, [node.Pend{t, k, 0, l, s}])
+  )
+  == laws.Laws.counts(pool)
+  : node.Draft
+}:
+  match pool:
+    case Nil{}:
+      {==}
+    case +w <> p:
+      -D = node.Draft
+      -free = U32.is_eq(node.Pend.used(w), 0)
+      -f = {
+        r => Bool.pick(D, free, r, laws.Laws.count(r, node.Pend.tx(w)))
+        : D -> D
+      }
+      -more = List.append(&2, node.Pend, p, [node.Pend{t, k, 0, l, s}])
+      Equal.cong(
+        D,
+        D,
+        f,
+        laws.Laws.counts(more),
+        laws.Laws.counts(p),
+        Pool.snoc_counts(p, t, k, l, s)
+      )
+
+# The Tx that Node.fill.keep asks again has no place: put last in a
+# pool, it is not counted.
+def Pend.kept_free(w: node.Pend, pool: Pool()) -> {
+  laws.Laws.counts(
+    List.append(
+      &2,
+      node.Pend,
+      pool,
+      [node.Pend.mark(node.Pend.use(w, 0), (node.Pend.late(w) .&. 1 : U32))]
+    )
+  )
+  == laws.Laws.counts(pool)
+  : node.Draft
+}:
+  match w:
+    case node.Pend{t, k, u, l, s}:
+      Pool.snoc_counts(pool, t, k, (l .&. 1 : U32), s)
+
+# A node of whose pool no Tx is counted.
+def Node.Fresh(n: node.Node) -> Data:
+  {laws.Laws.counts(node.Node.get.pool(n)) == Draft.zero() : node.Draft}
+
+# So is it with no pool.
+def Node.none_fresh(n: node.Node) -> Node.Fresh(node.Node.set.pool(n, Nil{})):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      {==}
+
+# And with what Node.fill.kept gives, of a Tx that is not counted.
+def Node.kept_fresh(n: node.Node, -w: node.Pend, why: Why()) -> (
+  {
+    laws.Laws.counts(
+      List.append(&2, node.Pend, node.Node.get.pool(n), [w])
+    )
+    == laws.Laws.counts(node.Node.get.pool(n))
+    : node.Draft
+  } ->
+  Node.Fresh(n) ->
+  Node.Fresh(node.Node.fill.kept(n, w, why))
+):
+  match n why:
+    case node.Node{_, _, +pool, _, _, _, _, _, _, _, _, _} None{}:
+      -D = node.Draft
+      -more = List.append(&2, node.Pend, pool, [w])
+      e => was => Equal.trans(
+        D,
+        laws.Laws.counts(more),
+        laws.Laws.counts(pool),
+        Draft.zero(),
+        e,
+        was
+      )
+    case node.Node{_, _, pool, _, _, _, _, _, _, _, _, _} Some{y}:
+      e => was => was
+
+# And with the pool that Node.fill.keep leaves: each Tx that it keeps,
+# it keeps with no place.
+def Node.keep_fresh(rest: Pool(), +n: node.Node) -> (
+  Node.Fresh(n) ->
+  Node.Fresh(node.Node.fill.keep(rest, n))
+):
+  match rest:
+    case Nil{}:
+      was => was
+    case +w <> rest:
+      +v = node.Pend.mark(node.Pend.use(w, 0), (node.Pend.late(w) .&. 1 : U32))
+      +why = node.Pool.takes(n, v, node.POOL_SIZE())
+      was => Node.keep_fresh(rest, node.Node.fill.kept(n, v, why))(
+        Node.kept_fresh(n, v, why)(
+          Pend.kept_free(w, node.Node.get.pool(n))
+        )(was)
+      )
+
+# Node.fill.keep, of Txs that with the pool's are POOL_SIZE at the most,
+# leaves a pool of POOL_SIZE at the most.
+def Node.keep_small(rest: Pool(), +n: node.Node) -> (
+  {
+    Nat.is_le(
+      Nat.add(
+        List.length(&2, node.Pend, rest),
+        List.length(&2, node.Pend, node.Node.get.pool(n))
+      ),
+      node.POOL_SIZE()
+    )
+    == True{}
+    : Bool
+  } ->
+  Node.Small(node.Node.fill.keep(rest, n))
+):
+  match rest:
+    case Nil{}:
+      i => i
+    case +w <> +rest:
+      +r = List.length(&2, node.Pend, rest)
+      +v = node.Pend.mark(node.Pend.use(w, 0), (node.Pend.late(w) .&. 1 : U32))
+      +why = node.Pool.takes(n, v, node.POOL_SIZE())
+      i => Node.keep_small(rest, node.Node.fill.kept(n, v, why))(
+        Node.kept_size(n, v, why, r)(i)
+      )
+
+# The Txs of a pool that have no place are no more than its Txs.
+def Pool.waits_le(pool: Pool()) -> {
+  Nat.is_le(laws.Laws.waits(pool), List.length(&2, node.Pend, pool))
+  == True{}
+  : Bool
+}:
+  match pool:
+    case Nil{}:
+      {==}
+    case w <> +p:
+      -B = Bool
+      +y = laws.Laws.waits(p)
+      +l = List.length(&2, node.Pend, p)
+      -M = {
+        c => {Nat.is_le(Bool.pick(Nat, c, 1n+y, y), 1n+l) == True{} : B}
+        : Bool -> Type
+      }
+      Bool.case(
+        U32.is_eq(node.Pend.used(w), 0),
+        M,
+        e => Pool.waits_le(p),
+        e => Nat.le_succ(y, l)(Pool.waits_le(p))
+      )
+
+# So in a pool of POOL_SIZE Txs at the most, they are POOL_SIZE at the
+# most, with a count of none.
+def Pool.none_room(+pool: Pool()) -> (
+  {
+    Nat.is_le(List.length(&2, node.Pend, pool), node.POOL_SIZE()) == True{}
+    : Bool
+  } ->
+  {
+    Nat.is_le(Nat.add(laws.Laws.waits(pool), 0n), node.POOL_SIZE()) == True{}
+    : Bool
+  }
+):
+  -B = Bool
+  +y = laws.Laws.waits(pool)
+  +l = List.length(&2, node.Pend, pool)
+  s =>
+    %Equal.sym(Nat, Nat.add(y, 0n), y, Nat.add.zero(y)) : {
+      Nat.is_le(_, node.POOL_SIZE()) == True{} : B
+    }
+    Nat.le_trans(y, l, node.POOL_SIZE())(Pool.waits_le(pool))(s)
+
+# A node of a small pool of which no Tx is counted, with the block being
+# built set to none, counts what it holds.
+def Node.none_counted(n: node.Node) -> (
+  Node.Small(n) ->
+  Node.Fresh(n) ->
+  laws.Laws.counted(
+    node.Node.set.draft(n, node.Draft.none(node.Node.get.draft(n)))
+  )
+):
+  match n:
+    case node.Node{_, _, +pool, _, _, _, node.Draft{b, w, z, x, o}, _, _, _,
+      _, _}:
+      -D = node.Draft
+      s => f => (
+        Equal.sym(D, laws.Laws.counts(pool), Draft.zero(), f),
+        Pool.none_room(pool)(s)
+      )
+
+# The block built again, if the node mines, counts what it holds.
+def Node.mine_counted(+n: node.Node, mine: Maybe<&2, hash.Hash>) -> (
+  laws.Laws.counted(n) ->
+  laws.Laws.counted(node.Node.fill.pack(n, mine))
+):
+  match mine:
+    case None{}:
+      was => was
+    case Some{addr}:
+      Node.pack_counts(n)
+
+# A node that says another reason counts as it did.
+def Node.why_counted(n: node.Node, -why: String) -> (
+  laws.Laws.counted(n) ->
+  laws.Laws.counted(node.Node.set.why(n, why))
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+# A node that hands the block to its miners counts as it did: the block's
+# bytes are not counted.
+def Node.job_go_counted(
+  n: node.Node, mine: Maybe<&2, hash.Hash>, stale: Bool
+) -> (
+  laws.Laws.counted(n) ->
+  laws.Laws.counted(node.Node.job.go(n, mine, stale))
+):
+  match n mine stale:
+    case node.Node{_, _, _, _, _, _, node.Draft{b, w, z, x, o}, _, _, _, _,
+      _} Some{mine} False{}:
+      was => was
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _} Some{mine} True{}:
+      was => was
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _} None{} False{}:
+      was => was
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _} None{} True{}:
+      was => was
+
+def Node.job_counted(+n: node.Node) -> (
+  laws.Laws.counted(n) ->
+  laws.Laws.counted(node.Node.job(n))
+):
+  Node.job_go_counted(
+    n, node.Node.get.mine(n), node.Draft.stale(node.Node.get.draft(n))
+  )
+
+# Node.fill.end, of a node of a small pool of which no Tx is counted:
+# the block that it builds counts what it holds.
+def Node.end_counted(+n: node.Node) -> (
+  Node.Small(n) ->
+  Node.Fresh(n) ->
+  laws.Laws.counted(node.Node.fill.end(n))
+):
+  +d = node.Draft.none(node.Node.get.draft(n))
+  +m = node.Node.set.draft(n, d)
+  +p = node.Node.fill.pack(m, node.Node.get.mine(m))
+  s => f => Node.job_counted(node.Node.set.why(p, ""))(
+    Node.why_counted(p, "")(
+      Node.mine_counted(m, node.Node.get.mine(m))(Node.none_counted(n)(s)(f))
+    )
+  )
+
+# Node.fill.go, of a node of a small pool: the block that it builds
+# counts what it holds.
+def Node.go_counted(+n: node.Node, +was: U32, stood: chain.Chain & Bool) -> (
+  Node.Small(n) ->
+  laws.Laws.counted(node.Node.fill.go(n, was, stood))
+):
+  match stood:
+    case (+c, ok):
+      +turns = U32.to_nat(chain.Chain.size(c))
+      +left = node.Node.fill.left(turns, c, was, Nil{})
+      +m = node.Node.fill.back(left, node.Node.set.chain(n, c), 0n)
+      +pool = node.Node.get.pool(m)
+      +none = node.Node.set.pool(m, Nil{})
+      s => Node.end_counted(node.Node.fill.keep(pool, none))(
+        Node.keep_small(pool, none)(
+          Node.none_small(m)(
+            Node.back_small(left, node.Node.set.chain(n, c), 0n)(
+              Node.chain_small(n, c)(s)
+            )
+          )
+        )
+      )(Node.keep_fresh(pool, none)(Node.none_fresh(m)))
+
+def laws.fill_counts(n, was):
+  +c = node.Node.get.chain(n)
+  stood = chain.Chain.stand(node.Node.get.home(n), c, chain.Chain.tip(c))
+  small => Node.go_counted(n, was, stood)(small)
 
 # The name of a Tx read
 # ---------------------

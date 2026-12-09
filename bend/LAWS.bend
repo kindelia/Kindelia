@@ -1395,16 +1395,23 @@ def Laws.counted(+n: node.Node) -> Data:
   -room: Data = {Nat.is_le(left, node.POOL_SIZE()) == True{} : Bool}
   +Sigma<same, _ => room>
 
-# The block that a node builds counts what it holds: a build (Node.pack)
-# gives places to the Txs of the units that it takes, and counts each
-# of them: one Tx more, its work and its size; a unit that it refuses
-# leaves the counts as they were. Else a miner would write a count, or
-# a node would fill a block by sums, that the Txs placed deny. That the
-# counts hold when a build starts, and that the Txs placed are the ones
-# applied, are not said here.
-law pack_counts:
+# The block that a node builds counts what it holds. When the pool
+# follows the best block (Node.fill), the Txs that it keeps have no
+# place, the block being built starts with no count, and the build
+# (Node.pack) gives places to the Txs of the units that it takes, and
+# counts each of them: one Tx more, its work and its size; a unit that
+# it refuses leaves the counts as they were. Else a miner would write a
+# count, or a node would fill a block by sums, that the Txs placed deny.
+# The pool was no longer than POOL_SIZE, as in pool_lands. That the
+# counts hold after a Tx is given (Node.tx marks the block being built
+# as old, and a full pool may give up a Tx that has a place), and that
+# the Txs placed are the ones applied, are not said here.
+law fill_counts:
   for +n: node.Node
-  (Laws.counted(n) -> Laws.counted(node.Node.pack(n)))
+  for +was: U32
+  -size: Nat = List.length(&2, node.Pend, node.Node.get.pool(n))
+  -small: Type = {Nat.is_le(size, node.POOL_SIZE()) == True{} : Bool}
+  (small -> Laws.counted(node.Node.fill(n, was)))
 
 # A head put on a peer's walk leaves the walk with that head's hash at its
 # end, a head more, a block more, the head's time, and the head's work
