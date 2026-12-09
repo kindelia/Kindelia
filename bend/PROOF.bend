@@ -3056,6 +3056,64 @@ def Hash.sum_le(
       )
 
 # Hashed a times, then b times, is hashed a + b times.
+# What `out` makes of the state of a hash whose eight numbers are these.
+def Hash.again.of(
+  out: Array<U32> -> hash.Hash,
+  a: U32, b: U32, c: U32, d: U32, e: U32, f: U32, g: U32, i: U32
+) -> hash.Hash:
+  hash.Hash.again.with(
+    out,
+    hash.Hash{
+      word.U64{a, b}, word.U64{c, d}, word.U64{e, f}, word.U64{g, i}
+    }
+  )
+
+# The state made straight from a hash's numbers is the state that its
+# 32 bytes make, slots and pads: whatever is then made of it.
+def Hash.again.with.is(-out: Array<U32> -> hash.Hash, h: hash.Hash) -> {
+  hash.Hash.again.with(out, h)
+  == hash.Hash.soak(
+    out, hash.Bytes.push_hash(bytes.BNil{}, h), 33n, 0, [0 : U32^6n]
+  ) : hash.Hash
+}:
+  match h:
+    case hash.Hash{word.U64{U32{+a}, U32{+b}}, word.U64{U32{+c}, U32{+d}}, word.U64{U32{+e}, U32{+f}}, word.U64{U32{+g}, U32{+i}}}:
+      -H = hash.Hash
+      +xa = {U32{a} : U32}
+      +xb = {U32{b} : U32}
+      +xc = {U32{c} : U32}
+      +xd = {U32{d} : U32}
+      +xe = {U32{e} : U32}
+      +xf = {U32{f} : U32}
+      +xg = {U32{g} : U32}
+      +xi = {U32{i} : U32}
+      -ba = word.U32.from_bytes(word.U32.bytes(xa))
+      -bb = word.U32.from_bytes(word.U32.bytes(xb))
+      -bc = word.U32.from_bytes(word.U32.bytes(xc))
+      -bd = word.U32.from_bytes(word.U32.bytes(xd))
+      -be = word.U32.from_bytes(word.U32.bytes(xe))
+      -bf = word.U32.from_bytes(word.U32.bytes(xf))
+      -bg = word.U32.from_bytes(word.U32.bytes(xg))
+      -bi = word.U32.from_bytes(word.U32.bytes(xi))
+      -l = Hash.again.of(out, xa, xb, xc, xd, xe, xf, xg, xi)
+      %Equal.sym(U32, bi, xi, U32.bytes_back(xi)) : {l == Hash.again.of(out, ba, bb, bc, bd, be, bf, bg, _) : H}
+      %Equal.sym(U32, bg, xg, U32.bytes_back(xg)) : {l == Hash.again.of(out, ba, bb, bc, bd, be, bf, _, xi) : H}
+      %Equal.sym(U32, bf, xf, U32.bytes_back(xf)) : {l == Hash.again.of(out, ba, bb, bc, bd, be, _, xg, xi) : H}
+      %Equal.sym(U32, be, xe, U32.bytes_back(xe)) : {l == Hash.again.of(out, ba, bb, bc, bd, _, xf, xg, xi) : H}
+      %Equal.sym(U32, bd, xd, U32.bytes_back(xd)) : {l == Hash.again.of(out, ba, bb, bc, _, xe, xf, xg, xi) : H}
+      %Equal.sym(U32, bc, xc, U32.bytes_back(xc)) : {l == Hash.again.of(out, ba, bb, _, xd, xe, xf, xg, xi) : H}
+      %Equal.sym(U32, bb, xb, U32.bytes_back(xb)) : {l == Hash.again.of(out, ba, _, xc, xd, xe, xf, xg, xi) : H}
+      %Equal.sym(U32, ba, xa, U32.bytes_back(xa)) : {l == Hash.again.of(out, _, xb, xc, xd, xe, xf, xg, xi) : H}
+      {==}
+
+# The hash of a hash's 32 bytes, taken straight from its numbers, is
+# the hash of those bytes: the same ending of the same state.
+def Hash.again.is(h: hash.Hash) -> {
+  hash.Hash.again(h) == hash.Hash.of(hash.Bytes.push_hash(bytes.BNil{}, h)) :
+  hash.Hash
+}:
+  Hash.again.with.is(a => hash.Hash.out(a), h)
+
 def Hash.chain_add(a: Nat, -b: Nat, -x: hash.Hash) -> {
   sign.Hash.chain(b, sign.Hash.chain(a, x))
   == sign.Hash.chain(Nat.add(a, b), x)
@@ -3065,7 +3123,7 @@ def Hash.chain_add(a: Nat, -b: Nat, -x: hash.Hash) -> {
     case 0n:
       {==}
     case 1n+p:
-      -y = hash.Hash.of(hash.Bytes.push_hash(bytes.BNil{}, x))
+      -y = hash.Hash.again(x)
       Hash.chain_add(p, b, y)
 
 # Hashes pushed after bytes are those bytes, then the hashes' own.

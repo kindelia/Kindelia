@@ -57,8 +57,7 @@ def Hash.chain(n: Nat, x: hash.Hash) -> hash.Hash:
     case 0n:
       x
     case 1n+p:
-      x = hash.Hash.of(hash.Bytes.push_hash(bytes.BNil{}, x))
-      Hash.chain(p, x)
+      Hash.chain(p, hash.Hash.again(x))
 
 # The secret of chain i.
 def Sign.part(secret: hash.Hash, i: U32) -> hash.Hash:
