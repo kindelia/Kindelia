@@ -113,6 +113,10 @@ def Bytes.vec(n: Nat, b: Bytes) -> word.Vec(word.Byte, n):
     case 1n+p BCon{h, t}:
       (h, Bytes.vec(p, t))
 
+# The number that four bytes are, the low byte first.
+def Bytes.u32(a: word.Byte, b: word.Byte, c: word.Byte, d: word.Byte) -> U32:
+  word.U32.from_bytes((a, (b, (c, (d, Unit{})))))
+
 def Bytes.push_u64(b: Bytes, n: word.U64) -> Bytes:
   Bytes.push(b, Bytes.from_vec(8n, word.U64.bytes(n)))
 
@@ -368,12 +372,15 @@ def Reader.done(r: Reader) -> Bool & Reader:
     case r:
       (False{}, r)
 
-def Reader.u64.go(p: Bytes & Reader) -> word.U64 & Reader:
-  (b, r) = p
-  (word.U64.from_bytes(Bytes.vec(8n, b)), r)
-
+# The number that the next 8 bytes are; if there are not as many, the
+# reading is Over from then on, and the number is zero.
 def Reader.u64(r: Reader) -> word.U64 & Reader:
-  Reader.u64.go(Reader.take(r, 8n))
+  match r:
+    case Left{BCon{a, BCon{b, BCon{c, BCon{d,
+      BCon{e, BCon{f, BCon{g, BCon{h, t}}}}}}}}}:
+      (word.U64{Bytes.u32(a, b, c, d), Bytes.u32(e, f, g, h)}, Left{t})
+    case _:
+      (word.U64.zero(), Over{})
 
 # Hex
 # ---

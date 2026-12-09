@@ -2283,6 +2283,46 @@ def Read.bind_four(
       )
   )
 
+# The reading of a number as it was first written: the next 8 bytes are
+# taken, and the number is theirs, or of zeros where there are none.
+def Reader.u64.go(p: bytes.Bytes & bytes.Reader) -> word.U64 & bytes.Reader:
+  (b, r) = p
+  (word.U64.from_bytes(bytes.Bytes.vec(8n, b)), r)
+
+# A number is read as that reading reads it, also where 8 bytes are not
+# left: by each count of bytes that a reader may have, up to 8.
+def Reader.u64_same(r: bytes.Reader) -> {
+  Reader.u64.go(bytes.Reader.take(r, 8n))
+  == bytes.Reader.u64(r)
+  : (word.U64 & bytes.Reader)
+}:
+  match r:
+    case bytes.Over{}:
+      {==}
+    case bytes.Left{bytes.BNil{}}:
+      {==}
+    case bytes.Left{bytes.BCon{a, bytes.BNil{}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a, bytes.BCon{b, bytes.BNil{}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a, bytes.BCon{b, bytes.BCon{c, bytes.BNil{}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a, bytes.BCon{b, bytes.BCon{c, bytes.BCon{d,
+      bytes.BNil{}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a, bytes.BCon{b, bytes.BCon{c, bytes.BCon{d,
+      bytes.BCon{e, bytes.BNil{}}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a, bytes.BCon{b, bytes.BCon{c, bytes.BCon{d,
+      bytes.BCon{e, bytes.BCon{f, bytes.BNil{}}}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a, bytes.BCon{b, bytes.BCon{c, bytes.BCon{d,
+      bytes.BCon{e, bytes.BCon{f, bytes.BCon{g, bytes.BNil{}}}}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a, bytes.BCon{b, bytes.BCon{c, bytes.BCon{d,
+      bytes.BCon{e, bytes.BCon{f, bytes.BCon{g, bytes.BCon{h, t}}}}}}}}}:
+      {==}
+
 def laws.u64_read(n, rest):
   -T = word.U64 & bytes.Reader
   -V = word.Vec(word.Byte, 8n)
@@ -2297,7 +2337,9 @@ def laws.u64_read(n, rest):
   e = Equal.sym(P, x, (b, s), Reader.take_push(8n, v, rest))
   f = Equal.sym(V, y, v, Bytes.vec_back(8n, v))
   g = Equal.sym(word.U64, z, n, U64.bytes_back(n))
-  %e : {bytes.Reader.u64.go(_) == (n, s) : T}
+  +i = bytes.Bytes.push(bytes.Bytes.from_vec(8n, v), rest)
+  %Reader.u64_same(bytes.Left{i}) : {_ == (n, s) : T}
+  %e : {Reader.u64.go(_) == (n, s) : T}
   %f : {(word.U64.from_bytes(_), s) == (n, s) : T}
   %g : {(_, s) == (n, s) : T}
   {==}
@@ -2312,7 +2354,7 @@ def Reader.u64_if_one(
 ) -> (
   {bytes.Bytes.has(8n, d) == h : Bool} ->
   {
-    bytes.Reader.u64.go(bytes.Reader.take.if(d, 8n, h))
+    Reader.u64.go(bytes.Reader.take.if(d, 8n, h))
     == (n, bytes.Left{rest})
     : (word.U64 & bytes.Reader)
   } ->
@@ -2395,9 +2437,17 @@ def Reader.u64_one(
       -o = {x => bytes.Left{x} : B -> R}
       e => f => Equal.cong(B, R, o, d, a, (
         g = Reader.u64_if_one(bytes.Bytes.has(8n, d), d, n, rest)({==})
+        -x = Reader.u64.go(bytes.Reader.take(i, 8n))
         g((
-          %f : {bytes.Reader.u64(i) == (n, _) : T}
-          e
+          %f : {x == (n, _) : T}
+          Equal.trans(
+            T,
+            x,
+            bytes.Reader.u64(i),
+            (n, s),
+            Reader.u64_same(bytes.Left{d}),
+            e
+          )
         ))
       ))
 
@@ -2575,10 +2625,230 @@ def Bytes.push_hash_after(+b: bytes.Bytes, h: hash.Hash) -> {
       %Bytes.push_assoc(b, v, w) : {a == _ : B}
       {==}
 
+# The hash that 32 bytes are: its four numbers, of 8 bytes each.
+def Hash.from_bytes(+v: word.Vec(word.Byte, 32n)) -> hash.Hash:
+  a = word.U64.from_bytes(word.Vec.head(word.Byte, 8n, 24n, v))
+  +v = word.Vec.tail(word.Byte, 8n, 24n, v)
+  b = word.U64.from_bytes(word.Vec.head(word.Byte, 8n, 16n, v))
+  +v = word.Vec.tail(word.Byte, 8n, 16n, v)
+  c = word.U64.from_bytes(word.Vec.head(word.Byte, 8n, 8n, v))
+  d = word.U64.from_bytes(word.Vec.tail(word.Byte, 8n, 8n, v))
+  hash.Hash{a, b, c, d}
+
+# The reading of a hash as it was first written: the next 32 bytes are
+# taken, and the hash is theirs, or of zeros where there are none.
+def Reader.hash.go(p: bytes.Bytes & bytes.Reader) -> hash.Hash & bytes.Reader:
+  (b, r) = p
+  (Hash.from_bytes(bytes.Bytes.vec(32n, b)), r)
+
+# A hash is read as that reading reads it, also where 32 bytes are not
+# left: by each count of bytes that a reader may have, up to 32.
+def Reader.hash_same(r: bytes.Reader) -> {
+  Reader.hash.go(bytes.Reader.take(r, 32n))
+  == hash.Reader.hash()(r)
+  : (hash.Hash & bytes.Reader)
+}:
+  match r:
+    case bytes.Over{}:
+      {==}
+    case bytes.Left{bytes.BNil{}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BNil{}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BCon{a1, bytes.BNil{}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BCon{a1, bytes.BCon{a2,
+      bytes.BNil{}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BCon{a1, bytes.BCon{a2, bytes.BCon{a3,
+      bytes.BNil{}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BCon{a1, bytes.BCon{a2, bytes.BCon{a3,
+      bytes.BCon{a4, bytes.BNil{}}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BCon{a1, bytes.BCon{a2, bytes.BCon{a3,
+      bytes.BCon{a4, bytes.BCon{a5, bytes.BNil{}}}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BCon{a1, bytes.BCon{a2, bytes.BCon{a3,
+      bytes.BCon{a4, bytes.BCon{a5, bytes.BCon{a6, bytes.BNil{}}}}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BCon{a1, bytes.BCon{a2, bytes.BCon{a3,
+      bytes.BCon{a4, bytes.BCon{a5, bytes.BCon{a6, bytes.BCon{a7,
+      bytes.BNil{}}}}}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BCon{a1, bytes.BCon{a2, bytes.BCon{a3,
+      bytes.BCon{a4, bytes.BCon{a5, bytes.BCon{a6, bytes.BCon{a7,
+      bytes.BCon{a8, bytes.BNil{}}}}}}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BCon{a1, bytes.BCon{a2, bytes.BCon{a3,
+      bytes.BCon{a4, bytes.BCon{a5, bytes.BCon{a6, bytes.BCon{a7,
+      bytes.BCon{a8, bytes.BCon{a9, bytes.BNil{}}}}}}}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BCon{a1, bytes.BCon{a2, bytes.BCon{a3,
+      bytes.BCon{a4, bytes.BCon{a5, bytes.BCon{a6, bytes.BCon{a7,
+      bytes.BCon{a8, bytes.BCon{a9, bytes.BCon{a10, bytes.BNil{}}}}}}}}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BCon{a1, bytes.BCon{a2, bytes.BCon{a3,
+      bytes.BCon{a4, bytes.BCon{a5, bytes.BCon{a6, bytes.BCon{a7,
+      bytes.BCon{a8, bytes.BCon{a9, bytes.BCon{a10, bytes.BCon{a11,
+      bytes.BNil{}}}}}}}}}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BCon{a1, bytes.BCon{a2, bytes.BCon{a3,
+      bytes.BCon{a4, bytes.BCon{a5, bytes.BCon{a6, bytes.BCon{a7,
+      bytes.BCon{a8, bytes.BCon{a9, bytes.BCon{a10, bytes.BCon{a11,
+      bytes.BCon{a12, bytes.BNil{}}}}}}}}}}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BCon{a1, bytes.BCon{a2, bytes.BCon{a3,
+      bytes.BCon{a4, bytes.BCon{a5, bytes.BCon{a6, bytes.BCon{a7,
+      bytes.BCon{a8, bytes.BCon{a9, bytes.BCon{a10, bytes.BCon{a11,
+      bytes.BCon{a12, bytes.BCon{a13, bytes.BNil{}}}}}}}}}}}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BCon{a1, bytes.BCon{a2, bytes.BCon{a3,
+      bytes.BCon{a4, bytes.BCon{a5, bytes.BCon{a6, bytes.BCon{a7,
+      bytes.BCon{a8, bytes.BCon{a9, bytes.BCon{a10, bytes.BCon{a11,
+      bytes.BCon{a12, bytes.BCon{a13, bytes.BCon{a14,
+      bytes.BNil{}}}}}}}}}}}}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BCon{a1, bytes.BCon{a2, bytes.BCon{a3,
+      bytes.BCon{a4, bytes.BCon{a5, bytes.BCon{a6, bytes.BCon{a7,
+      bytes.BCon{a8, bytes.BCon{a9, bytes.BCon{a10, bytes.BCon{a11,
+      bytes.BCon{a12, bytes.BCon{a13, bytes.BCon{a14, bytes.BCon{a15,
+      bytes.BNil{}}}}}}}}}}}}}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BCon{a1, bytes.BCon{a2, bytes.BCon{a3,
+      bytes.BCon{a4, bytes.BCon{a5, bytes.BCon{a6, bytes.BCon{a7,
+      bytes.BCon{a8, bytes.BCon{a9, bytes.BCon{a10, bytes.BCon{a11,
+      bytes.BCon{a12, bytes.BCon{a13, bytes.BCon{a14, bytes.BCon{a15,
+      bytes.BCon{a16, bytes.BNil{}}}}}}}}}}}}}}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BCon{a1, bytes.BCon{a2, bytes.BCon{a3,
+      bytes.BCon{a4, bytes.BCon{a5, bytes.BCon{a6, bytes.BCon{a7,
+      bytes.BCon{a8, bytes.BCon{a9, bytes.BCon{a10, bytes.BCon{a11,
+      bytes.BCon{a12, bytes.BCon{a13, bytes.BCon{a14, bytes.BCon{a15,
+      bytes.BCon{a16, bytes.BCon{a17, bytes.BNil{}}}}}}}}}}}}}}}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BCon{a1, bytes.BCon{a2, bytes.BCon{a3,
+      bytes.BCon{a4, bytes.BCon{a5, bytes.BCon{a6, bytes.BCon{a7,
+      bytes.BCon{a8, bytes.BCon{a9, bytes.BCon{a10, bytes.BCon{a11,
+      bytes.BCon{a12, bytes.BCon{a13, bytes.BCon{a14, bytes.BCon{a15,
+      bytes.BCon{a16, bytes.BCon{a17, bytes.BCon{a18,
+      bytes.BNil{}}}}}}}}}}}}}}}}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BCon{a1, bytes.BCon{a2, bytes.BCon{a3,
+      bytes.BCon{a4, bytes.BCon{a5, bytes.BCon{a6, bytes.BCon{a7,
+      bytes.BCon{a8, bytes.BCon{a9, bytes.BCon{a10, bytes.BCon{a11,
+      bytes.BCon{a12, bytes.BCon{a13, bytes.BCon{a14, bytes.BCon{a15,
+      bytes.BCon{a16, bytes.BCon{a17, bytes.BCon{a18, bytes.BCon{a19,
+      bytes.BNil{}}}}}}}}}}}}}}}}}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BCon{a1, bytes.BCon{a2, bytes.BCon{a3,
+      bytes.BCon{a4, bytes.BCon{a5, bytes.BCon{a6, bytes.BCon{a7,
+      bytes.BCon{a8, bytes.BCon{a9, bytes.BCon{a10, bytes.BCon{a11,
+      bytes.BCon{a12, bytes.BCon{a13, bytes.BCon{a14, bytes.BCon{a15,
+      bytes.BCon{a16, bytes.BCon{a17, bytes.BCon{a18, bytes.BCon{a19,
+      bytes.BCon{a20, bytes.BNil{}}}}}}}}}}}}}}}}}}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BCon{a1, bytes.BCon{a2, bytes.BCon{a3,
+      bytes.BCon{a4, bytes.BCon{a5, bytes.BCon{a6, bytes.BCon{a7,
+      bytes.BCon{a8, bytes.BCon{a9, bytes.BCon{a10, bytes.BCon{a11,
+      bytes.BCon{a12, bytes.BCon{a13, bytes.BCon{a14, bytes.BCon{a15,
+      bytes.BCon{a16, bytes.BCon{a17, bytes.BCon{a18, bytes.BCon{a19,
+      bytes.BCon{a20, bytes.BCon{a21, bytes.BNil{}}}}}}}}}}}}}}}}}}}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BCon{a1, bytes.BCon{a2, bytes.BCon{a3,
+      bytes.BCon{a4, bytes.BCon{a5, bytes.BCon{a6, bytes.BCon{a7,
+      bytes.BCon{a8, bytes.BCon{a9, bytes.BCon{a10, bytes.BCon{a11,
+      bytes.BCon{a12, bytes.BCon{a13, bytes.BCon{a14, bytes.BCon{a15,
+      bytes.BCon{a16, bytes.BCon{a17, bytes.BCon{a18, bytes.BCon{a19,
+      bytes.BCon{a20, bytes.BCon{a21, bytes.BCon{a22,
+      bytes.BNil{}}}}}}}}}}}}}}}}}}}}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BCon{a1, bytes.BCon{a2, bytes.BCon{a3,
+      bytes.BCon{a4, bytes.BCon{a5, bytes.BCon{a6, bytes.BCon{a7,
+      bytes.BCon{a8, bytes.BCon{a9, bytes.BCon{a10, bytes.BCon{a11,
+      bytes.BCon{a12, bytes.BCon{a13, bytes.BCon{a14, bytes.BCon{a15,
+      bytes.BCon{a16, bytes.BCon{a17, bytes.BCon{a18, bytes.BCon{a19,
+      bytes.BCon{a20, bytes.BCon{a21, bytes.BCon{a22, bytes.BCon{a23,
+      bytes.BNil{}}}}}}}}}}}}}}}}}}}}}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BCon{a1, bytes.BCon{a2, bytes.BCon{a3,
+      bytes.BCon{a4, bytes.BCon{a5, bytes.BCon{a6, bytes.BCon{a7,
+      bytes.BCon{a8, bytes.BCon{a9, bytes.BCon{a10, bytes.BCon{a11,
+      bytes.BCon{a12, bytes.BCon{a13, bytes.BCon{a14, bytes.BCon{a15,
+      bytes.BCon{a16, bytes.BCon{a17, bytes.BCon{a18, bytes.BCon{a19,
+      bytes.BCon{a20, bytes.BCon{a21, bytes.BCon{a22, bytes.BCon{a23,
+      bytes.BCon{a24, bytes.BNil{}}}}}}}}}}}}}}}}}}}}}}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BCon{a1, bytes.BCon{a2, bytes.BCon{a3,
+      bytes.BCon{a4, bytes.BCon{a5, bytes.BCon{a6, bytes.BCon{a7,
+      bytes.BCon{a8, bytes.BCon{a9, bytes.BCon{a10, bytes.BCon{a11,
+      bytes.BCon{a12, bytes.BCon{a13, bytes.BCon{a14, bytes.BCon{a15,
+      bytes.BCon{a16, bytes.BCon{a17, bytes.BCon{a18, bytes.BCon{a19,
+      bytes.BCon{a20, bytes.BCon{a21, bytes.BCon{a22, bytes.BCon{a23,
+      bytes.BCon{a24, bytes.BCon{a25, bytes.BNil{}}}}}}}}}}}}}}}}}}}}}}}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BCon{a1, bytes.BCon{a2, bytes.BCon{a3,
+      bytes.BCon{a4, bytes.BCon{a5, bytes.BCon{a6, bytes.BCon{a7,
+      bytes.BCon{a8, bytes.BCon{a9, bytes.BCon{a10, bytes.BCon{a11,
+      bytes.BCon{a12, bytes.BCon{a13, bytes.BCon{a14, bytes.BCon{a15,
+      bytes.BCon{a16, bytes.BCon{a17, bytes.BCon{a18, bytes.BCon{a19,
+      bytes.BCon{a20, bytes.BCon{a21, bytes.BCon{a22, bytes.BCon{a23,
+      bytes.BCon{a24, bytes.BCon{a25, bytes.BCon{a26,
+      bytes.BNil{}}}}}}}}}}}}}}}}}}}}}}}}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BCon{a1, bytes.BCon{a2, bytes.BCon{a3,
+      bytes.BCon{a4, bytes.BCon{a5, bytes.BCon{a6, bytes.BCon{a7,
+      bytes.BCon{a8, bytes.BCon{a9, bytes.BCon{a10, bytes.BCon{a11,
+      bytes.BCon{a12, bytes.BCon{a13, bytes.BCon{a14, bytes.BCon{a15,
+      bytes.BCon{a16, bytes.BCon{a17, bytes.BCon{a18, bytes.BCon{a19,
+      bytes.BCon{a20, bytes.BCon{a21, bytes.BCon{a22, bytes.BCon{a23,
+      bytes.BCon{a24, bytes.BCon{a25, bytes.BCon{a26, bytes.BCon{a27,
+      bytes.BNil{}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BCon{a1, bytes.BCon{a2, bytes.BCon{a3,
+      bytes.BCon{a4, bytes.BCon{a5, bytes.BCon{a6, bytes.BCon{a7,
+      bytes.BCon{a8, bytes.BCon{a9, bytes.BCon{a10, bytes.BCon{a11,
+      bytes.BCon{a12, bytes.BCon{a13, bytes.BCon{a14, bytes.BCon{a15,
+      bytes.BCon{a16, bytes.BCon{a17, bytes.BCon{a18, bytes.BCon{a19,
+      bytes.BCon{a20, bytes.BCon{a21, bytes.BCon{a22, bytes.BCon{a23,
+      bytes.BCon{a24, bytes.BCon{a25, bytes.BCon{a26, bytes.BCon{a27,
+      bytes.BCon{a28, bytes.BNil{}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BCon{a1, bytes.BCon{a2, bytes.BCon{a3,
+      bytes.BCon{a4, bytes.BCon{a5, bytes.BCon{a6, bytes.BCon{a7,
+      bytes.BCon{a8, bytes.BCon{a9, bytes.BCon{a10, bytes.BCon{a11,
+      bytes.BCon{a12, bytes.BCon{a13, bytes.BCon{a14, bytes.BCon{a15,
+      bytes.BCon{a16, bytes.BCon{a17, bytes.BCon{a18, bytes.BCon{a19,
+      bytes.BCon{a20, bytes.BCon{a21, bytes.BCon{a22, bytes.BCon{a23,
+      bytes.BCon{a24, bytes.BCon{a25, bytes.BCon{a26, bytes.BCon{a27,
+      bytes.BCon{a28, bytes.BCon{a29,
+      bytes.BNil{}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BCon{a1, bytes.BCon{a2, bytes.BCon{a3,
+      bytes.BCon{a4, bytes.BCon{a5, bytes.BCon{a6, bytes.BCon{a7,
+      bytes.BCon{a8, bytes.BCon{a9, bytes.BCon{a10, bytes.BCon{a11,
+      bytes.BCon{a12, bytes.BCon{a13, bytes.BCon{a14, bytes.BCon{a15,
+      bytes.BCon{a16, bytes.BCon{a17, bytes.BCon{a18, bytes.BCon{a19,
+      bytes.BCon{a20, bytes.BCon{a21, bytes.BCon{a22, bytes.BCon{a23,
+      bytes.BCon{a24, bytes.BCon{a25, bytes.BCon{a26, bytes.BCon{a27,
+      bytes.BCon{a28, bytes.BCon{a29, bytes.BCon{a30,
+      bytes.BNil{}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}:
+      {==}
+    case bytes.Left{bytes.BCon{a0, bytes.BCon{a1, bytes.BCon{a2, bytes.BCon{a3,
+      bytes.BCon{a4, bytes.BCon{a5, bytes.BCon{a6, bytes.BCon{a7,
+      bytes.BCon{a8, bytes.BCon{a9, bytes.BCon{a10, bytes.BCon{a11,
+      bytes.BCon{a12, bytes.BCon{a13, bytes.BCon{a14, bytes.BCon{a15,
+      bytes.BCon{a16, bytes.BCon{a17, bytes.BCon{a18, bytes.BCon{a19,
+      bytes.BCon{a20, bytes.BCon{a21, bytes.BCon{a22, bytes.BCon{a23,
+      bytes.BCon{a24, bytes.BCon{a25, bytes.BCon{a26, bytes.BCon{a27,
+      bytes.BCon{a28, bytes.BCon{a29, bytes.BCon{a30, bytes.BCon{a31,
+      t}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}:
+      {==}
+
 # The bytes of the hash of 32 bytes are those bytes.
 def Hash.from_back(v: word.Vec(word.Byte, 32n)) -> {
   bytes.Bytes.from_vec(32n, v)
-  == hash.Bytes.push_hash(bytes.BNil{}, hash.Hash.from_bytes(v))
+  == hash.Bytes.push_hash(bytes.BNil{}, Hash.from_bytes(v))
   : bytes.Bytes
 }:
   (a0, v) = v
@@ -2627,7 +2897,7 @@ def Hash.from_back(v: word.Vec(word.Byte, 32n)) -> {
       -m = {x => word.U64.bytes(word.U64.from_bytes(x)) : V -> V}
       -r = hash.Bytes.push_hash(
         bytes.BNil{},
-        hash.Hash.from_bytes(
+        Hash.from_bytes(
           (a0, (a1, (a2, (a3, (a4, (a5, (a6, (a7, (a8, (a9, (a10, (a11, (a12, (a13, (a14, (a15, (a16, (a17, (a18, (a19, (a20, (a21, (a22, (a23, (a24, (a25, (a26, (a27, (a28, (a29, (a30, (a31, Unit{}))))))))))))))))))))))))))))))))
         )
       )
@@ -2647,7 +2917,7 @@ def Reader.hash_if_one(
 ) -> (
   {bytes.Bytes.has(32n, d) == has : Bool} ->
   {
-    hash.Reader.hash.go(bytes.Reader.take.if(d, 32n, has))
+    Reader.hash.go(bytes.Reader.take.if(d, 32n, has))
     == (h, bytes.Left{rest})
     : (hash.Hash & bytes.Reader)
   } ->
@@ -2663,7 +2933,7 @@ def Reader.hash_if_one(
       -R = bytes.Reader
       -u = hash.Bytes.push_hash(bytes.BNil{}, h)
       -G = {d == bytes.Bytes.push(u, rest) : B}
-      -x = hash.Hash.from_bytes(bytes.Bytes.vec(32n, bytes.BNil{}))
+      -x = Hash.from_bytes(bytes.Bytes.vec(32n, bytes.BNil{}))
       -o = {bytes.Over{} : R}
       -l = {bytes.Left{rest} : R}
       p => e => Pair.same(hash.Hash, R, x, o, h, l, G)(e)(
@@ -2678,7 +2948,7 @@ def Reader.hash_if_one(
       -G = {d == c(n(h), rest) : B}
       -k = bytes.Bytes.drop(32n, d)
       +v = bytes.Bytes.vec(32n, bytes.Bytes.take(32n, d))
-      -x = hash.Hash.from_bytes(v)
+      -x = Hash.from_bytes(v)
       -i = {bytes.Left{k} : R}
       -l = {bytes.Left{rest} : R}
       p => e => Pair.same(H, R, x, i, h, l, G)(e)(
@@ -2711,7 +2981,7 @@ def Reader.hash_one(
       -u = hash.Bytes.push_hash(bytes.BNil{}, h)
       -a = {bytes.Left{bytes.Bytes.push(u, rest)} : R}
       -G = {bytes.Over{} == a : R}
-      -x = hash.Hash.from_bytes(bytes.Bytes.vec(32n, bytes.BNil{}))
+      -x = Hash.from_bytes(bytes.Bytes.vec(32n, bytes.BNil{}))
       -o = {bytes.Over{} : R}
       -l = {bytes.Left{rest} : R}
       e => f => Pair.same(hash.Hash, R, x, o, h, s, G)(e)(
@@ -2727,9 +2997,17 @@ def Reader.hash_one(
       -o = {x => bytes.Left{x} : B -> R}
       e => f => Equal.cong(B, R, o, d, a, (
         g = Reader.hash_if_one(bytes.Bytes.has(32n, d), d, h, rest)({==})
+        -x = Reader.hash.go(bytes.Reader.take(i, 32n))
         g((
-          %f : {hash.Reader.hash()(i) == (h, _) : T}
-          e
+          %f : {x == (h, _) : T}
+          Equal.trans(
+            T,
+            x,
+            hash.Reader.hash()(i),
+            (h, s),
+            Reader.hash_same(bytes.Left{d}),
+            e
+          )
         ))
       ))
 

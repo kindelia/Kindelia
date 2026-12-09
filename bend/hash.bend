@@ -482,24 +482,16 @@ def Hash.with(h: Hash, n: word.U64) -> Hash:
 def Hash.bytes(h: Hash) -> word.Vec(word.Byte, 32n):
   bytes.Bytes.vec(32n, Bytes.push_hash(bytes.BNil{}, h))
 
-# The hash that 32 bytes are: its four numbers, of 8 bytes each.
-def Hash.from_bytes(+v: word.Vec(word.Byte, 32n)) -> Hash:
-  a = word.U64.from_bytes(word.Vec.head(word.Byte, 8n, 24n, v))
-  +v = word.Vec.tail(word.Byte, 8n, 24n, v)
-  b = word.U64.from_bytes(word.Vec.head(word.Byte, 8n, 16n, v))
-  +v = word.Vec.tail(word.Byte, 8n, 16n, v)
-  c = word.U64.from_bytes(word.Vec.head(word.Byte, 8n, 8n, v))
-  d = word.U64.from_bytes(word.Vec.tail(word.Byte, 8n, 8n, v))
-  Hash{a, b, c, d}
-
-def Reader.hash.go(p: bytes.Bytes & bytes.Reader) -> Hash & bytes.Reader:
-  (b, r) = p
-  (Hash.from_bytes(bytes.Bytes.vec(32n, b)), r)
-
 # The hash that the next 32 bytes are; if there are not as many, the
 # reading is Over from then on, and the hash is 32 zeros, as the C's.
 def Reader.hash() -> bytes.Read(Hash):
-  r => Reader.hash.go(bytes.Reader.take(r, 32n))
+  do bytes.Read<Hash>:
+    a : word.U64 <- bytes.Reader.u64
+    b : word.U64 <- bytes.Reader.u64
+    c : word.U64 <- bytes.Reader.u64
+    d : word.U64 <- bytes.Reader.u64
+    bad : Bool <- bytes.Reader.bad
+    return Bool.pick(Hash, bad, Hash.zero(), Hash{a, b, c, d})
 
 # A hash as 64 hex digits.
 def Hash.text(h: Hash) -> String:
