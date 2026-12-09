@@ -127,6 +127,9 @@ typedef struct {
 // A peer that said nothing for this long (ms) is told nothing but a hello.
 #define QUIET 30000
 
+// The most packets that the loop reads between two turns.
+#define READS 256
+
 // Net
 // ---
 
@@ -316,18 +319,20 @@ static void net_tell(Net* net, Addr* not, u8 kind, const u8* data, u64 size) {
   }
 }
 
-// Takes packets off the socket until one makes a message whole: 1, with
-// its kind, its sender and its bytes (which stay good until the next
-// call); 0 when no packet waits.
-static u32 net_recv(Net* net, u8* kind, Addr* from, Reader* r) {
+// Takes packets off the socket until one makes a message whole, each
+// counted in *read, READS at the most: 1, with its kind, its sender and its
+// bytes (which stay good until the next call); 0 when no packet waits, or
+// READS were taken. So packets that make no message cannot hold the loop.
+static u32 net_recv(Net* net, u8* kind, Addr* from, Reader* r, u32* read) {
   static u8 packet[PACKET];
-  for (;;) {
+  while (*read < READS) {
     socklen_t len = sizeof *from;
     ssize_t   n   = recvfrom(net->sock, packet, PACKET, MSG_DONTWAIT,
                              (struct sockaddr*)from, &len);
     if (n < 0) {
       return 0;
     }
+    ++*read;
     if (n < 7 || packet[6] == 0 || packet[6] > 32 ||
         packet[5] >= packet[6] || (packet[5] + 1 < packet[6] && n != PACKET)) {
       continue;
@@ -374,4 +379,5 @@ static u32 net_recv(Net* net, u8* kind, Addr* from, Reader* r) {
       return 1;
     }
   }
+  return 0;
 }

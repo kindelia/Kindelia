@@ -303,22 +303,20 @@ static int node_run(Args* a) {
     FD_SET(n.job.wake[0], &fds);
     http_wait(&n, &fds, &out, &top);
     int woke = select(top + 1, &fds, &out, NULL, &wait);
-    u32 read = 0;
+    u32    read = 0;
+    u8     kind;
+    Addr   from;
+    Reader r;
     if (woke > 0) {
       if (FD_ISSET(n.job.wake[0], &fds)) {
         node_mined(&n);
       }
-      for (; FD_ISSET(n.net.sock, &fds) && read < 256; read++) {
-        u8     kind;
-        Addr   from;
-        Reader r;
-        if (!net_recv(&n.net, &kind, &from, &r)) {
-          break;
-        }
+      while (FD_ISSET(n.net.sock, &fds)
+             && net_recv(&n.net, &kind, &from, &r, &read)) {
         node_hear(&n, kind, from, r);
       }
     }
-    left = node_turn(&n, 0) | (read < 256 && node_turn(&n, 1));
+    left = node_turn(&n, 0) | (read < READS && node_turn(&n, 1));
     if (woke >= 0) {
       http_serve(&n, &fds, &out);
     }
