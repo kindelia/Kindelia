@@ -757,48 +757,73 @@ def Tree.right(t: state.Tree) -> Data:
       -sides: Data = +Sigma<Tree.right(zero), _ => Tree.right(one)>
       +Sigma<Age.says(age, n), _ => sides>
 
-# A block keeps the marks of the state right: applied to a state whose
-# marks are right, a block's Txs in their order (Txns.apply), each one
-# valid, whether its body ran or failed, and then the reward and the
-# fees put to the miner's entry and the state kept, as Chain.apply.end
-# does it, leave a state whose marks are right. A Tx keeps them: every
-# value that a body's run holds has right marks (what a step gave, the
-# state of each main that waits, each contract's state as it is read
-# from the tree and as it is put back, and the body's own), and the keep
-# at a Tx's end counts each new leaf and node as it weighs. A block that
-# holds a Tx that is not valid is not valid: Txns.apply gives nothing,
-# and the state stays as it was. It is said of one block from a state
-# whose marks are right: that every state of a chain is right, the fold
-# of this law over the blocks, is not said here. Else a Tx could leave a
-# value, or a count, that the next Tx's size denies.
-law block_right:
-  for +txns: List<&2, tx.Tx>
-  for +c: chain.Chain
-  for +place: U32
-  for +i: Nat
+# A step of a chain, by chain.bend's own functions: a block given
+# (Chain.take: Chain.add is the one of a block not read from the file), a
+# block's bytes and keys laid in the file's map, the file's end moved
+# past them, the state stood after the best valid block once the file is
+# read (Chain.load.lead), the state stood after a block (Chain.stand),
+# and the two steps that a stand is made of: back to a block that keeps
+# its state, and a block applied.
+type Move is Data:
+  Take{data: bytes.Bytes, want: Bool, now: word.U64, file: Bool}
+  Lay{data: bytes.Bytes, keys: bytes.Bytes}
+  Past{size: Nat}
+  Lead{}
+  Stand{to: U32}
+  Back{to: U32}
+  Apply{place: U32}
+
+def Chain.move(+net: tx.Net, +c: chain.Chain, m: Move) -> chain.Chain:
+  match m:
+    case Take{data, want, now, file}:
+      r = chain.Chain.take(net, c, data, want, now, file)
+      Pair.fst(chain.Chain, chain.Took, r)
+    case Lay{data, keys}:
+      chain.Chain.lay(c, data, keys)
+    case Past{size}:
+      chain.Chain.past(c, size)
+    case Lead{}:
+      Pair.fst(chain.Chain, Nat, chain.Chain.load.lead(net, (c, 0n)))
+    case Stand{to}:
+      Pair.fst(chain.Chain, Bool, chain.Chain.stand(net, c, to))
+    case Back{to}:
+      chain.Chain.back(c, to)
+    case Apply{place}:
+      Pair.fst(chain.Chain, Bool, chain.Chain.apply(net, c, place))
+
+# The chain that the steps `moves` made, the last one first, from the
+# chain of no block (Chain.init).
+def Chain.made(+net: tx.Net, +book: vm.Vm, moves: List<&2, Move>) ->
+  chain.Chain:
+  match moves:
+    case Nil{}:
+      chain.Chain.init(book)
+    case m <> moves:
+      Chain.move(net, Chain.made(net, book, moves), m)
+
+# Every state that a chain holds has right marks: the state that it
+# stands on, and the state that each block of its tree keeps (a block
+# that keeps none stands for the empty state), whatever steps made the
+# chain from the chain of no block. The empty state's marks are right; a
+# block's Txs in their order, each one valid, whether its body ran or
+# failed, keep them right (every value that a body's run holds has right
+# marks, and the keep at a Tx's end counts each new leaf and node as it
+# weighs), and so do the reward and the fees put to the miner's entry
+# and kept; a block that holds a Tx that is not valid is not valid, and
+# leaves the state as it was; a stand back takes a state that a block
+# kept, or the empty one. It is said of the chains that these steps
+# make: that a node holds no other chain is read in node.bend, and is
+# not said here; nor is the state that a node's pool builds ahead of the
+# chain (Chain.built). Else a Tx could leave a value, or a count, that
+# the next Tx's size denies.
+law chain_right:
   for +net: tx.Net
-  for +high: word.U64
   for +book: vm.Vm
-  for +root: state.Tree
-  for +sum: word.U64
-  for +spent: word.U64
-  for +whys: List<&2, String>
-  for +left: vm.Vm
-  for +after: state.Tree
-  for +fees: word.U64
-  for +used: word.U64
-  for +said: List<&2, String>
-  for +mine: hash.Hash
-  for +more: word.U64
-  -A: Type = Maybe<&2, chain.After>
-  -from: chain.After = chain.After{book, root, sum, spent, whys}
-  -to: chain.After = chain.After{left, after, fees, used, said}
-  -ran: A = chain.Txns.apply(txns, c, place, i, net, high, from)
-  -reached: Type = {ran == Some{to} : A}
-  -had: Maybe<&2, state.Entry> = state.State.get(after, mine)
-  -paid: state.Entry = chain.Entry.gain(had, mine, more)
-  -kept: state.Tree = state.Tree.kept(state.State.set(after, mine, paid))
-  (Tree.right(root) -> reached -> Tree.right(kept))
+  for +moves: List<&2, Move>
+  for +place: U32
+  -c: chain.Chain = Chain.made(net, book, moves)
+  -kept: Maybe<&2, chain.Kept> = chain.Link.kept(chain.Chain.link(c, place))
+  Tree.right(chain.Chain.state(c)) & Tree.right(chain.Kept.root(kept))
 
 # A Tx pays for the cells that it leaves: applied to a state whose marks
 # are right, a valid Tx leaves a state that weighs, by its shape (SPEC.md,
