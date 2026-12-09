@@ -27929,6 +27929,1120 @@ def U32.add.assoc(a: U32, b: U32, c: U32) -> {
         Word.sum3(32n, x, y, z, False{}, False{}, False{})
       )
 
+# The counts of the block being built
+# -----------------------------------
+
+# One more Tx counted after another, or before it, is the same.
+def Draft.count_swap(+d: node.Draft, +t: tx.Tx, +v: tx.Tx) -> {
+  laws.Laws.count(laws.Laws.count(d, t), v)
+  == laws.Laws.count(laws.Laws.count(d, v), t)
+  : node.Draft
+}:
+  -D = node.Draft
+  -a = word.U64.add
+  +w = node.Draft.work(d)
+  +s = node.Draft.size(d)
+  -x = ((node.Draft.txns(d) + 1 : U32) + 1 : U32)
+  +wt = tx.Tx.work(t)
+  +wv = tx.Tx.work(v)
+  +st = node.Tx.size(t)
+  +sv = node.Tx.size(v)
+  -r = {
+    node.Draft{bytes.BNil{}, a(a(w, wv), wt), a(a(s, sv), st), x, False{}} : D
+  }
+  %U64.add_swap(w, wv, wt) : {
+    node.Draft{bytes.BNil{}, _, a(a(s, st), sv), x, False{}} == r : D
+  }
+  %U64.add_swap(s, sv, st) : {
+    node.Draft{bytes.BNil{}, a(a(w, wv), wt), _, x, False{}} == r : D
+  }
+  {==}
+
+# The Txs of a unit counted after a block's counts, the last one first.
+def Draft.counts(txs: Pool(), d: node.Draft) -> node.Draft:
+  match txs:
+    case Nil{}:
+      d
+    case w <> txs:
+      laws.Laws.count(Draft.counts(txs, d), node.Pend.tx(w))
+
+# A Tx counted before them is one counted after them.
+def Draft.counts_shift(txs: Pool(), +d: node.Draft, +t: tx.Tx) -> {
+  Draft.counts(txs, laws.Laws.count(d, t))
+  == laws.Laws.count(Draft.counts(txs, d), t)
+  : node.Draft
+}:
+  match txs:
+    case Nil{}:
+      {==}
+    case w <> +txs:
+      -D = node.Draft
+      -C = laws.Laws.count
+      +v = node.Pend.tx(w)
+      %Draft.count_swap(Draft.counts(txs, d), t, v) : {
+        C(Draft.counts(txs, C(d, t)), v) == _ : D
+      }
+      Equal.cong(
+        D,
+        D,
+        r => C(r, v),
+        Draft.counts(txs, C(d, t)),
+        C(Draft.counts(txs, d), t),
+        Draft.counts_shift(txs, d, t)
+      )
+
+# The block being built counts each Tx of a unit that it takes
+# (Draft.adds): one Tx more, its work and its size.
+def Draft.adds_counts(txs: Pool(), d: node.Draft) -> {
+  laws.Laws.plain(node.Draft.adds(txs, d))
+  == Draft.counts(txs, laws.Laws.plain(d))
+  : node.Draft
+}:
+  match txs d:
+    case Nil{} d:
+      {==}
+    case w <> +txs node.Draft{b, +work, +size, +n, stale}:
+      -D = node.Draft
+      +t = node.Pend.tx(w)
+      +d1 = {
+        node.Draft{
+          b,
+          word.U64.add(work, tx.Tx.work(t)),
+          word.U64.add(size, node.Tx.size(t)),
+          (n + 1 : U32),
+          stale
+        } : D
+      }
+      +p = {node.Draft{bytes.BNil{}, work, size, n, False{}} : D}
+      %Draft.counts_shift(txs, p, t) : {
+        laws.Laws.plain(node.Draft.adds(txs, d1)) == _ : D
+      }
+      Draft.adds_counts(txs, d1)
+
+# A Tx marked, or not, counts as it did: its place and its Tx are the
+# same.
+def Pend.mark_counts(c: Bool, w: node.Pend, -late: U32, -rest: Pool()) -> {
+  laws.Laws.counts(Bool.pick(node.Pend, c, node.Pend.mark(w, late), w) <> rest)
+  == laws.Laws.counts(w <> rest)
+  : node.Draft
+}:
+  match c w:
+    case True{} node.Pend{t, k, u, l, s}:
+      {==}
+    case False{} w:
+      {==}
+
+def Pend.mark_waits(c: Bool, w: node.Pend, -late: U32, -rest: Pool()) -> {
+  laws.Laws.waits(Bool.pick(node.Pend, c, node.Pend.mark(w, late), w) <> rest)
+  == laws.Laws.waits(w <> rest)
+  : Nat
+}:
+  match c w:
+    case True{} node.Pend{t, k, u, l, s}:
+      {==}
+    case False{} w:
+      {==}
+
+# So a pool with one more mark on the Tx of a name counts the same.
+def Pool.late_counts(pool: Pool(), +name: hash.Hash, +bit: U32) -> {
+  laws.Laws.counts(node.Pool.late(pool, name, bit)) == laws.Laws.counts(pool)
+  : node.Draft
+}:
+  match pool:
+    case Nil{}:
+      {==}
+    case +w <> p:
+      -D = node.Draft
+      same = hash.Hash.same(tx.Tx.hash(node.Pend.tx(w)), name)
+      -late = (node.Pend.late(w) .|. bit : U32)
+      -q = node.Pool.late(p, name, bit)
+      -v = Bool.pick(node.Pend, same, node.Pend.mark(w, late), w)
+      -free = U32.is_eq(node.Pend.used(w), 0)
+      -f = {
+        r => Bool.pick(D, free, r, laws.Laws.count(r, node.Pend.tx(w)))
+        : D -> D
+      }
+      Equal.trans(
+        D,
+        laws.Laws.counts(v <> q),
+        laws.Laws.counts(w <> q),
+        laws.Laws.counts(w <> p),
+        Pend.mark_counts(same, w, late, q),
+        Equal.cong(
+          D,
+          D,
+          f,
+          laws.Laws.counts(q),
+          laws.Laws.counts(p),
+          Pool.late_counts(p, name, bit)
+        )
+      )
+
+def Pool.late_waits(pool: Pool(), +name: hash.Hash, +bit: U32) -> {
+  laws.Laws.waits(node.Pool.late(pool, name, bit)) == laws.Laws.waits(pool)
+  : Nat
+}:
+  match pool:
+    case Nil{}:
+      {==}
+    case +w <> p:
+      same = hash.Hash.same(tx.Tx.hash(node.Pend.tx(w)), name)
+      -late = (node.Pend.late(w) .|. bit : U32)
+      -q = node.Pool.late(p, name, bit)
+      -v = Bool.pick(node.Pend, same, node.Pend.mark(w, late), w)
+      -free = U32.is_eq(node.Pend.used(w), 0)
+      -f = {r => Bool.pick(Nat, free, 1n+r, r) : Nat -> Nat}
+      Equal.trans(
+        Nat,
+        laws.Laws.waits(v <> q),
+        laws.Laws.waits(w <> q),
+        laws.Laws.waits(w <> p),
+        Pend.mark_waits(same, w, late, q),
+        Equal.cong(
+          Nat,
+          Nat,
+          f,
+          laws.Laws.waits(q),
+          laws.Laws.waits(p),
+          Pool.late_waits(p, name, bit)
+        )
+      )
+
+# And one whose 2s fell.
+def Pool.fall_counts(pool: Pool()) -> {
+  laws.Laws.counts(node.Pool.fall(pool)) == laws.Laws.counts(pool)
+  : node.Draft
+}:
+  match pool:
+    case Nil{}:
+      {==}
+    case +w <> p:
+      -D = node.Draft
+      +l = node.Pend.late(w)
+      falls = U32.is_eq((l .&. 2 : U32), 2)
+      -late = (l .&. 1 : U32)
+      -q = node.Pool.fall(p)
+      -v = Bool.pick(node.Pend, falls, node.Pend.mark(w, late), w)
+      -free = U32.is_eq(node.Pend.used(w), 0)
+      -f = {
+        r => Bool.pick(D, free, r, laws.Laws.count(r, node.Pend.tx(w)))
+        : D -> D
+      }
+      Equal.trans(
+        D,
+        laws.Laws.counts(v <> q),
+        laws.Laws.counts(w <> q),
+        laws.Laws.counts(w <> p),
+        Pend.mark_counts(falls, w, late, q),
+        Equal.cong(
+          D,
+          D,
+          f,
+          laws.Laws.counts(q),
+          laws.Laws.counts(p),
+          Pool.fall_counts(p)
+        )
+      )
+
+def Pool.fall_waits(pool: Pool()) -> {
+  laws.Laws.waits(node.Pool.fall(pool)) == laws.Laws.waits(pool) : Nat
+}:
+  match pool:
+    case Nil{}:
+      {==}
+    case +w <> p:
+      +l = node.Pend.late(w)
+      falls = U32.is_eq((l .&. 2 : U32), 2)
+      -late = (l .&. 1 : U32)
+      -q = node.Pool.fall(p)
+      -v = Bool.pick(node.Pend, falls, node.Pend.mark(w, late), w)
+      -free = U32.is_eq(node.Pend.used(w), 0)
+      -f = {r => Bool.pick(Nat, free, 1n+r, r) : Nat -> Nat}
+      Equal.trans(
+        Nat,
+        laws.Laws.waits(v <> q),
+        laws.Laws.waits(w <> q),
+        laws.Laws.waits(w <> p),
+        Pend.mark_waits(falls, w, late, q),
+        Equal.cong(
+          Nat,
+          Nat,
+          f,
+          laws.Laws.waits(q),
+          laws.Laws.waits(p),
+          Pool.fall_waits(p)
+        )
+      )
+
+# The Txs that Pool.land gives a place to: those of the account that
+# have none, while it is open (up to the one named `last`).
+def Pool.sel(
+  pool: Pool(), +from: hash.Hash, +last: hash.Hash, +open: Bool
+) -> Pool():
+  match pool:
+    case Nil{}:
+      Nil{}
+    case +w <> pool:
+      +t = node.Pend.tx(w)
+      mine = hash.Hash.same(node.Tx.from(t), from)
+      of = open && U32.is_eq(node.Pend.used(w), 0) && mine
+      ends = hash.Hash.same(tx.Tx.hash(t), last)
+      +rest = Pool.sel(pool, from, last, open && Bool.not(ends))
+      Bool.pick(List<&2, node.Pend>, of, w <> rest, rest)
+
+# None, once it is shut.
+def Pool.sel_shut(pool: Pool(), +from: hash.Hash, +last: hash.Hash) -> {
+  Pool.sel(pool, from, last, False{}) == Nil{} : Pool()
+}:
+  match pool:
+    case Nil{}:
+      {==}
+    case w <> p:
+      Pool.sel_shut(p, from, last)
+
+# From open, they are the Txs of the unit (Bid.txs).
+def Pool.sel_txs(pool: Pool(), +from: hash.Hash, +last: hash.Hash) -> {
+  Pool.sel(pool, from, last, True{}) == node.Bid.txs(pool, from, last)
+  : Pool()
+}:
+  match pool:
+    case Nil{}:
+      {==}
+    case +w <> +p:
+      -P = Pool()
+      +t = node.Pend.tx(w)
+      -mine = hash.Hash.same(node.Tx.from(t), from)
+      -of = U32.is_eq(node.Pend.used(w), 0) && mine
+      -M = {
+        c => {
+          Pool.sel(p, from, last, Bool.not(c))
+          == word.Bool.if(P, c, x => Nil{}, x => node.Bid.txs(p, from, last))
+          : P
+        } : Bool -> Type
+      }
+      -f = {
+        r => Bool.pick(List<&2, node.Pend>, of, w <> r, r) : P -> P
+      }
+      ends = hash.Hash.same(tx.Tx.hash(t), last)
+      Equal.cong(
+        P,
+        P,
+        f,
+        Pool.sel(p, from, last, Bool.not(ends)),
+        word.Bool.if(P, ends, x => Nil{}, x => node.Bid.txs(p, from, last)),
+        Bool.case(
+          ends,
+          M,
+          y => Pool.sel_shut(p, from, last),
+          y => Pool.sel_txs(p, from, last)
+        )
+      )
+
+# The count after one more for each Tx of a unit.
+def Pool.places(txs: Pool(), x: U32) -> U32:
+  match txs:
+    case Nil{}:
+      x
+    case w <> txs:
+      Pool.places(txs, (x + 1 : U32))
+
+def Pool.places_shift(txs: Pool(), x: U32) -> {
+  Pool.places(txs, (x + 1 : U32)) == (Pool.places(txs, x) + 1 : U32) : U32
+}:
+  match txs:
+    case Nil{}:
+      {==}
+    case w <> txs:
+      Pool.places_shift(txs, (x + 1 : U32))
+
+# It is the count that the block being built has after them.
+def Draft.counts_txns(txs: Pool(), +d: node.Draft) -> {
+  node.Draft.txns(Draft.counts(txs, d)) == Pool.places(txs, node.Draft.txns(d))
+  : U32
+}:
+  match txs:
+    case Nil{}:
+      {==}
+    case w <> +txs:
+      +x = node.Draft.txns(d)
+      -y = node.Draft.txns(Draft.counts(txs, d))
+      Equal.trans(
+        U32,
+        (y + 1 : U32),
+        (Pool.places(txs, x) + 1 : U32),
+        Pool.places(txs, (x + 1 : U32)),
+        Equal.cong(
+          U32,
+          U32,
+          r => (r + 1 : U32),
+          y,
+          Pool.places(txs, x),
+          Draft.counts_txns(txs, d)
+        ),
+        Equal.sym(
+          U32,
+          Pool.places(txs, (x + 1 : U32)),
+          (Pool.places(txs, x) + 1 : U32),
+          Pool.places_shift(txs, x)
+        )
+      )
+
+# A count of POOL_SIZE at the most and one is one more: it does not
+# wrap.
+def U32.next_up(
+  +x: U32,
+  le: {Nat.is_le(U32.to_nat(x), node.POOL_SIZE()) == True{} : Bool}
+) -> {U32.to_nat((x + 1 : U32)) == 1n+U32.to_nat(x) : Nat}:
+  -B = Bool
+  +n = U32.to_nat(x)
+  -P = {y => {Nat.is_le(y, 1025n) == True{} : B} : Nat -> Type}
+  Equal.trans(
+    Nat,
+    U32.to_nat((x + 1 : U32)),
+    Nat.add(n, 1n),
+    1n+n,
+    U32.add.small(
+      x,
+      1,
+      1025,
+      Equal.move(
+        Nat,
+        P,
+        1n+n,
+        Nat.add(n, 1n),
+        Equal.sym(Nat, Nat.add(n, 1n), 1n+n, Nat.add.one(n)),
+        le
+      )
+    ),
+    Nat.add.one(n)
+  )
+
+# So it is not 0, the place of no place.
+def U32.next_pos(
+  +x: U32, e: {U32.to_nat((x + 1 : U32)) == 1n+U32.to_nat(x) : Nat}
+) -> {False{} == U32.is_eq((x + 1 : U32), 0) : Bool}:
+  -B = Bool
+  +y = (x + 1 : U32)
+  -P = {z => {U32.to_nat(z) == 1n+U32.to_nat(x) : Nat} : U32 -> Type}
+  Bool.case(
+    U32.is_eq(y, 0),
+    c => {False{} == c : B},
+    yes => Empty.absurd(
+      {False{} == True{} : B},
+      Nat.clash(
+        U32.to_nat(x),
+        Equal.move(
+          U32,
+          P,
+          y,
+          0,
+          U32.eq_same(y, 0)(Equal.sym(B, True{}, U32.is_eq(y, 0), yes)),
+          e
+        )
+      )
+    ),
+    no => {==}
+  )
+
+# A Tx that keeps its place, or its none, among Txs that count: before
+# them as after them.
+def Draft.keep_counts(
+  a: Bool,
+  +t: tx.Tx,
+  +txs: Pool(),
+  -r1: node.Draft,
+  +r2: node.Draft,
+  e: {r1 == Draft.counts(txs, r2) : node.Draft}
+) -> {
+  Bool.pick(node.Draft, a, r1, laws.Laws.count(r1, t))
+  == Draft.counts(txs, Bool.pick(node.Draft, a, r2, laws.Laws.count(r2, t)))
+  : node.Draft
+}:
+  match a:
+    case True{}:
+      e
+    case False{}:
+      -D = node.Draft
+      -C = laws.Laws.count
+      Equal.trans(
+        D,
+        C(r1, t),
+        C(Draft.counts(txs, r2), t),
+        Draft.counts(txs, C(r2, t)),
+        Equal.cong(D, D, r => C(r, t), r1, Draft.counts(txs, r2), e),
+        Equal.sym(
+          D,
+          Draft.counts(txs, C(r2, t)),
+          C(Draft.counts(txs, r2), t),
+          Draft.counts_shift(txs, r2, t)
+        )
+      )
+
+def Nat.keep_waits(
+  a: Bool,
+  -m1: Nat,
+  -n1: Nat,
+  -m2: Nat,
+  -n2: Nat,
+  e: {Nat.add(m1, n1) == Nat.add(m2, n2) : Nat}
+) -> {
+  Nat.add(Bool.pick(Nat, a, 1n+m1, m1), n1)
+  == Nat.add(Bool.pick(Nat, a, 1n+m2, m2), n2)
+  : Nat
+}:
+  match a:
+    case True{}:
+      Equal.cong(Nat, Nat, y => 1n+y, Nat.add(m1, n1), Nat.add(m2, n2), e)
+    case False{}:
+      e
+
+def Nat.keep_room(
+  a: Bool,
+  +m: Nat,
+  +n: Nat,
+  h: {
+    Nat.is_le(Nat.add(Bool.pick(Nat, a, 1n+m, m), n), node.POOL_SIZE())
+    == True{} : Bool
+  }
+) -> {Nat.is_le(Nat.add(m, n), node.POOL_SIZE()) == True{} : Bool}:
+  match a:
+    case True{}:
+      Nat.le_less(Nat.add(m, n), node.POOL_SIZE())(h)
+    case False{}:
+      h
+
+# A Tx that had no place and takes one that is not 0.
+def Draft.take_counts(
+  -a: Bool,
+  -z: Bool,
+  -t: tx.Tx,
+  -txs: Pool(),
+  -r1: node.Draft,
+  -r2: node.Draft,
+  ea: {True{} == a : Bool},
+  ez: {False{} == z : Bool},
+  e: {r1 == Draft.counts(txs, r2) : node.Draft}
+) -> {
+  Bool.pick(node.Draft, z, r1, laws.Laws.count(r1, t))
+  == laws.Laws.count(
+    Draft.counts(txs, Bool.pick(node.Draft, a, r2, laws.Laws.count(r2, t))), t
+  )
+  : node.Draft
+}:
+  -D = node.Draft
+  -C = laws.Laws.count
+  -l = Bool.pick(D, z, r1, C(r1, t))
+  -P = {
+    c => {l == C(Draft.counts(txs, Bool.pick(D, c, r2, C(r2, t))), t) : D}
+    : Bool -> Type
+  }
+  -Q = {
+    c => {Bool.pick(D, c, r1, C(r1, t)) == C(Draft.counts(txs, r2), t) : D}
+    : Bool -> Type
+  }
+  Equal.move(
+    Bool,
+    P,
+    True{},
+    a,
+    ea,
+    Equal.move(
+      Bool,
+      Q,
+      False{},
+      z,
+      ez,
+      Equal.cong(D, D, r => C(r, t), r1, Draft.counts(txs, r2), e)
+    )
+  )
+
+def Nat.take_waits(
+  -a: Bool,
+  -z: Bool,
+  -m1: Nat,
+  -n1: Nat,
+  -m2: Nat,
+  -n2: Nat,
+  ea: {True{} == a : Bool},
+  ez: {False{} == z : Bool},
+  e: {Nat.add(m1, n1) == 1n+Nat.add(m2, n2) : Nat}
+) -> {
+  Nat.add(Bool.pick(Nat, z, 1n+m1, m1), n1)
+  == Nat.add(Bool.pick(Nat, a, 1n+m2, m2), n2)
+  : Nat
+}:
+  -l = Nat.add(Bool.pick(Nat, z, 1n+m1, m1), n1)
+  -P = {
+    c => {l == Nat.add(Bool.pick(Nat, c, 1n+m2, m2), n2) : Nat} : Bool -> Type
+  }
+  -Q = {
+    c => {
+      Nat.add(Bool.pick(Nat, c, 1n+m1, m1), n1) == 1n+Nat.add(m2, n2) : Nat
+    } : Bool -> Type
+  }
+  Equal.move(Bool, P, True{}, a, ea, Equal.move(Bool, Q, False{}, z, ez, e))
+
+def Nat.take_room(
+  -a: Bool,
+  -m: Nat,
+  -n: Nat,
+  ea: {True{} == a : Bool},
+  h: {
+    Nat.is_le(Nat.add(Bool.pick(Nat, a, 1n+m, m), n), node.POOL_SIZE())
+    == True{} : Bool
+  }
+) -> {Nat.is_le(1n+Nat.add(m, n), node.POOL_SIZE()) == True{} : Bool}:
+  -P = {
+    c => {
+      Nat.is_le(Nat.add(Bool.pick(Nat, c, 1n+m, m), n), node.POOL_SIZE())
+      == True{} : Bool
+    } : Bool -> Type
+  }
+  Equal.move(Bool, P, a, True{}, Equal.sym(Bool, True{}, a, ea), h)
+
+# What Pool.land leaves of a pool: its placed Txs count what they did
+# and the Txs that it gave a place to, and the count that the block
+# being built has after those, with the Txs left with no place, is what
+# it was.
+def Pool.Landed(
+  +pool: Pool(), +from: hash.Hash, +last: hash.Hash, +x: U32, +open: Bool
+) -> Data:
+  -S = Pool.sel(pool, from, last, open)
+  -L = node.Pool.land(pool, from, last, x, open)
+  -same = {
+    laws.Laws.counts(L) == Draft.counts(S, laws.Laws.counts(pool)) : node.Draft
+  }
+  -kept = {
+    Nat.add(laws.Laws.waits(L), U32.to_nat(Pool.places(S, x)))
+    == Nat.add(laws.Laws.waits(pool), U32.to_nat(x))
+    : Nat
+  }
+  +Sigma<same, _ => kept>
+
+# The same of a pool's first Tx and the rest, by whether the Tx is given
+# a place (`of`).
+def Pool.Step(
+  +of: Bool,
+  +t: tx.Tx,
+  +k: hash.Hash,
+  +u: U32,
+  +l: U32,
+  +s: word.U64,
+  +q: Pool(),
+  +from: hash.Hash,
+  +last: hash.Hash,
+  +x: U32,
+  +o1: Bool
+) -> Data:
+  -N = node.Pend
+  -w = {node.Pend{t, k, u, l, s} : N}
+  -wp = {node.Pend{t, k, (x + 1 : U32), l, s} : N}
+  -S1 = Pool.sel(q, from, last, o1)
+  -x1 = Bool.pick(U32, of, (x + 1 : U32), x)
+  -L = {
+    Bool.pick(N, of, wp, w) <> node.Pool.land(q, from, last, x1, o1) : Pool()
+  }
+  -S = Bool.pick(List<&2, node.Pend>, of, w <> S1, S1)
+  -same = {
+    laws.Laws.counts(L) == Draft.counts(S, laws.Laws.counts(w <> q))
+    : node.Draft
+  }
+  -kept = {
+    Nat.add(laws.Laws.waits(L), U32.to_nat(Pool.places(S, x)))
+    == Nat.add(laws.Laws.waits(w <> q), U32.to_nat(x))
+    : Nat
+  }
+  +Sigma<same, _ => kept>
+
+# The first Tx keeps its place, or its none.
+def Pool.land_keep(
+  +t: tx.Tx,
+  +k: hash.Hash,
+  +u: U32,
+  +l: U32,
+  +s: word.U64,
+  +q: Pool(),
+  +from: hash.Hash,
+  +last: hash.Hash,
+  +x: U32,
+  +o1: Bool,
+  ih: Pool.Landed(q, from, last, x, o1)
+) -> Pool.Step(False{}, t, k, u, l, s, q, from, last, x, o1):
+  (e, b) = ih
+  +S1 = Pool.sel(q, from, last, o1)
+  -L1 = node.Pool.land(q, from, last, x, o1)
+  (
+    Draft.keep_counts(
+      U32.is_eq(u, 0), t, S1, laws.Laws.counts(L1), laws.Laws.counts(q), e
+    ),
+    Nat.keep_waits(
+      U32.is_eq(u, 0),
+      laws.Laws.waits(L1),
+      U32.to_nat(Pool.places(S1, x)),
+      laws.Laws.waits(q),
+      U32.to_nat(x),
+      b
+    )
+  )
+
+# It had none and takes the next one.
+def Pool.land_take(
+  +t: tx.Tx,
+  +k: hash.Hash,
+  +u: U32,
+  +l: U32,
+  +s: word.U64,
+  +q: Pool(),
+  +from: hash.Hash,
+  +last: hash.Hash,
+  +x: U32,
+  +o1: Bool,
+  +ea: {True{} == U32.is_eq(u, 0) : Bool},
+  +ez: {False{} == U32.is_eq((x + 1 : U32), 0) : Bool},
+  eqn: {
+    Nat.add(laws.Laws.waits(q), U32.to_nat((x + 1 : U32)))
+    == 1n+Nat.add(laws.Laws.waits(q), U32.to_nat(x))
+    : Nat
+  },
+  ih: Pool.Landed(q, from, last, (x + 1 : U32), o1)
+) -> Pool.Step(True{}, t, k, u, l, s, q, from, last, x, o1):
+  (e, b) = ih
+  -S1 = Pool.sel(q, from, last, o1)
+  -L1 = node.Pool.land(q, from, last, (x + 1 : U32), o1)
+  -m1 = laws.Laws.waits(L1)
+  -n1 = U32.to_nat(Pool.places(S1, (x + 1 : U32)))
+  -m2 = laws.Laws.waits(q)
+  -a = U32.is_eq(u, 0)
+  -z = U32.is_eq((x + 1 : U32), 0)
+  (
+    Draft.take_counts(
+      a, z, t, S1, laws.Laws.counts(L1), laws.Laws.counts(q), ea, ez, e
+    ),
+    Nat.take_waits(
+      a,
+      z,
+      m1,
+      n1,
+      m2,
+      U32.to_nat(x),
+      ea,
+      ez,
+      Equal.trans(
+        Nat,
+        Nat.add(m1, n1),
+        Nat.add(m2, U32.to_nat((x + 1 : U32))),
+        1n+Nat.add(m2, U32.to_nat(x)),
+        b,
+        eqn
+      )
+    )
+  )
+
+# So of the rest, if the count with the Txs that have no place is
+# POOL_SIZE at the most.
+def Pool.land_took(
+  +t: tx.Tx,
+  +k: hash.Hash,
+  +u: U32,
+  +l: U32,
+  +s: word.U64,
+  +q: Pool(),
+  +from: hash.Hash,
+  +last: hash.Hash,
+  +x: U32,
+  +o1: Bool,
+  +ea: {True{} == U32.is_eq(u, 0) : Bool},
+  h: {
+    Nat.is_le(
+      Nat.add(laws.Laws.waits(node.Pend{t, k, u, l, s} <> q), U32.to_nat(x)),
+      node.POOL_SIZE()
+    ) == True{} : Bool
+  },
+  ih: {
+    Nat.is_le(
+      Nat.add(laws.Laws.waits(q), U32.to_nat((x + 1 : U32))), node.POOL_SIZE()
+    ) == True{} : Bool
+  } -> Pool.Landed(q, from, last, (x + 1 : U32), o1)
+) -> Pool.Step(True{}, t, k, u, l, s, q, from, last, x, o1):
+  -B = Bool
+  +m = laws.Laws.waits(q)
+  +n = U32.to_nat(x)
+  +p = node.POOL_SIZE()
+  +h1 = Nat.take_room(U32.is_eq(u, 0), m, n, ea, h)
+  +e1 = U32.next_up(x, Nat.le_right(m, n, p)(Nat.le_less(Nat.add(m, n), p)(h1)))
+  +eqn = Equal.trans(
+    Nat,
+    Nat.add(m, U32.to_nat((x + 1 : U32))),
+    Nat.add(m, 1n+n),
+    1n+Nat.add(m, n),
+    Equal.cong(
+      Nat, Nat, y => Nat.add(m, y), U32.to_nat((x + 1 : U32)), 1n+n, e1
+    ),
+    Nat.add_succ(m, n)
+  )
+  -P = {y => {Nat.is_le(y, p) == True{} : B} : Nat -> Type}
+  Pool.land_take(
+    t, k, u, l, s, q, from, last, x, o1, ea, U32.next_pos(x, e1), eqn,
+    ih(Equal.move(
+      Nat,
+      P,
+      1n+Nat.add(m, n),
+      Nat.add(m, U32.to_nat((x + 1 : U32))),
+      Equal.sym(
+        Nat, Nat.add(m, U32.to_nat((x + 1 : U32))), 1n+Nat.add(m, n), eqn
+      ),
+      h1
+    ))
+  )
+
+# Pool.land of any pool, open or not.
+def Pool.land_counts(
+  pool: Pool(), +from: hash.Hash, +last: hash.Hash, +x: U32, +open: Bool
+) -> (
+  {
+    Nat.is_le(
+      Nat.add(laws.Laws.waits(pool), U32.to_nat(x)), node.POOL_SIZE()
+    ) == True{} : Bool
+  } ->
+  Pool.Landed(pool, from, last, x, open)
+):
+  match pool:
+    case Nil{}:
+      h => ({==}, {==})
+    case node.Pend{+t, +k, +u, +l, +s} <> +q:
+      -B = Bool
+      +a = U32.is_eq(u, 0)
+      +mine = hash.Hash.same(node.Tx.from(t), from)
+      +o1 = open && Bool.not(hash.Hash.same(tx.Tx.hash(t), last))
+      -R = Pool.Step(True{}, t, k, u, l, s, q, from, last, x, o1)
+      -P = {
+        c => Pool.Step(c, t, k, u, l, s, q, from, last, x, o1) : B -> Type
+      }
+      +h => Bool.case(
+        open && a && mine,
+        P,
+        yes => Bool.and.both(open && a, mine, R, yes, oa => m =>
+          Bool.and.both(open, a, R, oa, o => ea =>
+            Pool.land_took(
+              t, k, u, l, s, q, from, last, x, o1, ea, h,
+              g => Pool.land_counts(q, from, last, (x + 1 : U32), o1)(g)
+            )
+          )
+        ),
+        no => Pool.land_keep(
+          t, k, u, l, s, q, from, last, x, o1,
+          Pool.land_counts(q, from, last, x, o1)(
+            Nat.keep_room(a, laws.Laws.waits(q), U32.to_nat(x), h)
+          )
+        )
+      )
+
+# A node whose pool has one more mark on a Tx counts as it did.
+def Node.late_counted(
+  n: node.Node, +name: hash.Hash, +bit: U32, was: laws.Laws.counted(n)
+) -> laws.Laws.counted(
+  node.Node.set.pool(n, node.Pool.late(node.Node.get.pool(n), name, bit))
+):
+  match n:
+    case node.Node{_, _, +pool, _, _, _, +d, _, _, _, _, _}:
+      (same, room) = was
+      -D = node.Draft
+      -late = node.Pool.late(pool, name, bit)
+      -x = U32.to_nat(node.Draft.txns(d))
+      -P = {
+        y => {Nat.is_le(Nat.add(y, x), node.POOL_SIZE()) == True{} : Bool}
+        : Nat -> Type
+      }
+      (
+        Equal.trans(
+          D,
+          laws.Laws.plain(d),
+          laws.Laws.counts(pool),
+          laws.Laws.counts(late),
+          same,
+          Equal.sym(
+            D,
+            laws.Laws.counts(late),
+            laws.Laws.counts(pool),
+            Pool.late_counts(pool, name, bit)
+          )
+        ),
+        Equal.move(
+          Nat,
+          P,
+          laws.Laws.waits(pool),
+          laws.Laws.waits(late),
+          Equal.sym(
+            Nat,
+            laws.Laws.waits(late),
+            laws.Laws.waits(pool),
+            Pool.late_waits(pool, name, bit)
+          ),
+          room
+        )
+      )
+
+# The block being built and the pool after the Txs `txs` are counted
+# and the unit of an account lands: what Laws.counted says of them.
+def Draft.Landed(
+  +txs: Pool(), +pool: Pool(), +d: node.Draft, +from: hash.Hash,
+  +last: hash.Hash
+) -> Data:
+  -x = node.Draft.txns(d)
+  -fell = node.Pool.fall(node.Pool.land(pool, from, last, x, True{}))
+  -after = node.Draft.adds(txs, d)
+  -left = Nat.add(
+    laws.Laws.waits(fell), U32.to_nat(node.Draft.txns(after))
+  )
+  -same = {laws.Laws.plain(after) == laws.Laws.counts(fell) : node.Draft}
+  -room = {Nat.is_le(left, node.POOL_SIZE()) == True{} : Bool}
+  +Sigma<same, _ => room>
+
+# It holds of the Txs that Pool.land gives a place to.
+def Draft.landed_sel(
+  +pool: Pool(),
+  +d: node.Draft,
+  +from: hash.Hash,
+  +last: hash.Hash,
+  same: {laws.Laws.plain(d) == laws.Laws.counts(pool) : node.Draft},
+  room: {
+    Nat.is_le(
+      Nat.add(laws.Laws.waits(pool), U32.to_nat(node.Draft.txns(d))),
+      node.POOL_SIZE()
+    ) == True{} : Bool
+  },
+  lc: Pool.Landed(pool, from, last, node.Draft.txns(d), True{})
+) -> Draft.Landed(Pool.sel(pool, from, last, True{}), pool, d, from, last):
+  (e, b) = lc
+  -D = node.Draft
+  -B = Bool
+  +p = node.POOL_SIZE()
+  +x = node.Draft.txns(d)
+  +S = Pool.sel(pool, from, last, True{})
+  +L = node.Pool.land(pool, from, last, x, True{})
+  -F = node.Pool.fall(L)
+  -A = node.Draft.adds(S, d)
+  +ac = Draft.adds_counts(S, d)
+  eqt = Equal.trans(
+    U32,
+    node.Draft.txns(A),
+    node.Draft.txns(Draft.counts(S, laws.Laws.plain(d))),
+    Pool.places(S, x),
+    Equal.cong(
+      D,
+      U32,
+      r => node.Draft.txns(r),
+      laws.Laws.plain(A),
+      Draft.counts(S, laws.Laws.plain(d)),
+      ac
+    ),
+    Draft.counts_txns(S, laws.Laws.plain(d))
+  )
+  -P1 = {y => {Nat.is_le(y, p) == True{} : B} : Nat -> Type}
+  -P2 = {
+    y => {
+      Nat.is_le(Nat.add(laws.Laws.waits(L), U32.to_nat(y)), p) == True{} : B
+    } : U32 -> Type
+  }
+  -P3 = {
+    y => {
+      Nat.is_le(Nat.add(y, U32.to_nat(node.Draft.txns(A))), p) == True{} : B
+    } : Nat -> Type
+  }
+  -before = Nat.add(laws.Laws.waits(pool), U32.to_nat(x))
+  -landed = Nat.add(laws.Laws.waits(L), U32.to_nat(Pool.places(S, x)))
+  (
+    Equal.trans(
+      D,
+      laws.Laws.plain(A),
+      Draft.counts(S, laws.Laws.plain(d)),
+      laws.Laws.counts(F),
+      ac,
+      Equal.trans(
+        D,
+        Draft.counts(S, laws.Laws.plain(d)),
+        Draft.counts(S, laws.Laws.counts(pool)),
+        laws.Laws.counts(F),
+        Equal.cong(
+          D,
+          D,
+          r => Draft.counts(S, r),
+          laws.Laws.plain(d),
+          laws.Laws.counts(pool),
+          same
+        ),
+        Equal.trans(
+          D,
+          Draft.counts(S, laws.Laws.counts(pool)),
+          laws.Laws.counts(L),
+          laws.Laws.counts(F),
+          Equal.sym(
+            D,
+            laws.Laws.counts(L),
+            Draft.counts(S, laws.Laws.counts(pool)),
+            e
+          ),
+          Equal.sym(
+            D, laws.Laws.counts(F), laws.Laws.counts(L), Pool.fall_counts(L)
+          )
+        )
+      )
+    ),
+    Equal.move(
+      Nat,
+      P3,
+      laws.Laws.waits(L),
+      laws.Laws.waits(F),
+      Equal.sym(
+        Nat, laws.Laws.waits(F), laws.Laws.waits(L), Pool.fall_waits(L)
+      ),
+      Equal.move(
+        U32,
+        P2,
+        Pool.places(S, x),
+        node.Draft.txns(A),
+        Equal.sym(U32, node.Draft.txns(A), Pool.places(S, x), eqt),
+        Equal.move(
+          Nat, P1, before, landed, Equal.sym(Nat, landed, before, b), room
+        )
+      )
+    )
+  )
+
+# So of a node after its block being built took a unit: the Txs of the
+# unit are those (Pool.sel_txs).
+def Node.landed_counted(
+  n: node.Node,
+  +from: hash.Hash,
+  +last: hash.Hash,
+  -book: vm.Vm,
+  -root: state.Tree,
+  -why: String,
+  was: laws.Laws.counted(n)
+) -> laws.Laws.counted(
+  Node.landed(
+    n,
+    from,
+    last,
+    book,
+    root,
+    node.Bid.txs(node.Node.get.pool(n), from, last),
+    why
+  )
+):
+  match n:
+    case node.Node{_, _, +pool, _, _, _, +d, _, _, _, _, _}:
+      (same, +room) = was
+      -P = {
+        txs => Draft.Landed(txs, pool, d, from, last) : Pool() -> Type
+      }
+      Equal.move(
+        Pool(),
+        P,
+        Pool.sel(pool, from, last, True{}),
+        node.Bid.txs(pool, from, last),
+        Pool.sel_txs(pool, from, last),
+        Draft.landed_sel(
+          pool,
+          d,
+          from,
+          last,
+          same,
+          room,
+          Pool.land_counts(pool, from, last, node.Draft.txns(d), True{})(room)
+        )
+      )
+
+# What Node.pack.took gives counts, if what follows it does.
+def Node.took_counted(
+  +n: node.Node,
+  u: node.Bid,
+  +lost: word.U128,
+  -rest: node.Node -> word.U128 -> node.Node,
+  land: Result<&2, &2, hash.Hash, exec.Land>,
+  h: @m: node.Node -> @l: word.U128 -> laws.Laws.counted(m) ->
+    laws.Laws.counted(rest(m)(l))
+) -> (
+  laws.Laws.counted(n) ->
+  laws.Laws.counted(
+    node.Node.pack.took(
+      n, u, lost, rest, node.Node.pack.txs(node.Node.get.pool(n), u), land
+    )
+  )
+):
+  match u land:
+    case node.Bid{from, last, fees, work, room, +many, out, late} Fail{+name}:
+      +bit = Bool.pick(U32, many, 1, 2)
+      +pool = node.Pool.late(node.Node.get.pool(n), name, bit)
+      more = word.U128.add(lost, node.Pool.share(work, room))
+      was => h(node.Node.set.pool(n, pool))(
+        Bool.pick(word.U128, many, more, lost)
+      )(Node.late_counted(n, name, bit, was))
+    case node.Bid{+from, +last, _, _, _, _, _, _} Done{exec.Land{b, r, y, _}}:
+      +txs = node.Bid.txs(node.Node.get.pool(n), from, last)
+      was => h(Node.landed(n, from, last, b, r, txs, y))(lost)(
+        Node.landed_counted(n, from, last, b, r, y, was)
+      )
+
+# And Node.pack.put.
+def Node.best_counted(
+  +n: node.Node,
+  +lost: word.U128,
+  -rest: node.Node -> word.U128 -> node.Node,
+  best: Maybe<&2, node.Bid>,
+  h: @m: node.Node -> @l: word.U128 -> laws.Laws.counted(m) ->
+    laws.Laws.counted(rest(m)(l))
+) -> (
+  laws.Laws.counted(n) ->
+  laws.Laws.counted(node.Node.pack.put(n, lost, rest, best))
+):
+  match best:
+    case None{}:
+      was => was
+    case Some{+u}:
+      +c = node.Node.get.chain(n)
+      +txs = node.Node.pack.txs(node.Node.get.pool(n), u)
+      land = node.Bid.land(
+        txs,
+        node.Node.get.home(n),
+        node.Node.height(n),
+        exec.Land{chain.Chain.book(c), chain.Chain.state(c), "", 0n}
+      )
+      was => Node.took_counted(n, u, lost, rest, land, h)(was)
+
+# And Node.pack.go: the block being built, with all the units that it
+# takes.
+def Node.pack_counted(turns: Nat, +n: node.Node, +lost: word.U128) -> (
+  laws.Laws.counted(n) ->
+  laws.Laws.counted(node.Node.pack.go(turns, n, lost))
+):
+  match turns:
+    case 0n:
+      was => was
+    case 1n+turns:
+      +d = node.Node.get.draft(n)
+      best = node.Node.pack.best(
+        node.Node.get.pool(n),
+        Nil{},
+        node.Draft.work(d),
+        node.Draft.size(d),
+        lost,
+        None{}
+      )
+      -rest = {
+        m => l => node.Node.pack.go(turns, m, l)
+        : node.Node -> word.U128 -> node.Node
+      }
+      was => Node.best_counted(
+        n, lost, rest, best, m => l => q => Node.pack_counted(turns, m, l)(q)
+      )(was)
+
+def laws.pack_counts(n):
+  turns = List.length(&2, node.Pend, node.Node.get.pool(n))
+  was => Node.pack_counted(
+    1n+Nat.mul(3n, turns), n, word.U128.wide(word.U64.zero(), 0n)
+  )(was)
+
 # The name of a Tx read
 # ---------------------
 

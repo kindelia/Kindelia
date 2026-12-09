@@ -1341,6 +1341,71 @@ law pool_opened:
   -b: Type = Laws.opened(node.Node.get.pool(built), node.Node.get.home(built))
   (before -> (a & b))
 
+# What a block being built counts of one more Tx: one Tx more, its work
+# and its size (sums of 64 bits, a count of 32); its bytes and its mark
+# are not counted.
+def Laws.count(+d: node.Draft, +t: tx.Tx) -> node.Draft:
+  node.Draft{
+    bytes.BNil{},
+    word.U64.add(node.Draft.work(d), tx.Tx.work(t)),
+    word.U64.add(node.Draft.size(d), node.Tx.size(t)),
+    (node.Draft.txns(d) + 1 : U32),
+    False{}
+  }
+
+# What a block being built counts: itself, less its bytes and its mark.
+def Laws.plain(+d: node.Draft) -> node.Draft:
+  node.Draft{
+    bytes.BNil{},
+    node.Draft.work(d),
+    node.Draft.size(d),
+    node.Draft.txns(d),
+    False{}
+  }
+
+# What the Txs of a pool that have a place in the block being built
+# count.
+def Laws.counts(pool: List<&2, node.Pend>) -> node.Draft:
+  match pool:
+    case Nil{}:
+      node.Draft{bytes.BNil{}, word.U64.zero(), word.U64.zero(), 0, False{}}
+    case +w <> pool:
+      +rest = Laws.counts(pool)
+      free = U32.is_eq(node.Pend.used(w), 0)
+      Bool.pick(node.Draft, free, rest, Laws.count(rest, node.Pend.tx(w)))
+
+# How many Txs of a pool have no place in it.
+def Laws.waits(pool: List<&2, node.Pend>) -> Nat:
+  match pool:
+    case Nil{}:
+      0n
+    case w <> pool:
+      +rest = Laws.waits(pool)
+      Bool.pick(Nat, U32.is_eq(node.Pend.used(w), 0), 1n+rest, rest)
+
+# The block that a node builds counts the Txs of its pool that have a
+# place in it; and the Txs that have none, were each given one, would
+# bring the count to POOL_SIZE at the most (a place is the count and
+# one: a count that wrapped would place a Tx at 0, the place of none).
+def Laws.counted(+n: node.Node) -> Data:
+  +pool = node.Node.get.pool(n)
+  +d = node.Node.get.draft(n)
+  -left: Nat = Nat.add(Laws.waits(pool), U32.to_nat(node.Draft.txns(d)))
+  -same: Data = {Laws.plain(d) == Laws.counts(pool) : node.Draft}
+  -room: Data = {Nat.is_le(left, node.POOL_SIZE()) == True{} : Bool}
+  +Sigma<same, _ => room>
+
+# The block that a node builds counts what it holds: a build (Node.pack)
+# gives places to the Txs of the units that it takes, and counts each
+# of them: one Tx more, its work and its size; a unit that it refuses
+# leaves the counts as they were. Else a miner would write a count, or
+# a node would fill a block by sums, that the Txs placed deny. That the
+# counts hold when a build starts, and that the Txs placed are the ones
+# applied, are not said here.
+law pack_counts:
+  for +n: node.Node
+  (Laws.counted(n) -> Laws.counted(node.Node.pack(n)))
+
 # A head put on a peer's walk leaves the walk with that head's hash at its
 # end, a head more, a block more, the head's time, and the head's work
 # more. The next head is checked against the walk's height and last time:
