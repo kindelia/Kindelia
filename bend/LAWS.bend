@@ -825,18 +825,36 @@ law chain_right:
   -kept: Maybe<&2, chain.Kept> = chain.Link.kept(chain.Chain.link(c, place))
   Tree.right(chain.Chain.state(c)) & Tree.right(chain.Kept.root(kept))
 
-# A Tx pays for the cells that it leaves: applied to a state whose marks
-# are right, a valid Tx leaves a state that weighs, by its shape (SPEC.md,
-# section 5), no more than the state after the fee and the cells that the
-# Tx's size pays, 16 bytes each, over its own bytes, whether its body ran
-# or failed. The size of a valid Tx covers its own bytes, so the room is
-# what is left of the size over them, 16 bytes a cell, and never a wrap
-# of the subtraction. It is said of one Tx from a state whose marks are
-# right, not of a chain. Else space would be had for nothing.
-law tx_pays:
+# Every Tx of a block that a chain applies pays for the cells that it
+# leaves: from the state that a chain stands on, whatever steps made the
+# chain from the chain of no block, and after any Txs of a block applied
+# in their order as Chain.apply applies them (Txns.apply), a valid Tx
+# leaves a state that weighs, by its shape (SPEC.md, section 5), no more
+# than the state after the fee and the cells that the Tx's size pays, 16
+# bytes each, over its own bytes, whether its body ran or failed. The
+# size of a valid Tx covers its own bytes, so the room is what is left
+# of the size over them, 16 bytes a cell, and never a wrap of the
+# subtraction. The state's marks are right there (chain_right), so what
+# the node counts is what the state weighs: its own walk of that state
+# within n cells (Tree.left) leaves exactly n less what the state weighs
+# by its shape, or nothing if the state weighs more; so the bound is not
+# met by counting less. It is said of a Tx whose
+# sender's entry is an account; of the chains that the steps make: that
+# a node holds no other chain is read in node.bend, and is not said
+# here; and it is a bound from above, not the exact count. Else space
+# would be had for nothing.
+law chain_pays:
   for +net: tx.Net
+  for +start: vm.Vm
+  for +moves: List<&2, Move>
+  for +place: U32
+  for +before: List<&2, tx.Tx>
+  for +spent: word.U64
   for +book: vm.Vm
   for +root: state.Tree
+  for +sum: word.U64
+  for +used: word.U64
+  for +said: List<&2, String>
   for +from: hash.Hash
   for +next: hash.Hash
   for +fees: word.U64
@@ -854,6 +872,16 @@ law tx_pays:
   for +after: state.Tree
   for +why: String
   for +rest: Nat
+  for +n: Nat
+  -c: chain.Chain = Chain.made(net, start, moves)
+  -A: Type = Maybe<&2, chain.After>
+  -zero: word.U64 = word.U64.zero()
+  -stood: state.Tree = chain.Chain.state(c)
+  -held: vm.Vm = chain.Chain.book(c)
+  -first: chain.After = chain.After{held, stood, zero, spent, Nil{}}
+  -then: chain.After = chain.After{book, root, sum, used, said}
+  -txns: A = chain.Txns.apply(before, c, place, 0n, net, high, first)
+  -reached: Type = {txns == Some{then} : A}
   -s: sign.Sign = sign.Sign{link}
   -t: tx.Tx = tx.Tx{from, next, fees, work, size, salt, body, s, name}
   -Got: Type = Maybe<&2, state.Entry>
@@ -870,7 +898,10 @@ law tx_pays:
   -most: Nat = Nat.add(Tree.weight(paid), room)
   -covers: Type = {word.U64.is_lt(size, bytes) == False{} : Bool}
   -fits: Type = {Nat.is_le(Tree.weight(after), most) == True{} : Bool}
-  (Tree.right(root) -> payer -> lands -> (covers & fits))
+  -Left: Type = Maybe<&2, Nat>
+  -walk: Left = state.Tree.left(root, n)
+  -exact: Type = {walk == nanobend.Nat.left(n, Tree.weight(root)) : Left}
+  (reached -> (exact & (payer -> lands -> (covers & fits))))
 
 # A run ends within its work: one that ends has left no more work than
 # it was given. Else a body could run past what its Tx paid.

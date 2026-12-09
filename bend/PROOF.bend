@@ -72395,27 +72395,90 @@ def Tx.go_right(
     case Some{state.Busy{}}:
       Unit{}
 
-def laws.tx_pays(
-  net,
-  book,
-  root,
-  from,
-  next,
-  fees,
-  work,
-  size,
-  salt,
-  body,
-  link,
-  name,
-  high,
-  kept,
-  key,
-  coin,
-  left,
-  after,
-  why,
-  rest
+# A Tx pays for the cells that it leaves: applied to a state whose marks
+# are right, a valid Tx leaves a state that weighs no more than the
+# state after the fee and the cells that its size pays over its own
+# bytes, which the size covers.
+def Tx.pays(
+  +net: tx.Net,
+  +book: vm.Vm,
+  +root: state.Tree,
+  +from: hash.Hash,
+  +next: hash.Hash,
+  +fees: word.U64,
+  +work: word.U64,
+  +size: word.U64,
+  +salt: word.U64,
+  +body: bytes.Bytes,
+  +link: word.Vec(hash.Hash, 32n),
+  +name: hash.Hash,
+  +high: word.U64,
+  +kept: hash.Hash,
+  +key: hash.Hash,
+  +coin: word.U64,
+  +left: vm.Vm,
+  +after: state.Tree,
+  +why: String,
+  +rest: Nat
+) -> (
+  laws.Tree.right(root) ->
+  {
+    state.State.get(root, from)
+    == Some{state.User{key, coin}}
+    : Maybe<&2, state.Entry>
+  } ->
+  {
+    exec.Tx.apply(
+      net,
+      book,
+      root,
+      tx.Tx{from, next, fees, work, size, salt, body, sign.Sign{link}, name},
+      kept,
+      high
+    )
+    == Done{exec.Land{left, after, why, rest}}
+    : Result<&2, &2, String, exec.Land>
+  } ->
+  {
+    word.U64.is_lt(
+      size,
+      word.U64.from_nat(
+        tx.Tx.bytes(
+          tx.Tx{
+            from, next, fees, work, size, salt, body, sign.Sign{link}, name
+          }
+        )
+      )
+    ) == False{} : Bool
+  } &
+  {
+    Nat.is_le(
+      laws.Tree.weight(after),
+      Nat.add(
+        laws.Tree.weight(
+          state.State.set(
+            root, from, state.User{next, word.U64.sub(coin, fees)}
+          )
+        ),
+        word.U64.size(
+          word.U64.shrn(
+            word.U64.sub(
+              size,
+              word.U64.from_nat(
+                tx.Tx.bytes(
+                  tx.Tx{
+                    from, next, fees, work, size, salt, body, sign.Sign{link},
+                    name
+                  }
+                )
+              )
+            ),
+            4n
+          )
+        )
+      )
+    ) == True{} : Bool
+  }
 ):
   +to = {state.User{next, word.U64.sub(coin, fees)} : state.Entry}
   +paid = state.State.set(root, from, to)
@@ -73523,6 +73586,120 @@ def laws.chain_right(net, book, moves, place):
   Chain.right.read(
     laws.Chain.made(net, book, moves), place, Chain.made_right(net, book, moves)
   )
+
+# The state that a chain whose marks are right stands on has them right.
+def Chain.right.state(c: chain.Chain, hc: Chain.right(c)) ->
+  laws.Tree.right(chain.Chain.state(c)):
+  match c:
+    case chain.Chain{
+      links, size, index, line, best, at, ahead, root, book, origin, near,
+      map, end
+    }:
+      (hr, all) = hc
+      hr
+
+def laws.chain_pays(
+  net,
+  start,
+  moves,
+  place,
+  before,
+  spent,
+  book,
+  root,
+  sum,
+  used,
+  said,
+  from,
+  next,
+  fees,
+  work,
+  size,
+  salt,
+  body,
+  link,
+  name,
+  high,
+  kept,
+  key,
+  coin,
+  left,
+  after,
+  why,
+  rest,
+  n
+):
+  +c = laws.Chain.made(net, start, moves)
+  +zero = word.U64.zero()
+  +first = {
+    chain.After{chain.Chain.book(c), chain.Chain.state(c), zero, spent, Nil{}}
+    : chain.After
+  }
+  +hs = Chain.right.state(c, Chain.made_right(net, start, moves))
+  reached =>
+    +hr = {
+      (
+        %reached : Afters.right(_)
+        Txns.right(before, c, place, 0n, net, high, first)(hs)
+      ) : laws.Tree.right(root)
+    }
+    (
+      (
+        %Tree.right.size(root, hr) : {
+          state.Tree.left(root, n) == nanobend.Nat.left(n, _) : Maybe<&2, Nat>
+        }
+        Tree.left_size(root, n)
+      ),
+      payer => lands => Tx.pays(
+        net, book, root, from, next, fees, work, size, salt, body, link, name,
+        high, kept, key, coin, left, after, why, rest
+      )(hr)(payer)(lands)
+    )
+
+# The steps make chains past the chain of no block. From it, a stand
+# back before the first block and then the block of place 0 applied (a
+# place with no block read stands for the block of no Tx; its reward is
+# put to the address of zeros): the block is valid, the chain stands
+# after it, and its state holds the reward. Each is its own def. A stand
+# back AFTER an applied block is not shown by a computed example: the
+# kernel runs out of fuel on it (a guess at the cause, not measured:
+# the stand back reads the links that Chain.hold wrote, which asks for
+# the work of a path, a count of 1,198,080 from a unary product).
+def Chain.made.shown.valid(+net: tx.Net, +book: vm.Vm) -> {
+  Pair.snd(
+    chain.Chain,
+    Bool,
+    chain.Chain.apply(
+      net, chain.Chain.back(chain.Chain.init(book), chain.NOWHERE()), 0
+    )
+  ) == True{} : Bool
+}:
+  {==}
+
+def Chain.made.shown.at(+net: tx.Net, +book: vm.Vm) -> {
+  chain.Chain.at(
+    laws.Chain.made(
+      net, book, laws.Apply{0} <> laws.Back{chain.NOWHERE()} <> Nil{}
+    )
+  ) == 0 : U32
+}:
+  {==}
+
+def Chain.made.shown.paid(+net: tx.Net, +book: vm.Vm) -> {
+  Maybe.is_some(
+    &2,
+    state.Entry,
+    state.State.get(
+      chain.Chain.state(
+        laws.Chain.made(
+          net, book, laws.Apply{0} <> laws.Back{chain.NOWHERE()} <> Nil{}
+        )
+      ),
+      hash.Hash.zero()
+    )
+  ) == True{} : Bool
+}:
+  {==}
 
 # walk_grows: a head put on a walk. With the peer opened, each of the five
 # is read off the peer that the put builds.
