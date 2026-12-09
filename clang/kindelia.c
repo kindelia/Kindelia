@@ -1,28 +1,10 @@
 // Kindelia
 // ========
 //
-// The reference client, in C: one program, built from this file.
-//
-//   kindelia node [--dir DIR] [--net START:LEVEL] [--port N] [--http N]
-//                 [--open] [--peer HOST:PORT].. [--mine ADDR] [--threads N]
-//   kindelia key  [FILE]                      a wallet's address on the
-//                                             node's network, made if new
-//   kindelia send TO KI                       pays KI to the address TO
-//   kindelia deploy FILE.nb                   adds a file to the Book, and
-//                                             says its entries' numbers
-//   kindelia make MAIN INIT SALT [NUMBER]..   makes a contract
-//   kindelia call ADDR KI [NUMBER]..          pays and calls a contract
-//                                             (an address is four NUMBERs)
-//   kindelia run FILE.nb                      a transaction with this body
-//
-// Those that send a Tx (send, deploy, make, call, run) take [--wallet FILE]
-// [--node HOST:PORT] [--fee UNITS] [--work N] [--size BYTES]: without
-// --size, a Tx asks for its own bytes and the cells its kind needs.
-// `deploy` first asks the node whether the Book would take the file, and
-// signs nothing if it would not: a key signs once, and a file that is
-// refused costs its fee. USAGE says the commands to who runs it. Each file
-// beside this one is one type and what is done with it; they are read in
-// this order, each after what it needs.
+// The reference client in C, built from this file. USAGE lists the CLI
+// commands and flags. `deploy` queries `/check` first so a refused file is
+// never signed (a key signs once, and refused files still pay fees). Included
+// modules below appear in dependency order.
 
 // Linux's C library declares strcasestr only when asked.
 #define _GNU_SOURCE
@@ -76,7 +58,7 @@ typedef struct {
 // ---------
 
 static const char* USAGE =
-  "kindelia node [--dir DIR] [--net START:LEVEL] [--port N] [--http N]\n"
+  "kindelia node [--dir DIR] [--net START:LEVEL:SEED] [--port N] [--http N]\n"
   "              [--open] [--peer HOST:PORT].. [--mine ADDR] [--threads N]\n"
   "kindelia key [FILE]                      a wallet's address on the node's\n"
   "                                         network; the file is made if new\n"
@@ -96,7 +78,7 @@ static const char OFF[] = "";
 static const char ON[]  = "1";
 
 // A test network's first difficulty: about one block a second for one
-// core. The real network's is 2^32, and its start a constant not yet set.
+// core. The real network's is 2^32; its start and seed are not yet set.
 #define TEST_LEVEL 21
 
 // A body's type line, and its last step: Done.
@@ -186,34 +168,40 @@ static u32 dir_sync(const char* path) {
 // Node
 // ----
 
-// Reads a network: 1 if the size bytes at text are what its two numbers
-// print as, "START:LEVEL", and then `end`, byte for byte and no more; else
-// 0. The byte after them is 0.
+// Reads a network: 1 if the size bytes at text print as "START:LEVEL:SEED"
+// (lowercase hex) followed by `end`, byte for byte; else 0. NUL-terminated.
 static u32 network_read(const char* text, u64 size, const char* end,
-                        u64* start, u32* level) {
-  char  same[64];
+                        u64* start, u32* level, Hash* seed) {
+  char  same[128];
+  char  hex[65] = "";
   char* colon;
   *start = strtoull(text, &colon, 10);
-  *level = *colon == ':' ? (u32)strtoull(colon + 1, NULL, 10) : 0;
-  u64 length = snprintf(same, sizeof same, "%llu:%u%s", *start, *level, end);
+  *level = *colon == ':' ? (u32)strtoull(colon + 1, &colon, 10) : 0;
+  if (*colon == ':') {
+    snprintf(hex, sizeof hex, "%.64s", colon + 1);
+  }
+  if (!hash_read(hex, seed)) {
+    return 0;
+  }
+  u64 length = snprintf(same, sizeof same, "%llu:%u:%s%s",
+                        *start, *level, hash_text(*seed), end);
   return length == size && !memcmp(same, text, size);
 }
 
 // The network of a directory, made if new: the one its `net` file names,
-// or the one asked for, or else a new test network that starts now. Only
-// a file that is not there is written, from the two numbers. The file is
-// a network and a line's end, whole; a file or a --net that is not a
-// network, or a --net that is not the file's, ends the process, and no
-// message says a byte of either.
+// or --net, or a new test network starting now with a random seed. Only an
+// absent file is written, canonically; a bad or mismatched file or --net
+// dies without printing its raw bytes.
 static void node_network(void) {
   const char* dir = opt_text("--dir");
   const char* net = opt_text("--net");
   char  path[1024];
-  char  text[64] = "";
-  u64   start    = time_now();
-  u32   level    = TEST_LEVEL;
-  if (net && !network_read(net, strlen(net), "", &start, &level)) {
-    die("--net takes a network: START:LEVEL");
+  char  text[128] = "";
+  u64   start     = time_now();
+  u32   level     = TEST_LEVEL;
+  Hash  seed      = {{0}};
+  if (net && !network_read(net, strlen(net), "", &start, &level, &seed)) {
+    die("--net takes a network: START:LEVEL:SEED");
   }
   dir_path(path, dir, "net");
   mkdir(dir, 0755);
@@ -221,21 +209,25 @@ static void node_network(void) {
   if (f) {
     u64 size = fread(text, 1, sizeof text - 1, f);
     fclose(f);
-    if (!network_read(text, size, "\n", &START, &LEVEL)) {
+    if (!network_read(text, size, "\n", &START, &LEVEL, &SEED)) {
       die("the directory's net file is not a network");
     }
-    if (net && (START != start || LEVEL != level)) {
-      die("the directory is of the network %llu:%u", START, LEVEL);
+    if (net && (START != start || LEVEL != level || !hash_same(SEED, seed))) {
+      die("the directory is of the network %llu:%u:%s",
+          START, LEVEL, hash_text(SEED));
     }
+  } else if (!net && !hash_rand(&seed)) {
+    die("cannot read /dev/urandom");
   } else {
     int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0644);
     START  = start;
     LEVEL  = level;
+    SEED   = seed;
     f      = fd < 0 ? NULL : fdopen(fd, "w");
     if (!f) {
       die("cannot read or make the directory's net file");
     }
-    fprintf(f, "%llu:%u\n", START, LEVEL);
+    fprintf(f, "%llu:%u:%s\n", START, LEVEL, hash_text(SEED));
     fclose(f);
   }
 }
@@ -288,8 +280,8 @@ static int node_run(Args* a) {
     }
   }
   signal(SIGPIPE, SIG_IGN);
-  printf("network %llu:%u, %llu blocks, UDP %u, explorer http://%s:%llu/\n",
-         START, LEVEL, node_height(&n), port, "127.0.0.1", http);
+  printf("network %llu:%u:%s, %llu blocks, UDP %u, explorer http://%s:%llu/\n",
+         START, LEVEL, hash_text(SEED), node_height(&n), port, "127.0.0.1", http);
   fflush(stdout);
   node_fill(&n, n.chain.best);
   for (u64 last = 0, left = 0;;) {
@@ -426,13 +418,14 @@ static Hash wallet_read(const char* path) {
   FILE* f    = fopen(path, "r");
   START = strtoull(wallet_field(info, "start", 0), NULL, 10);
   LEVEL = (u32)strtoull(wallet_field(info, "level", 0), NULL, 10);
+  char* seed = wallet_field(info, "seed", 0);
+  if (!seed || !hash_read(seed, &SEED)) {
+    die("the node said a bad seed");
+  }
   if (!f) {
-    FILE* random = fopen("/dev/urandom", "rb");
-    f = fopen(path, "w");
-    if (!random || !f || fread(secret.byte, 1, 32, random) != 32) {
+    if (!hash_rand(&secret) || !(f = fopen(path, "w"))) {
       die("cannot make %s", path);
     }
-    fclose(random);
     fprintf(f, "%s\n", hash_text(secret));
     fclose(f);
     chmod(path, 0600);
@@ -453,6 +446,7 @@ static Hash wallet_nth(Hash wallet, u64 n) {
   bytes_push_hash(&b, wallet);
   bytes_push_u64(&b, START);
   bytes_push_u64(&b, LEVEL);
+  bytes_push_hash(&b, SEED);
   bytes_push_u64(&b, n);
   Hash secret = hash_of(b.data, b.size);
   bytes_free(&b);
@@ -484,7 +478,7 @@ static int wallet_give(const char* hex, Hash hash) {
 
 // Signs a Tx of this body with the wallet's next secret and gives it. A
 // secret signs once, and no block is final: so the wallet keeps for ever,
-// in FILE.START.LEVEL.sent (its network's own), each Tx it signed after
+// in FILE.START.LEVEL.SEED.sent (its network's own), each Tx it signed after
 // the number of its secret. The account's key on the chain says which
 // secrets a block has seen: each kept Tx of a later one is pending,
 // whatever a node said of it: it is given to the node again, never signed
@@ -497,15 +491,15 @@ static int wallet_send(Args* a, const char* body) {
   Hash  wallet = wallet_read(opt_text("--wallet"));
   Hash  addr   = sign_key(wallet_nth(wallet, 0));
   Hash  key;
-  char  path[1100];
+  char  path[1200];
   snprintf(path, sizeof path, "/entry/%s", hash_text(addr));
   char* entry = wallet_ask(path, NULL);
   if (strcmp(wallet_field(entry, "kind", 0), "account")) {
     die("the account %s has no coin yet", hash_text(addr));
   }
   hash_read(wallet_field(entry, "key", 0), &key);
-  snprintf(path, sizeof path, "%s.%llu.%u.sent", opt_text("--wallet"), START,
-           LEVEL);
+  snprintf(path, sizeof path, "%s.%llu.%u.%s.sent", opt_text("--wallet"), START,
+           LEVEL, hash_text(SEED));
   Bytes old  = bytes_load(path);
   u64   seal = old.size - 65;
   if (old.size && (old.size < 65 || old.data[old.size - 1] != '\n'

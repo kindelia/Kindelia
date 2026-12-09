@@ -22,7 +22,7 @@
 // order. A told block that is put out is fetched by the next question. A
 // message of one packet takes no part.
 //
-//   'h' hello   start 8 | level 8 | mine 8 | yours 8 | ask 8 | who 8
+//   'h' hello   start 8 | level 8 | seed 32 | mine 8 | yours 8 | ask 8 | who 8
 //   'p' tip     hash 32                    my best block
 //   'n' next    yours 8 | hashes           send me the heads of your line
 //                                          after the first of these that
@@ -179,14 +179,12 @@ static u32 addr_read(const char* text, Addr* addr) {
 // Opens the socket of a net that is all zero (a static one) on a port,
 // with its 4 MB buffer or not at all, and draws the secret of the tokens.
 static void net_init(Net* net, u32 port) {
-  Addr      addr   = {0};
-  int       big    = 1 << 22;
-  socklen_t size   = sizeof big;
-  FILE*     random = fopen("/dev/urandom", "rb");
-  if (!random || fread(net->secret.byte, 1, 32, random) != 32) {
+  Addr      addr = {0};
+  int       big  = 1 << 22;
+  socklen_t size = sizeof big;
+  if (!hash_rand(&net->secret)) {
     die("cannot read /dev/urandom");
   }
-  fclose(random);
   net->sock = socket(AF_INET, SOCK_DGRAM, 0);
   addr.sin_family      = AF_INET;
   addr.sin_port        = htons((uint16_t)port);

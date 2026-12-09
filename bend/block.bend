@@ -6,7 +6,7 @@
 #
 #   Block = (prev, time, nonc, mine, txns)
 #
-#   prev   the hash of the block before (the first block's is 32 zeros)
+#   prev   the hash of the block before (the first block's is the network seed)
 #   time   when it was made, in seconds since 1970
 #   nonc   any number: the miner's tries
 #   mine   the account that gets the reward and the fees
@@ -110,7 +110,7 @@ def Diff.at.q(x: word.U64, under: Bool) -> word.U64:
 
 def Diff.at(net: tx.Net, height: word.U64, time: word.U64) -> Diff:
   match net:
-    case tx.Net{start, level}:
+    case tx.Net{start, level, seed}:
       +x = word.U64.sub(height, word.U64.sub(time, start))
       +q = Diff.at.q(x, word.U64.is_neg(x))
       # The C writes x - (q << 10): the same number; this form is the one that a

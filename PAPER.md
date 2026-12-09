@@ -255,13 +255,14 @@ A transaction is a one-shot NanoBend program paid for by an account:
     size    maximum byte budget allowed (Section 3.5)
     salt    nonce varied until digest bytes sum to 4,080
     body    NanoBend source file
-    sign    1,024-byte signature over H(start, level, bytes before sign)
+    sign    1,024-byte signature over H(start, level, seed, bytes before sign)
 
 Wire layout: `from` 32, `next` 32, `fees` 8, `work` 8, `size` 8, `salt` 8,
 `body_len` 8, `body`, `sign` 1,024 (minimum 1,128 bytes). Transaction ID is
-`H(all bytes)`. The signed hash starts with the network's two launch
-constants, `start` and `level` (`D0 = 2^level`, Section 3.7), so a transaction
-signed for one network, such as a test network, is invalid on every other.
+`H(all bytes)`. The signed hash starts with the network's three launch
+constants, `start`, `level` (`D0 = 2^level`, Section 3.7), and `seed`
+(Section 3.6), so a transaction signed for one network, such as a test
+network, is invalid on every other.
 
 A transaction is valid iff:
 
@@ -419,8 +420,10 @@ little-endian integer. The 112-byte head proves a block's work without its
 transactions: a node learns what a chain is worth from its heads, and fetches
 the transactions of the heaviest one alone. A block is valid iff:
 
-1. `prev` is a valid block, or 32 zero bytes (no genesis block; height 0
-   requires `time >= start`).
+1. `prev` is a valid block, or the network's 32-byte launch `seed` (no
+   genesis block; height 0 requires `time >= start`, and `seed` is set on
+   launch day from an unpredictable pre-committed public value so mining
+   cannot begin before `start`).
 2. `time >= prev.time` (blocks dated in the future wait locally until due).
 3. `hash * difficulty < 2^256` (in exact integer arithmetic).
 4. Summed transaction budgets satisfy `work <= 2^28` and `size <= 2^14`.

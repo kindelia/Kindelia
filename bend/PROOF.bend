@@ -17606,7 +17606,7 @@ def Diff.at_pos(x: word.U64, expo: word.U64) -> {
 
 def laws.diff_least(net, height, time):
   match net:
-    case tx.Net{start, level}:
+    case tx.Net{start, level, seed}:
       +x = word.U64.sub(height, word.U64.sub(time, start))
       +q = block.Diff.at.q(x, word.U64.is_neg(x))
       Diff.at_pos(x, word.U64.sub(word.U64.add(level, q), word.U64{10, 0}))

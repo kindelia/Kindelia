@@ -13,9 +13,8 @@
 #   salt   any number: the signer picks one that makes the digest's bytes
 #          sum to 4,080, the only kind of digest that is signed
 #   body   a NanoBend file, whose last definition is the main to run
-#   sign   the signature of the digest: the hash of the network's two
-#          numbers and all the fields before, so a Tx of one network is
-#          none on another
+#   sign   the signature of the digest: the hash of the network's constants
+#          and all the fields before, so a Tx of one network is none on another
 #   hash   its name, the hash of the bytes it was read from: only a Tx
 #          that was read has it, and no byte of a Tx is of it
 #
@@ -25,7 +24,7 @@
 # As the C, a read Tx is given the hash of the bytes that it was read
 # from, which are those that it pushes (law tx_one).
 #
-# Here the network's two numbers are no globals: they are a Net, which
+# Here the network's constants are no globals: they are a Net, which
 # comes first where it is needed. The search for a salt takes the most
 # tries it may make, as Bend's proof that it ends wants.
 
@@ -38,10 +37,10 @@ import ./sign.bend as sign
 # Types
 # -----
 
-# The network that this process is of: the second it started, and the
-# log2 of its first difficulty.
+# The network that this process is of: start second, log2 of its first
+# difficulty, and the first block's prev hash.
 type Net is Data:
-  Net{start: word.U64, level: word.U64}
+  Net{start: word.U64, level: word.U64, seed: hash.Hash}
 
 type Tx is Data:
   Tx{
@@ -140,9 +139,10 @@ def Tx.read() -> bytes.Read(Maybe<&2, Tx>):
 
 def Tx.digest(net: Net, tx: Tx) -> hash.Hash:
   match net:
-    case Net{start, level}:
+    case Net{start, level, seed}:
       b = bytes.Bytes.push_u64(bytes.BNil{}, start)
       b = bytes.Bytes.push_u64(b, level)
+      b = hash.Bytes.push_hash(b, seed)
       hash.Hash.of(Tx.push_head(b, tx))
 
 def Tx.hash(tx: Tx) -> hash.Hash:

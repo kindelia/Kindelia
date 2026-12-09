@@ -172,8 +172,8 @@ static u32 http_page(Node* n, Bytes* b, const char* name) {
 
 static u32 http_info(Node* n, Bytes* b, const char* name) {
   Chain* c = &n->chain;
-  bytes_print(b, "{\"start\":%llu,\"level\":%u,\"clock\":%llu,",
-              START, LEVEL, time_now());
+  bytes_print(b, "{\"start\":%llu,\"level\":%u,\"seed\":\"%s\",\"clock\":%llu,",
+              START, LEVEL, hash_text(SEED), time_now());
   bytes_print(b, "\"blocks\":%u,\"book\":%u,\"pool\":%u,\"peers\":%u,",
               c->size, BOOK_LEN, n->pool_size, n->net.size);
   bytes_print(b, "\"mining\":%u,\"mine\":\"%s\",", n->mining,
