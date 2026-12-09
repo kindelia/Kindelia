@@ -73988,6 +73988,270 @@ def Chain.made.shown.paid(+net: tx.Net, +book: vm.Vm) -> {
 }:
   {==}
 
+# A built Tx goes through chain_pays. On the chain of the steps above (a
+# stand back before the first block, then the block of place 0 applied:
+# its reward is the coin of the address of zeros, an account whose key
+# is its address), from the Book of no file and on the net of start 0
+# and level 0, a Tx of that account, built here: no fee, no work, a size
+# of its own 1,128 bytes, no body, and the salt 12, with which the bytes
+# of its digest sum to 4,080 (found by the checker's own computing, 13
+# tries); the key kept for it is the account's, so no signature is
+# opened (no party can give a node that key: a node keeps the key that a
+# signature opened to). It lands, by computing (its body, which is no
+# program, fails: the fee is paid and the key is the next); and
+# chain_pays, given that, says of it that its size covers its bytes and
+# that the state that it left weighs no more than the state after the
+# fee and the cells that its size pays: none. Each computed step is its
+# own def: the state that the chain stands on, and the three questions
+# of Tx.apply.go (one Keccak, for the digest). No block holds this Tx: a
+# Tx of a block given (Chain.take) is not shown.
+def Tx.shown.net() -> tx.Net:
+  tx.Net{word.U64.zero(), word.U64.zero()}
+
+def Tx.shown.book() -> vm.Vm:
+  vm.Vm{nanobend.Book.init(), Nil{}, 0n, word.Tip{}}
+
+def Tx.shown.moves() -> List<&2, laws.Move>:
+  laws.Apply{0} <> laws.Back{chain.NOWHERE()} <> Nil{}
+
+def Tx.shown.zeros(n: Nat) -> word.Vec(hash.Hash, n):
+  match n:
+    case 0n:
+      Unit{}
+    case 1n+p:
+      (hash.Hash.zero(), Tx.shown.zeros(p))
+
+# The state that the chain stands on: one account, of the address of
+# zeros, whose key is its address and whose coin is the reward.
+def Tx.shown.root() -> state.Tree:
+  +z = hash.Hash.zero()
+  state.Leaf{state.Old{8n}, z, state.User{z, word.U64{10000000, 0}}}
+
+def Tx.shown.stands() -> {
+  chain.Chain.state(
+    laws.Chain.made(Tx.shown.net(), Tx.shown.book(), Tx.shown.moves())
+  ) == Tx.shown.root() : state.Tree
+}:
+  {==}
+
+# The Tx applied, to a Book and a state.
+def Tx.shown.apply(+book: vm.Vm, +root: state.Tree) ->
+  Result<&2, &2, String, exec.Land>:
+  +z = hash.Hash.zero()
+  +o = word.U64.zero()
+  exec.Tx.apply(
+    Tx.shown.net(),
+    book,
+    root,
+    tx.Tx{
+      z,
+      z,
+      o,
+      o,
+      word.U64{1128, 0},
+      word.U64{12, 0},
+      bytes.BNil{},
+      sign.Sign{Tx.shown.zeros(32n)},
+      z
+    },
+    z,
+    o
+  )
+
+def Tx.shown.land.of(r: Result<&2, &2, String, exec.Land>) -> exec.Land:
+  match r:
+    case Fail{why}:
+      exec.Land{Tx.shown.book(), state.Void{}, why, 0n}
+    case Done{l}:
+      l
+
+# What it left, by its parts, as chain_pays names them.
+def Tx.shown.parts(+l: exec.Land) -> exec.Land:
+  exec.Land{
+    Pair.fst(vm.Vm, state.Tree, Land.both(l)),
+    Land.root(l),
+    Land.why(l),
+    Land.left(l)
+  }
+
+# Whether a Tx landed.
+def Tx.shown.done(r: Result<&2, &2, String, exec.Land>) -> Bool:
+  match r:
+    case Fail{why}:
+      False{}
+    case Done{l}:
+      True{}
+
+# What landed is the Done of what it left.
+def Tx.shown.done_is(r: Result<&2, &2, String, exec.Land>) -> (
+  {Tx.shown.done(r) == True{} : Bool} ->
+  {
+    r == Done{Tx.shown.parts(Tx.shown.land.of(r))}
+    : Result<&2, &2, String, exec.Land>
+  }
+):
+  match r:
+    case Fail{why}:
+      -R = Result<&2, &2, String, exec.Land>
+      -l = Tx.shown.parts(Tx.shown.land.of(Fail{why}))
+      e => Empty.absurd({Fail{why} == Done{l} : R}, Bool.clash(e))
+    case Done{exec.Land{book, root, why, left}}:
+      e => {==}
+
+# No Tx before it in the block: what the chain stands on is reached.
+def Tx.shown.none(+c: chain.Chain, +net: tx.Net, d: chain.After) -> {
+  chain.Txns.apply(Nil{}, c, 0, 0n, net, word.U64.zero(), d) == Some{d}
+  : Maybe<&2, chain.After>
+}:
+  {==}
+
+# The three that follow are said of any Book and state, so that the
+# kernel compares them by their text alone where they meet below.
+# No Tx before it in the block: the Book and the state are reached.
+def Tx.shown.Reached(+book: vm.Vm, +root: state.Tree) -> Type:
+  -net = Tx.shown.net()
+  -c = laws.Chain.made(Tx.shown.net(), Tx.shown.book(), Tx.shown.moves())
+  -o = word.U64.zero()
+  -first = {
+    chain.After{chain.Chain.book(c), chain.Chain.state(c), o, o, Nil{}}
+    : chain.After
+  }
+  -then = {chain.After{book, root, o, o, Nil{}} : chain.After}
+  {
+    chain.Txns.apply(Nil{}, c, 0, 0n, net, o, first) == Some{then}
+    : Maybe<&2, chain.After>
+  }
+
+# The Tx lands there.
+def Tx.shown.Done(+book: vm.Vm, +root: state.Tree) -> Type:
+  {Tx.shown.done(Tx.shown.apply(book, root)) == True{} : Bool}
+
+# Its size covers its bytes, and what it left weighs no more than the
+# state after the fee and the cells that its size pays.
+def Tx.shown.Pays(+book: vm.Vm, +root: state.Tree) -> Type:
+  -z = hash.Hash.zero()
+  -o = word.U64.zero()
+  -size = {word.U64{1128, 0} : word.U64}
+  -t = {
+    tx.Tx{
+      z,
+      z,
+      o,
+      o,
+      word.U64{1128, 0},
+      word.U64{12, 0},
+      bytes.BNil{},
+      sign.Sign{Tx.shown.zeros(32n)},
+      z
+    } : tx.Tx
+  }
+  -l = Tx.shown.land.of(Tx.shown.apply(book, root))
+  -bytes = word.U64.from_nat(tx.Tx.bytes(t))
+  -got = state.State.get(root, z)
+  -coin = laws.Entry.coin(Maybe.default(&2, state.Entry, got, state.Busy{}))
+  -paid = state.State.set(root, z, state.User{z, word.U64.sub(coin, o)})
+  -room = word.U64.size(word.U64.shrn(word.U64.sub(size, bytes), 4n))
+  -most = Nat.add(laws.Tree.weight(paid), room)
+  {word.U64.is_lt(size, bytes) == False{} : Bool} &
+  {Nat.is_le(laws.Tree.weight(Land.root(l)), most) == True{} : Bool}
+
+# What chain_pays says of the Tx, from any Book and state reached with
+# no Tx before it, where it lands.
+def Tx.shown.through(+book: vm.Vm, +root: state.Tree) -> (
+  Tx.shown.Reached(book, root) ->
+  Tx.shown.Done(book, root) ->
+  Tx.shown.Pays(book, root)
+):
+  +z = hash.Hash.zero()
+  +o = word.U64.zero()
+  +l = Tx.shown.land.of(Tx.shown.apply(book, root))
+  -R = Result<&2, &2, String, exec.Land>
+  -E = {
+    state.Tree.left(root, 0n) == nanobend.Nat.left(0n, laws.Tree.weight(root))
+    : Maybe<&2, Nat>
+  }
+  -L = {Tx.shown.apply(book, root) == Done{Tx.shown.parts(l)} : R}
+  reached => done =>
+    said = laws.chain_pays(
+      Tx.shown.net(),
+      Tx.shown.book(),
+      Tx.shown.moves(),
+      0,
+      Nil{},
+      o,
+      book,
+      root,
+      o,
+      o,
+      Nil{},
+      z,
+      z,
+      o,
+      o,
+      word.U64{1128, 0},
+      word.U64{12, 0},
+      bytes.BNil{},
+      Tx.shown.zeros(32n),
+      z,
+      o,
+      z,
+      Pair.fst(vm.Vm, state.Tree, Land.both(l)),
+      Land.root(l),
+      Land.why(l),
+      Land.left(l),
+      0n
+    )(reached)
+    lands = Tx.shown.done_is(Tx.shown.apply(book, root))(done)
+    k = Pair.snd(E, L -> Tx.shown.Pays(book, root), said)
+    k(lands)
+
+# The chain's own Book and the state that it stands on are reached.
+def Tx.shown.reached() -> Tx.shown.Reached(
+  chain.Chain.book(
+    laws.Chain.made(Tx.shown.net(), Tx.shown.book(), Tx.shown.moves())
+  ),
+  Tx.shown.root()
+):
+  +net = Tx.shown.net()
+  +c = laws.Chain.made(Tx.shown.net(), Tx.shown.book(), Tx.shown.moves())
+  +o = word.U64.zero()
+  +first = {
+    chain.After{chain.Chain.book(c), chain.Chain.state(c), o, o, Nil{}}
+    : chain.After
+  }
+  %Tx.shown.stands() : {
+    chain.Txns.apply(Nil{}, c, 0, 0n, net, o, first)
+    == Some{chain.After{chain.Chain.book(c), _, o, o, Nil{}}}
+    : Maybe<&2, chain.After>
+  }
+  Tx.shown.none(c, net, first)
+
+# It lands there: its account is there and can pay no fee, its size
+# covers its bytes, and the key kept for it is the account's, the bytes
+# of its digest summing to 4,080 (Tx.apply.go's three questions,
+# computed: one Keccak).
+def Tx.shown.is_done() -> Tx.shown.Done(
+  chain.Chain.book(
+    laws.Chain.made(Tx.shown.net(), Tx.shown.book(), Tx.shown.moves())
+  ),
+  Tx.shown.root()
+):
+  {==}
+
+# So chain_pays says of it that it pays.
+def Tx.shown.pays() -> Tx.shown.Pays(
+  chain.Chain.book(
+    laws.Chain.made(Tx.shown.net(), Tx.shown.book(), Tx.shown.moves())
+  ),
+  Tx.shown.root()
+):
+  Tx.shown.through(
+    chain.Chain.book(
+        laws.Chain.made(Tx.shown.net(), Tx.shown.book(), Tx.shown.moves())
+    ),
+    Tx.shown.root()
+  )(Tx.shown.reached())(Tx.shown.is_done())
+
 # walk_grows: a head put on a walk. With the peer opened, each of the five
 # is read off the peer that the put builds.
 def laws.walk_grows(p, hash, time, more):
