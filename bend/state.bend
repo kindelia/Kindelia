@@ -219,9 +219,16 @@ def Tree.near.met(tree: Tree, +addr: hash.Hash) -> Nat:
     case _:
       0n
 
+def Hash.split.if(x: hash.Hash, y: hash.Hash, same: Bool) -> Nat:
+  match same:
+    case True{}:
+      256n
+    case False{}:
+      word.Word.split(256n, hash.Hash.word(x), hash.Hash.word(y))
+
 # The first bit at which two addresses differ: 256 if they are one.
-def Hash.split(x: hash.Hash, y: hash.Hash) -> Nat:
-  word.Word.split(256n, hash.Hash.word(x), hash.Hash.word(y))
+def Hash.split(+x: hash.Hash, +y: hash.Hash) -> Nat:
+  Hash.split.if(x, y, hash.Hash.same(x, y))
 
 def Tree.set.new(whole: Tree, split: Nat, leaf: Tree, side: Bool) -> Tree:
   match side:

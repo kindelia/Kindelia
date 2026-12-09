@@ -7025,6 +7025,35 @@ def Hash.clash(
   )
 
 # If the split of x and y is 256, they are one.
+# Hash.split is the split of the two hashes' words.
+def Hash.split.word(+x: hash.Hash, +y: hash.Hash) -> {
+  word.Word.split(256n, hash.Hash.word(x), hash.Hash.word(y)) ==
+  state.Hash.split(x, y) : Nat
+}:
+  -w = word.Word.split(256n, hash.Hash.word(x), hash.Hash.word(y))
+  Bool.case(
+    hash.Hash.same(x, y),
+    c => {w == state.Hash.split.if(x, y, c) : Nat},
+    e =>
+      %Hash.same.is(x, y, e) : {
+        word.Word.split(256n, hash.Hash.word(x), hash.Hash.word(_)) == 256n :
+        Nat
+      }
+      Word.split.self(256n, hash.Hash.word(x))
+    ,
+    e => {==}
+  )
+
+# What Hash.split is, the split of the two words is.
+def Hash.split.old(
+  +x: hash.Hash,
+  +y: hash.Hash,
+  -s: Nat,
+  es: {state.Hash.split(x, y) == s : Nat}
+) -> {word.Word.split(256n, hash.Hash.word(x), hash.Hash.word(y)) == s : Nat}:
+  -w = word.Word.split(256n, hash.Hash.word(x), hash.Hash.word(y))
+  Equal.trans(Nat, w, state.Hash.split(x, y), s, Hash.split.word(x, y), es)
+
 def Hash.split.same(
   +x: hash.Hash,
   +y: hash.Hash,
@@ -7032,8 +7061,10 @@ def Hash.split.same(
   es: {state.Hash.split(x, y) == s : Nat}
 ) -> ({True{} == Nat.is_eq(s, 256n) : Bool} -> {x == y : hash.Hash}):
   -G = {x == y : hash.Hash}
-  +i = state.Hash.split(x, y)
-  %es : ({True{} == Nat.is_eq(_, 256n) : Bool} -> {x == y : hash.Hash})
+  +i = word.Word.split(256n, hash.Hash.word(x), hash.Hash.word(y))
+  %Hash.split.old(x, y, s, es) : (
+    {True{} == Nat.is_eq(_, 256n) : Bool} -> {x == y : hash.Hash}
+  )
   e => Word.split.is(
     256n,
     hash.Hash.word(x),
@@ -7050,9 +7081,11 @@ def Hash.split.differ(
   -s: Nat,
   es: {state.Hash.split(x, y) == s : Nat}
 ) -> ({False{} == Nat.is_eq(s, 256n) : Bool} -> Hash.differ(x, y, s)):
-  +i = state.Hash.split(x, y)
+  +i = word.Word.split(256n, hash.Hash.word(x), hash.Hash.word(y))
   -G = Hash.differ(x, y, i)
-  %es : ({False{} == Nat.is_eq(_, 256n) : Bool} -> Hash.differ(x, y, _))
+  %Hash.split.old(x, y, s, es) : (
+    {False{} == Nat.is_eq(_, 256n) : Bool} -> Hash.differ(x, y, _)
+  )
   e => Word.split.is(
     256n,
     hash.Hash.word(x),
@@ -7069,9 +7102,11 @@ def Hash.split.under(
   -s: Nat,
   es: {state.Hash.split(x, y) == s : Nat}
 ) -> ({False{} == Nat.is_eq(s, 256n) : Bool} -> Nat.below(s, 256n)):
-  +i = state.Hash.split(x, y)
+  +i = word.Word.split(256n, hash.Hash.word(x), hash.Hash.word(y))
   -G = Nat.below(i, 256n)
-  %es : ({False{} == Nat.is_eq(_, 256n) : Bool} -> Nat.below(_, 256n))
+  %Hash.split.old(x, y, s, es) : (
+    {False{} == Nat.is_eq(_, 256n) : Bool} -> Nat.below(_, 256n)
+  )
   e => Word.split.is(
     256n,
     hash.Hash.word(x),
@@ -7083,19 +7118,22 @@ def Hash.split.under(
 
 # x and y have the same bits under their split.
 def Hash.split.low(
-  x: hash.Hash,
-  y: hash.Hash,
+  +x: hash.Hash,
+  +y: hash.Hash,
   -s: Nat,
   es: {state.Hash.split(x, y) == s : Nat},
   i: Nat
 ) -> (Nat.below(i, s) -> {hash.Hash.bit(x, i) == hash.Hash.bit(y, i) : Bool}):
   -B = Bool
-  %es : (Nat.below(i, _) -> {hash.Hash.bit(x, i) == hash.Hash.bit(y, i) : B})
+  %Hash.split.old(x, y, s, es) : (
+    Nat.below(i, _) -> {hash.Hash.bit(x, i) == hash.Hash.bit(y, i) : B}
+  )
   h => Word.split.low(256n, hash.Hash.word(x), hash.Hash.word(y), i, h)
 
 # A hash's split with itself is 256.
 def Hash.split.self(x: hash.Hash) -> {state.Hash.split(x, x) == 256n : Nat}:
-  Word.split.self(256n, hash.Hash.word(x))
+  %Hash.same.self(x) : {state.Hash.split.if(x, x, _) == 256n : Nat}
+  {==}
 
 # Tree
 # ----
@@ -7367,7 +7405,8 @@ def Hash.alike.make(
 ) -> Hash.alike(x, y, n):
   -B = Bool
   -G = {False{} == True{} : Bool}
-  +s = state.Hash.split(x, y)
+  +s = word.Word.split(256n, hash.Hash.word(x), hash.Hash.word(y))
+  %Hash.split.word(x, y) : {False{} == Nat.is_lt(_, n) : B}
   Bool.case(
     Nat.is_lt(s, n),
     c => {False{} == c : Bool},
