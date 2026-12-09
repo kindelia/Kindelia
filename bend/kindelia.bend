@@ -169,9 +169,43 @@ def Opt.value(o: Maybe<&2, Opt>) -> Maybe<&2, String>:
 def Opt.text(opts: List<&2, Opt>, name: String) -> Maybe<&2, String>:
   Opt.value(Opt.find(opts, name))
 
+# Whether each char of a text is a digit in a base.
+def Numb.read.all(text: String, +base: U32) -> Bool:
+  match text:
+    case SNil{}:
+      True{}
+    case SCon{c, t}:
+      U32.is_lt(word.Char.digit(c), base) && Numb.read.all(t, base)
+
+def Numb.read.end(+word: String, ok: Bool, n: Maybe<&2, word.U64>) ->
+  Result<&2, &2, String, word.U64>:
+  match ok n:
+    case True{} Some{n}:
+      Done{n}
+    case _ _:
+      Fail{String.append("not a number: ", word)}
+
+# The number that a word writes in decimal, or with `hex` also in hex
+# after "0x", as a program writes one. Fails unless the word is all of
+# one, under 2^64.
+def Numb.read(+word: String, hex: Bool) -> Result<&2, &2, String, word.U64>:
+  +zero = U32.is_eq(word.String.at(word, 0n), 48)
+  +x = U32.is_eq(word.String.at(word, 1n), 120)
+  +h = hex && zero && x
+  +base = Bool.pick(U32, h, 16, 10)
+  +digits = Bool.pick(String, h, String.drop(word, 2n), word)
+  some = Bool.not(String.is_empty(digits))
+  ok = some && Numb.read.all(digits, base)
+  n = nanobend.String.numb(digits, base, word.U64.zero())
+  Numb.read.end(word, ok, n)
+
 def Opt.numb(opts: List<&2, Opt>, name: String) -> word.U64:
   text = Maybe.default(&2, String, Opt.text(opts, name), "")
   word.U64.numb(text, 10)
+
+# The options that take a number.
+def NUMBS() -> List<&2, String>:
+  ["--port", "--http", "--threads", "--fee", "--work", "--size"]
 
 # The options with this value for a name.
 def Opt.set(opts: List<&2, Opt>, +name: String, +value: String) ->
@@ -236,10 +270,20 @@ def Args.read.set(a: Args, +name: String, +value: String) -> Args:
       peer = Bool.pick(List<&2, String>, String.eq(name, "--peer"), more, peer)
       Args{Opt.set(opts, name, value), word, peer, cells, work}
 
-def Args.read.end(a: Args) -> Args:
-  match a:
-    case Args{+opts, word, peer, cells, _}:
-      Args{opts, word, peer, cells, Opt.numb(opts, "--work")}
+# a, once each option of `names` is read as a number, before any is used.
+def Args.read.end(a: Args, names: List<&2, String>) ->
+  Result<&2, &2, String, Args>:
+  match a names:
+    case Args{+opts, word, peer, cells, _} Nil{}:
+      Done{Args{opts, word, peer, cells, Opt.numb(opts, "--work")}}
+    case Args{+opts, word, peer, cells, work} +name <> names:
+      text = Maybe.default(&2, String, Opt.text(opts, name), "")
+      a = {Args{opts, word, peer, cells, work} : Args}
+      Result.bind(
+        &2, &2, String, word.U64, Args,
+        Numb.read(text, False{}),
+        _ => Args.read.end(a, names)
+      )
 
 def Args.read.opt(
   +w: String,
@@ -273,9 +317,9 @@ def Args.read.go(argv: List<&2, String>, want: Maybe<&2, String>, a: Args) ->
   Result<&2, &2, String, Args>:
   match argv want:
     case Nil{} None{}:
-      Done{Args.read.end(a)}
+      Args.read.end(a, NUMBS())
     case Nil{} Some{name}:
-      Done{Args.read.end(Args.read.set(a, name, ""))}
+      Args.read.end(Args.read.set(a, name, ""), NUMBS())
     case w <> argv Some{name}:
       Args.read.go(argv, None{}, Args.read.set(a, name, w))
     case +w <> argv None{}:
@@ -1909,33 +1953,51 @@ def Wallet.room(+a: Args, hex: String) -> IO(word.U64):
     kind : String <- Wallet.said(entry, "kind")
     return Wallet.room.of(a, kind)
 
-# The units of the digits after a number's dot: the first is worth
-# `place`, each next a tenth of the one before.
+# The units of the digits after a number's dot, each worth a tenth of
+# the one before, while `place` is over a unit: the units, and the text
+# after those digits.
 def Wallet.units.go(text: String, +units: word.U64, +place: word.U64) ->
-  word.U64:
+  word.U64 & String:
   match text:
     case SNil{}:
-      units
-    case SCon{+c, t}:
+      (units, SNil{})
+    case SCon{+c, +t}:
+      +next = word.U64.div(place, word.U64{10, 0})
       d = word.U64.from_u32((Char.to_u32(c) - 48 : U32))
-      more = word.U64.add(units, word.U64.mul(d, place))
+      more = word.U64.add(units, word.U64.mul(d, next))
+      on = Char.is_digit(c) && word.U64.is_lt(word.U64{1, 0}, place)
       word.Bool.if(
-        word.U64,
-        Char.is_digit(c),
-        u => Wallet.units.go(t, more, word.U64.div(place, word.U64{10, 0})),
-        u => units
+        word.U64 & String,
+        on,
+        u => Wallet.units.go(t, more, next),
+        u => (units, SCon{c, t})
       )
 
-def Wallet.units.end(r: word.U64 & String) -> word.U64:
+def Wallet.units.end(+ki: String, +whole: word.U64, r: word.U64 & String) ->
+  Result<&2, &2, String, word.U64>:
   match r:
-    case (whole, dot):
-      units = word.U64.mul(whole, block.KI())
-      place = word.U64.div(block.KI(), word.U64{10, 0})
-      Wallet.units.go(String.skip(dot, 46), units, place)
+    case (units, rest):
+      most = word.U64.div(word.U64.not(word.U64.zero()), block.KI())
+      digit = Char.is_digit(Chr{word.String.at(ki, 0n)})
+      ok = digit && word.U64.is_lt(whole, most) && String.is_empty(rest)
+      why = String.append("not a number of Ki: ", ki)
+      Bool.pick(Result<&2, &2, String, word.U64>, ok, Done{units}, Fail{why})
 
-# A number of Ki, as "12" or "0.5", in units.
-def Wallet.units(ki: String) -> word.U64:
-  Wallet.units.end(word.U64.read(ki, 10))
+def Wallet.units.dot(+ki: String, r: word.U64 & String) ->
+  Result<&2, &2, String, word.U64>:
+  match r:
+    case (+whole, +dot):
+      +point = U32.is_eq(word.String.at(dot, 0n), 46)
+      skip = point && Char.is_digit(Chr{word.String.at(dot, 1n)})
+      dot = Bool.pick(String, skip, String.drop(dot, 1n), dot)
+      units = word.U64.mul(whole, block.KI())
+      Wallet.units.end(ki, whole, Wallet.units.go(dot, units, block.KI()))
+
+# A number of Ki, as "12" or "0.5", in units. Fails unless the text is
+# all of one, with 6 decimals at most, under 2^64 units: a payment is
+# signed once, so a text that reads as another number must not be sent.
+def Wallet.units(+ki: String) -> Result<&2, &2, String, word.U64>:
+  Wallet.units.dot(ki, word.U64.read(ki, 10))
 
 def Wallet.addr.go(hex: String, addr: Maybe<&2, hash.Hash>) ->
   Result<&2, &2, String, String>:
@@ -1953,22 +2015,35 @@ def Wallet.addr.go(hex: String, addr: Maybe<&2, hash.Hash>) ->
 def Wallet.addr(+hex: String) -> Result<&2, &2, String, String>:
   Wallet.addr.go(hex, hash.Hash.read(hex))
 
-def Wallet.data.numbs.of(text: String, addr: Maybe<&2, hash.Hash>) ->
-  List<&2, word.U64>:
+def Wallet.data.numbs.of(+text: String, addr: Maybe<&2, hash.Hash>) ->
+  Result<&2, &2, String, List<&2, word.U64>>:
   match addr:
     case None{}:
-      [word.U64.numb(text, 0)]
+      Result.map(
+        &2, &2, String, word.U64, List<&2, word.U64>,
+        n => [n],
+        Numb.read(text, True{})
+      )
     case Some{hash.Hash{a, b, c, d}}:
-      [a, b, c, d]
+      Done{[a, b, c, d]}
 
 # The numbers of words: a word of 64 hex digits is an address, its four.
-def Wallet.data.numbs(words: List<&2, String>) -> List<&2, word.U64>:
+# Fails at the first word that is neither.
+def Wallet.data.numbs(words: List<&2, String>) ->
+  Result<&2, &2, String, List<&2, word.U64>>:
   match words:
     case Nil{}:
-      Nil{}
+      Done{Nil{}}
     case +w <> words:
-      numbs = Wallet.data.numbs.of(w, hash.Hash.read(w))
-      List.append(&2, word.U64, numbs, Wallet.data.numbs(words))
+      Result.bind(
+        &2, &2, String, List<&2, word.U64>, List<&2, word.U64>,
+        Wallet.data.numbs.of(w, hash.Hash.read(w)),
+        numbs => Result.map(
+          &2, &2, String, List<&2, word.U64>, List<&2, word.U64>,
+          rest => List.append(&2, word.U64, numbs, rest),
+          Wallet.data.numbs(words)
+        )
+      )
 
 def Wallet.data.go(numbs: List<&2, word.U64>) -> String:
   match numbs:
@@ -1979,9 +2054,13 @@ def Wallet.data.go(numbs: List<&2, word.U64>) -> String:
 
 # The words from `from` on as a list of numbers. A word of 64 hex digits
 # is an address: its four numbers.
-def Wallet.data(a: Args, from: Nat) -> String:
+def Wallet.data(a: Args, from: Nat) -> Result<&2, &2, String, String>:
   words = List.drop(&2, String, Args.word(a), from)
-  Wallet.data.go(Wallet.data.numbs(words))
+  Result.map(
+    &2, &2, String, List<&2, word.U64>, String,
+    numbs => Wallet.data.go(numbs),
+    Wallet.data.numbs(words)
+  )
 
 def Wallet.check.name(
   name: Maybe<&2, String>, +from: word.U64, rest: word.U64 -> IO(Bool)
@@ -2117,25 +2196,38 @@ def Main.call.room(+a: Args, send: Bool) -> IO(word.U64):
 # kindelia send TO KI, kindelia call ADDR KI [NUMBER]..: a send is a
 # call with no number.
 def Main.call(+a: Args, send: Bool) -> IO(U32):
-  coin = Wallet.units(Args.at(a, 1n))
   do IO<U32>:
     addr : String <- Wallet.must(String, Wallet.addr(Args.at(a, 0n)))
-    actn : String = Actn.send(addr, coin, Wallet.data(a, 2n))
+    coin : word.U64 <- Wallet.must(word.U64, Wallet.units(Args.at(a, 1n)))
+    data : String <- Wallet.must(String, Wallet.data(a, 2n))
+    actn : String = Actn.send(addr, coin, data)
     cells : word.U64 <- Main.call.room(a, send)
     Wallet.send(Args.ask(a, cells, Args.work(a)), Wallet.body(actn))
+
+# The word i of a command, as a number that a program writes.
+def Main.make.numb(a: Args, i: Nat) -> IO(word.U64):
+  Wallet.must(word.U64, Numb.read(Args.at(a, i), True{}))
+
+def Main.make.send(
+  a: Args, key: hash.Hash, main: word.U64, init: word.U64, +salt: word.U64,
+  data: String
+) -> IO(U32):
+  addr = hash.Hash.with(key, salt)
+  actn = Actn.inst(main, init, salt, data)
+  do IO<U32>:
+    bytes.say(String.append("contract ", hash.Hash.text(addr)))
+    Wallet.send(a, Wallet.body(actn))
 
 def Main.make.end(+a: Args, read: tx.Net & hash.Hash) -> IO(U32):
   match read:
     case (net, wallet):
-      main = word.U64.numb(Args.at(a, 0n), 0)
-      init = word.U64.numb(Args.at(a, 1n), 0)
-      +salt = word.U64.numb(Args.at(a, 2n), 0)
       key = sign.Sign.key(Wallet.nth(net, wallet, word.U64.zero()))
-      addr = hash.Hash.with(key, salt)
-      actn = Actn.inst(main, init, salt, Wallet.data(a, 3n))
       do IO<U32>:
-        bytes.say(String.append("contract ", hash.Hash.text(addr)))
-        Wallet.send(a, Wallet.body(actn))
+        main : word.U64 <- Main.make.numb(a, 0n)
+        init : word.U64 <- Main.make.numb(a, 1n)
+        salt : word.U64 <- Main.make.numb(a, 2n)
+        data : String <- Wallet.must(String, Wallet.data(a, 3n))
+        Main.make.send(a, key, main, init, salt, data)
 
 # kindelia make MAIN INIT SALT [NUMBER]..
 def Main.make(+a: Args) -> IO(U32):
