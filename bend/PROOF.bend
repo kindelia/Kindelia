@@ -73570,6 +73570,223 @@ def Chain.load.lead_right(+net: tx.Net, r: chain.Chain & Nat) -> (
       +turns = Nat.add(1n, U32.to_nat(chain.Chain.size(c)))
       h => Chain.lead_right(turns, net, c)(h)
 
+# The state that a chain whose marks are right stands on has them right.
+def Chain.right.state(c: chain.Chain, hc: Chain.right(c)) ->
+  laws.Tree.right(chain.Chain.state(c)):
+  match c:
+    case chain.Chain{
+      links, size, index, line, best, at, ahead, root, book, origin, near,
+      map, end
+    }:
+      (hr, all) = hc
+      hr
+
+# What Bid.land gives: a state whose marks are right, if every Tx of
+# the unit landed.
+def Bid.rights(r: Result<&2, &2, hash.Hash, exec.Land>) -> Data:
+  match r:
+    case Fail{name}:
+      Unit
+    case Done{l}:
+      Land.right(l)
+
+# One Tx of a unit: if the state that it left has right marks, and what
+# the Txs after it leave from such a state has, then what the unit
+# leaves has. A Tx that is not valid leaves nothing.
+def Bid.took_right(
+  -name: hash.Hash,
+  -rest: exec.Land -> Result<&2, &2, hash.Hash, exec.Land>,
+  r: Result<&2, &2, String, exec.Land>,
+  k: @l: exec.Land -> Land.right(l) -> Bid.rights(rest(l))
+) -> (Land.rights(r) -> Bid.rights(node.Bid.land.took(name, rest, r))):
+  match r:
+    case Fail{why}:
+      h => Unit{}
+    case Done{l}:
+      h => k(l)(h)
+
+# The Txs of a unit of the pool, applied in order to a state whose marks
+# are right, leave one whose marks are right: each Tx keeps them
+# (Tx.go_right).
+def Bid.land_right(
+  txs: List<&2, node.Pend>, +home: tx.Net, +height: word.U64, land: exec.Land
+) -> (Land.right(land) -> Bid.rights(node.Bid.land(txs, home, height, land))):
+  match txs land:
+    case Nil{} exec.Land{book, root, why, left}:
+      h => h
+    case node.Pend{
+      tx.Tx{+from, +next, +fees, +work, +size, +salt, +body, +sign, +name},
+      +key,
+      used,
+      late,
+      told
+    } <> txs exec.Land{+book, +root, why, left}:
+      -R = Result<&2, &2, hash.Hash, exec.Land>
+      +t = {tx.Tx{from, next, fees, work, size, salt, body, sign, name} : tx.Tx}
+      -rest = {l => node.Bid.land(txs, home, height, l) : exec.Land -> R}
+      +h => Bid.took_right(
+        name,
+        rest,
+        exec.Tx.apply(home, book, root, t, key, height),
+        l => hl => Bid.land_right(txs, home, height, l)(hl)
+      )(
+        Tx.go_right(
+          home, book, root, from, next, fees, work, size, salt, body, sign,
+          name, height, key, state.State.get(root, from), h
+        )
+      )
+
+# A chain given a state whose marks are right to stand on, as the pool's
+# build gives it (Chain.built): no link changes.
+def Chain.built_right(
+  c: chain.Chain,
+  -book: vm.Vm,
+  -root: state.Tree,
+  hc: Chain.right(c),
+  hr: laws.Tree.right(root)
+) -> Chain.right(chain.Chain.built(c, book, root)):
+  match c:
+    case chain.Chain{
+      links, size, index, line, best, at, ahead, old, held, origin, near, map,
+      end
+    }:
+      (ho, all) = hc
+      (hr, all)
+
+# A node whose chain's marks are right.
+def Node.right(n: node.Node) -> Data:
+  Chain.right(node.Node.get.chain(n))
+
+# A node given another pool keeps its chain.
+def Node.pool_right(n: node.Node, -pool: List<&2, node.Pend>) -> (
+  Node.right(n) -> Node.right(node.Node.set.pool(n, pool))
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+# A node after its block being built took a unit that left a state whose
+# marks are right: its chain's are.
+def Node.landed_right(
+  n: node.Node,
+  -from: hash.Hash,
+  -last: hash.Hash,
+  -book: vm.Vm,
+  -root: state.Tree,
+  -txs: List<&2, node.Pend>,
+  -why: String
+) -> (
+  Node.right(n) ->
+  laws.Tree.right(root) ->
+  Node.right(Node.landed(n, from, last, book, root, txs, why))
+):
+  match n:
+    case node.Node{c, _, _, _, _, _, _, _, _, _, _, _}:
+      was => hr => Chain.built_right(c, book, root, was, hr)
+
+# What Node.pack.took gives is a node whose chain's marks are right, if
+# what follows it keeps one so: a unit that did not land leaves the
+# chain, and one that landed left a state whose marks are right.
+def Node.took_right(
+  +n: node.Node,
+  u: node.Bid,
+  +lost: word.U128,
+  -rest: node.Node -> word.U128 -> node.Node,
+  +txs: List<&2, node.Pend>,
+  land: Result<&2, &2, hash.Hash, exec.Land>,
+  h: @m: node.Node -> @l: word.U128 -> Node.right(m) -> Node.right(rest(m)(l))
+) -> (
+  Node.right(n) ->
+  Bid.rights(land) ->
+  Node.right(node.Node.pack.took(n, u, lost, rest, txs, land))
+):
+  match u land:
+    case node.Bid{from, last, fees, work, room, +many, out, late} Fail{+name}:
+      +bit = Bool.pick(U32, many, 1, 2)
+      +pool = node.Pool.late(node.Node.get.pool(n), name, bit)
+      more = word.U128.add(lost, node.Pool.share(work, room))
+      was => hl => h(node.Node.set.pool(n, pool))(
+        Bool.pick(word.U128, many, more, lost)
+      )(Node.pool_right(n, pool)(was))
+    case node.Bid{+from, +last, _, _, _, _, _, _} Done{exec.Land{b, r, y, _}}:
+      was => hl => h(Node.landed(n, from, last, b, r, txs, y))(lost)(
+        Node.landed_right(n, from, last, b, r, txs, y)(was)(hl)
+      )
+
+# And Node.pack.put, which runs the unit that pays most, whichever it
+# is, from the state that the node's chain stands on.
+def Node.best_right(
+  +n: node.Node,
+  +lost: word.U128,
+  -rest: node.Node -> word.U128 -> node.Node,
+  best: Maybe<&2, node.Bid>,
+  h: @m: node.Node -> @l: word.U128 -> Node.right(m) -> Node.right(rest(m)(l))
+) -> (
+  Node.right(n) ->
+  Node.right(node.Node.pack.put(n, lost, rest, best))
+):
+  match best:
+    case None{}:
+      was => was
+    case Some{+u}:
+      +c = node.Node.get.chain(n)
+      +txs = node.Node.pack.txs(node.Node.get.pool(n), u)
+      +home = node.Node.get.home(n)
+      +high = node.Node.height(n)
+      +first = {
+        exec.Land{chain.Chain.book(c), chain.Chain.state(c), "", 0n} : exec.Land
+      }
+      land = node.Bid.land(txs, home, high, first)
+      +was => Node.took_right(n, u, lost, rest, txs, land, h)(was)(
+        Bid.land_right(txs, home, high, first)(Chain.right.state(c, was))
+      )
+
+# And Node.pack.go: the block being built, with all the units that it
+# takes.
+def Node.pack_right(turns: Nat, +n: node.Node, +lost: word.U128) -> (
+  Node.right(n) ->
+  Node.right(node.Node.pack.go(turns, n, lost))
+):
+  match turns:
+    case 0n:
+      was => was
+    case 1n+turns:
+      +d = node.Node.get.draft(n)
+      best = node.Node.pack.best(
+        node.Node.get.pool(n),
+        Nil{},
+        node.Draft.work(d),
+        node.Draft.size(d),
+        lost,
+        None{}
+      )
+      -rest = {
+        m => l => node.Node.pack.go(turns, m, l)
+        : node.Node -> word.U128 -> node.Node
+      }
+      was => Node.best_right(
+        n, lost, rest, best, m => l => q => Node.pack_right(turns, m, l)(q)
+      )(was)
+
+# The chain that a node holds after its pool's build (Node.pack), the
+# node given a chain whose marks are right: its marks are right.
+def Chain.pack_right(n: node.Node, c: chain.Chain) -> (
+  Chain.right(c) ->
+  Chain.right(node.Node.get.chain(node.Node.pack(node.Node.set.chain(n, c))))
+):
+  match n:
+    case node.Node{
+      _, net, +pool, held, next, mine, draft, job, why, home, now, todo
+    }:
+      +m = {
+        node.Node{
+          c, net, pool, held, next, mine, draft, job, why, home, now, todo
+        } : node.Node
+      }
+      turns = List.length(&2, node.Pend, pool)
+      +zero = word.U128.wide(word.U64.zero(), 0n)
+      hc => Node.pack_right(1n+Nat.mul(3n, turns), m, zero)(hc)
+
 # Each step of a chain keeps its marks right; so the chain that any
 # steps made from the chain of no block has them right.
 def Chain.move_right(+net: tx.Net, +c: chain.Chain, m: laws.Move) -> (
@@ -73599,6 +73816,8 @@ def Chain.move_right(+net: tx.Net, +c: chain.Chain, m: laws.Move) -> (
       h => Chain.fst_is(Bool, chain.Chain.apply(net, c, place))(
         Chain.apply_right(net, c, place, h)
       )
+    case laws.Pack{n}:
+      h => Chain.pack_right(n, c)(h)
 
 def Chain.made_right(+net: tx.Net, +book: vm.Vm, moves: List<&2, laws.Move>) ->
   Chain.right(laws.Chain.made(net, book, moves)):
@@ -73629,17 +73848,6 @@ def laws.chain_right(net, book, moves, place):
   Chain.right.read(
     laws.Chain.made(net, book, moves), place, Chain.made_right(net, book, moves)
   )
-
-# The state that a chain whose marks are right stands on has them right.
-def Chain.right.state(c: chain.Chain, hc: Chain.right(c)) ->
-  laws.Tree.right(chain.Chain.state(c)):
-  match c:
-    case chain.Chain{
-      links, size, index, line, best, at, ahead, root, book, origin, near,
-      map, end
-    }:
-      (hr, all) = hc
-      hr
 
 def laws.chain_pays(
   net,

@@ -762,8 +762,12 @@ def Tree.right(t: state.Tree) -> Data:
 # block's bytes and keys laid in the file's map, the file's end moved
 # past them, the state stood after the best valid block once the file is
 # read (Chain.load.lead), the state stood after a block (Chain.stand),
-# and the two steps that a stand is made of: back to a block that keeps
-# its state, and a block applied.
+# the two steps that a stand is made of: back to a block that keeps its
+# state, and a block applied; and, by node.bend's own function, the
+# block that a node's pool builds ahead of the chain (Node.pack, of any
+# node, given the chain to hold: each unit of its pool that pays most is
+# applied to the state that the chain stands on, and the chain is given
+# what it left, Chain.built).
 type Move is Data:
   Take{data: bytes.Bytes, want: Bool, now: word.U64, file: Bool}
   Lay{data: bytes.Bytes, keys: bytes.Bytes}
@@ -772,6 +776,7 @@ type Move is Data:
   Stand{to: U32}
   Back{to: U32}
   Apply{place: U32}
+  Pack{n: node.Node}
 
 def Chain.move(+net: tx.Net, +c: chain.Chain, m: Move) -> chain.Chain:
   match m:
@@ -790,6 +795,8 @@ def Chain.move(+net: tx.Net, +c: chain.Chain, m: Move) -> chain.Chain:
       chain.Chain.back(c, to)
     case Apply{place}:
       Pair.fst(chain.Chain, Bool, chain.Chain.apply(net, c, place))
+    case Pack{n}:
+      node.Node.get.chain(node.Node.pack(node.Node.set.chain(n, c)))
 
 # The chain that the steps `moves` made, the last one first, from the
 # chain of no block (Chain.init).
@@ -811,11 +818,11 @@ def Chain.made(+net: tx.Net, +book: vm.Vm, moves: List<&2, Move>) ->
 # weighs), and so do the reward and the fees put to the miner's entry
 # and kept; a block that holds a Tx that is not valid is not valid, and
 # leaves the state as it was; a stand back takes a state that a block
-# kept, or the empty one. It is said of the chains that these steps
-# make: that a node holds no other chain is read in node.bend, and is
-# not said here; nor is the state that a node's pool builds ahead of the
-# chain (Chain.built). Else a Tx could leave a value, or a count, that
-# the next Tx's size denies.
+# kept, or the empty one; and the units of a node's pool, each Tx of
+# them valid, applied ahead of the chain keep them right. It is said of
+# the chains that these steps make: that a node holds no other chain is
+# read in node.bend, and is not said here. Else a Tx could leave a
+# value, or a count, that the next Tx's size denies.
 law chain_right:
   for +net: tx.Net
   for +book: vm.Vm
