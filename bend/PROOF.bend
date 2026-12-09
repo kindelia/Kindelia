@@ -21867,6 +21867,77 @@ def Node.read_lands(
         n, data, from, w, node.Pool.takes(n, w, size)
       )({==})(was)
 
+# What a read of a Tx gives has the key that its signature opens to.
+def Pend.Opens(
+  +n: node.Node, r: Result<&2, &2, String, node.Pend> & Maybe<&2, Nat>
+) -> Type:
+  match r:
+    case (Fail{why}, same):
+      Unit
+    case (Done{node.Pend{+t, key, used, late, told}}, same):
+      -digest = tx.Tx.digest(node.Node.get.home(n), t)
+      {key == sign.Sign.open(chain.Tx.sign(t), digest) : hash.Hash}
+
+def Pend.end_opens(+n: node.Node, +t: tx.Tx, same: Maybe<&2, Nat>) ->
+  Pend.Opens(
+    n, node.Pend.read.end(t, tx.Tx.digest(node.Node.get.home(n), t), same)
+  ):
+  match same:
+    case Some{place}:
+      Unit{}
+    case None{}:
+      {==}
+
+def Pend.new_opens(+n: node.Node, +t: tx.Tx, sums: Bool) ->
+  Pend.Opens(
+    n, node.Pend.read.new(n, t, tx.Tx.digest(node.Node.get.home(n), t), sums)
+  ):
+  match sums:
+    case False{}:
+      Unit{}
+    case True{}:
+      Pend.end_opens(
+        n, t, node.Pool.same(node.Node.get.pool(n), tx.Tx.hash(t), 0n)
+      )
+
+def Pend.sum_opens(+n: node.Node, +t: tx.Tx, cheap: Bool) ->
+  Pend.Opens(n, node.Pend.read.sum(n, t, cheap)):
+  match cheap:
+    case False{}:
+      Unit{}
+    case True{}:
+      +digest = tx.Tx.digest(node.Node.get.home(n), t)
+      Pend.new_opens(
+        n, t, Nat.is_eq(sign.Hash.sum(digest), sign.SIGN_SUM())
+      )
+
+def Pend.tx_opens(
+  +n: node.Node, small: Bool, r: Maybe<&2, tx.Tx> & bytes.Reader
+) -> Pend.Opens(n, node.Pend.read.tx(n, small, r)):
+  match r:
+    case (None{}, r):
+      Unit{}
+    case (Some{+t}, r):
+      done = Pair.fst(Bool, bytes.Reader, bytes.Reader.done(r))
+      +size = node.Tx.size(t)
+      light = word.U64.is_le(tx.Tx.work(t), block.BLOCK_WORK())
+      short = word.U64.is_le(size, block.BLOCK_SIZE())
+      holds = word.U64.is_le(word.U64.from_nat(tx.Tx.bytes(t)), size)
+      Pend.sum_opens(n, t, small && done && light && short && holds)
+
+def laws.pool_opens(n, data, t, key, used, late, told, same):
+  -Read = Result<&2, &2, String, node.Pend> & Maybe<&2, Nat>
+  size = word.U64.from_nat(bytes.Bytes.size(data))
+  small = word.U64.is_le(size, block.BLOCK_SIZE())
+  read => Equal.move(
+    Read,
+    r => Pend.Opens(n, r),
+    node.Pend.read(n, data),
+    (Done{node.Pend{t, key, used, late, told}}, same),
+    read,
+    Pend.tx_opens(n, small, tx.Tx.read()(bytes.Left{data}))
+  )
+
 def laws.pool_joins(n, data, from, read):
   match read:
     case (+w, +same):

@@ -1243,6 +1243,28 @@ law pool_lands:
   -pool: List<&2, node.Pend> = node.Node.get.pool(after)
   (small -> {Laws.lands(pool, after, 0n) == True{} : Bool})
 
+# A Tx that a node reads from bytes given to it waits in the pool with
+# the key that its signature opens to, under the node's net: the pool
+# opens each signature that it is given, and keeps no other key for it.
+# Else a Tx that its account never signed could land in a block that the
+# node builds (a Tx kept with its account's key is asked no signature:
+# tx_signed).
+law pool_opens:
+  for +n: node.Node
+  for +data: bytes.Bytes
+  for +t: tx.Tx
+  for +key: hash.Hash
+  for +used: U32
+  for +late: U32
+  for +told: word.U64
+  for +same: Maybe<&2, Nat>
+  -Read: Type = Result<&2, &2, String, node.Pend> & Maybe<&2, Nat>
+  -w: node.Pend = node.Pend{t, key, used, late, told}
+  -read: Type = {node.Pend.read(n, data) == (Done{w}, same) : Read}
+  -digest: hash.Hash = tx.Tx.digest(node.Node.get.home(n), t)
+  -opened: hash.Hash = sign.Sign.open(chain.Tx.sign(t), digest)
+  (read -> {key == opened : hash.Hash})
+
 # A Tx that joins a pool that held only Txs that can land leaves it so,
 # whatever the read of the bytes gave: no Tx, one that the pool has and
 # may tell again, one that it refuses, one that joins, or one for which a
