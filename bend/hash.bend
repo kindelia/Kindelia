@@ -413,26 +413,34 @@ def Hash.lanes(
       +j = (i - 1 : U32)
       Hash.lanes(p, j, a[j], v, b, c, d, e, f, g)
 
-# Absorbs data into the state a, at byte i of a block that lacks `left`
-# bytes and one; then pads, and the first 8 slots are the hash.
-def Hash.of.go(data: bytes.Bytes, +left: Nat, +i: U32, a: Array<U32>) ->
-  Hash:
-  match data left:
-    case bytes.BNil{} left:
+def Hash.of.end(data: bytes.Bytes, +i: U32, a: Array<U32>) -> Hash:
+  match data:
+    case bytes.BNil{}:
       a = Keccak.byte(a, i, 6)
       a = Keccak.keccak(Keccak.byte(a, 135, 128))
       Hash.lanes(7n, 7, a[7], 0, 0, 0, 0, 0, 0, 0)
-    case bytes.BCon{h, t} 0n:
-      a = Keccak.byte(a, 135, word.Byte.to_u32(h))
-      Hash.of.go(t, 135n, 0, Keccak.keccak(a))
-    case bytes.BCon{h, t} 1n+left:
-      a = Keccak.byte(a, i, word.Byte.to_u32(h))
-      Hash.of.go(t, left, (i + 1 : U32), a)
+    case bytes.BCon{h, t}:
+      Hash.of.end(t, (i + 1 : U32), Keccak.byte(a, i, word.Byte.to_u32(h)))
+
+# Absorbs data into the state a, four bytes a slot, at slot i of a block
+# that lacks `left` slots and one; then its last bytes, under four, and
+# the pads: the first 8 slots are the hash.
+def Hash.of.go(data: bytes.Bytes, +left: Nat, +i: U32, a: Array<U32>) ->
+  Hash:
+  match data left:
+    case bytes.BCon{b, bytes.BCon{c, bytes.BCon{d, bytes.BCon{e, t}}}} 0n:
+      a = Keccak.mix(a[33], 33, bytes.Bytes.u32(b, c, d, e))
+      Hash.of.go(t, 33n, 0, Keccak.keccak(a))
+    case bytes.BCon{b, bytes.BCon{c, bytes.BCon{d, bytes.BCon{e, t}}}} 1n+p:
+      a = Keccak.mix(a[i], i, bytes.Bytes.u32(b, c, d, e))
+      Hash.of.go(t, p, (i + 1 : U32), a)
+    case data left:
+      Hash.of.end(data, (4 * i : U32), a)
 
 # SHA3-256 of data: absorbed 136 bytes at a time, padded with 0x06 and
 # 0x80, and the first 32 bytes of the state taken.
 def Hash.of(data: bytes.Bytes) -> Hash:
-  Hash.of.go(data, 135n, 0, [0 : U32^6n])
+  Hash.of.go(data, 33n, 0, [0 : U32^6n])
 
 def Hash.same(x: Hash, y: Hash) -> Bool:
   match x y:
