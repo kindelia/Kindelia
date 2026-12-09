@@ -74352,6 +74352,21 @@ def Chain.move_right(+net: tx.Net, +c: chain.Chain, m: laws.Move) -> (
       )
     case laws.Pack{n}:
       h => Chain.pack_right(n, c)(h)
+    case laws.Push{
+      lies, time, pack, hash, height, spent, since, work, prev, bad
+    }:
+      +l = {
+        chain.Link{
+          lies, time, pack, hash, height, spent, since, work, prev, bad, None{}
+        } : chain.Link
+      }
+      h => Chain.fst_is(U32, chain.Chain.push(c, l))(
+        Chain.push_right(c, l, h, Unit{})
+      )
+    case laws.Best{to}:
+      h => Chain.best_right(c, to, h)
+    case laws.Bad{+place}:
+      h => Chain.bad_right(c, place, h)
 
 def Chain.made_right(+net: tx.Net, +book: vm.Vm, moves: List<&2, laws.Move>) ->
   Chain.right(laws.Chain.made(net, book, moves)):

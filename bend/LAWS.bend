@@ -801,7 +801,12 @@ def Tree.right(t: state.Tree) -> Data:
 # block that a node's pool builds ahead of the chain (Node.pack, of any
 # node, given the chain to hold: each unit of its pool that pays most is
 # applied to the state that the chain stands on, and the chain is given
-# what it left, Chain.built).
+# what it left, Chain.built). And the three steps inside a take, a lead
+# and a stand, between which they apply blocks: a block's link put in
+# the tree (Chain.push, of a link that keeps no state yet, as a take
+# makes it), the best block set (Chain.best), and a block and those
+# after it marked bad (Chain.bad): so each chain that those pass
+# through is one that the steps make.
 type Move is Data:
   Take{data: bytes.Bytes, want: Bool, now: word.U64, file: Bool}
   Lay{data: bytes.Bytes, keys: bytes.Bytes}
@@ -811,6 +816,20 @@ type Move is Data:
   Back{to: U32}
   Apply{place: U32}
   Pack{n: node.Node}
+  Push{
+    lies: word.U64,
+    time: word.U64,
+    pack: hash.Hash,
+    hash: hash.Hash,
+    height: word.U64,
+    spent: word.U64,
+    since: U32,
+    work: word.U128,
+    prev: U32,
+    bad: Bool
+  }
+  Best{to: U32}
+  Bad{place: U32}
 
 def Chain.move(+net: tx.Net, +c: chain.Chain, m: Move) -> chain.Chain:
   match m:
@@ -831,6 +850,17 @@ def Chain.move(+net: tx.Net, +c: chain.Chain, m: Move) -> chain.Chain:
       Pair.fst(chain.Chain, Bool, chain.Chain.apply(net, c, place))
     case Pack{n}:
       node.Node.get.chain(node.Node.pack(node.Node.set.chain(n, c)))
+    case Push{lies, time, pack, hash, height, spent, since, work, prev, bad}:
+      l = {
+        chain.Link{
+          lies, time, pack, hash, height, spent, since, work, prev, bad, None{}
+        } : chain.Link
+      }
+      Pair.fst(chain.Chain, U32, chain.Chain.push(c, l))
+    case Best{to}:
+      chain.Chain.best(c, to)
+    case Bad{place}:
+      chain.Chain.bad(c, place)
 
 # The chain that the steps `moves` made, the last one first, from the
 # chain of no block (Chain.init).
