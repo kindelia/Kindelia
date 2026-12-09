@@ -46,8 +46,7 @@ import ./http.bend as http
 # Types
 # -----
 
-# An option: its name, and its value, the one given or else this one.
-# One that is OFF takes no value: given, it is ON.
+# An option that is OFF takes no value: given, it is ON.
 type Opt is Data:
   Opt{name: String, value: Maybe<&2, String>}
 
@@ -98,8 +97,8 @@ def OFF() -> String:
 def ON() -> String:
   "1"
 
-# A test network's first difficulty: about one block a second for one
-# core. The real network's is 2^32, and its start a constant not yet set.
+# A test network's first difficulty: about a block a second for one core. The
+# real network's is 2^32, and its start a constant not yet set.
 def TEST_LEVEL() -> word.U64:
   word.U64{21, 0}
 
@@ -268,8 +267,7 @@ def Args.read.one(
     case True{}:
       Args.read.opt(w, a, rest, Opt.find(Args.opts(a), w))
 
-# Reads the words of a command line after its verb: `want` is the option
-# that waits for its value.
+# `want`: the option that waits for its value.
 def Args.read.go(argv: List<&2, String>, want: Maybe<&2, String>, a: Args) ->
   Result<&2, &2, String, Args>:
   match argv want:
@@ -317,8 +315,7 @@ def String.skip(text: String, c: U32) -> String:
 # Node
 # ----
 
-# The first line of a text, as fgets reads one: `room` chars at the most,
-# its newline with it.
+# As fgets reads a line: `room` chars at the most, its newline with it.
 def Node.network.line(text: String, room: Nat) -> String:
   match text room:
     case SNil{} _:
@@ -388,8 +385,8 @@ def Node.network.file(
         text : String = Maybe.default(&2, String, net, test)
         Node.network.made(dir, net, path, text)
 
-# The network of a directory: the one its `net` file names, or the one
-# asked for, or else a new test network that starts now.
+# The network that the directory's `net` file names, or the one asked for, or
+# else a new test network that starts now.
 def Node.network(a: Args, zero: word.U64) -> IO(tx.Net):
   +opts = Args.opts(a)
   +dir = Opt.word(opts, "--dir")
@@ -452,8 +449,8 @@ def Node.run.chain.many.if(file: File, n: U32, small: Bool) ->
       b = {None{} : Maybe<&2, bytes.Bytes>}
       IO.pure(File & Maybe<&2, bytes.Bytes>, (file, b))
 
-# The file's next `size` bytes, of a size that was read: None if it is
-# over 2^20 (no part of a record is), or more than the file has.
+# None if `size` is over 2^20 (no part of a record is), or more than the file
+# has.
 def Node.run.chain.many(file: File, size: word.U64) ->
   IO(File & Maybe<&2, bytes.Bytes>):
   match size:
@@ -461,8 +458,7 @@ def Node.run.chain.many(file: File, size: word.U64) ->
       small = Bool.and(U32.is_eq(hi, 0), U32.is_lt(lo, 1048577))
       Node.run.chain.many.if(file, lo, small)
 
-# A record that the chain takes is past, its `size` bytes after the
-# length; the first that it does not take ends the reading.
+# The first record that the chain does not take ends the reading.
 def Node.run.chain.took(
   whole: Nat,
   +size: Nat,
@@ -476,8 +472,7 @@ def Node.run.chain.took(
     case (c, took):
       IO.pure(Laid(), (file, c, whole))
 
-# A block with its keys: a record whose keys do not end in the file is
-# none, and ends it, as one that the chain does not take.
+# A record whose keys do not end in the file is none, and ends the reading.
 def Node.run.chain.keys(
   +home: tx.Net,
   +now: word.U64,
@@ -530,11 +525,9 @@ def Node.run.chain.size(
         data : File & Maybe<&2, bytes.Bytes> <- Node.run.chain.many(file, size)
         Node.run.chain.data(home, now, c, whole, data, rest)
 
-# The chain with the file's records, read one at a time (a length, its
-# block, its Txs' keys) and added in their order, each lying where the
-# file has it, up to the first that the file cuts short or that the chain
-# does not take again: `turns` records at the most. The file is never
-# held whole.
+# The file's records (a length, its block, its Txs' keys) are read one at a time
+# and added in their order, up to the first that the file cuts short or that the
+# chain does not take again. The file is never held whole.
 def Node.run.chain.next(
   turns: Nat,
   +home: tx.Net,
@@ -653,9 +646,9 @@ def Node.run.chain.short.back(
         said : Bool <- bytes.Bytes.save(side, "w", bytes.BNil{})
         return ok
 
-# The file at path is made, if it was not there; with `cut`, it is cut to
-# its first `whole` bytes, where the C truncates it: through a copy beside
-# it (path.cut, left empty), since no effect of Base shortens a file.
+# With `cut` the file is cut to its first `whole` bytes, where the C truncates
+# it: through a copy beside it (path.cut, left empty), since no effect of Base
+# shortens a file.
 def Node.run.chain.short(+path: String, +whole: Nat, cut: Bool) -> IO(Bool):
   match cut:
     case False{}:
@@ -719,10 +712,8 @@ def Node.run.chain.open(
         size : File & Result<&1, &1, U32 & String, U32> <- File.size(file)
         Node.run.chain.sized(home, path, now, size)
 
-# The chain of a file of blocks, each after its length and before its
-# Txs' keys: the C's
-# chain_init. The file is read a record at a time and cut, with a word, at
-# its first record that the chain does not take again.
+# The C's chain_init: the file is read a record at a time and cut, with a word,
+# at its first record that the chain does not take again.
 def Node.run.chain(home: tx.Net, +path: String, now: word.U64) ->
   IO(chain.Chain):
   do IO<chain.Chain>:
@@ -778,8 +769,7 @@ def Node.run.peers(peers: List<&2, String>, n: node.Node) -> IO(node.Node):
         n : node.Node <- Node.run.peer(n, text, net.Addr.read(text))
         Node.run.peers(peers, n)
 
-# How many nonces a miner tries between two looks of the loop at its
-# socket.
+# The nonces a miner tries between two looks of the loop at its socket.
 def Node.run.slice() -> Nat:
   256n
 
@@ -851,10 +841,7 @@ def Node.run.dead(dead: String, alive: Bool) -> IO(Unit):
     case False{}:
       bytes.die(Unit, dead)
 
-# Does what a node left to its loop, the first first: writes a block to
-# the chain's file, after its length and before its Txs' keys (a block
-# that the file did not take
-# ends the node, with the C's word); prints a line; sends a packet.
+# A block that the file did not take ends the node, with the C's word.
 def Node.run.acts(acts: List<&2, node.Act>, +path: String, sock: Socket) ->
   IO(Socket):
   match acts:
@@ -889,9 +876,8 @@ def Node.run.flush.go(
         Node.run.dead(dead, String.is_empty(dead))
         return (sock, n)
 
-# Does what the node left to its loop, in the order it left it, which is
-# the C's (a block is in the file before it is said, and said before it is
-# told), and dies if it must.
+# In the C's order: a block is in the file before it is said, and said before it
+# is told.
 def Node.run.flush(path: String, sock: Socket, n: node.Node) ->
   IO(Socket & node.Node):
   +n = node.Node.drain(n)
@@ -947,11 +933,10 @@ def Node.run.turn.web(
           Node.run.serve(web, node.Node.turn(n))
         Node.run.turn.tick(path, sock, last, rest, served)
 
-# One turn of the loop, at the clock's `now`, in the C's order: a slice of
-# mining (the C: the nonce that a miner found), the packets that came, the
-# first Tx that waits at each peer (while one is left, the next turn does
-# not wait on the socket), the HTTP connections, the second's tick, and
-# what the node left to do.
+# A turn, in the C's order: a slice of mining, the packets that came, the first
+# Tx that waits at each peer (while one is left the next turn does not wait on
+# the socket), the HTTP connections, the second's tick, what the node left to
+# do.
 def Node.run.turn(
   path: String,
   depth: Nat,
@@ -1081,7 +1066,6 @@ def Node.run.port.of(port: Result<&2, &2, String, U32>) -> IO(U32):
 def Node.run.port(opts: List<&2, Opt>, name: String) -> IO(U32):
   Node.run.port.of(net.Port.read(Opt.word(opts, name)))
 
-# Runs a node: forever.
 # The start reads --http before all else, as the C's.
 def Node.run(+a: Args) -> IO(U32):
   do IO<U32>:
@@ -1340,9 +1324,8 @@ def Wallet.field.end(said: String, nth: Nat, at: Maybe<&2, String>) ->
     case Some{at}:
       Done{Wallet.field.go(nth, String.skip(at, 91))}
 
-# The `nth` value of the field `name` in the JSON that the node said (a
-# field that is no list has one): a number's digits, or a string with its
-# escapes undone. None past a list's end.
+# The `nth` value of a field of the node's JSON (a field that is no list has
+# one): a number's digits, or a string with its escapes undone.
 def Wallet.field(+said: String, name: String, nth: Nat) ->
   Result<&2, &2, String, Maybe<&2, String>>:
   key = String.concat(["\"", name, "\":"])
@@ -1406,9 +1389,8 @@ def Wallet.read.end(net: tx.Net, +path: String, file: Maybe<&2, bytes.Bytes>) ->
       hex = exec.Bytes.text(bytes.Bytes.take(64n, file))
       Wallet.read.hex(net, path, hash.Hash.read(hex))
 
-# The secret in a wallet's file: 64 hex digits. A file that is not there
-# is made, of 32 bytes from the system. The node says which network the
-# wallet is on: its secrets are of that network alone.
+# A wallet's file: its secret, 64 hex digits; made of 32 bytes from the system
+# if it is not there. Its secrets are of the node's network alone.
 def Wallet.read(a: Args, +path: String) -> IO(tx.Net & hash.Hash):
   do IO<tx.Net & hash.Hash>:
     +info : String <- Wallet.ask(a, "/info", None{})
@@ -1418,9 +1400,8 @@ def Wallet.read(a: Args, +path: String) -> IO(tx.Net & hash.Hash):
     file : Maybe<&2, bytes.Bytes> <- bytes.Bytes.load(path)
     Wallet.read.end(tx.Net{word.U64.numb(start, 10), level}, path, file)
 
-# The n-th secret of a wallet on its network: each signs one Tx. The
-# network is in it, so that one file never signs twice with one secret
-# on two networks: there it is two accounts.
+# Each secret signs one Tx. The network is in it, so that one file never signs
+# twice with one secret on two networks.
 def Wallet.nth(net: tx.Net, wallet: hash.Hash, n: word.U64) -> hash.Hash:
   match net:
     case tx.Net{start, level}:
@@ -1452,9 +1433,8 @@ def Wallet.size.end(+bytes: word.U64, +size: word.U64, +work: word.U64) ->
     Done{size}
   )
 
-# The size that a Tx of this body asks for: its bytes and its cells', or
-# --size. Fails if no block can hold the Tx: the wallet alone says so, as
-# it alone has the Tx.
+# The Tx's bytes and its cells', or --size. Fails if no block can hold the Tx:
+# the wallet alone has the Tx.
 def Wallet.size(+a: Args, body: String) -> Result<&2, &2, String, word.U64>:
   bytes = Nat.add(tx.TX_BYTES(), String.length(body))
   +bytes = word.U64.from_nat(bytes)
@@ -1489,10 +1469,8 @@ def Wallet.send.wrote(a: Args, sent: String, hex: String, ok: Bool) ->
         why : String <- Wallet.said(said, "why")
         Wallet.send.end(said, why, U32.is_eq(word.String.at(ok, 0n), 49))
 
-# Writes the new line of the wallet's file, then gives the Tx to the
-# node. `kept` is the file's text if its last line did not end: that line
-# goes, and the file is written whole (the C cuts it there and adds to
-# it, the same bytes); else the line is added.
+# If the file's last line did not end, that line goes and the file is written
+# whole (the C cuts it there and adds: the same bytes); else the line is added.
 def Wallet.send.post(
   a: Args,
   +sent: String,
@@ -1575,9 +1553,8 @@ def Wallet.kept.one(a: Args, seen: word.U64, line: word.U64 & String) ->
       kept = later && U32.is_eq(word.String.at(hex, 0n), 32)
       Wallet.kept.if(a, hex, kept)
 
-# Gives to the node again each Tx that the wallet kept, of a secret that
-# no block has seen: the lines "number hex" of its file whose number is
-# `seen` or more.
+# Each kept Tx of a secret that no block has seen is given to the node again:
+# the lines "number hex" whose number is `seen` or more.
 def Wallet.kept(lines: List<&2, String>, +a: Args, +seen: word.U64) ->
   IO(Unit):
   match lines:
@@ -1603,8 +1580,7 @@ def Wallet.kept.whole(lines: List<&2, String>) -> List<&2, String> & Bool:
     case line <> lines:
       Wallet.kept.con(line, Wallet.kept.whole(lines))
 
-# The lines of the wallet's file, and whether it has a last line that does
-# not end: such a line was cut as it was written, and is none.
+# A last line that does not end was cut as it was written, and is none.
 def Wallet.kept.lines(old: Maybe<&2, bytes.Bytes>) -> List<&2, String> & Bool:
   match old:
     case None{}:
@@ -1627,9 +1603,8 @@ def Wallet.kept.next(last: Maybe<&2, String>) -> word.U64:
     case Some{line}:
       word.U64.add(word.U64.numb(line, 10), word.U64{1, 0})
 
-# How many signatures the chain has seen of a wallet: the number of the
-# secret whose key is the account's, looked for from `nth` down, then up
-# from it (n is the one tried). None if it comes to 2^20.
+# The number of the secret whose key is the account's, looked for from `nth`
+# down, then up. None if it comes to 2^20.
 def Wallet.seen(
   turns: Nat,
   +net: tx.Net,
@@ -1750,24 +1725,19 @@ def Wallet.send.read(
         account : Bool = String.eq(kind, "account")
         Wallet.send.kind(a, body, path, net, wallet, addr, entry, account)
 
-# Signs a Tx of this body with the wallet's next secret, gives it to the
-# node, and prints what became of it: 0 if it joined the node's pool. A
-# secret signs once, and no block is final: so the wallet keeps for ever,
-# in FILE.START.LEVEL.sent (its network's own), each Tx it signed after
-# the number of its secret. The account's key on the chain says which
-# secrets a block has seen: each kept Tx of a later one is given to the
-# node again, never signed anew, and the new Tx takes the secret after
-# the last kept one's: the key is looked for from that one down, then up.
-# A last line that does not end is none: the next takes its place.
+# A secret signs once, and no block is final: so the wallet keeps for ever, in
+# FILE.START.LEVEL.sent, each Tx it signed after the number of its secret. Each
+# kept Tx of a secret that no block has seen is given again, never signed anew,
+# and the new Tx takes the secret after the last kept one's. Prints what became
+# of it: 0 if it joined the node's pool.
 def Wallet.send(+a: Args, body: String) -> IO(U32):
   +path = Opt.word(Args.opts(a), "--wallet")
   do IO<U32>:
     read : tx.Net & hash.Hash <- Wallet.read(a, path)
     Wallet.send.read(a, body, path, read)
 
-# The cells that a payment to an entry of this kind may add to the state:
-# none to an account, a new account's where there is none, any call's to
-# a contract.
+# None to an account; a new account's where there is none; any call's to a
+# contract.
 def Wallet.room.of(a: Args, +kind: String) -> word.U64:
   user = word.U64.from_nat(state.SIZE_USER())
   cells = Bool.pick(word.U64, String.eq(kind, "none"), user, Args.cells(a))
@@ -1844,8 +1814,7 @@ def Wallet.data.go(numbs: List<&2, word.U64>) -> String:
     case n <> numbs:
       String.concat(["+(", word.U64.show(n), ", ", Wallet.data.go(numbs), ")"])
 
-# The words from `from` on as a list of numbers. A word of 64 hex digits
-# is an address: its four numbers.
+# A word of 64 hex digits is an address: its four numbers.
 def Wallet.data(a: Args, from: Nat) -> String:
   words = List.drop(&2, String, Args.word(a), from)
   Wallet.data.go(Wallet.data.numbs(words))
@@ -1886,9 +1855,8 @@ def Wallet.check.ok(+said: String, from: word.U64, ok: Bool) -> IO(Bool):
     case True{}:
       Wallet.check.names(65536n, said, from, 0n)
 
-# Asks the node which numbers the Book would give a file's definitions
-# now, and prints each with its name: the cells that its Defn pays; or
-# None if the Book would refuse the file (and why is printed).
+# Prints the number that the Book would give each definition of the file now,
+# and the cells its Defn pays; None if the Book would refuse the file.
 def Wallet.check(a: Args, text: String) -> IO(Maybe<&2, word.U64>):
   do IO<Maybe<&2, word.U64>>:
     +said : String <- Wallet.ask(a, "/check", Some{text})
@@ -1961,8 +1929,7 @@ def Main.key(+a: Args) -> IO(U32):
     read : tx.Net & hash.Hash <- Wallet.read(a, path)
     Main.key.end(read)
 
-# The cells that a send or a call asks: a send's are those that its
-# address needs, and no more.
+# A send asks the cells that its address needs, and no more.
 def Main.call.room(+a: Args, send: Bool) -> IO(word.U64):
   match send:
     case False{}:
@@ -2008,10 +1975,9 @@ def Main.deploy.end(
     case Some{cells}:
       Wallet.send(Args.ask(a, cells, work), body)
 
-# A Defn pays cells for its file's numbers, definitions and types. A key
-# signs once, and a file that is refused costs its fee: so the node is
-# asked first, which also says the cells, and nothing is signed if it
-# would refuse; but not for a file whose bytes alone no block can hold.
+# A key signs once, and a file that is refused costs its fee: so the node is
+# asked first, and nothing is signed if it would refuse; but not for a file
+# whose bytes alone no block can hold.
 def Main.deploy.go(+a: Args, +file: bytes.Bytes) -> IO(U32):
   +numbers = Nat.div(Nat.add(bytes.Bytes.size(file), 7n), 8n)
   each = Nat.mul(8n, nanobend.REACH_BYTE())

@@ -56,9 +56,8 @@ type Tree is Data:
 # Constants
 # ---------
 
-# The cells that a new account adds to a tree that is not empty: its
-# leaf's 8 (the address and the key, 3 each, and the two pairs that hold
-# them) and its node's 2. A number takes no cell.
+# A new account's cells in a tree that is not empty: its leaf's 8 (address and
+# key, 3 each, and their two pairs) and its node's 2.
 def SIZE_USER() -> Nat:
   10n
 
@@ -74,9 +73,8 @@ def Entry.size(e: Entry) -> Nat:
     case Busy{}:
       0n
 
-# The cells that a hand makes for an entry's value (the C's entry_val):
-# an account's 4, its key's 3 and its own pair; a contract's 2, as its
-# state is a run's, or kept; none for a Busy.
+# The cells a hand makes for an entry's value (the C's entry_val): an account's
+# 4 (its key's 3 and its pair), a contract's 2, a Busy's none.
 def Entry.made(e: Entry) -> Nat:
   match e:
     case User{key, coin}:
@@ -133,9 +131,8 @@ def Tree.size(tree: Tree) -> Nat:
     case Node{New{}, bit, zero, one}:
       2n+Nat.add(Tree.size(zero), Tree.size(one))
 
-# The room left after a tree's cells: None if they are more. It walks no
-# further than the room goes, and enters nothing old: an old leaf's and
-# an old node's cells are read.
+# Walks no further than the room, and enters nothing old: an old part's cells
+# are read.
 def Tree.left(tree: Tree, room: Nat) -> Maybe<&2, Nat>:
   match tree:
     case Void{}:
@@ -154,9 +151,8 @@ def Tree.left(tree: Tree, room: Nat) -> Maybe<&2, Nat>:
         room : Nat <- Tree.left(zero, room)
         Tree.left(one, room)
 
-# The room left after a tree's new cells: 4 and its body's a new leaf, 2
-# a new node, none an old one, which is not entered. None if they are
-# more than room.
+# New cells only: a new leaf 4 and its body's, a new node 2; an old part is not
+# entered.
 def Tree.news(tree: Tree, room: Nat) -> Maybe<&2, Nat>:
   match tree:
     case Void{}:
@@ -175,17 +171,14 @@ def Tree.news(tree: Tree, room: Nat) -> Maybe<&2, Nat>:
         room : Nat <- Tree.news(zero, room)
         Tree.news(one, room)
 
-# Whether `work` pays for keeping the tree: KEEP_WORK for each new cell
-# of it, counted as a size counts cells, a cell that is reached twice
-# twice (the C's val_pay of a map). An old part was paid for when it was
-# kept.
+# KEEP_WORK for each new cell, a cell reached twice counted twice (the C's
+# val_pay of a map); an old part was paid when it was kept.
 def Tree.pay(tree: Tree, work: Nat) -> Bool:
   room = Nat.div(work, nanobend.KEEP_WORK())
   Maybe.is_some(&2, Nat, Tree.news(tree, room))
 
-# The tree, old: each new leaf and node of it, kept (the C's val_keep of
-# a map), with the cells of the tree at it: its own, after its parts'.
-# The walk stops at an old one, under which all is old.
+# Keeps each new leaf and node (the C's val_keep of a map) with its count of
+# cells; stops at an old one, under which all is old.
 def Tree.kept(tree: Tree) -> Tree:
   match tree:
     case Void{}:
@@ -202,9 +195,8 @@ def Tree.kept(tree: Tree) -> Tree:
       +one = Tree.kept(one)
       Node{Old{2n+Nat.add(Tree.size(zero), Tree.size(one))}, bit, zero, one}
 
-# The leaf that addr's bits lead to (Void: the tree is empty). If addr is
-# in the tree, that is its leaf; if not, no address of the tree shares
-# more first bits with addr.
+# If addr is not in the tree, no address of it shares more first bits with addr
+# than the leaf given.
 def Tree.near(tree: Tree, +addr: hash.Hash) -> Tree:
   match tree:
     case Void{}:
@@ -219,9 +211,8 @@ def Tree.near(tree: Tree, +addr: hash.Hash) -> Tree:
         u => Tree.near(zero, addr)
       )
 
-# The nodes that the walk to addr's nearest leaf meets, each as the walk
-# takes a side of it (the C's MET, as map_near counts): a leaf and the
-# empty map are no nodes.
+# The nodes the walk meets (the C's MET, as map_near counts): a leaf and the
+# empty map are none.
 def Tree.near.met(tree: Tree, +addr: hash.Hash) -> Nat:
   match tree:
     case Node{kept, bit, zero, one}:
@@ -252,9 +243,8 @@ def Tree.set.new(whole: Tree, split: Nat, leaf: Tree, side: Bool) -> Tree:
     case False{}:
       Node{New{}, split, leaf, whole}
 
-# A new leaf put where `whole` was: in its place, if it is the same
-# address (split is 256); else beside it, under a new node of the bit
-# `split`.
+# In `whole`'s place if it is the same address (split 256); else beside it,
+# under a new node of the bit `split`.
 def Tree.set.end(
   whole: Tree, +split: Nat, +addr: hash.Hash, body: Entry, same: Bool
 ) -> Tree:
@@ -287,11 +277,9 @@ def Tree.set.if(
       same = Nat.is_eq(split, 256n)
       Tree.set.end(Node{kept, bit, zero, one}, split, addr, body, same)
 
-# The tree with `body` at addr. `split` is the first bit at which addr is
-# not the address of its nearest leaf (256: it is that address). A body
-# put where one was shares its address; a new leaf goes, under a new node,
-# above the first node of its path whose bit comes after the split. The
-# leaf and the nodes above it are new.
+# `split`: the first bit at which addr is not its nearest leaf's address (256:
+# it is). A new leaf goes under a new node above the first node of its path
+# whose bit comes after the split.
 def Tree.set(tree: Tree, +split: Nat, +addr: hash.Hash, +body: Entry) ->
   Tree:
   match tree:
@@ -326,9 +314,8 @@ def Tree.set.met.if(
     case False{} _:
       0n
 
-# The nodes that Tree.set's walk meets (the C's MET, as map_set counts):
-# those of addr's path whose bit is before the split: all of the way, if
-# addr is in the tree.
+# The nodes met (the C's MET, as map_set counts): those of addr's path whose bit
+# is before the split.
 def Tree.set.met(tree: Tree, +split: Nat, +addr: hash.Hash) -> Nat:
   match tree:
     case Node{kept, +bit, zero, one}:
@@ -382,13 +369,9 @@ def State.set.met(+root: Tree, +addr: hash.Hash) -> Nat:
   split = State.set.go(Tree.near(root, addr), addr)
   Nat.add(Tree.near.met(root, addr), Tree.set.met(root, split, addr))
 
-# The cells that State.set's hand makes (the C's state_set: entry_val,
-# then map_set), each born as a run's cell is, inside a Tx: the entry's,
-# the leaf's 4 (its address's 3, and its pair), 2 for each node that the
-# set's walk met, made anew, and 2 for the new node, if addr was not in
-# the tree. No run reads one of them: a run is handed a state, never the
-# pair that holds it. So they have no numbers here, but they take them:
-# what is born after them is that many cells later.
+# The cells that State.set's hand makes (the C's state_set), each born as a
+# run's: the entry's, the leaf's 4, 2 a node met, 2 for a new node. No run reads
+# them, but what is born after them is that many cells later.
 def State.set.cells(+root: Tree, +addr: hash.Hash, e: Entry) -> Nat:
   +split = State.set.go(Tree.near(root, addr), addr)
   node = Bool.pick(Nat, Nat.is_eq(split, 256n), 0n, 1n)

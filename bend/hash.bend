@@ -86,8 +86,7 @@ def KECCAK_ROUND(i: Nat) -> U32 & U32:
 # Keccak
 # ------
 
-# The last n of the 24 rounds, k the constant of the first of them; then
-# the lanes are put in the array, lane i at slots 2i and 2i + 1.
+# Lane i is at slots 2i and 2i + 1.
 def Keccak.rounds(
   +n: Nat, k: U32 & U32, a: Array<U32>,
   +l0: U32, +l1: U32, +l2: U32, +l3: U32, +l4: U32,
@@ -167,8 +166,6 @@ def Keccak.rounds(
       +ch3 = (h3 .^. (h8 .^. (h13 .^. (h18 .^. h23))) : U32)
       +cl4 = (l4 .^. (l9 .^. (l14 .^. (l19 .^. l24))) : U32)
       +ch4 = (h4 .^. (h9 .^. (h14 .^. (h19 .^. h24))) : U32)
-      # d: c of the column before, mixed with c of the column after turned by
-      # one bit.
       +dl0 = (cl4 .^. ((cl1 << 1n) .|. (ch1 >> 31n)) : U32)
       +dh0 = (ch4 .^. ((ch1 << 1n) .|. (cl1 >> 31n)) : U32)
       +dl1 = (cl0 .^. ((cl2 << 1n) .|. (ch2 >> 31n)) : U32)
@@ -230,9 +227,7 @@ def Keccak.rounds(
       +th23 = (h23 .^. dh3 : U32)
       +tl24 = (l24 .^. dl4 : U32)
       +th24 = (h24 .^. dh4 : U32)
-      # Rho and pi. b: lane 0 as it is; each other lane is the lane of the step
-      # before, turned by the step's bits (KECCAK_TURN and KECCAK_LANE of
-      # clang/hash.c, the first step from lane 1).
+      # Rho and pi (KECCAK_TURN and KECCAK_LANE of clang/hash.c).
       +bl0 = tl0
       +bh0 = th0
       +bl10 = ((tl1 << 1n) .|. (th1 >> 31n) : U32)
@@ -283,8 +278,7 @@ def Keccak.rounds(
       +bh6 = ((th9 << 20n) .|. (tl9 >> 12n) : U32)
       +bl1 = ((th6 << 12n) .|. (tl6 >> 20n) : U32)
       +bh1 = ((tl6 << 12n) .|. (th6 >> 20n) : U32)
-      # Chi: each lane mixed with the lane two ahead in its row where the lane
-      # one ahead has no bit. Iota: lane 0 mixed with the round's constant.
+      # Chi, then iota.
       Keccak.rounds(
         p, KECCAK_ROUND(Nat.sub(24n, p)), a,
         (bl0 .^. (U32.not(bl1) .&. bl2) .^. kl : U32),
@@ -339,8 +333,7 @@ def Keccak.rounds(
         (bh24 .^. (U32.not(bh20) .&. bh21) : U32)
       )
 
-# r is slot i read, the n before it are read next, and x1 to x49 are the 49
-# after it: when all 50 are read, the m rounds.
+# Reads the state's 50 slots into locals, the last first, then runs m rounds.
 def Keccak.load(
   m: Nat, n: Nat, +i: U32, r: Array<U32> & U32,
   x1: U32, x2: U32, x3: U32, x4: U32, x5: U32, x6: U32, x7: U32,
@@ -394,8 +387,7 @@ def Keccak.byte(a: Array<U32>, +i: U32, v: U32) -> Array<U32>:
 def Hash.zero() -> Hash:
   Hash{word.U64.zero(), word.U64.zero(), word.U64.zero(), word.U64.zero()}
 
-# The hash that the state's first 8 slots are: r is the n-th read, at slot
-# i, the one before it is read next, and b to h are the 7 after it.
+# Reads the state's first 8 slots, the last first.
 def Hash.lanes(
   n: Nat, +i: U32, r: Array<U32> & U32, b: U32, c: U32, d: U32, e: U32,
   f: U32, g: U32, h: U32
@@ -419,9 +411,7 @@ def Hash.soak.end(
       a = Keccak.byte(a, i, word.Byte.to_u32(h))
       Hash.soak.end(out, t, (i + 1 : U32), a)
 
-# Takes data into the state a, four bytes a slot, at slot i of a block
-# that lacks `left` slots and one; then its last bytes, the pads, and
-# what `out` makes of the state.
+# `left`: the slots that the block still lacks, less one.
 def Hash.soak(
   out: Array<U32> -> Hash, data: bytes.Bytes, +left: Nat, +i: U32,
   a: Array<U32>
@@ -440,8 +430,8 @@ def Hash.out(a: Array<U32>) -> Hash:
   a = Keccak.keccak(a)
   Hash.lanes(7n, 7, a[7], 0, 0, 0, 0, 0, 0, 0)
 
-# SHA3-256 of data: absorbed 136 bytes at a time, padded with 0x06 and
-# 0x80, and the first 32 bytes of the state taken.
+# SHA3-256: 136 bytes a block, the pads 0x06 and 0x80, the state's first 32
+# bytes.
 def Hash.of(data: bytes.Bytes) -> Hash:
   Hash.soak(a => Hash.out(a), data, 33n, 0, [0 : U32^6n])
 
@@ -496,10 +486,8 @@ def Hash.bit.of(x: word.U64, +j: Nat, in: Bool) -> Bool:
       w = Bool.pick(Word(32n), Nat.is_lt(j, 32n), lo, hi)
       in && word.Word.bit(32n, w, Nat.mod(j, 32n))
 
-# The i-th bit of a hash, from its first byte's low bit: False past its
-# last. It is a bit of one of the hash's four numbers, read there: the
-# word of 256 bits (Hash.word) is not made, which is a cell a bit past
-# its first 32.
+# Bit i from the first byte's low bit, False past the last; read in one of the
+# four numbers: Hash.word is never made.
 def Hash.bit(h: Hash, +i: Nat) -> Bool:
   match h:
     case Hash{a, b, c, d}:

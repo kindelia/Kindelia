@@ -86,12 +86,10 @@ import ./net.bend as net
 # Types
 # -----
 
-# A Tx of the pool: the key that signed it, and its place in the block
-# being built, from 1 (0: it is not in it). `late` is why it cannot join
-# that block: 2, it could not pay alone, until any Tx lands; 1, it could
-# not pay in a unit, and bids alone from then on. `told` is the clock's
-# second when it was last told to the peers. (The C's prev, fees, work
-# and room are a walk's own here: Bid.)
+# A Tx of the pool. Its place in the block being built is from 1 (0: not in it).
+# `late`: 2, it could not pay alone, until any Tx lands; 1, it could not pay in
+# a unit, and bids alone from then on. `told`: the second it was last told to
+# the peers.
 type Pend is Data:
   Pend{tx: tx.Tx, key: hash.Hash, used: U32, late: U32, told: word.U64}
 
@@ -100,10 +98,8 @@ type Pend is Data:
 type Held is Data:
   Held{data: bytes.Bytes, hash: hash.Hash}
 
-# The block being built (the C's block, block_work, block_size and
-# block_txns): its bytes, the work and the size that its Txs ask, and how
-# many they are; and the C's stale, which is said of it: whether a Tx
-# joined the pool since they were applied.
+# The block being built (the C's block, block_work, block_size, block_txns), and
+# the C's stale: whether a Tx joined the pool since its Txs were applied.
 type Draft is Data:
   Draft{
     block: bytes.Bytes,
@@ -118,25 +114,21 @@ type Draft is Data:
 type Job is Data:
   Job{core: hash.Hash, diff: block.Diff, turn: word.U64}
 
-# One thing that a node leaves to its loop: a block to write at the end
-# of the chain's file, before its Txs' keys; a line to print; or a packet
-# to send.
+# What a node leaves to its loop: a block to write at the file's end before its
+# Txs' keys, a line to print, or a packet to send.
 type Act is Data:
   Keep{block: bytes.Bytes, keys: bytes.Bytes}
   Say{line: String}
   Send{sent: net.Sent}
 
-# What a node leaves to its loop: what to do, in the order that the C does
-# it (the last first here), and why the process must end ("": it need
-# not). A block is written before it is said, and said before it is told.
+# In the C's order (the last first here): a block is written before it is said,
+# and said before it is told. `why`: why the process must end ("": it need not).
 type Todo is Data:
   Todo{acts: List<&2, Act>, dead: String}
 
-# A node. `mine` is the C's mining and mine: the address that it mines
-# for, if it mines. The last three are Bend's own:
-#   home   the network's two numbers (the C's START and LEVEL)
-#   now    the clock as the loop last read it, in ms (the C asks it)
-#   todo   what waits for the loop (the C does it at once)
+# `mine`: the address it mines for, if it mines. Bend's own: `home` (the C's
+# START and LEVEL), `now` (the clock as the loop last read it, ms), `todo` (what
+# waits for the loop: the C does it at once).
 type Node is Data:
   Node{
     chain: chain.Chain,
@@ -153,10 +145,9 @@ type Node is Data:
     todo: Todo
   }
 
-# A unit: an account's Txs that are in no block, up to one of them: the
-# account, that last Tx's hash, the sums of their fees, work and sizes,
-# whether they are more than one, whether it may not bid (`out`: one of
-# them is marked, or the first could not pay), and the last one's mark.
+# A unit: an account's Txs that are in no block, up to one of them, with the
+# sums of their fees, work and sizes. `out`: it may not bid (one of them is
+# marked, or the first could not pay).
 type Bid is Data:
   Bid{
     from: hash.Hash,
@@ -523,10 +514,8 @@ def Node.job.go(+n: Node, mine: Maybe<&2, hash.Hash>, stale: Bool) -> Node:
     case _ _:
       n
 
-# Builds the next block from the pool's used Txs, in the order they were
-# applied, at the clock's time, and hands it to the miners: unless a Tx
-# joined the pool since those were applied, when the miners keep the last
-# block built until the tick builds the next.
+# Unless a Tx joined the pool since the used Txs were applied: then the miners
+# keep the last block built until the tick builds the next.
 def Node.job(+n: Node) -> Node:
   Node.job.go(n, Node.get.mine(n), Draft.stale(Node.get.draft(n)))
 
@@ -766,8 +755,7 @@ def Peer.start.put(
         Bool.pick(U32, proved, full, 0), mark, goal
       }
 
-# Starts a peer's walk anew, after the block of the tree at `base`. The
-# marks of a line that is not proved are forgotten: this is another line.
+# The marks of a line that is not proved are forgotten: this is another line.
 def Peer.start(home: tx.Net, c: chain.Chain, p: net.Peer, +base: U32) ->
   net.Peer:
   +l = chain.Chain.link(c, base)
@@ -800,9 +788,8 @@ def Line.at(line: word.Tab<hash.Hash>, i: U32) -> hash.Hash:
 def Peer.aims(p: net.Peer) -> Bool:
   word.U128.is_lt(chain.U128.none(), Peer.get.goal(p))
 
-# The walk of a line that is proved, with the mark that the proof ends at:
-# the line's last head is its last mark, its worth its goal, and the walk
-# starts anew.
+# Proved: the line's last head is its last mark, its worth its goal, and the
+# walk starts anew.
 def Peer.head.mark(
   home: tx.Net, +c: chain.Chain, +p: net.Peer, hash: hash.Hash
 ) -> net.Peer:
@@ -903,8 +890,8 @@ def Peer.head.fits.if(
     case fits _:
       (p, fits)
 
-# A head whose parent is the walk's last, or its base: it is checked as
-# the head of the block after it.
+# A head whose parent is the walk's last, or its base, is checked as the head of
+# the block after it.
 def Peer.head.fits(
   +home: tx.Net,
   c: chain.Chain,
@@ -960,8 +947,8 @@ def Peer.head.next(
     u => Peer.head.base(home, c, p, head, hash, prev, now)
   )
 
-# The head of a block of the tree: the walk starts anew after that block
-# unless it holds it.
+# A head of a block of the tree starts the walk anew after that block, unless
+# the walk holds it.
 def Peer.head.have(
   home: tx.Net, +c: chain.Chain, +p: net.Peer, hash: hash.Hash, +place: U32
 ) -> net.Peer:
@@ -1028,9 +1015,9 @@ def Peer.wants.took(left: Nat, +c: chain.Chain, +p: net.Peer) -> net.Peer:
         u => p
       )
 
-# Of a line with marks: its goal is no more than the best block (the proof
-# is over), or the walk ends at its mark and the tree has it whole (the
-# next walk starts after it), or it is wanted if it ends at its mark.
+# Of a line with marks: nothing if its goal is no more than the best block; the
+# next walk starts after its mark once the tree has it whole; wanted if it ends
+# at its mark.
 def Peer.wants.goal(home: tx.Net, +c: chain.Chain, +p: net.Peer) ->
   net.Peer & Bool:
   +size = Peer.get.size(p)
@@ -1166,9 +1153,9 @@ def Pool.takes.from(
     case _:
       Some{Pool.poor()}
 
-# Whether the Tx w can land after the best block and the first `size` Txs
-# of the pool: its account has the coin for their fees and its own, and
-# its key is the account's after them. None if it can; if not, why.
+# A Tx can land after the best block and the pool's first `size` Txs if its
+# account has the coin for their fees and its own, and its key is the account's
+# after them.
 def Pool.takes(+n: Node, +w: Pend, size: Nat) -> Maybe<&2, String>:
   root = chain.Chain.root(Node.get.chain(n))
   from = state.State.get(root, Tx.from(Pend.tx(w)))
@@ -1231,9 +1218,7 @@ def Pend.read.tx(n: Node, small: Bool, r: Maybe<&2, tx.Tx> & bytes.Reader) ->
       holds = word.U64.is_le(word.U64.from_nat(tx.Tx.bytes(t)), size)
       Pend.read.sum(n, t, small && done && light && short && holds)
 
-# Reads a Tx's bytes: the Tx, as one of the pool; or why it is none, and
-# the place of its equal in the pool. The cheap checks come first: the
-# signature's is the last.
+# The cheap checks come first: the signature's is the last.
 def Pend.read(n: Node, +data: bytes.Bytes) ->
   Result<&2, &2, String, Pend> & Maybe<&2, Nat>:
   size = word.U64.from_nat(bytes.Bytes.size(data))
@@ -1298,10 +1283,8 @@ def Pool.least.go(
       at = Bool.pick(Nat, less, i, at)
       Pool.least.go(rev, Nat.sub(i, 1n), from <> later, w, least, at)
 
-# The place of the Tx that a full pool gives up for w: of those that are
-# the last of their account's, the one that pays least, if w pays more
-# (the latest come, of two that pay the same). The pool's size if there
-# is none.
+# A full pool gives up, for w, the Tx that pays least of those that are their
+# account's last, if w pays more (of two that pay the same, the latest come).
 def Pool.least(n: Node, w: Pend) -> Nat:
   +pool = Node.get.pool(n)
   +size = List.length(&2, Pend, pool)
@@ -1370,10 +1353,9 @@ def Node.pack.more(
       right = word.U128.scale(paid, asks)
       word.U128.is_lt(right, left)
 
-# The better of a unit and the best before it, to put next in the block
-# being built: it may bid, fits whole in what the block has left (`work`
-# and `size` are in it), pays more, and, if it is of many, its share fits
-# what the units of many that failed left of one block's (`lost`).
+# A unit is put next if it may bid, fits whole in what the block has left, pays
+# more than the best so far, and, if of many, its share fits what failed units
+# of many left of one block's (`lost`).
 def Node.pack.pick(
   +u: Bid,
   work: word.U64,
@@ -1538,9 +1520,8 @@ def Draft.adds(txs: List<&2, Pend>, d: Draft) -> Draft:
       +t = Pend.tx(w)
       Draft.adds(txs, Draft.add(d, tx.Tx.work(t), Tx.size(t)))
 
-# A unit that was run. If it landed, its Txs are in the block being built;
-# if one of them is not valid, the node is as it was but for that Tx's
-# mark (1 in a unit of many, whose share is then lost; 2 alone).
+# If a Tx of the unit is not valid, the node is as it was but for that Tx's
+# mark: 1 in a unit of many (whose share is then lost), 2 alone.
 def Node.pack.took(
   +n: Node,
   +u: Bid,
@@ -1635,10 +1616,8 @@ def Node.fill.one(
     case False{}:
       next(n, at)
 
-# Puts a block's Txs back in the pool, from the place `at` on, while it
-# has room: the Txs of the block at `place`, from the Tx i on, each as
-# the block has it, with the key that the file keeps for it; no signature
-# is opened.
+# A block's Txs go back as the block has them, with the keys that the file
+# keeps: no signature is opened.
 def Node.fill.txns(
   txns: List<&2, tx.Tx>,
   +place: U32,
@@ -1759,9 +1738,8 @@ def Pool.tell(pool: List<&2, Pend>, place: Nat, time: word.U64) ->
     case w <> pool 1n+place:
       w <> Pool.tell(pool, place, time)
 
-# A Tx that came, and that the pool has at the place `same`: one that a
-# wallet gives again, in a second when it was not told, is told again as
-# the first time.
+# A Tx that a wallet gives again, in a second when it was not told, is told
+# again as the first time.
 def Node.tx.same(
   +n: Node,
   data: bytes.Bytes,
@@ -1833,10 +1811,9 @@ def Node.tx.read(
       size = List.length(&2, Pend, Node.get.pool(n))
       Node.tx.takes(n, data, from, w, Pool.takes(n, w, size))
 
-# Takes a Tx's bytes, from a peer or a wallet (from None): True if it
-# joined the pool, or waits in it and a wallet gives it again, in a second
-# when it was not told: then it is told to the peers, and waits for the
-# next block that is built; False if not. The node's `why` says which.
+# True if it joined the pool, or waits in it and a wallet gave it again in a
+# second when it was not told: then it is told to the peers. The node's `why`
+# says why not.
 def Node.tx(+n: Node, +data: bytes.Bytes, from: Maybe<&2, net.Addr>) ->
   Node & Bool:
   Node.tx.read(n, data, from, Pend.read(n, data))
@@ -1858,9 +1835,8 @@ def Node.drain.go(+n: Node, r: net.Net & List<&2, net.Sent>) -> Node:
     case (nets, sent):
       Node.drain.put(Node.set.net(n, nets), sent, Node.get.todo(n))
 
-# The node with the packets that its Net was told to send among what it
-# leaves to its loop, in their order: so what it leaves is one list, in
-# the order it was asked.
+# What a node leaves to its loop is one list, in the order it was asked: the
+# packets its Net was told to send among it.
 def Node.drain(+n: Node) -> Node:
   Node.drain.go(n, net.Net.flush(Node.get.net(n)))
 
@@ -1924,9 +1900,8 @@ def Node.turn.go(peers: List<&2, net.Peer>, n: Node) -> Node:
       at = net.Peer.addr(p)
       Node.turn.go(peers, Node.with(n, at, n => p => Node.turn.one(n, p)))
 
-# Takes the first Tx that waits at each peer: so between two readings of
-# the socket a node opens one signature a peer, whatever the peers say, and
-# loses no Tx for it.
+# Between two readings of the socket a node opens one signature a peer, whatever
+# the peers say, and loses no Tx for it.
 def Node.turn(+n: Node) -> Node:
   Node.turn.go(Net.peers(Node.get.net(n)), n)
 
@@ -2144,8 +2119,8 @@ def Net.set.owed(net: net.Net, i: U32, x: word.U64) -> net.Net:
       owed = word.Tab.set(word.U64, owed, i, x)
       net.Net{sent, name, secret, peers, seen, owed, paid}
 
-# The count of an address that has no place: after the 64 places, that of
-# its IP's share, one of 64 (by this node's token for the IP alone).
+# An address with no place has its IP's share, one of 64 (by this node's token
+# for the IP alone).
 def Node.owes.share(net: net.Net, to: net.Addr) -> U32:
   match to:
     case net.Addr{host, port}:
@@ -2159,8 +2134,8 @@ def Node.owes.at(net: net.Net, to: net.Addr, place: Maybe<&2, U32>) -> U32:
     case None{}:
       Node.owes.share(net, to)
 
-# The count i as of now: what it had, and SERVE_RATE bytes a second since
-# it was last asked, SERVE_MOST at the most.
+# What it had, and SERVE_RATE bytes a second since it was last asked, SERVE_MOST
+# at the most.
 def Node.owes.go(net: net.Net, +i: U32, +now: word.U64) -> net.Net & U32:
   match net:
     case net.Net{sent, name, secret, peers, seen, +owed, +paid}:
@@ -2175,16 +2150,14 @@ def Node.owes.go(net: net.Net, +i: U32, +now: word.U64) -> net.Net & U32:
       paid = word.Tab.set(word.U64, paid, i, now)
       (net.Net{sent, name, secret, peers, seen, owed, paid}, i)
 
-# The bytes of blocks that an address may be sent now: its place's, or
-# with no place those of its IP's share, one of 64. Gives the Net with
-# that count as of now, and which count it is (the C gives where it is).
+# An address may be sent its place's count of bytes, or with no place its IP's
+# share's.
 def Node.owes(+net: net.Net, +to: net.Addr, now: word.U64) -> net.Net & U32:
   i = Node.owes.at(net, to, net.Net.place(net, to))
   Node.owes.go(net, i, now)
 
-# Where an answer starts: after the first of the blocks that r names that
-# the best line holds (32 zeros name the one before the first block), or
-# at `top` if it holds none; and how many were named up to that one.
+# An answer starts after the first block that r names that the best line holds
+# (32 zeros name the one before the first block), or at `top`.
 def Node.serve.from(
   turns: Nat, +c: chain.Chain, +r: bytes.Bytes, +top: word.U64, +named: U32
 ) -> word.U64 & U32:
@@ -2343,9 +2316,8 @@ def Node.best.go(
       net = net.Net.tell(Node.get.net(n), Node.get.now(n), not, 'b', data)
       Node.fill(Node.set.net(n, net), was)
 
-# After a block's bytes were taken: if the best block is no longer the
-# one at `was`, it is said, the block is told to the peers but `not`, and
-# the pool follows.
+# If the best block changed: it is said, the block is told to the peers but
+# `not`, and the pool follows.
 def Node.best(
   +n: Node, +was: U32, data: bytes.Bytes, not: Maybe<&2, net.Addr>
 ) -> Node:
@@ -2451,9 +2423,8 @@ def Node.block.from(
     case _ _:
       n
 
-# A block that was not taken now (its verdict is of this rank): it is held
-# if it may join later; and its head goes to its sender's walk if its time
-# has come.
+# A block not taken now is held if it may join later; its head goes to its
+# sender's walk if its time has come.
 def Node.block.left(
   +n: Node, +data: bytes.Bytes, from: Maybe<&2, net.Addr>, +rank: U32
 ) -> Node:
@@ -2568,10 +2539,9 @@ def Node.hello.who(+net: net.Net, addr: net.Addr, now: word.U64) -> word.U64:
     )
   )
 
-# Says hello to addr: the network's two numbers, this node's token for the
-# address, `yours`, the token that the address gave (0: none yet),
-# whether an answer is asked, and any one peer that speaks (its IP, then
-# its port; 0: none).
+# A hello: the network's two numbers, this node's token for the address, the
+# token that the address gave (0: none yet), whether an answer is asked, and one
+# peer that speaks (0: none).
 def Node.hello(+n: Node, +addr: net.Addr, yours: word.U64, ask: Bool) -> Node:
   +home = Node.get.home(n)
   +net = Node.get.net(n)
@@ -2816,9 +2786,8 @@ def Node.hear.heads.end(+n: Node, full: Bool, r: net.Peer & chain.Took) ->
       wants = Node.peer.wants(n, p)
       Node.hear.heads.held(n, net.Peer.addr(p), wants)
 
-# A peer's heads: each goes to its walk; its answer was full if it had
-# SERVE_HEADS of them. If the walk is wanted now, the blocks held are
-# tried; and the peer is asked on, for its blocks or its next heads.
+# A peer's answer of heads was full if it had SERVE_HEADS of them. If its walk
+# is wanted now, the blocks held are tried, and the peer is asked on.
 def Node.hear.heads(+n: Node, p: net.Peer, +r: bytes.Bytes) -> Node:
   +size = bytes.Bytes.size(r)
   whole = Nat.mul(U32.to_nat(SERVE_HEADS()), block.HEAD_BYTES())

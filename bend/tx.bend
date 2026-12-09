@@ -180,8 +180,7 @@ def Tx.sign.if(
     case _ False{}:
       rest(Unit{})
 
-# Signs tx with a secret: finds the salt, about 1,000 tries, from the one
-# it has; None if `tries` were not enough.
+# Finds the salt (about 1,000 tries); None if `tries` were not enough.
 def Tx.sign(tries: Nat, +net: Net, +tx: Tx, +secret: hash.Hash) ->
   Maybe<&2, Tx>:
   match tries:
@@ -212,9 +211,8 @@ def Tx.signed.if(
     case _ False{}:
       False{}
 
-# Whether tx is signed by the secret of `key`. `kept` is what its giver
-# remembers that the signature opened to: if it is `key`, that saves the
-# opening.
+# `kept` is what the giver remembers that the signature opened to: if it is
+# `key`, nothing is opened.
 def Tx.signed(net: Net, +tx: Tx, kept: hash.Hash, key: hash.Hash) -> Bool:
   +digest = Tx.digest(net, tx)
   fits = Nat.is_eq(sign.Hash.sum(digest), sign.SIGN_SUM())

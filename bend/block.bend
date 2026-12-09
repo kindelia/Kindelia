@@ -113,9 +113,8 @@ def Diff.at(net: tx.Net, height: word.U64, time: word.U64) -> Diff:
     case tx.Net{start, level}:
       +x = word.U64.sub(height, word.U64.sub(time, start))
       +q = Diff.at.q(x, word.U64.is_neg(x))
-      # The C writes x - (q << 10): the same number for every x (x less
-      # 1024 times its floor is its low 10 bits, in two's complement).
-      # This form is the one that a proof can read.
+      # The C writes x - (q << 10): the same number; this form is the one that a
+      # proof can read.
       r = word.U64.and(word.U64{1023, 0}, x)
       mant = word.U64.add(word.U64{1024, 0}, r)
       expo = word.U64.sub(word.U64.add(level, q), word.U64{10, 0})

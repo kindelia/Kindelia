@@ -70,40 +70,32 @@ type Oper is Data:
   OEql{}
   OLth{}
 
-# The cell of a pair or of a sign: none (a sign with no cell, new or
-# old; a pair that a call handed, or that a hand made and no run numbered
-# yet); a kept one, which a keep (Val.kept) left, with all its parts,
-# kept too; or one born in a run, the `at`-th of the run's cells (from
-# 0). A sign has a cell where it is over a number or over a full word
-# (20 signs, 40 over `$`: Val.boxed), and nowhere else: so its cell says
-# of itself whether it is there, and no reader walks a row to know. A
-# kept cell carries the cells of its value, its own and those of its
-# parts, counted when it was kept (the C's SIZE): so the size of what is
-# kept is read, not walked.
+# The cell of a pair or of a sign: none; a kept one, with the cells of its
+# value, its own and its parts', counted when it was kept (the C's SIZE): the
+# size of what is kept is read, not walked; or one born in a run, the `at`-th of
+# the run's cells. A sign has a cell exactly where it is over a number or over a
+# full word (Val.boxed): so no reader walks a row to know.
 type Cell is Data:
   CBare{}
   CKept{cells: Nat}
   CBorn{at: Nat}
 
-# A value: $, a number, a pair, or a value under a sign ("-": False). A
-# pair and a sign are old (kept) or new, as the C's cells are KEPT or
-# not; one that a run or a hand makes is new, even when an old one is
-# equal to it, and an old one taken apart gives its parts, old.
+# A value: $, a number, a pair, or a value under a sign ("-": False). A pair and
+# a sign are old (kept) or new, as the C's cells are KEPT or not: what a run or
+# a hand makes is new; an old one taken apart gives old parts.
 type Val is Data:
   VOne{}
   VNum{numb: word.U64}
   VTup{cell: Cell, a: Val, b: Val}
   VInj{cell: Cell, x: Bool, a: Val}
 
-# A term, which starts at line `at` of the file: an expression (x is a
-# Var's variable, an Inj's side, a Cal's function, a Num's number, an
-# Opr's operation, of a and b; a Var's b says that its body uses the
-# variable again after it; a Cal of a constant has no argument, a is Non,
-# and holds the constant's tree, b, so a run that enters it enters a part
-# of the term), or a λ over the tree a: Lam (x is its name, and b how
-# often a body uses it: once, never (λ-x.) or any number of times, 2
-# (λ+x.)), Uni, Get, or Mat, over its "-:" arm a and its "+:" arm b. Non
-# is no term: an arm left out.
+# A term, which starts at line `at` of the file. An expression: x is a Var's
+# variable, an Inj's side, a Cal's function, a Num's number, an Opr's operation;
+# a Var's b says that its body uses the variable again after it; a Cal of a
+# constant has no argument (a is Non) and holds the constant's tree, b. Or a λ
+# over the tree a: Lam (x its name, b how often a body uses it: once, never
+# (λ-x.) or any number of times, 2 (λ+x.)), Uni, Get, or Mat, over its "-:" arm
+# a and its "+:" arm b. Non is no term: an arm left out.
 type Term is Data:
   Non{}
   Var{at: U32, x: U32, b: Bool}
@@ -133,12 +125,10 @@ type Mask is Data:
   MAny{}
   MTup{a: Mask, b: Mask}
 
-# A function or a constant (arg = 0), under its name's id: its name, its
-# two types, its tree and its shape (Term.shape). One of another file
-# has that file's functions too, which its tree's calls name: so has the
-# code of a Book's entry, which a run enters; and under a name of the
-# file at hand it has the number of its entry and one (`entry`; 0: a
-# function of this file).
+# A function or a constant (arg = 0), under its name's id: its name, its two
+# types, its tree and its shape (Term.shape). One of another file has that
+# file's functions too, which its tree's calls name, and the number of its entry
+# and one (`entry`; 0: a function of this file).
 type Fun is Data:
   Fun{
     name: String,
@@ -171,12 +161,11 @@ type Born is Data:
 def Hot() -> Data:
   List<&2, Nat>
 
-# What a run has at hand, and its transaction's next run after it: the
-# work left; how many cells were born since the transaction's start, by
-# its runs or by hand; the hot pages; and how many cells were born when
-# the transaction's last run ended: the pages of cells up to there are
-# paid (Fun.call); and the stack's mark of the run at hand, in pages of
-# STACK_PAGE() bytes over where a run's is first (R.deep).
+# What a run has at hand, and its transaction's next run after it: the work
+# left; the cells born since the transaction's start, by its runs or by hand;
+# the hot pages; the cells born when the transaction's last run ended, whose
+# pages are paid (Fun.call); and the stack's mark, in pages of STACK_PAGE()
+# bytes over where a run's is first (R.deep).
 type Heat is Data:
   Heat{left: Nat, cells: Nat, hot: Hot(), paid: Nat, mark: Nat}
 
@@ -220,20 +209,19 @@ type Ran<-A: Data> is Data:
   End{why: String}
   Has{val: A, heat: Heat}
 
-# What a function's head asks of a place of its argument: nothing (it
-# is not reached: an arm left out), that it be erased, that it be whole
-# (a variable takes it, or a body is reached with it still to take), or
-# that it be taken apart, and of its two parts what is said.
+# What a function's head asks of a place of its argument: nothing (an arm left
+# out), that it be erased, that it be whole, or that it be taken apart, and of
+# its two parts what is said.
 type Claim is Data:
   KNone{}
   KDrop{}
   KWhole{}
   KOpen{a: Claim, b: Claim}
 
-# What a call has at hand: its function's name, its file's functions and
-# their lays, what the Tx has of the Book's code it reached,
-# the values of its variables, how many they are, and the values still to
-# take: a pair of the next one and of the rest ($: none is left).
+# What a call has at hand: its function's name, its file's functions and their
+# lays, the Book's code that the Tx reached, its variables' values and their
+# count, and the values still to take: a pair of the next one and of the rest
+# ($: none is left).
 type Frame is Data:
   Frame{
     name: String,
@@ -245,12 +233,11 @@ type Frame is Data:
     todo: Val
   }
 
-# The lay of a term, of the term's own shape as a run walks it: nothing
-# to say (LNon); one part's (LOne: a λ's tree); two parts' (LTwo: a
-# pair's, an operation's); a call's (LCal: the slots counted before it,
-# whether its return is far, its argument's); a λ{}'s (LMat: whether its
-# "-:" arm is far, its "+:" arm, and theirs). A row of signs has the lay
-# of what is under it.
+# The lay of a term, of the term's own shape as a run walks it: none (LNon); one
+# part's (LOne: a λ's tree); two parts' (LTwo); a call's (LCal: the slots
+# counted before it, whether its return is far, its argument's); a λ{}'s (LMat:
+# whether its "-:" arm is far, its "+:" arm, and theirs). A row of signs has the
+# lay of what is under it.
 type Lay is Data:
   LNon{}
   LOne{a: Lay}
@@ -333,9 +320,8 @@ def REACH_BYTE() -> Nat:
 def File.most() -> U32:
   65535
 
-# Whether n is at most m less i: i counts up to m. (A count in words:
-# a proof can not compare a number with a Nat written 65535n, which is
-# that many steps deep for the checker.)
+# Whether n is at most m less i: i counts up to m. A count in words: a Nat
+# written 65535n is that many steps deep for the checker.
 def Nat.fits.go(n: Nat, +i: U32, +m: U32) -> Bool:
   match n:
     case 0n:
@@ -365,10 +351,9 @@ def KEEP_WORK() -> Nat:
 def KEPT_WORK() -> Nat:
   260n
 
-# The far rule's numbers (R.far): a run's cell is fresh while the cells
-# born less its number are under WINDOW; then it is of a page of
-# CELL_PAGE cells, hot while among the last HOT that entered: its read
-# counts MISS_WORK, and a cold read COLD_WORK more.
+# The far rule's numbers (R.far): a run's cell is fresh while the cells born
+# less its number are under WINDOW; then it is of a page of CELL_PAGE cells, hot
+# while among the last HOT that entered.
 def WINDOW() -> Nat:
   2048n
 
@@ -691,10 +676,8 @@ def Heat.start(+work: Nat) -> Heat:
 # Val
 # ---
 
-# A value is made and read by hand as the node makes and reads it. A
-# number is VNum, and needs no call. What a hand makes has no cell's
-# number: the node's hand numbers its cells (vm's Val.pair), as the C's
-# hand does when it makes them.
+# What a hand makes has no cell's number: the node's hand numbers its cells
+# (vm's Val.pair), as the C's hand does.
 def Val.pair(a: Val, b: Val) -> Val:
   VTup{CBare{}, a, b}
 
@@ -752,10 +735,8 @@ def Val.size.go(v: Val, k: Nat) -> Nat:
 def Val.size(v: Val) -> Nat:
   Val.size.go(v, 0n)
 
-# The cells of v, by its cells themselves: a pair is one, a sign's cell
-# one, a bare sign none; a kept cell says its count, and is not entered.
-# It is Val.size(v) for every value that a run, a hand or a keep made (a
-# sign has a cell exactly where Val.size counts one), and its steps grow
+# The cells of v, by its cells themselves: a pair is one, a sign's cell one, a
+# bare sign none; a kept cell says its count, and is not entered: the steps grow
 # with what is new of v, not with v.
 def Val.cells(v: Val) -> Nat:
   match v:
@@ -778,11 +759,9 @@ def Nat.left(+room: Nat, +n: Nat) -> Maybe<&2, Nat>:
   left = {Some{Nat.sub(room, n)} : Maybe<&2, Nat>}
   Bool.pick(Maybe<&2, Nat>, Nat.is_le(n, room), left, None{})
 
-# The room left after v's cells (Val.cells): None if v has more cells
-# than room. Val.size is what a value weighs; this is how a node weighs
-# one that may share its parts without end, against what a Tx paid: the
-# walk ends where the room does, and a kept cell is not entered, so its
-# steps grow with the room and with what is new, not with the value.
+# The room left after v's cells (Val.cells): None if they are more than room. A
+# node weighs so a value that may share its parts without end, against what a Tx
+# paid: the walk ends where the room does, and a kept cell is not entered.
 def Val.left(v: Val, room: Nat) -> Maybe<&2, Nat>:
   match v:
     case VOne{}:
@@ -805,12 +784,10 @@ def Val.left(v: Val, room: Nat) -> Maybe<&2, Nat>:
         room : Nat <- Nat.left(room, 1n)
         Val.left(a, room)
 
-# v, old: each new pair of it and each new cell of a sign, kept, with
-# the count of its cells: its own, after its parts'. A sign with no cell
-# stays bare over what is kept under it: the C keeps cells, and such a
-# sign is in its value's word. The walk stops at an old cell, whose
-# parts are old: its steps grow with what is new, and with the bare
-# signs over an old part, which are 40 a row at the most.
+# v, old: each new pair and each new sign's cell, kept, with the count of its
+# cells: its own, after its parts'. A bare sign stays bare over what is kept
+# under it (it is in its value's word). The walk stops at an old cell, whose
+# parts are old.
 def Val.kept(v: Val) -> Val:
   match v:
     case VOne{}:
@@ -851,12 +828,10 @@ def Val.is_num(v: Val) -> Bool:
     case _:
       False{}
 
-# The signs that v starts with, down to and with the first that has a
-# cell: how many, and whether they end over `$` with none that has one.
-# The C keeps a row's last signs in the value's word, 20 at the most
-# (nanobend.c, CHAIN), and twice that over `$` (ROW2): the sign put over
-# a full word has the cell of the 20 under it. So the walk ends within
-# `gas`, however long the row is.
+# The signs that v starts with, down to and with the first that has a cell: how
+# many, and whether they end over `$` with none that has one. The C keeps a
+# row's last signs in the value's word, 20 at the most (nanobend.c, CHAIN),
+# twice that over `$` (ROW2): so the walk ends within `gas`.
 def Val.word.go(gas: Nat, v: Val, +n: Nat) -> Nat & Bool:
   match gas v:
     case 1n+g VInj{CBare{}, x, a}:
@@ -886,10 +861,8 @@ def Val.boxed.end(r: Nat & Bool) -> Bool:
     case (n, False{}):
       Nat.is_eq(n, 20n)
 
-# Whether the sign over v has a cell, which taking that sign off reads:
-# a number's, or the box of the 20 signs under it, when v's word is
-# full. So 20 signs over `$` are under no cell, and reading them back
-# reads none.
+# Whether the sign over v has a cell: a number's, or the box of the 20 signs
+# under it, when v's word is full. 20 signs over `$` are under no cell.
 def Val.boxed(v: Val) -> Bool:
   match v:
     case VNum{n}:
@@ -911,13 +884,11 @@ def Val.box_work(v: Val) -> Nat:
     case _:
       0n
 
-# v as a function of the shape m finds it at its entry, and how many
-# kept pairs of the shape it read there: a function reads every pair of
-# its shape that was not handed when it is entered, before any of its
-# λ{} runs, so a kept one is read (and counted) then, whatever the arm
-# taken does with it, and its λ! reads no more: here a pair of the
-# shape has no cell from there on (it is taken apart or erased, never
-# kept). The read of one that the run bore is R.enter's.
+# v as a function of the shape m finds it at its entry, and how many kept pairs
+# of the shape it read there: a function reads every pair of its shape that was
+# not handed when it is entered, before any λ{} runs, whatever the arm taken
+# does with it; its λ! reads no more. The read of one that the run bore is
+# R.enter's.
 def Val.enter(v: Val, m: Mask) -> Born:
   match v m:
     case VTup{CKept{_}, a, b} MTup{p, q}:
@@ -967,12 +938,10 @@ def Val.peel_work(v: Val) -> Nat:
     case _:
       0n
 
-# The room left after the new cells of v: None if they are more. A cell
-# is a pair's, or its sign's (a number's is the sign's over it, a box
-# that of the sign over its 20): new when the run or a hand made it. A
-# bare sign has none; an old pair or an old sign's cell is not entered:
-# its parts are old. So new signs over old ones count the cells that
-# they got when they were put, and nothing of the row under them.
+# The room left after the new cells of v: None if they are more. A cell is a
+# pair's, or a sign's (over a number, or over its 20): new when the run or a
+# hand made it. An old one is not entered: new signs over old ones count their
+# own cells only.
 def Val.news(v: Val, room: Nat) -> Maybe<&2, Nat>:
   match v:
     case VOne{}:
@@ -1575,10 +1544,9 @@ def Load.set_vars(s: Load, vars: Vars) -> Load:
 # Hands
 # -----
 
-# What two arms ask of a place: whole if one asks so; else taken apart
-# if one does, its parts by what both ask of them, and whole if the
-# other erases it (under a pair that an arm erases no place is asked
-# apart); else erased if one erases it; else nothing.
+# What two arms ask of a place: whole if one asks so; else taken apart if one
+# does, its parts by what both ask of them, and whole if the other erases it;
+# else erased if one erases it; else nothing.
 def Claim.join(x: Claim, y: Claim) -> Claim:
   match x y:
     case KNone{} y:
@@ -1632,13 +1600,11 @@ def Claims.whole(n: Nat) -> List<&2, Claim>:
     case 1n+p:
       Con{KWhole{}, Claims.whole(p)}
 
-# What the head of a function's tree asks of the n things that it has
-# still to take, the next one first: a λ! takes the next thing apart,
-# and its two parts come next; λx. and λ+x. take it whole, and so does
-# λ$; λ-x. erases it; a λ{} takes it, and what it uncovers is no place
-# of the argument: each arm is walked with the same things, and what the
-# arms ask is joined (an arm left out asks nothing); a body asks that
-# every thing still to take be whole.
+# What the head of a function's tree asks of the n things that it has still to
+# take, the next one first: a λ! takes the next thing apart, and its two parts
+# come next; λx., λ+x. and λ$ take it whole; λ-x. erases it; a λ{} takes it, and
+# what it uncovers is no place of the argument: what its arms ask is joined; a
+# body asks that every thing still to take be whole.
 def Head.walk(head: Term, +n: Nat) -> List<&2, Claim>:
   match head n:
     case head 0n:
@@ -1681,11 +1647,9 @@ def Term.fits(a: Term, m: Mask) -> Bool:
 def Term.shape(tree: Term) -> Mask:
   Claim.mask(Claims.head(Head.walk(tree, 1n)))
 
-# A call of a function of the same file (g, of no other file's table)
-# whose argument writes a pair at every place of the function's shape
-# hands exactly those pairs: none of them is born. If the argument fails
-# to write a pair at one place of the shape, the call hands nothing; and
-# a call of another file's function (a Book's entry) hands nothing.
+# A call of a function of the same file whose argument writes a pair at every
+# place of the function's shape hands exactly those pairs: none of them is born.
+# Else the call hands nothing; nor does a call of a Book's entry.
 def Fun.hands(g: Fun, +a: Term) -> Mask:
   match g:
     case Fun{name, arg, ret, tree, +shape, None{}, entry}:
@@ -2218,10 +2182,9 @@ def Lay.book.go(
     case Some{funs}:
       Lay.book.end(k, book, from, code, Lay.file(funs, at))
 
-# A Tx reaches the file whose entries are the Book's from `from` to
-# `upto`, less one: its code weighs after `at` (the C makes it then:
-# nanobend.c, file_reach), and each of its functions gets its lay in
-# `code`.
+# A Tx reaches the file whose entries are the Book's from `from` to `upto`, less
+# one: its code weighs after `at` (nanobend.c, file_reach), and each of its
+# functions gets its lay in `code`.
 def Lay.book(
   +book: Book, +from: U32, upto: U32, at: Nat, code: word.Tab<Coded>
 ) -> Booked:
@@ -2674,10 +2637,9 @@ def R.far.pay(
 ) -> Ran<Unit>:
   R.pay.if(cost, left, cells, hot, paid, mark, Nat.is_lt(left, cost))
 
-# The read of a cell that is not fresh, of the page `page`: if the page
-# is hot it counts MISS_WORK(); else the page enters, in the place of the
-# one that entered HOT() pages before it, and the read counts COLD_WORK()
-# more.
+# The read of a cell that is not fresh, of the page `page`: MISS_WORK() if the
+# page is hot; else the page enters, in the place of the one that entered HOT()
+# pages before it, and the read counts COLD_WORK() more.
 def R.far.old(
   left: Nat,
   cells: Nat,
@@ -2711,13 +2673,10 @@ def R.far.go(+at: Nat, h: Heat) -> Ran<Unit>:
       fresh = Nat.is_lt(Nat.sub(cells, at), WINDOW())
       R.far.new(left, cells, hot, paid, mark, at, fresh)
 
-# The far rule: the read of the cell c, if a run bore it (a kept cell's
-# read counts KEPT_WORK, and no more). It is free while the cell is
-# fresh: the cells born less its number are under WINDOW(). An older
-# cell is of a page of CELL_PAGE() cells, by its number: its read counts
-# MISS_WORK() while the page is hot, one of the last HOT() that entered.
-# Any other read is cold: the page enters, and the read counts
-# COLD_WORK() more. A free read moves nothing.
+# The far rule: the read of the cell c, if a run bore it (a kept cell's read
+# counts KEPT_WORK, and no more). Free while the cell is fresh (the cells born
+# less its number are under WINDOW()); else by its page (R.far.old). A free read
+# moves nothing.
 def R.far(c: Cell) -> R(Unit):
   match c:
     case CBorn{+at}:
@@ -2740,12 +2699,11 @@ def R.deep.go(+ends: Nat, h: Heat) -> Ran<Unit>:
       +cost = Bool.pick(Nat, rise, more, 0n)
       R.pay.if(cost, left, cells, hot, paid, to, Nat.is_lt(left, cost))
 
-# The stack's test before a call that is not its body's last (SPEC.md,
-# "Work"; price_rows.c: c_deep): the frames under it and its own slots
-# end `ends` bytes over where the mark first is. Over STACK_HELD() bytes
-# past the mark, the run counts STACK_WORK() and the mark rises a page,
-# until they are not; under the mark, the mark falls a page, until they
-# are not.
+# The stack's test before a call that is not its body's last (SPEC.md, "Work";
+# price_rows.c: c_deep): the frames under it and its own slots end `ends` bytes
+# over where the mark first is. While they are over STACK_HELD() bytes past the
+# mark, the run counts STACK_WORK() and the mark rises a page; while under the
+# mark, it falls a page.
 def R.deep(+ends: Nat) -> R(Unit):
   +h => R.deep.go(ends, h)
 
@@ -3307,14 +3265,11 @@ def Typ.equal.at(k: Nat, join: P(Unit), a: P(Bool), b: P(Bool)) -> P(Bool):
         same : Bool <- a
         Bool.pick(P(Bool), same, b, P.pure(Bool, False{}))
 
-# Whether types a and b are equal. Two of the file at hand are, each
-# fixed point being its unrolling, unless a path down both meets two
-# different formers: a pair met is one type from then on, equal if the
-# pairs under it are, and if not, the check fails, which ends the load. A
-# type of another file is equal to itself only; and ⊤, ⊥ and U64 to
-# themselves, whoever wrote them. Each step that goes on has joined two
-# types of the file, of which `room` is more than there are: so neither
-# gas ends first.
+# Whether types a and b are equal. Two of the file at hand are, each fixed point
+# being its unrolling, unless a path down both meets two different formers: a
+# pair met is one type from then on. A type of another file is equal to itself
+# only; so are ⊤, ⊥ and U64. Each step that goes on has joined two types of the
+# file, of which `room` is more than there are: so neither gas ends first.
 def Typ.equal(+gas: Nat, +room: Nat, a: U32, b: U32) -> P(Bool):
   match gas:
     case 0n:
@@ -3593,11 +3548,10 @@ def Term.row.group(+j: Nat, +c0: Nat) -> Nat:
   later = Nat.is_lt(c0, j) && Nat.is_eq(Nat.mod(rest, 16n), 0n)
   Bool.pick(Nat, Nat.is_eq(j, 1n), c0, Bool.pick(Nat, later, 16n, 0n))
 
-# v under the sign x, which counted 1 before its row ran, and counts 1
-# more unless v is a number. The sign's cell is born, if it has one: a
-# box counts 1, as a pair does. `c` signs are put at once with this one
-# (0: it starts no group): if they do not fit v's word, the C's helper
-# counts.
+# v under the sign x, which counted 1 before its row ran, and counts 1 more
+# unless v is a number. The sign's cell, if it has one, is born (a box counts 1,
+# as a pair does). `c` signs are put at once with this one: if they do not fit
+# v's word, the C's helper counts.
 def Term.run.sign(+x: Bool, +v: Val, c: Nat) -> R(Val):
   +box = Val.boxed(v)
   born = do R<Val>:
@@ -3630,18 +3584,15 @@ def Term.drops(t: Term) -> Bool:
     case _:
       False{}
 
-# Runs the term t in the frame f: a tree's node takes the frame's next
-# value, and what it finds inside comes next, before the values that
-# were left; an expression gives its value, and no term gives $: the
-# argument of a constant's mention, which runs the constant's tree, a
-# part of the term. `last` says that t's value is its body's. A call
-# takes one of the gas, which is more than the work left: its function's
-# first λ counts before any call of its tree, so the gas never ends
-# first. `m` says which of t's written pairs the call at hand hands; l is
-# t's lay, and `deep` the bytes of the frames under the function that
-# runs: a call that is not last starts its own at the slots counted
-# before it, 8 bytes a slot, after the stack's test (R.deep); an entry,
-# an arm and a return that are far count FAR_WORK().
+# Runs the term t in the frame f: a tree's node takes the frame's next value,
+# and what it finds inside comes next; an expression gives its value, and no
+# term gives $. `last` says that t's value is its body's. A call takes one of
+# the gas, which is more than the work left (a function's first λ counts before
+# any call of its tree). `m` says which of t's written pairs the call at hand
+# hands; l is t's lay, and `deep` the bytes of the frames under the function
+# that runs: a call that is not last starts its own at the slots counted before
+# it, 8 bytes a slot, after the stack's test (R.deep); an entry, an arm and a
+# return that are far count FAR_WORK().
 def Term.run(
   +gas: Nat, +t: Term, +l: Lay, +f: Frame, +deep: Nat, +last: Bool, +m: Mask
 ) -> R(Val):
@@ -3832,10 +3783,9 @@ def Book.load.end(given: Book, out: Out<U32>) ->
     case Got{last, s}:
       Load.close(given, s)
 
-# Loads the file `text`, a byte a char, up to its first zero byte, and
-# keeps it: each of its definitions takes the Book's next number. Done,
-# with the Book; or Fail, with why, and the Book that was given is as it
-# was.
+# Loads the file `text`, a byte a char, up to its first zero byte, and keeps it:
+# each of its definitions takes the Book's next number. If it fails, the Book is
+# as it was.
 def Book.load(+book: Book, text: String) -> Result<&2, &2, String, Book>:
   +src = String.cut(text)
   load = File.load(String.length(src))
@@ -3855,19 +3805,18 @@ def Book.body.end(top: U32, out: Out<U32>) -> Result<&2, &2, String, Body>:
       book = Book.set_types_len(Load.book(s), top)
       Done{Body{book, Body.last(last, f, funs)}}
 
-# Loads the file `text` as the body, in place of the one before: the one
-# file that is not kept. It takes no number of the Book, which it names
-# as a kept file does; its types are the first room of the Book's types,
-# so the Book does not move for it.
+# Loads the file `text` as the body, in place of the one before: the one file
+# that is not kept. It takes no number of the Book; its types are the first room
+# of the Book's types.
 def Book.body(+book: Book, text: String) -> Result<&2, &2, String, Body>:
   +src = String.cut(text)
   load = File.load(String.length(src))
   Book.body.end(Book.types_len(book), load(Load.open(book, src, True{})))
 
-# The numbers of the Book's entries that the term t calls into, before
-# `rest`: one for each call or mention of a name that another file's
-# function or constant has (what the C emits as a call into the Book). A
-# constant's mention holds its tree, which is its own entry's to count.
+# The numbers of the Book's entries that the term t calls into, before `rest`:
+# one for each call or mention of a name of another file (what the C emits as a
+# call into the Book). A constant's mention holds its tree, which is its own
+# entry's to count.
 def Term.calls(t: Term, +funs: word.Tab<Fun>, rest: List<&2, U32>) ->
   List<&2, U32>:
   match t:
@@ -3940,16 +3889,13 @@ def Fun.call.end(r: Ran<Val>) -> Result<&2, &2, String, Run>:
     case Has{v, h}:
       Done{Run{v, Heat.end(h)}}
 
-# Runs the function f (a Book's entry's code, or a body's last
-# definition's) on arg, which it takes, from what its transaction has
-# at hand (heat: Heat.start, or what its run before left), while the
-# work left lasts: Done, with its value and what it
-# leaves at hand; or Fail, if it fails: out of work, or no arm (why
-# says). It first pays the pages that a hand's cells reached since the
-# transaction's last run (Heat.owed), and its end marks its own paid. n
-# is f's lay, `lays` its file's, and `code` what the Tx has of the Book's
-# code that it reached; the stack's mark starts where a run's is first. The argument's cells have their numbers: a run's cell keeps
-# its own, and who makes a value by hand numbers its cells (vm's Val.pair).
+# Runs the function f (a Book's entry's code, or a body's last definition's) on
+# arg, from what its transaction has at hand (heat), while the work left lasts:
+# Done, with its value and what it leaves; or Fail (out of work, or no arm). It
+# first pays the pages that a hand's cells reached since the transaction's last
+# run (Heat.owed), and its end marks its own paid. n is f's lay, `lays` its
+# file's, `code` the Book's code that the Tx reached; the stack's mark starts
+# where a run's is first.
 def Fun.call(
   +f: Fun,
   +n: Lain,

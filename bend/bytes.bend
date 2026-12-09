@@ -115,10 +115,8 @@ def Bytes.u32(a: word.Byte, b: word.Byte, c: word.Byte, d: word.Byte) -> U32:
 def Bytes.push_u64(b: Bytes, n: word.U64) -> Bytes:
   Bytes.push(b, Bytes.from_vec(8n, word.U64.bytes(n)))
 
-# The 8 bytes of n, then rest. What is made of many parts is written
-# from its last part to its first, each put before what follows: a push
-# walks the bytes before it, so parts pushed one by one walk them once
-# a part.
+# Parts are written from the last to the first: a push walks the bytes before
+# it.
 def Bytes.put_u64(n: word.U64, rest: Bytes) -> Bytes:
   Bytes.push(Bytes.from_vec(8n, word.U64.bytes(n)), rest)
 
@@ -257,8 +255,7 @@ def Bytes.save.go(b: Bytes, file: Result<&1, &1, U32 & String, File>) ->
           File.write_bytes(file, Bytes.list(b))
         Bytes.save.end(wrote)
 
-# Writes b to the file at path, opened as `mode` says ("w": anew, "a":
-# after its end); False if it could not.
+# `mode`: "w" anew, "a" after the file's end.
 def Bytes.save(path: String, mode: String, b: Bytes) -> IO(Bool):
   do IO<Bool>:
     file : Result<&1, &1, U32 & String, File> <- File.open(path, mode)
@@ -325,8 +322,7 @@ def Reader.take.if(+data: Bytes, +size: Nat, has: Bool) -> Bytes & Reader:
     case False{}:
       (BNil{}, Over{})
 
-# The next `size` bytes; if there are not as many, the reading is Over from
-# then on, and gives no byte: who reads a number from them reads zeros.
+# Past the end the reading is Over for good, and a number read there is zeros.
 def Reader.take(r: Reader, +size: Nat) -> Bytes & Reader:
   match r:
     case Over{}:
@@ -341,8 +337,7 @@ def Reader.take_many.if(r: Reader, size: Nat, small: Bool) -> Bytes & Reader:
     case False{}:
       (BNil{}, Over{})
 
-# The next `size` bytes, of a size that was read: Over if it is 2^32 or
-# more, which no string of bytes here is.
+# Over if `size` is 2^32 or more: no string of bytes here is.
 def Reader.take_many(r: Reader, size: word.U64) -> Bytes & Reader:
   match size:
     case word.U64{a, b}:

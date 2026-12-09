@@ -56,9 +56,9 @@ import ./tx.bend as tx
 # Types
 # -----
 
-# A main that is running or waits for an answer: whose it is (`self`, the
-# sender or a contract), who called it, and, of a contract, its Book
-# number, its coin, and the state its last Exec left.
+# A main that runs or waits for an answer: whose it is (the sender or a
+# contract), who called it, and, of a contract, its Book number, its coin and
+# the state its last Exec left.
 type Call is Data:
   Call{
     self: hash.Hash,
@@ -68,14 +68,9 @@ type Call is Data:
     stat: nanobend.Val
   }
 
-# One body's run: the Book and the state it changes, the block's height,
-# what its runs have (the work left; the cells born since the Tx's start,
-# by the runs and by hand: the C's BUMP; the hot pages), the cells of
-# code it added to the
-# Book, the mains waiting (the body's last), the body's own main, what the
-# last step gave, the coin that the next call carries, and the nodes of
-# the state's map that its actions' walks met since the last call of a
-# main (the C's MET).
+# One body's run. What its runs have: the work left, the cells born since the
+# Tx's start by runs and by hand (the C's BUMP), the hot pages; `met`: the map's
+# nodes that its actions' walks met since the last call of a main (the C's MET).
 type Exec is Data:
   Exec{
     book: vm.Vm,
@@ -90,22 +85,19 @@ type Exec is Data:
     met: Nat
   }
 
-# What a valid Tx leaves: the Book, the state, why its body failed ("" if
-# it ran), and the work left (the C's FUEL after tx_apply): what a body
-# that ran had once its new cells were paid; none after one that failed,
-# whatever the why: a Tx that failed spent all that it asked for.
+# What a valid Tx leaves; `why` is "" if its body ran. The work left is the C's
+# FUEL after tx_apply: none after a body that failed, which spent all it asked
+# for.
 type Land is Data:
   Land{book: vm.Vm, root: state.Tree, why: String, left: Nat}
 
 # Constants
 # ---------
 
-# The work of what the node does for a body: each call of a main, and each
-# action; of Hash, per number read. A Defn loads its file, so it costs what
-# reaching that file costs (NanoBend's REACH_WORK, and REACH_BYTE a byte).
-# Each price covers the time of its step on a state of a million accounts,
-# at the pace of plain work or near it: a block full of any one step
-# takes less than a second.
+# What the node's own steps cost: a call of a main, an action; Hash per number
+# read; a Defn what reaching its file costs. Each covers its step's time on a
+# state of a million accounts: a block full of any one step takes under a
+# second.
 def WORK_CALL() -> Nat:
   2560n
 
@@ -115,8 +107,8 @@ def WORK_INST() -> Nat:
 def WORK_SEND() -> Nat:
   7936n
 
-# Each node of the state's map that an action's walk meets: any address
-# can be sent to, the deepest too.
+# Each node of the map that an action's walk meets: any address can be sent to,
+# the deepest too.
 def WORK_NODE() -> Nat:
   434n
 
@@ -194,10 +186,8 @@ def Exec.codes(e: Exec) -> word.Tab<nanobend.Coded>:
     case Exec{book, root, high, heat, code, wait, main, gave, sent, met}:
       vm.Vm.code(book)
 
-# Runs f on arg, with what the Tx's runs have: its value is what the step
-# gave. The cells of arg have their numbers. `key` is the number of f's
-# entry in the Book, or nanobend's BODY() for the body's last definition:
-# where the Tx has its lay.
+# `key`: the number of f's entry in the Book, or BODY() for the body's last
+# definition: where the Tx has its lay.
 def Exec.run(+e: Exec, f: nanobend.Fun, key: U32, arg: nanobend.Val) ->
   Result<&2, &2, String, Exec>:
   +code = Exec.codes(e)
@@ -239,11 +229,9 @@ def Exec.call.code(+e: Exec) -> nanobend.Fun:
     case Exec{book, root, high, heat, code, wait, main, gave, sent, met}:
       Call.code(wait, Exec.book(e), main)
 
-# The argument of the main that waits last: (stat, from, coin, height,
-# argm), with the coin that the call carries and what the last step gave.
-# Its CALL_CELLS pairs are born from `at` on, in the C's order (exec_call),
-# the order written: the 3 of the hash; (height, argm), (coin, ..);
-# (from, ..), (stat, ..).
+# (stat, from, coin, height, argm). Its CALL_CELLS pairs are born from `at` on
+# in the C's order (exec_call): the hash's 3; (height, argm), (coin, ..); (from,
+# ..), (stat, ..).
 def Call.arg(wait: List<&2, Call>, +at: Nat, rest: nanobend.Val) ->
   nanobend.Val:
   match wait:
@@ -294,18 +282,15 @@ def Exec.code.end(e: Exec, r: Maybe<&2, vm.Reach>) ->
     case Exec{_, root, high, heat, code, wait, main, gave, sent, met} Some{r}:
       Exec.code.put(root, high, heat, code, wait, main, gave, sent, met, r)
 
-# The Book keeps no code: that of each file that a main or an init of
-# the Tx is of, and of those it calls into, is paid for from the work
-# left, each file once a Tx (vm's reach). The Tx reaches the file of the
-# Book's entry n: out of work, if the work does not last.
+# The Tx reaches the file of the Book's entry n, paid from the work left, once a
+# Tx (vm's reach): out of work if it does not last.
 def Exec.code(+e: Exec, n: U32) -> Result<&2, &2, String, Exec>:
   match e:
     case Exec{book, root, high, heat, code, wait, main, gave, sent, met}:
       work = nanobend.Heat.left(heat)
       Exec.code.end(e, vm.Vm.reach(book, [n], work))
 
-# The Tx reaches the main that waits last, if it is a contract's: the
-# body's own was reached when the body loaded.
+# The body's own main was reached when the body loaded.
 def Exec.call.reach(e: Exec, wait: List<&2, Call>) ->
   Result<&2, &2, String, Exec>:
   match wait:
@@ -314,8 +299,8 @@ def Exec.call.reach(e: Exec, wait: List<&2, Call>) ->
     case _:
       Done{e}
 
-# What the next call of a main costs: its own price, and WORK_NODE for
-# each node that the map's walks met since the last call.
+# Its own price, and WORK_NODE for each node that the map's walks met since the
+# last call.
 def Exec.call.work(e: Exec) -> Nat:
   match e:
     case Exec{book, root, high, heat, code, wait, main, gave, sent, met}:
@@ -383,8 +368,8 @@ def Hash.numbs(h: hash.Hash) -> List<&2, word.U64>:
     case hash.Hash{a, b, c, d}:
       [a, b, c, d]
 
-# e, the list of these numbers being what the step gave: an action's
-# answer, its pairs born by hand (the C's data_val), a cell a number.
+# An action's answer: its pairs are born by hand (the C's data_val), a cell a
+# number.
 def Exec.answer(+e: Exec, +numbs: List<&2, word.U64>) -> Exec:
   v = vm.Data.val(numbs, Exec.cells(e))
   Exec.give(Exec.born(e, List.length(&2, word.U64, numbs)), v)
@@ -421,8 +406,8 @@ def Exec.defn.go(+e: Exec, numbs: List<&2, word.U64>, many: Nat) ->
       text = Bytes.text(Data.bytes(numbs, bytes.BNil{}))
       Exec.defn.end(e, many, vm.Vm.keep(book, text))
 
-# Defn: the file is loaded and kept. It pays what reaching the file
-# costs: REACH_WORK, then 8 times REACH_BYTE for each number.
+# Defn pays what reaching its file costs: REACH_WORK, then 8 times REACH_BYTE a
+# number.
 def Exec.defn(e: Exec, code: nanobend.Val) -> Result<&2, &2, String, Exec>:
   +numbs = Data.numbs(code)
   +many = List.length(&2, word.U64, numbs)
@@ -447,16 +432,14 @@ def Exec.walk(e: Exec, more: Nat) -> Exec:
 def Exec.get(+e: Exec, addr: hash.Hash) -> Exec:
   Exec.walk(e, state.State.get.met(Exec.tree(e), addr))
 
-# e with `entry` put at addr (the C's state_put): two walks, and the
-# cells that the put's hand made.
+# The C's state_put: two walks, and the cells that the put's hand made.
 def Exec.put(+e: Exec, +addr: hash.Hash, +entry: state.Entry) -> Exec:
   +root = Exec.tree(e)
   e = Exec.walk(e, state.State.set.met(root, addr))
   e = Exec.born(e, state.State.set.cells(root, addr, entry))
   Exec.root(e, state.State.set(root, addr, entry))
 
-# e with the contract at addr taken out, a Busy left (the C's send puts a Busy):
-# as a put of the Busy.
+# The contract at addr leaves a Busy (the C's send): as a put of the Busy.
 def Exec.take(e: Exec, addr: hash.Hash) -> Exec:
   Exec.put(e, addr, state.Busy{})
 
@@ -539,9 +522,8 @@ def Exec.inst.of(e: Exec, parts: List<&2, nanobend.Val>) ->
     case _:
       Fail{"Inst: no such action"}
 
-# Inst: (main, init, salt, argm). An account at the address is of no
-# wallet: it came of Sends to the address before its contract, which
-# takes its coin.
+# Inst: (main, init, salt, argm). An account already at the address came of
+# Sends to it: the contract takes its coin.
 def Exec.inst(e: Exec, v: nanobend.Val) -> Result<&2, &2, String, Exec>:
   Exec.inst.of(e, Val.parts(3n, v))
 
@@ -588,13 +570,13 @@ def Exec.send.take.go(+e: Exec, +coin: word.U64, wait: List<&2, Call>) ->
     case _:
       Fail{"Send: not enough coin"}
 
-# Takes the coin from the sender: the account of the Tx, if its main is
-# the only one waiting, or else the contract whose main waits last.
+# The sender: the Tx's account if its main is the only one waiting, else the
+# contract whose main waits last.
 def Exec.send.take(+e: Exec, coin: word.U64) -> Result<&2, &2, String, Exec>:
   Exec.send.take.go(e, coin, Exec.calls(e))
 
-# The contract at addr is entered: it is Busy, its main waits last from
-# now, with the coin it has, and is called next with the coin and argm.
+# The contract entered is Busy; its main waits last, and is called next with the
+# coin and argm.
 def Exec.send.into(e: Exec, coin: word.U64, argm: nanobend.Val, into: Call) ->
   Exec:
   match e:
@@ -654,8 +636,8 @@ def Exec.send.of(e: Exec, parts: List<&2, nanobend.Val>) ->
     case _:
       Fail{"Send: no such action"}
 
-# Send: (addr, coin, argm). To a contract, its main is called next: its IO
-# is followed, and the answer comes when it is Done.
+# Send: (addr, coin, argm). To a contract: its main is called next, and the
+# answer comes when it is Done.
 def Exec.send(e: Exec, v: nanobend.Val) -> Result<&2, &2, String, Exec>:
   Exec.send.of(e, Val.parts(2n, v))
 
@@ -667,9 +649,8 @@ def Exec.hash(e: Exec, data: nanobend.Val) -> Result<&2, &2, String, Exec>:
     e : Exec <- Exec.pay.many(e, WORK_HASH(), many)
     return Exec.answer(e, Hash.numbs(h))
 
-# Does the action that the last main asked for, which is under `way`
-# signs + and its own: what the step gave is its answer, or the argm of
-# the contract's main that is to be called.
+# `way`: the signs + that the action is under. What the step gave is its answer,
+# or the argm of the main to call.
 def Exec.actn(actn: nanobend.Val, e: Exec, way: Nat) ->
   Result<&2, &2, String, Exec>:
   match actn way:
@@ -706,9 +687,8 @@ def Exec.done.go(
     case _:
       Done{Exec.wait(e, Nil{})}
 
-# The main that waits last is Done: the body's own ends the run (no main
-# waits); a contract's leaves its state, and the answer goes to the main
-# that waited for it.
+# Done: the body's own main ends the run; a contract's leaves its state, and the
+# answer goes to the main that waited.
 def Exec.done(+e: Exec, stat: nanobend.Val, retr: nanobend.Val) ->
   Result<&2, &2, String, Exec>:
   Exec.done.go(e, stat, retr, Exec.calls(e))
@@ -777,17 +757,15 @@ def Tx.apply.fits(root: state.Tree, room: Maybe<&2, Nat>) -> Bool:
     case Some{room}:
       Maybe.is_some(&2, Nat, state.Tree.left(root, room))
 
-# The work left after a state's new cells were paid, KEEP_WORK each (if
-# it pays them: Tree.pay).
+# KEEP_WORK for each new cell of the state (Tree.pay).
 def Tx.apply.left(root: state.Tree, +work: Nat) -> Nat:
   +room = Nat.div(work, nanobend.KEEP_WORK())
   rest = Maybe.default(&2, Nat, state.Tree.news(root, room), room)
   Nat.sub(work, Nat.mul(nanobend.KEEP_WORK(), Nat.sub(room, rest)))
 
-# What a body's run leaves, after the state `paid`: its own Book and
-# state, kept, if the work left pays the state's new cells (Tree.pay) and
-# they grew by no more cells than `room`; else `paid`, and why: out of
-# work first.
+# The run's Book and state are kept if the work left pays the state's new cells
+# and they grew by no more than `room`; else `paid` stays, and why: out of work
+# first.
 def Tx.apply.end(
   +book: vm.Vm,
   +paid: state.Tree,
@@ -830,9 +808,7 @@ def Tx.apply.run(e: Exec, turns: Nat) -> Result<&2, &2, String, Exec>:
     e : Exec <- Exec.call(e)
     Exec.loop(turns, e)
 
-# The body's run, if the Tx reached what its code calls into and its last
-# definition is a main: `left` is the work after the reach. The run
-# starts with no cell born (the keep of `paid` forgot the hand's) and no
+# The run starts with no cell born (the keep of `paid` forgot the hand's) and no
 # hot page.
 def Tx.apply.reached(
   +book: vm.Vm,
@@ -866,9 +842,8 @@ def Tx.apply.reached(
         u => Land{book, paid, "body: its last definition is not a main", 0n}
       )
 
-# The body's run, if it loaded: no file is reached yet, and the body's
-# load costs no work; then the Tx reaches the files that the body's code
-# calls into, before its last definition is asked to be a main.
+# The body's load costs no work; the Tx reaches the files its code calls into
+# before its last definition is asked to be a main.
 def Tx.apply.body(
   +book: vm.Vm,
   +paid: state.Tree,
@@ -938,17 +913,13 @@ def Tx.apply.go(
     case _:
       Fail{"the account cannot pay the fee"}
 
-# Applies t to the state `root`, in a block of this height. Fail, with
-# why, if t is not valid there: then nothing changed, and a block that
-# holds it is not valid. A Tx is valid if its account can pay the fee,
-# its size covers its bytes, and its signature is of the account's key
-# (`kept`: what its giver remembers that the signature opened to).
-# Else Done: the fee is paid and the key is the next; then the body runs
-# on that state, and what it did stays, unless it failed, or grew the
-# state (sized as a tree) and the Book by more cells than the Tx's size
-# pays, 16 bytes each. `why` says how it failed (empty if it ran). A body
-# that is no program, or whose last definition is no main, fails as any
-# other: a key signs once, so what it signed must be able to land.
+# Fail if t is not valid there (its account cannot pay the fee, its size does
+# not cover its bytes, or its signature is not of the account's key): nothing
+# changed, and a block that holds it is not valid. Else Done: the fee is paid
+# and the key is the next; the body's work stays unless it failed, or grew the
+# state and the Book by more cells than the Tx's size pays, 16 bytes each. A
+# body that is no program fails as any other: a key signs once, so what it
+# signed must be able to land.
 def Tx.apply(
   net: tx.Net,
   book: vm.Vm,

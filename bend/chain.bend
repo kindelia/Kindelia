@@ -38,8 +38,9 @@
 # says Took, and who called it writes the block and its keys at the
 # file's end; who reads the file at a start (kindelia.bend) gives its
 # records one at a time, so the C's `full` (the file's length at start) is
-# no field: the chain is given no record whose keys do not end in the file. A height is under 2^32, and so is the
-# file's length. Each loop takes the most turns it may make.
+# no field: the chain is given no record whose keys do not end in the
+# file. A height is under 2^32, and so is the file's length. Each loop
+# takes the most turns it may make.
 
 import Base
 import ./word.bend as word
@@ -59,12 +60,10 @@ import ./nanobend.bend as nanobend
 type Kept is Data:
   Kept{root: state.Tree, book: vm.Vm}
 
-# A block of the tree: where it lies in the file, its time, the hash of
-# its Txs (so that its head is said without hashing them again), its hash,
-# its height, the work that its line spent up to it and the height from
-# which that work still holds its line's states (once it is applied), the
-# summed difficulty up to it, its parent's place, whether it or one before
-# it is not valid, and the state and the Book after it if kept.
+# A block of the tree: it keeps the hash of its Txs (its head is said without
+# hashing them again), the work that its line spent up to it and the height from
+# which that work still holds the line's states, and whether it or one before it
+# is not valid.
 type Link is Data:
   Link{
     lies: word.U64,
@@ -86,11 +85,9 @@ type Near is Data:
 type Index is Data:
   Index{slots: word.Tab<U32>, many: U32, room: U32}
 
-# The tree with its index by hash, the line that the state stands on by
-# height, the best block, the block the state stands after, whether Txs
-# were applied past it (a block being built), the state, the Book, the
-# Book before any block, the last block applied at each height of KEEP,
-# and the file: its blocks' bytes and their keys', and its length.
+# The tree, its index by hash, the line the state stands on, the best block, the
+# block the state stands after and whether Txs were applied past it (a block
+# being built), the last block applied at each height of KEEP, and the file.
 type Chain is Data:
   Chain{
     links: word.Tab<Link>,
@@ -108,10 +105,8 @@ type Chain is Data:
     end: word.U64
   }
 
-# What a block's Txs leave: the Book, the state, the fees, the work that
-# the line spent up to the last (what each Tx asked for, less what it
-# left), and why each body failed,
-# the last Tx's first.
+# What a block's Txs leave; the work is what each Tx asked for less what it
+# left; why each body failed, the last Tx's first.
 type After is Data:
   After{
     book: vm.Vm,
@@ -121,10 +116,9 @@ type After is Data:
     why: List<&2, String>
   }
 
-# What became of a block given to the chain: it took it; it has it
-# already; its parent is not known; it is not taken (it would not be the
-# best block, and is not wanted); its time is ahead of the clock; or it is
-# no block (the C's WAIT is Pass: Bend's Base has a Wait of its own).
+# What became of a block given: taken; had already; its parent not known; not
+# taken (neither the best nor wanted); its time ahead of the clock; no block.
+# (The C's WAIT is Pass here: Bend's Base has a Wait.)
 type Took is Data:
   Took{}
   Have{}
@@ -148,11 +142,10 @@ def LEAD() -> word.U64:
 def KEEP() -> U32:
   256
 
-# The cells that the blocks after a state may keep anew, by the work that
-# their Txs spent and 520 for each Tx and block (the unpaid path of a fee
-# or reward), while it is held: the states of the newest 127 blocks are
-# held whatever those wrote, and those at the heights that 2^15 divides,
-# for a deep change of line.
+# The cells that the blocks after a held state may keep anew, by the work their
+# Txs spent and 520 a Tx and a block (the unpaid path of a fee or reward). The
+# newest 127 blocks' states are held whatever, and those at heights that 2^15
+# divides.
 def HOLD() -> word.U64:
   word.U64{134217728, 0}
 
@@ -474,10 +467,9 @@ def Chain.block(+c: Chain, place: U32) -> block.Block:
   data = Chain.bytes(c, Link.lies(Chain.link(c, place)))
   Maybe.default(&2, block.Block, block.Block.read(data), Block.none())
 
-# The keys that the file keeps for the block at `place`: what the
-# signature of each of its Txs opened to, 32 bytes a Tx, which lie after
-# the block. (The C writes them where it opens them, in chain_add: here
-# who writes the file asks for them.)
+# What each Tx's signature opened to, 32 bytes a Tx, after the block in the
+# file. (The C writes them where it opens them, in chain_add; here who writes
+# the file asks for them.)
 def Chain.keys(+c: Chain, place: U32) -> bytes.Bytes:
   +lies = Link.lies(Chain.link(c, place))
   size = Nat.add(8n, bytes.Bytes.size(Chain.bytes(c, lies)))
@@ -573,8 +565,8 @@ def Chain.back.kept(k: Maybe<&2, Kept>, origin: vm.Vm) -> Kept:
     case Some{k}:
       k
 
-# Puts the state back after the block `to` of its line, whose state is
-# kept (NOWHERE: before the first block). The blocks after it keep none.
+# The block `to` keeps its state (NOWHERE: before the first block); the blocks
+# after it keep none.
 def Chain.back(+c: Chain, +to: U32) -> Chain:
   match c:
     case Chain{
@@ -663,16 +655,14 @@ def Link.done(l: Link, kept: Kept, spent: word.U64) -> Link:
         Some{kept}
       }
 
-# Whether the block of the line at the height `old`, `span` (KEEP * 2^j)
-# under a new one, still keeps its state: if 2 * 2^j divides `old`, and j
-# is under 8.
+# The block `span` (KEEP * 2^j) under a new one keeps its state if 2 * 2^j
+# divides its height and j is under 8.
 def Chain.thin.stay(+old: U32, +span: U32) -> Bool:
   +gap = (span / 128 : U32)
   U32.is_lt(span, 65536) && U32.is_eq((old % gap : U32), 0)
 
-# The links under a new block of the height h: for each j from this one
-# on (`left` of them, `span` is KEEP * 2^j, `more`: h is `span` or more),
-# the block `span` under h keeps its state only if it still may.
+# For each j, the block KEEP * 2^j under the new height keeps its state only if
+# it still may (Chain.thin.stay).
 def Chain.thin(
   left: Nat,
   more: Bool,
@@ -693,11 +683,9 @@ def Chain.thin(
       +next = (span * 2 : U32)
       Chain.thin(left, U32.is_ge(h, next), links, line, h, next)
 
-# The links, the states of the line's blocks from the height `old` on
-# held no more, while the blocks after one, up to the block at `top` that
-# has `spent`, spent more work than HOLD cells kept anew cost: but for
-# those at the heights that 2^15 divides. That block holds from where
-# this ends: the next one's `old`, so that no block is walked twice.
+# States are held no more from `old` up while the blocks after one spent more
+# work than HOLD cells kept anew cost, but at heights that 2^15 divides. The
+# walk ends where the next one starts: no block is walked twice.
 def Chain.hold(
   turns: Nat,
   links: word.Tab<Link>,
@@ -794,9 +782,7 @@ def Chain.apply.go(
     case Some{d}:
       (Chain.apply.end(c, place, l, b, d), True{})
 
-# Applies the block at `place`, whose parent the state stands after: it
-# is read and is near from then on; each Tx in order, with the key that
-# the file keeps for it, then the reward and
+# Each Tx in order, with the key that the file keeps for it, then the reward and
 # the fees to `mine`. False, the state as it was, if a Tx is not valid.
 def Chain.apply(net: tx.Net, +c: Chain, +place: U32) -> Chain & Bool:
   match c:
@@ -827,8 +813,7 @@ def Chain.bad.go(k: Nat, links: word.Tab<Link>, +i: U32) ->
       links = word.Tab.set(Link, links, i, Link.spoil(l, more))
       Chain.bad.go(k, links, (i + 1 : U32))
 
-# Marks the block at `place` and all that follow it as not valid. A block
-# comes after its parent in the tree, so one pass finds them.
+# A block comes after its parent in the tree, so one pass marks all that follow.
 def Chain.bad(+c: Chain, +place: U32) -> Chain:
   match c:
     case Chain{
@@ -911,9 +896,8 @@ def Chain.size(c: Chain) -> U32:
     }:
       size
 
-# Makes the state stand after the block `to`: back to the last kept block
-# of its line, then forward. False if a block on the way is not valid: it
-# is marked, and the state stands before it.
+# Back to the last kept block of the line, then forward. False if a block on the
+# way is not valid: it is marked, and the state stands before it.
 def Chain.stand(net: tx.Net, +c: Chain, to: U32) -> Chain & Bool:
   turns = U32.to_nat(Chain.size(c))
   Chain.stand.go(net, c, Chain.path(turns, c, to, Nil{}))
@@ -922,8 +906,7 @@ def Chain.stand(net: tx.Net, +c: Chain, to: U32) -> Chain & Bool:
 def Chain.work(+c: Chain) -> word.U128:
   Link.work(Chain.link(c, Chain.tip(c)))
 
-# The place, of the k from i on, of the block of most work that is not
-# known not valid, the first if two tie, after the one at `best`.
+# The block of most work not known not valid; of two that tie, the first.
 def Chain.most(k: Nat, +links: word.Tab<Link>, +i: U32, +best: U32) ->
   U32:
   match k:
@@ -962,8 +945,7 @@ def Chain.links(c: Chain) -> word.Tab<Link>:
     }:
       links
 
-# Finds the best block and makes the state stand after it, until one
-# holds: a best that is found not valid is marked, and the next is tried.
+# A best block found not valid is marked, and the next is tried.
 def Chain.lead(turns: Nat, +net: tx.Net, +c: Chain) -> Chain:
   match turns:
     case 0n:
@@ -976,10 +958,9 @@ def Chain.lead(turns: Nat, +net: tx.Net, +c: Chain) -> Chain:
         c => Chain.lead(turns, net, c)
       )
 
-# What a head is, as the head of the block at `height` whose parent's time
-# is `after`, at the clock's `now`: Void if its time is before that, or
-# its hash does not meet its difficulty; Soon if its time is over LEAD
-# seconds ahead of the clock; else Took.
+# Void if its time is before its parent's or its hash does not meet its
+# difficulty; Soon if its time is over LEAD seconds ahead of the clock; else
+# Took.
 def Head.fits(
   +d: block.Diff, +head: bytes.Bytes, +after: word.U64, now: word.U64
 ) -> Took:
@@ -990,8 +971,8 @@ def Head.fits(
   soon = Bool.pick(Took, word.U64.is_lt(most, time), Soon{}, Took{})
   Bool.pick(Took, late || Bool.not(meets), Void{}, soon)
 
-# A block of the file passed the clock when it was written: while the
-# file is read back (`file` False), one ahead of the clock is taken.
+# A block of the file passed the clock when it was written: read back, one ahead
+# of the clock is taken.
 def Took.read(took: Took, file: Bool) -> Took:
   match took file:
     case Soon{} False{}:
@@ -1034,8 +1015,7 @@ def Chain.past(c: Chain, size: Nat) -> Chain:
         map, end
       }
 
-# A block taken goes to the file's end, before its Txs' keys, if the file
-# is written (`file`: not while it is read back): each signature is
+# A block taken goes to the file's end, before its Txs' keys: each signature is
 # opened here, once.
 def Chain.add.file(
   p: Chain & U32, net: tx.Net, +data: bytes.Bytes, b: block.Block, file: Bool
@@ -1048,8 +1028,8 @@ def Chain.add.file(
       size = Nat.add(bytes.Bytes.size(data), bytes.Bytes.size(keys))
       (Chain.past(Chain.lay(c, data, keys), size), place)
 
-# A block that is the best of the valid (`lead`): the state stands after
-# it, once the file is read (`file`): a start only names it the best.
+# The state stands after the best valid block only once the file is read: a
+# start just names it.
 def Chain.add.best(
   +net: tx.Net, +c: Chain, +place: U32, lead: Bool, file: Bool
 ) -> Chain:
@@ -1069,9 +1049,8 @@ def Chain.add.push(net: tx.Net, p: Chain & U32, lead: Bool, file: Bool) ->
     case (c, place):
       Chain.add.best(net, c, place, lead, file)
 
-# What becomes of a block whose head is `took`: one that is Took is taken
-# if it is wanted or would be the best (`take`), and the state stands
-# after it if it is the best of the valid (`lead`).
+# A Took head is taken if it is wanted or would be the best; the state stands
+# after it if it is the best of the valid.
 def Chain.add.end(
   +net: tx.Net,
   +c: Chain,
@@ -1186,14 +1165,11 @@ def Chain.take(
   read = block.Block.read(data)
   Chain.add.read(net, c, data, want, now, file, read, whole && short)
 
-# Gives a block's bytes to the chain, at the clock's `now`: no block (Void)
-# unless its Txs read as Txs, in no more bytes than an applied block's (a
-# Tx's size is its bytes at the least). It is taken if its parent is in the
-# tree, its head is that of a block there, and it would be the best block
-# or is wanted (`want`: a block of the file, or of a line that a peer
-# proved). A block taken lies at the file's end from then on, before its
-# Txs' keys (Chain.keys of the tree's last block): who called writes both
-# there. If it is now the best, the state stands after it.
+# No block (Void) unless its Txs read as Txs, in no more bytes than an applied
+# block's. Taken if its parent is in the tree, its head fits, and it would be
+# the best block or is wanted (a block of the file, or of a line that a peer
+# proved). A block taken lies at the file's end, before its Txs' keys: who
+# called writes both there.
 def Chain.add(
   net: tx.Net, c: Chain, data: bytes.Bytes, want: Bool, now: word.U64
 ) -> Chain & Took:
@@ -1217,16 +1193,13 @@ def Chain.init(+book: vm.Vm) -> Chain:
     word.U64.zero()
   }
 
-# How many bytes of keys the file has after a block's bytes: 32 for each
-# Tx that the block says it holds.
+# 32 bytes of keys for each Tx that the block says it holds.
 def Block.keys(data: bytes.Bytes) -> word.U64:
   many = bytes.Bytes.vec(8n, bytes.Bytes.drop(80n, data))
   word.U64.shln(word.U64.from_bytes(many), 5n)
 
-# The chain whose file's blocks joined the tree (kindelia.bend reads them, a
-# record at a time): the state stands once, after the best block of the
-# valid: a best that is found not valid is marked with all that follow it,
-# and the next is tried.
+# The state stands once, after the best block of the valid: a best found not
+# valid is marked with all that follow it, and the next is tried.
 def Chain.load.lead(net: tx.Net, r: Chain & Nat) -> Chain & Nat:
   match r:
     case (+c, whole):

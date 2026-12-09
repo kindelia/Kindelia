@@ -79,20 +79,13 @@ type Part is Data:
     data: bytes.Bytes
   }
 
-# A peer: where it is, when it last spoke (ms), whether it was given by
-# hand (such a peer is never forgotten), whether it proved its address,
-# its token for this node, whether it was asked for a name that it did
-# not give yet, the Txs that it said and that wait to be taken (each after
-# its size), when it was last asked for its line (ms), the parts of
-# its messages (for one more, the least lately seen goes: no peer's
-# packets put out another's), and its walk (Node): the hashes of the heads
-# that it showed, in their order after the block of the tree at `base`
-# (NOWHERE: before the first block), how many of the first of them the
-# tree has, how many blocks its line has up to the last, that one's time,
-# the line's summed difficulty, and whether the peer's last answer of
-# heads was full, and all taken: its line goes on after the walk; and, of
-# a line longer than a walk, its marks, their count, the one that the
-# walk must end at, and what the line was proved to be worth (0: not yet).
+# A peer given by hand is never forgotten. Of its parts, the least lately seen
+# goes for one more: no peer's packets put out another's. Its walk (Node): the
+# heads it showed after the block of the tree at `base`, how many of them the
+# tree has, its line's length, time and summed difficulty up to the last,
+# whether its last answer of heads was full; and, of a line longer than a walk,
+# its marks, the one the walk must end at, and what the line was proved to be
+# worth (0: not yet).
 type Peer is Data:
   Peer{
     addr: Addr,
@@ -121,11 +114,10 @@ type Peer is Data:
 type Sent is Data:
   Sent{addr: Addr, data: bytes.Bytes}
 
-# The peers are those that are told. `seen` counts the packets put in
-# parts. `owed` is the bytes of blocks that a place, or after the places
-# the addresses of one share of the IPs, may still be sent, as of `paid`
-# (ms): each a table of 128 counts, a place's by its number, a share's
-# by 64 and its own.
+# `seen` counts the packets put in parts. `owed`: the bytes of blocks that a
+# place, or one share of the IPs past the places, may still be sent, as of
+# `paid` (ms): a table of 128 counts, a place's by its number, a share's by 64
+# and its own.
 type Net is Data:
   Net{
     sent: List<&2, Sent>,
@@ -167,8 +159,8 @@ def Port.read.go(text: String, +n: U32) -> U32:
       m = Bool.pick(U32, U32.is_lt(m, 65536), m, 65536)
       word.Bool.if(U32, Char.is_digit(c), u => Port.read.go(t, m), u => n)
 
-# A port, read: none is past 65,535. The C dies there: who calls this
-# dies of what it gives.
+# No port is past 65,535. The C dies there: who calls this dies of what it
+# gives.
 def Port.read(+text: String) -> Result<&2, &2, String, U32>:
   +port = Port.read.go(text, 0)
   why = String.append("no such port: ", text)
@@ -219,8 +211,8 @@ def Addr.read.go(parts: List<&2, String>) ->
     case _:
       Done{None{}}
 
-# Reads "host:port" (an IPv4 address: four numbers): None if it is none,
-# and what the C dies of if its port is none.
+# "host:port", an IPv4 address of four numbers: None if it is none; what the C
+# dies of if its port is none.
 def Addr.read(text: String) -> Result<&2, &2, String, Maybe<&2, Addr>>:
   Addr.read.go(String.split(text, ':'))
 
@@ -280,8 +272,7 @@ def Net.place.go(peers: List<&2, Peer>, +addr: Addr, +i: U32) ->
         u => Net.place.go(peers, addr, (i + 1 : U32))
       )
 
-# The place of the peer at addr, from 0, or None: where the C has its
-# peer among the 64 (`p - net->peers`).
+# The peer's place, from 0: where the C has it among the 64 (`p - net->peers`).
 def Net.place(net: Net, addr: Addr) -> Maybe<&2, U32>:
   match net:
     case Net{sent, name, secret, peers, seen, owed, paid}:
@@ -350,8 +341,8 @@ def Peer.new(addr: Addr, now: word.U64, fixed: Bool) -> Peer:
     none
   }
 
-# Whether a peer may lose its place: it was not given by hand, and said
-# nothing for QUIET.
+# A peer may lose its place if it was not given by hand and said nothing for
+# QUIET.
 def Peer.gone(p: Peer, now: word.U64) -> Bool:
   match p:
     case Peer{_, s, f, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
@@ -415,9 +406,8 @@ def Net.peer.go(
       +new = Peer.new(addr, now, fixed)
       Net.peer.end(net, new, Net.peer.new(peers, now, new, 64n))
 
-# The peer at addr, who just spoke. A new one takes a free place, or else
-# that of a peer, not given by hand, that said nothing for QUIET; if there
-# is none, it is no peer (None): one that speaks is never put out.
+# A new peer takes a free place, or that of one that may lose it; if there is
+# none it is no peer: one that speaks is never put out.
 def Net.peer(+net: Net, now: word.U64, +addr: Addr, fixed: Bool) ->
   Net & Maybe<&2, Peer>:
   Net.peer.go(net, now, addr, fixed, Net.find(net, addr))
@@ -472,8 +462,8 @@ def Peer.known(p: Peer) -> Bool:
     case Peer{_, _, _, k, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
       k
 
-# Whether a peer is said hello to at a tick: it was given by hand, and is
-# not known or was not heard for a third of QUIET.
+# A peer given by hand is said hello to at a tick while it is not known, or was
+# not heard for a third of QUIET.
 def Peer.calls(p: Peer, now: word.U64) -> Bool:
   match p:
     case Peer{_, s, f, k, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
@@ -523,10 +513,8 @@ def Net.meet.go(r: Net & Maybe<&2, Peer>) -> Net:
     case (net, Some{p}):
       Net.put(net, Peer.proved(p))
 
-# The Net with the peer at addr, who just spoke, as one that proved its
-# address: the C's net_peer, and then its `known`, which a node sets when
-# the peer's hello says the node's token back (Node). The Net as it was,
-# if the peers have no place for it.
+# The peer at addr as one that proved its address: the C's net_peer and then its
+# `known`, which a node sets when the peer's hello says the node's token back.
 def Net.meet(net: Net, now: word.U64, addr: Addr) -> Net:
   Net.meet.go(Net.peer(net, now, addr, False{}))
 
@@ -666,9 +654,7 @@ def Part.take.go(
       p = {Part{name, c, have, last, seen, data} : Part}
       Part.take.end(p, count, whole)
 
-# Takes a packet into a part, the packet `seen` of those put in parts:
-# the part after it, and the message, if the packet made it whole. A part
-# that is not of the packet's message (`same`) becomes its.
+# A part that is not of the packet's message becomes its.
 def Part.take(
   p: Part,
   seen: word.U64,
@@ -694,9 +680,8 @@ def Net.recv.end(
     case (part, Some{data}):
       (Net.put(net, Peer.hold(p, at, part)), Some{(kind, data)})
 
-# A packet of a message of more than one, of a peer that proved its
-# address: it goes to the peer's part of that message, or else to its part
-# least lately seen, and is one more packet put in parts.
+# A packet of a message of several goes to the peer's part of that message, or
+# else to its part least lately seen.
 def Net.recv.part(
   net: Net,
   +name: U32,
@@ -718,9 +703,8 @@ def Net.recv.part(
       net = {Net{sent, n, secret, peers, seen, owed, paid} : Net}
       Net.recv.end(net, p, at, kind, took)
 
-# A packet that is well made. One that is a message alone is that message,
-# and takes no part; one of more is taken only from a peer that proved its
-# address.
+# A packet that is a message alone takes no part; one of several is taken only
+# from a peer that proved its address.
 def Net.recv.one(
   +net: Net,
   name: U32,
@@ -818,8 +802,7 @@ def Net.post.end(
     case (sock, r):
       sock
 
-# Sends packets, the first first: one that the socket does not take is
-# lost, as any packet may be.
+# A packet that the socket does not take is lost, as any packet may be.
 def Net.post(sent: List<&2, Sent>, sock: Socket) -> IO(Socket):
   match sent:
     case Nil{}:

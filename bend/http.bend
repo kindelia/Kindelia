@@ -42,16 +42,16 @@ import ./explorer.bend as explorer
 # Types
 # -----
 
-# What answers the requests that start with `line`: None if it finds
-# nothing. It is given what follows the line, or a POST's body.
+# What answers the requests that start with `line` (None: nothing found): it is
+# given what follows the line, or a POST's body.
 type Route is Type:
   Route{
     line: String,
     serve: @+n: node.Node -> @+name: String -> node.Node & Maybe<&2, String>
   }
 
-# A connection whose request is still coming, or whose answer (`out`,
-# empty before) is still going: what is left of it. `since` is in ms.
+# A connection whose request is still coming or whose answer (`out`) is still
+# going; `since` is in ms.
 type Conn is Type:
   Conn{sock: Socket, since: word.U64, text: String, out: List<&2, U32>}
 
@@ -126,8 +126,7 @@ def Json.tx.why(why: Maybe<&2, String>) -> String:
     case Some{why}:
       Json.text("why", why)
 
-# A Tx; `why` (None: it has not run) and `height` (None: in no block)
-# say what became of it.
+# `why` None: it has not run; `height` None: in no block.
 def Json.tx(+t: tx.Tx, why: Maybe<&2, String>, height: Maybe<&2, U32>) ->
   String:
   match t:
@@ -266,8 +265,7 @@ def Json.block.text(
       ])
       Json.close(text, '}')
 
-# A block; `whole`: with its Txs, each with its result if it ran and the
-# block is near.
+# `whole`: with its Txs, each with its result if it ran and the block is near.
 def Json.block(home: tx.Net, +c: chain.Chain, +place: U32, whole: Bool) ->
   String:
   +l = chain.Chain.link(c, place)
@@ -288,8 +286,8 @@ def Json.block(home: tx.Net, +c: chain.Chain, +place: U32, whole: Bool) ->
   full = chain.Chain.block(c, place)
   Json.block.text(l, high, line, work, whole, full, chain.Near.why(near), ran)
 
-# The state of a contract is the first 65,535 bytes of its text: the C's
-# text has 2^16 bytes of room, the last a zero.
+# A contract's state is the first 65,535 bytes of its text: the C's text has
+# 2^16 bytes of room, the last a zero.
 def Json.entry.kind(e: Maybe<&2, state.Entry>) -> String:
   match e:
     case Some{state.User{key, coin}}:
@@ -472,8 +470,8 @@ def Http.tx.or(found: Maybe<&2, String>, rest: Unit -> Maybe<&2, String>) ->
     case Some{text}:
       Some{text}
 
-# The Txs of the best line's block at a height, if it is near (the last
-# applied at its height's place of KEEP): else none.
+# Only of a block that is near (the last applied at its height's place of KEEP):
+# else none.
 def Near.txns(+c: chain.Chain, +h: U32) -> List<&2, tx.Tx>:
   +near = chain.Chain.near(c, h)
   on = U32.is_eq(chain.Near.place(near), chain.Chain.line(c, h))
@@ -644,8 +642,8 @@ def Http.pool(+n: node.Node, +name: String) ->
   text = Http.pool.go(List.take(&2, node.Pend, pool, HTTP_PAGE()))
   Http.says(n, Json.list(text))
 
-# The name of a Tx that joined: the hash of the bytes that came, for
-# Node.tx takes no byte more than a Tx.
+# A Tx's name is the hash of the bytes that came: Node.tx takes no byte more
+# than a Tx.
 def Http.post.hash(data: bytes.Bytes, ok: Bool) -> String:
   match ok:
     case False{}:
@@ -702,10 +700,9 @@ def Http.check.end(
     case Done{vm.Vm{book, files, at, code}}:
       Http.check.says(old, book, numbers, 1, "")
 
-# Loads a file as a Defn would, says the numbers that its definitions
-# would take now and the cells of size that its Defn pays, and forgets it.
-# Whether a Tx can carry the file is the wallet's to say, which has the
-# Tx.
+# Loads a file as a Defn would, says the numbers its definitions would take now
+# and the cells its Defn pays, and forgets it. Whether a Tx can carry the file
+# is the wallet's to say.
 def Http.check(+n: node.Node, +text: String) ->
   node.Node & Maybe<&2, String>:
   +book = chain.Chain.book(node.Node.get.chain(n))
@@ -794,8 +791,7 @@ def Http.answer.go(routes: List<&1, Route>, +n: node.Node, +text: String) ->
         u => Http.answer.go(routes, n, text)
       )
 
-# The answer of a whole request, and the node after it. A POST's body is
-# what comes before its first zero byte, if it has one: a text, as the C's.
+# A POST's body is what comes before its first zero byte: a text, as the C's.
 def Http.answer(n: node.Node, text: String) -> node.Node & String:
   Http.answer.go(ROUTES(), n, text)
 
@@ -824,9 +820,9 @@ def Http.whole.end(
       more = Bool.pick(Nat, Nat.is_lt(len, body), word.U64.size(more), 0n)
       Nat.is_le(Nat.add(Nat.add(body, 4n), more), size)
 
-# Whether a request is whole: its head, and its Content-Length of body.
-# The head is looked for in the text before its first zero byte, as the
-# C's: a request with one in its head is never whole.
+# Whole: its head, and its Content-Length of body. The head is looked for before
+# the first zero byte, as the C's: a request with one in its head is never
+# whole.
 def Http.whole(+text: String) -> Bool:
   +head = nanobend.String.cut(text)
   body = Http.whole.find(head, "\r\n\r\n", 0n)
@@ -900,9 +896,7 @@ def Http.serve.old(
     case False{}:
       Http.keep(n, sock, since, text, out)
 
-# After a connection was asked for bytes: with more, its answer is made
-# if its request is whole now; it is dropped if it closed, sent too much,
-# or sent nothing and is HTTP_WAIT old.
+# Dropped if it closed, sent too much, or sent nothing and is HTTP_WAIT old.
 def Http.serve.read(
   n: node.Node,
   +now: word.U64,
@@ -924,8 +918,7 @@ def Http.serve.read(
       old = word.U64.is_lt(HTTP_WAIT(), word.U64.sub(now, since))
       Http.serve.old(n, sock, since, text, Nil{}, old)
 
-# After a connection was given what is left of its answer: it is dropped
-# if all went, or none could, or none did and it is HTTP_WAIT old.
+# Dropped if all went, or none could, or none did and it is HTTP_WAIT old.
 def Http.serve.wrote(
   n: node.Node,
   +now: word.U64,
@@ -1003,8 +996,7 @@ def Http.serve.long(conns: List<&1, Conn>, room: Nat) ->
     case c <> conns 1n+room:
       Http.serve.long.con(c, Http.serve.long(conns, room))
 
-# The connections with a new one, the last: if they were 16, the oldest
-# is closed for it.
+# If the connections were 16, the oldest is closed for the new one.
 def Http.serve.spot(new: Conn, conns: Bool & List<&1, Conn>) ->
   IO(List<&1, Conn>):
   match conns:
@@ -1039,10 +1031,8 @@ def Http.serve.end(
         open : Listener & List<&1, Conn> <- Http.serve.new(conns, now, took)
         return (open, n)
 
-# At a turn of the loop: makes the answer of each request that is whole
-# now, writes of each answer what its socket takes, drops a connection
-# that is answered, closed, sent too much or is HTTP_WAIT old and still,
-# and takes a new one, in a free place or in that of the oldest.
+# A turn: the answer of each request that is whole now, of each answer what its
+# socket takes, the drops, and one new connection.
 def Http.serve(door: Listener, conns: List<&1, Conn>, +n: node.Node) ->
   IO((Listener & List<&1, Conn>) & node.Node):
   +now = node.Node.get.now(n)

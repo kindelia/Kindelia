@@ -33,8 +33,8 @@ def Vec(-A: Data, n: Nat) -> Data:
     case 1n+p:
       +Sigma<A, _ => Vec(A, p)>
 
-# The entries of a table, by their numbers: the entry of i is at the end
-# of the path that i's bits say, the lowest first, down to its highest 1.
+# The entry of i is at the end of the path of i's bits, the lowest first, down
+# to its highest 1.
 type Tab<-A: Data> is Data:
   Tip{}
   Bin{at: Maybe<&2, A>, lo: Tab<A>, hi: Tab<A>}
@@ -186,8 +186,8 @@ def U32.from_bytes(v: Vec(Byte, 4n)) -> U32:
 def U32.is_odd(a: U32) -> Bool:
   U32.is_eq((a .&. 1 : U32), 1)
 
-# What comes next on the path of i in a table: its end (0), or the way
-# of its lowest bit, 0 (1) or 1 (2).
+# The next step of i's path: its end (0), or its lowest bit's way, 0 (1) or 1
+# (2).
 def U32.turn(+i: U32) -> Nat:
   way = Bool.pick(Nat, U32.is_odd(i), 2n, 1n)
   Bool.pick(Nat, U32.is_zero(i), 0n, way)
@@ -353,8 +353,7 @@ def U64.shrn.if(x: U64, +n: Nat, low: Bool) -> U64:
 def U64.shrn(x: U64, +n: Nat) -> U64:
   U64.shrn.if(x, n, Nat.is_lt(n, 32n))
 
-# The long division of x by d, a bit a step, the highest first: q is the
-# quotient so far and r the rest, which is under d.
+# Long division, a bit a step: r stays under d.
 def U64.divmod.put(q: U64, r: U64, d: U64, ge: Bool) -> U64 & U64:
   match ge:
     case True{}:
@@ -463,8 +462,7 @@ def U128.scale(+x: U64, y: U128) -> U128:
 # Tab
 # ---
 
-# The entry of i in t, or d if it has none: n bits of i are left to read,
-# and k says what its path does next.
+# `d` if i has no entry; n bits of i are left, and k is its path's next step.
 def Tab.get.go(-A: Data, n: Nat, t: Tab<A>, i: U32, d: A, k: Nat) -> A:
   match n t k:
     case 0n _ _:
@@ -611,9 +609,7 @@ def U64.read.base.if(text: String, +base: U32, hex: Bool, oct: Bool) ->
     case False{} False{}:
       (Bool.pick(U32, U32.is_eq(base, 0), 10, base), text)
 
-# The base that a number's digits are in, and the digits: after "0x" they
-# are in 16, where the base is 0 or 16; and where it is 0, after "0" in
-# 8, and else in 10.
+# Base 0 or 16 takes "0x"; base 0 reads a "0" first as 8, else 10.
 def U64.read.base(+text: String, +base: U32) -> U32 & String:
   +zero = U32.is_eq(String.at(text, 0n), 48)
   +x = String.at(text, 1n)
@@ -644,10 +640,8 @@ def U64.read.one(p: Bool & String, base: U32, whole: String) -> U64 & String:
     case (neg, digits):
       U64.read.two(U64.read.base(digits, base), neg, whole)
 
-# Reads a number as strtoull does (base 0: as C writes one): the number,
-# and the text after its digits. After blanks, a sign and "0x" come the
-# digits; a number of 2^64 or more reads as 2^64 - 1; with no digit, it
-# is 0, and the whole text is left.
+# As strtoull: blanks, a sign, "0x"; 2^64 or more reads as 2^64 - 1; with no
+# digit, 0 and the text left whole.
 def U64.read(+text: String, base: U32) -> U64 & String:
   U64.read.one(U64.read.sign(String.trim_start(text)), base, text)
 
