@@ -18,20 +18,18 @@
 // is over LEAD seconds ahead of the clock is not taken yet.
 //
 // The state stands after one block (`at`), on one line of the tree. Each
-// of the last KEEP blocks of that line holds the state's root as it was
-// after it (a state shares all but what changed since), and the mark of
-// the Book; and so does an older one, thinner with age: the block at a
-// height that 2^j divides, 2^j times as far back (2^8 at most); but only
-// while the blocks after it kept no more than HOLD cells anew (the newest
-// 127 never did), or if 2^15 divides its height. The cells are counted as
-// they are kept (KEEPS): so what the states held take beside their own is
-// bounded by memory, not only by a count, whatever the blocks wrote or
-// asked. To stand elsewhere, the state goes back to the last block of the
-// new line whose state is held, and the blocks from there are applied
-// again. A block is applied whole or not at all: if one of its Txs is not
-// valid, the state is the one before the block again, and the block is
-// bad, with all that follow it. The last KEEP blocks applied are held
-// read, with why each of their Txs' bodies failed.
+// of the last blocks of that line holds the state's root as it was after
+// it (a state shares all but what changed since), and the mark of the
+// Book: as far back as the blocks since kept at most HOLD cells anew
+// (KEEPS), BACK blocks at most, and no other. So what the states held
+// take beside the largest of them is at most HOLD cells and one block's
+// new, whatever the blocks wrote. To stand elsewhere, the state goes back
+// to the last block of the new line whose state is held (none: before the
+// first block), and the blocks from there are applied again. A block is
+// applied whole or not at all: if one of its Txs is not valid, the state
+// is the one before the block again, and the block is bad, with all that
+// follow it. The last KEEP blocks applied are held read, with why each of
+// their Txs' bodies failed.
 //
 // The blocks are kept in one file, in the order they were taken, each
 // after its length and before its Txs' keys (what each signature opened
@@ -54,6 +52,12 @@
 #define KEEP 256
 #endif
 
+// The cells that the blocks after a state may keep anew while it is held;
+// and BACK, the most blocks back that a state is held (2^16): the steps'
+// ring.
+#define HOLD ((u64)1 << 26)
+#define BACK (KEEP << 8)
+
 // A block of the tree: where it lies in the file, its time, the hash of
 // its Txs (so that its head is said without hashing them again), its hash,
 // its height, the summed difficulty up to it, its parent's place, and
@@ -71,7 +75,7 @@ typedef struct {
 
 // A block applied: its place, whether the state and the Book after it are
 // kept, the cells that its line kept anew up to it, the height from which
-// those still hold its line's states, and those.
+// its line's states are held, and those.
 typedef struct {
   u32  place;
   u32  kept;
@@ -94,7 +98,7 @@ typedef struct {
 // with its file), the best block, the block the state stands after,
 // whether Txs were applied past it (a block being built), the state, the
 // Book's mark before any block, the last block applied at each height of
-// KEEP and its step at each of KEEP << 8, and the blocks' file: mapped,
+// KEEP and its step at each of BACK, and the blocks' file: mapped,
 // its size at start, where it ends, and to write.
 typedef struct {
   Link* links;
@@ -111,7 +115,7 @@ typedef struct {
   Val   root;
   Mark  origin;
   Near  near[KEEP];
-  Step  steps[KEEP << 8];
+  Step  steps[BACK];
   u8*   map;
   u64   full;
   u64   end;
@@ -133,13 +137,6 @@ enum { TOOK, HAVE, LONE, WAIT, SOON, VOID };
 // clocks wander, and a block held is a block lost to its miner.
 #define LEAD 8
 
-// The cells that the blocks after a state may keep anew while it is held:
-// the states of the newest 127 blocks are held whatever those wrote, and
-// those at the heights that 2^15 divides, for a deep change of line.
-#ifndef HOLD
-#define HOLD ((u64)1 << 27)
-#endif
-
 // The bytes mapped for the blocks' file, which grows under them, and for
 // a table, which 2^32 links fit.
 #define BLOCKS_ROOM ((u64)1 << 44)
@@ -148,20 +145,31 @@ enum { TOOK, HAVE, LONE, WAIT, SOON, VOID };
 // Chain
 // -----
 
+// The path of the file NAME ("net", "table", "blocks") of the node's
+// directory DIR, the one way to make one. A DIR that leaves no room for
+// the longest is refused at its first path, before a byte is written, and
+// no message says its bytes.
+static char* dir_path(char path[1024], const char* dir, const char* name) {
+  if (strlen(dir) + sizeof "/blocks" > 1024) {
+    die("--dir is too long");
+  }
+  snprintf(path, 1024, "%s/%s", dir, name);
+  return path;
+}
+
 // A table: a file of the directory, with no name there (with no directory,
 // as the blocks' file), that grows under its map: no memory of the
 // process's, and never moved. No start reads one: each makes it anew.
 static void* table_make(const char* dir, FILE** file) {
   char path[1024];
-  snprintf(path, sizeof path, "%s/table", dir ? dir : "");
-  *file = dir ? fopen(path, "w+b") : tmpfile();
+  *file = dir ? fopen(dir_path(path, dir, "table"), "w+b") : tmpfile();
   if (!*file || (dir && unlink(path))) {
-    die("cannot write %s", path);
+    die("cannot write a table");
   }
   void* map = mmap(NULL, TABLE_ROOM, PROT_READ | PROT_WRITE, MAP_SHARED,
                    fileno(*file), 0);
   if (map == MAP_FAILED) {
-    die("cannot map %s", path);
+    die("cannot map a table");
   }
   return map;
 }
@@ -217,9 +225,9 @@ static u32 chain_push(Chain* c, Link link, u32* slot) {
 }
 
 // The step of the block at `place`: NULL if it was not applied, or a
-// block was since at its height, or KEEP << 8 above.
+// block was since at its height, or BACK above.
 static Step* chain_step(Chain* c, u32 place) {
-  Step* s = &c->steps[c->links[place].height % (KEEP << 8)];
+  Step* s = &c->steps[c->links[place].height % BACK];
   return s->place == place ? s : NULL;
 }
 
@@ -320,26 +328,18 @@ static u32 chain_apply(Chain* c, u32 place) {
   val_lose(past);
   c->root = next;
   c->at   = place;
-  Step* s = &c->steps[l->height % (KEEP << 8)];
+  Step* s = &c->steps[l->height % BACK];
   if (s->kept) {
     val_lose(s->root);
   }
   spent += KEEPS - keeps;
   *s = (Step){place, 1, spent, since, val_hold(c->root), book_mark()};
-  for (u32 j = 0; j < 8 && l->height >= (u64)KEEP << j; j++) {
-    u64 back = l->height - ((u64)KEEP << j);
-    if (back % (2 << j)) {
-      chain_lose(c, c->line[back]);
-    }
-  }
   for (;; s->since++) {
     Step* o = chain_step(c, c->line[s->since]);
     if (o && spent - o->spent <= HOLD) {
       break;
     }
-    if (s->since % (KEEP << 7)) {
-      chain_lose(c, c->line[s->since]);
-    }
+    chain_lose(c, c->line[s->since]);
   }
   return 1;
 }
@@ -491,16 +491,15 @@ static void chain_init(Chain* c, const char* dir) {
   c->line   = table_make(dir, &c->line_file);
   c->root   = map_none();
   c->origin = book_mark();
-  snprintf(path, sizeof path, "%s/blocks", dir ? dir : "");
-  FILE* file = dir ? fopen(path, "a+b") : tmpfile();
+  FILE* file = dir ? fopen(dir_path(path, dir, "blocks"), "a+b") : tmpfile();
   if (!file) {
-    die("cannot write %s", path);
+    die("cannot write the blocks file");
   }
   int fd   = fileno(file);
   u64 full = c->full = (u64)lseek(fd, 0, SEEK_END);
   c->map = mmap(NULL, BLOCKS_ROOM, PROT_READ, MAP_SHARED, fd, 0);
   if (c->map == MAP_FAILED) {
-    die("cannot map %s", path);
+    die("cannot map the blocks file");
   }
   while (c->end + 8 <= full) {
     Reader b = chain_bytes(c, c->end);
@@ -509,10 +508,11 @@ static void chain_init(Chain* c, const char* dir) {
     }
   }
   if (c->end < full) {
-    fprintf(stderr, "kindelia: %s: %llu bytes cut\n", path, full - c->end);
+    fprintf(stderr, "kindelia: the blocks file: %llu bytes cut\n",
+            full - c->end);
   }
   if (ftruncate(fd, (off_t)c->end)) {
-    die("cannot write %s", path);
+    die("cannot write the blocks file");
   }
   c->file = file;
   chain_lead(c);

@@ -70,12 +70,10 @@ int main(void) {
   tx_sign(&tx, secret);
   Bytes raw = {0}; tx_push(&raw, &tx); tx.hash = hash_of(raw.data, raw.size); bytes_free(&raw);
   Hash common = append(&chain, zero, 0, 0, payer, NULL);
-  Wait pending = {.tx = tx};
-  node.pool = &pending;
+  node.pool[0] = (Wait){.tx = tx};
   node.pool_size = 1;
   receipt(&node, &tx, "pending");
   node.pool_size = 0;
-  node.pool = NULL;
   receipt(&node, &tx, "missing");
   Hash live = append(&chain, common, 1, 1, producer, &tx);
   assert(hash_same(chain.links[chain.best].hash, live));
