@@ -22,8 +22,8 @@
 # Bytes: from 32 | next 32 | fees 8 | work 8 | size 8 | salt 8 | the body's
 # length 8 | body | sign 1,024. A Tx's name is the hash of those bytes.
 #
-# The C hashes the bytes that it read; here a read Tx is given the hash
-# of the bytes that it pushes, which are those (law tx_one).
+# As the C, a read Tx is given the hash of the bytes that it was read
+# from, which are those that it pushes (law tx_one).
 #
 # Here the network's two numbers are no globals: they are a Net, which
 # comes first where it is needed. The search for a salt takes the most
@@ -97,17 +97,33 @@ def Tx.named(+tx: Tx) -> Tx:
       name = hash.Hash.of(Tx.push(bytes.BNil{}, tx))
       Tx{from, next, fees, work, size, salt, body, sign, name}
 
-def Tx.read.if(tx: Tx, bad: Bool) -> Maybe<&2, Tx>:
+# The bytes left to read, which stay: none once the reading is Over.
+def Reader.left(r: bytes.Reader) -> bytes.Bytes & bytes.Reader:
+  match r:
+    case bytes.Over{}:
+      (bytes.BNil{}, bytes.Over{})
+    case bytes.Left{+data}:
+      (data, bytes.Left{data})
+
+# tx with its name, read from the start of data: the hash of its bytes there.
+def Tx.read.name(+tx: Tx, data: bytes.Bytes) -> Tx:
+  match tx:
+    case Tx{from, next, fees, work, size, salt, body, sign, _}:
+      name = hash.Hash.of(bytes.Bytes.take(Tx.bytes(tx), data))
+      Tx{from, next, fees, work, size, salt, body, sign, name}
+
+def Tx.read.if(tx: Tx, data: bytes.Bytes, bad: Bool) -> Maybe<&2, Tx>:
   match bad:
     case True{}:
       None{}
     case False{}:
-      Some{tx}
+      Some{Tx.read.name(tx, data)}
 
 # Reads a Tx, which has the hash of the bytes read: None if the bytes
 # held none.
 def Tx.read() -> bytes.Read(Maybe<&2, Tx>):
   do bytes.Read<Maybe<&2, Tx>>:
+    data : bytes.Bytes <- Reader.left
     from : hash.Hash <- hash.Reader.hash()
     next : hash.Hash <- hash.Reader.hash()
     fees : word.U64 <- bytes.Reader.u64
@@ -120,7 +136,7 @@ def Tx.read() -> bytes.Read(Maybe<&2, Tx>):
     bad : Bool <- bytes.Reader.bad
     s : sign.Sign = sign.Sign{link}
     tx : Tx = Tx{from, next, fees, work, size, salt, body, s, hash.Hash.zero()}
-    return Tx.read.if(Tx.named(tx), bad)
+    return Tx.read.if(tx, data, bad)
 
 def Tx.digest(net: Net, tx: Tx) -> hash.Hash:
   match net:

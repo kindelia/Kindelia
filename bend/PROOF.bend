@@ -3006,15 +3006,18 @@ def laws.sign_guard(n, a, b):
 # --
 #
 # Tx.read is one reading after another, each with the fields read before
-# it. Here each is named, the last first: Tx.read.work(from, next, fees) is
-# the reading of a Tx from its work on, whose from, next and fees were
-# read. Tx.read is the first of them, Read.bind after Read.bind.
+# it. Here each is named, the last first: Tx.read.work(data, from, next,
+# fees) is the reading of a Tx from its work on, whose from, next and fees
+# were read. Tx.read is the first of them, Read.bind after Read.bind. Its
+# first step gives the bytes left to read, `data`: each reading after it
+# takes them, and the last names the Tx by the hash of its bytes there.
 
 # What the reading of a Tx gives.
 def Tx.Got() -> Type:
   Maybe<&2, tx.Tx>
 
 def Tx.read.bad(
+  data: bytes.Bytes,
   from: hash.Hash,
   next: hash.Hash,
   fees: word.U64,
@@ -3031,10 +3034,11 @@ def Tx.read.bad(
     Bool,
     Tx.Got(),
     bytes.Reader.bad,
-    bad => bytes.Read.pure(Tx.Got(), tx.Tx.read.if(tx.Tx.named(t), bad))
+    bad => bytes.Read.pure(Tx.Got(), tx.Tx.read.if(t, data, bad))
   )
 
 def Tx.read.link(
+  data: bytes.Bytes,
   from: hash.Hash,
   next: hash.Hash,
   fees: word.U64,
@@ -3047,10 +3051,11 @@ def Tx.read.link(
     word.Vec(hash.Hash, 32n),
     Tx.Got(),
     sign.Reader.hashes(32n),
-    link => Tx.read.bad(from, next, fees, work, size, salt, body, link)
+    link => Tx.read.bad(data, from, next, fees, work, size, salt, body, link)
   )
 
 def Tx.read.body(
+  data: bytes.Bytes,
   from: hash.Hash,
   next: hash.Hash,
   fees: word.U64,
@@ -3063,10 +3068,11 @@ def Tx.read.body(
     bytes.Bytes,
     Tx.Got(),
     r => bytes.Reader.take_many(r, many),
-    body => Tx.read.link(from, next, fees, work, size, salt, body)
+    body => Tx.read.link(data, from, next, fees, work, size, salt, body)
   )
 
 def Tx.read.many(
+  data: bytes.Bytes,
   from: hash.Hash,
   next: hash.Hash,
   fees: word.U64,
@@ -3078,10 +3084,11 @@ def Tx.read.many(
     word.U64,
     Tx.Got(),
     bytes.Reader.u64,
-    many => Tx.read.body(from, next, fees, work, size, salt, many)
+    many => Tx.read.body(data, from, next, fees, work, size, salt, many)
   )
 
 def Tx.read.salt(
+  data: bytes.Bytes,
   from: hash.Hash,
   next: hash.Hash,
   fees: word.U64,
@@ -3092,10 +3099,11 @@ def Tx.read.salt(
     word.U64,
     Tx.Got(),
     bytes.Reader.u64,
-    salt => Tx.read.many(from, next, fees, work, size, salt)
+    salt => Tx.read.many(data, from, next, fees, work, size, salt)
   )
 
 def Tx.read.size(
+  data: bytes.Bytes,
   from: hash.Hash,
   next: hash.Hash,
   fees: word.U64,
@@ -3105,10 +3113,11 @@ def Tx.read.size(
     word.U64,
     Tx.Got(),
     bytes.Reader.u64,
-    size => Tx.read.salt(from, next, fees, work, size)
+    size => Tx.read.salt(data, from, next, fees, work, size)
   )
 
 def Tx.read.work(
+  data: bytes.Bytes,
   from: hash.Hash,
   next: hash.Hash,
   fees: word.U64
@@ -3117,10 +3126,11 @@ def Tx.read.work(
     word.U64,
     Tx.Got(),
     bytes.Reader.u64,
-    work => Tx.read.size(from, next, fees, work)
+    work => Tx.read.size(data, from, next, fees, work)
   )
 
 def Tx.read.fees(
+  data: bytes.Bytes,
   from: hash.Hash,
   next: hash.Hash
 ) -> bytes.Read(Tx.Got()):
@@ -3128,17 +3138,26 @@ def Tx.read.fees(
     word.U64,
     Tx.Got(),
     bytes.Reader.u64,
-    fees => Tx.read.work(from, next, fees)
+    fees => Tx.read.work(data, from, next, fees)
   )
 
 def Tx.read.next(
+  data: bytes.Bytes,
   from: hash.Hash
 ) -> bytes.Read(Tx.Got()):
   bytes.Read.bind(
     hash.Hash,
     Tx.Got(),
     hash.Reader.hash(),
-    next => Tx.read.fees(from, next)
+    next => Tx.read.fees(data, from, next)
+  )
+
+def Tx.read.from(data: bytes.Bytes) -> bytes.Read(Tx.Got()):
+  bytes.Read.bind(
+    hash.Hash,
+    Tx.Got(),
+    hash.Reader.hash(),
+    from => Tx.read.next(data, from)
   )
 
 # The fields' bytes of a Tx one after another, each field's own, then all
@@ -3225,8 +3244,172 @@ def Tx.push_after(+b: bytes.Bytes, +t: tx.Tx) -> {
   %Tx.push_parts(bytes.BNil{}, t, bytes.BNil{}) : {c(b, _) == c(b, y) : B}
   {==}
 
+# 1,024 after m is m after 1,024.
+def Nat.add_1024(m: Nat) -> {Nat.add(m, 1024n) == Nat.add(1024n, m) : Nat}:
+  match m:
+    case 0n:
+      {==}
+    case 1n+p:
+      -x = Nat.add(p, 1024n)
+      -y = Nat.add(1024n, p)
+      Equal.cong(Nat, Nat, z => 1n+z, x, y, Nat.add_1024(p))
+
+# Bytes before others are as many as the two.
+def Bytes.size_push(a: bytes.Bytes, -b: bytes.Bytes) -> {
+  bytes.Bytes.size(bytes.Bytes.push(a, b))
+  == Nat.add(bytes.Bytes.size(a), bytes.Bytes.size(b))
+  : Nat
+}:
+  match a:
+    case bytes.BNil{}:
+      {==}
+    case bytes.BCon{h, t}:
+      -x = bytes.Bytes.size(bytes.Bytes.push(t, b))
+      -y = Nat.add(bytes.Bytes.size(t), bytes.Bytes.size(b))
+      Equal.cong(Nat, Nat, z => 1n+z, x, y, Bytes.size_push(t, b))
+
+# k bytes before n others are k and n bytes.
+def Bytes.size_after(a: bytes.Bytes, -k: Nat, -b: bytes.Bytes, -n: Nat) -> (
+  {bytes.Bytes.size(a) == k : Nat} ->
+  {bytes.Bytes.size(b) == n : Nat} ->
+  {bytes.Bytes.size(bytes.Bytes.push(a, b)) == Nat.add(k, n) : Nat}
+):
+  -N = Nat
+  -z = bytes.Bytes.size
+  -x = bytes.Bytes.size(bytes.Bytes.push(a, b))
+  e => f =>
+    %e : {x == Nat.add(_, n) : N}
+    %f : {x == Nat.add(z(a), _) : N}
+    Bytes.size_push(a, b)
+
+# A hash's bytes are 32.
+def Bytes.size_hash(h: hash.Hash) -> {
+  bytes.Bytes.size(hash.Bytes.push_hash(bytes.BNil{}, h)) == 32n : Nat
+}:
+  match h:
+    case hash.Hash{+i, +j, +k, +l}:
+      +a = bytes.Bytes.from_vec(8n, word.U64.bytes(i))
+      +b = bytes.Bytes.from_vec(8n, word.U64.bytes(j))
+      +c = bytes.Bytes.from_vec(8n, word.U64.bytes(k))
+      +d = bytes.Bytes.from_vec(8n, word.U64.bytes(l))
+      +x = bytes.Bytes.push(a, b)
+      +y = bytes.Bytes.push(x, c)
+      e = Bytes.size_vec(8n, word.U64.bytes(i))
+      f = Bytes.size_vec(8n, word.U64.bytes(j))
+      e = Bytes.size_after(a, 8n, b, 8n)(e)(f)
+      f = Bytes.size_vec(8n, word.U64.bytes(k))
+      e = Bytes.size_after(x, 16n, c, 8n)(e)(f)
+      f = Bytes.size_vec(8n, word.U64.bytes(l))
+      Bytes.size_after(y, 24n, d, 8n)(e)(f)
+
+# The bytes of n hashes are 32 each.
+def Bytes.size_hashes(+n: Nat, +v: word.Vec(hash.Hash, n)) -> {
+  bytes.Bytes.size(sign.Bytes.push_hashes(n, bytes.BNil{}, v))
+  == Nat.mul(n, 32n)
+  : Nat
+}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+p:
+      (h, t) = v
+      +x = hash.Bytes.push_hash(bytes.BNil{}, h)
+      +y = sign.Bytes.push_hashes(p, bytes.BNil{}, t)
+      -z = bytes.Bytes.size
+      -m = Nat.mul(p, 32n)
+      e = Bytes.size_after(x, 32n, y, m)(Bytes.size_hash(h))(
+        Bytes.size_hashes(p, t)
+      )
+      %Bytes.push_hashes_after(p, x, t) : {z(_) == Nat.add(32n, m) : Nat}
+      e
+
+# A Tx's bytes are as many as Tx.bytes says.
+def Tx.push_size(t: tx.Tx) -> {
+  bytes.Bytes.size(tx.Tx.push(bytes.BNil{}, t)) == tx.Tx.bytes(t) : Nat
+}:
+  match t:
+    case tx.Tx{
+      +from, +next, +fees, +work, +size, +salt, +body, sign.Sign{+link}, +name
+    }:
+      -N = Nat
+      -z = bytes.Bytes.size
+      -c = bytes.Bytes.push
+      +t = {
+        tx.Tx{from, next, fees, work, size, salt, body, sign.Sign{link}, name}
+        : tx.Tx
+      }
+      +many = word.U64.from_nat(bytes.Bytes.size(body))
+      +h = sign.Bytes.push_hashes(32n, bytes.BNil{}, link)
+      +hf = hash.Bytes.push_hash(bytes.BNil{}, from)
+      +hn = hash.Bytes.push_hash(bytes.BNil{}, next)
+      +uf = bytes.Bytes.push_u64(bytes.BNil{}, fees)
+      +uw = bytes.Bytes.push_u64(bytes.BNil{}, work)
+      +uz = bytes.Bytes.push_u64(bytes.BNil{}, size)
+      +us = bytes.Bytes.push_u64(bytes.BNil{}, salt)
+      +um = bytes.Bytes.push_u64(bytes.BNil{}, many)
+      -l = c(h, bytes.BNil{})
+      -y = c(body, l)
+      -m = c(um, y)
+      -s = c(us, m)
+      -q = c(uz, s)
+      -w = c(uw, q)
+      -f = c(uf, w)
+      -n = c(hn, f)
+      +b = bytes.Bytes.size(body)
+      -n9 = Nat.add(Nat.mul(32n, 32n), 0n)
+      -n8 = Nat.add(b, n9)
+      -n7 = Nat.add(8n, n8)
+      -n6 = Nat.add(8n, n7)
+      -n5 = Nat.add(8n, n6)
+      -n4 = Nat.add(8n, n5)
+      -n3 = Nat.add(8n, n4)
+      -n2 = Nat.add(32n, n3)
+      -K = tx.Tx.bytes(t)
+      e = Bytes.size_after(h, Nat.mul(32n, 32n), bytes.BNil{}, 0n)(
+        Bytes.size_hashes(32n, link)
+      )({==})
+      e = Bytes.size_after(body, b, l, n9)({==})(e)
+      e = Bytes.size_after(um, 8n, y, n8)(
+        Bytes.size_vec(8n, word.U64.bytes(many))
+      )(e)
+      e = Bytes.size_after(us, 8n, m, n7)(
+        Bytes.size_vec(8n, word.U64.bytes(salt))
+      )(e)
+      e = Bytes.size_after(uz, 8n, s, n6)(
+        Bytes.size_vec(8n, word.U64.bytes(size))
+      )(e)
+      e = Bytes.size_after(uw, 8n, q, n5)(
+        Bytes.size_vec(8n, word.U64.bytes(work))
+      )(e)
+      e = Bytes.size_after(uf, 8n, w, n4)(
+        Bytes.size_vec(8n, word.U64.bytes(fees))
+      )(e)
+      e = Bytes.size_after(hn, 32n, f, n3)(Bytes.size_hash(next))(e)
+      e = Bytes.size_after(hf, 32n, n, n2)(Bytes.size_hash(from))(e)
+      %Bytes.push_nil(tx.Tx.push(bytes.BNil{}, t)) : {z(_) == K : N}
+      %Tx.push_parts(bytes.BNil{}, t, bytes.BNil{}) : {z(_) == K : N}
+      %Nat.add_1024(b) : {z(c(hf, n)) == 104n+_ : N}
+      e
+
+# A Tx's bytes before others are the first bytes, as many as Tx.bytes says.
+def Tx.take_push(+t: tx.Tx, -rest: bytes.Bytes) -> {
+  tx.Tx.push(bytes.BNil{}, t)
+  == bytes.Bytes.take(
+    tx.Tx.bytes(t),
+    bytes.Bytes.push(tx.Tx.push(bytes.BNil{}, t), rest)
+  )
+  : bytes.Bytes
+}:
+  -B = bytes.Bytes
+  +x = tx.Tx.push(bytes.BNil{}, t)
+  -d = bytes.Bytes.push(x, rest)
+  -y = bytes.Bytes.take(bytes.Bytes.size(x), d)
+  %Tx.push_size(t) : {x == bytes.Bytes.take(_, d) : B}
+  Equal.sym(B, y, x, Bytes.take_size(x, rest))
+
 def laws.tx_read(from, next, fees, work, size, salt, body, link, rest, name):
   -B = bytes.Bytes
+  -H = hash.Hash
   -R = Tx.Got()
   -T = R & bytes.Reader
   -c = bytes.Bytes.push
@@ -3234,6 +3417,9 @@ def laws.tx_read(from, next, fees, work, size, salt, body, link, rest, name):
   -s = {sign.Sign{link} : sign.Sign}
   -t = {tx.Tx{from, next, fees, work, size, salt, body, s, name} : tx.Tx}
   -y = {(Some{tx.Tx.named(t)}, bytes.Left{rest}) : T}
+  -x = c(tx.Tx.push(bytes.BNil{}, t), rest)
+  -X = tx.Tx
+  -to = {h => tx.Tx{from, next, fees, work, size, salt, body, s, h} : H -> X}
   +many = word.U64.from_nat(bytes.Bytes.size(body))
   +l = bytes.Bytes.push(sign.Bytes.push_hashes(32n, bytes.BNil{}, link), rest)
   +b = bytes.Bytes.push(body, l)
@@ -3246,15 +3432,16 @@ def laws.tx_read(from, next, fees, work, size, salt, body, link, rest, name):
   -V = word.Vec(hash.Hash, 32n)
   -rb = {r => bytes.Reader.take_many(r, many) : bytes.Read(B)}
   -rl = sign.Reader.hashes(32n)
-  -k1 = Tx.read.next
-  -k2 = Tx.read.fees(from)
-  -k3 = Tx.read.work(from, next)
-  -k4 = Tx.read.size(from, next, fees)
-  -k5 = Tx.read.salt(from, next, fees, work)
-  -k6 = Tx.read.many(from, next, fees, work, size)
-  -k7 = Tx.read.body(from, next, fees, work, size, salt)
-  -k8 = Tx.read.link(from, next, fees, work, size, salt)
-  -k9 = Tx.read.bad(from, next, fees, work, size, salt, body)
+  -k0 = Tx.read.from(x)
+  -k1 = Tx.read.next(x)
+  -k2 = Tx.read.fees(x, from)
+  -k3 = Tx.read.work(x, from, next)
+  -k4 = Tx.read.size(x, from, next, fees)
+  -k5 = Tx.read.salt(x, from, next, fees, work)
+  -k6 = Tx.read.many(x, from, next, fees, work, size)
+  -k7 = Tx.read.body(x, from, next, fees, work, size, salt)
+  -k8 = Tx.read.link(x, from, next, fees, work, size, salt)
+  -k9 = Tx.read.bad(x, from, next, fees, work, size, salt, body)
   fits =>
     d = Tx.push_parts(
       bytes.BNil{},
@@ -3263,7 +3450,7 @@ def laws.tx_read(from, next, fees, work, size, salt, body, link, rest, name):
     )
     e = Reader.take_many_size(body, l)(fits)
     g = Reader.hashes_push(32n, link, rest)
-    %d : {tx.Tx.read()(bytes.Left{_}) == y : T}
+    %d : {k0(bytes.Left{_}) == y : T}
     %Read.hash_bind(R, k1, from, n) : {_ == y : T}
     %Read.hash_bind(R, k2, next, f) : {_ == y : T}
     %Read.u64_bind(R, k3, fees, w) : {_ == y : T}
@@ -3273,10 +3460,15 @@ def laws.tx_read(from, next, fees, work, size, salt, body, link, rest, name):
     %Read.u64_bind(R, k7, many, b) : {_ == y : T}
     %Read.bind_back(B, R, rb, k8, o(b), body, o(l), e) : {_ == y : T}
     %Read.bind_back(V, R, rl, k9, o(l), link, o(rest), g) : {_ == y : T}
+    %Tx.take_push(
+      tx.Tx{from, next, fees, work, size, salt, body, sign.Sign{link}, name},
+      rest
+    ) : {(Some{to(hash.Hash.of(_))}, bytes.Left{rest}) == y : T}
     {==}
 
 # The Tx that a reading of these fields gives: with its name.
 def Tx.read_of(
+  data: bytes.Bytes,
   a: hash.Hash,
   b: hash.Hash,
   c: word.U64,
@@ -3287,7 +3479,7 @@ def Tx.read_of(
   v: word.Vec(hash.Hash, 32n)
 ) -> tx.Tx:
   z = hash.Hash.zero()
-  tx.Tx.named(tx.Tx{a, b, c, d, i, j, o, sign.Sign{v}, z})
+  tx.Tx.read.name(tx.Tx{a, b, c, d, i, j, o, sign.Sign{v}, z}, data)
 
 # The body of a Tx.
 def Tx.body(t: tx.Tx) -> bytes.Bytes:
@@ -3299,6 +3491,7 @@ def Tx.body(t: tx.Tx) -> bytes.Bytes:
 # `rest`, and the Tx of the fields read, with its name, is t.
 def Tx.bad_one(
   r: bytes.Reader,
+  -data: bytes.Bytes,
   -a: hash.Hash,
   -b: hash.Hash,
   -c: word.U64,
@@ -3312,13 +3505,13 @@ def Tx.bad_one(
   -R: Type
 ) -> (
   {
-    Tx.read.bad(a, b, c, d, i, j, o, v)(r)
+    Tx.read.bad(data, a, b, c, d, i, j, o, v)(r)
     == (Some{t}, bytes.Left{rest})
     : (Tx.Got() & bytes.Reader)
   } ->
   (
     {r == bytes.Left{rest} : bytes.Reader} ->
-    {Tx.read_of(a, b, c, d, i, j, o, v) == t : tx.Tx} ->
+    {Tx.read_of(data, a, b, c, d, i, j, o, v) == t : tx.Tx} ->
     {Tx.body(t) == o : bytes.Bytes} ->
     R
   ) ->
@@ -3335,13 +3528,13 @@ def Tx.bad_one(
       e => k => Pair.same(G, Q, x, p, y, q, R)(e)(
         f => g => Empty.absurd(R, Reader.clash(rest, g))
       )
-    case bytes.Left{data}:
+    case bytes.Left{left}:
       -G = Tx.Got()
       -Q = bytes.Reader
-      -u = Tx.read_of(a, b, c, d, i, j, o, v)
+      -u = Tx.read_of(data, a, b, c, d, i, j, o, v)
       -x = {Some{u} : G}
       -y = {Some{t} : G}
-      -p = {bytes.Left{data} : Q}
+      -p = {bytes.Left{left} : Q}
       -q = {bytes.Left{rest} : Q}
       -X = tx.Tx
       -of = {m => Maybe.default(&2, X, m, t) : G -> X}
@@ -3394,7 +3587,7 @@ def laws.tx_one(
     a => hash.Reader.hash(),
     a => b => bytes.Reader.u64,
     a => b => c => bytes.Reader.u64,
-    Tx.read.size,
+    Tx.read.size(data),
     bytes.Left{data},
     y,
     G
@@ -3410,7 +3603,7 @@ def laws.tx_one(
       i => bytes.Reader.u64,
       i => j => bytes.Reader.u64,
       i => j => m => r => bytes.Reader.take_many(r, m),
-      i => j => m => o => Tx.read.link(a, b, c, d, i, j, o),
+      i => j => m => o => Tx.read.link(data, a, b, c, d, i, j, o),
       p4,
       y,
       G
@@ -3420,13 +3613,13 @@ def laws.tx_one(
         V,
         R,
         sign.Reader.hashes(32n),
-        Tx.read.bad(a, b, c, d, i, j, o),
+        Tx.read.bad(data, a, b, c, d, i, j, o),
         p8,
         y,
         G
       )(g)(
         +v => +p9 => e9 => g =>
-          Tx.bad_one(p9, a, b, c, d, i, j, o, v, t, rest, G)(g)(
+          Tx.bad_one(p9, data, a, b, c, d, i, j, o, v, t, rest, G)(g)(
             w => te => bo =>
               -z9 = ps(hs(v), rest)
               -z8 = ps(o, z9)
@@ -3454,68 +3647,6 @@ def laws.tx_one(
                 rest
               ) : {data == _ : B}
               Reader.left_same(data, ps(hh(a), z2), l)
-          )
-      )
-    )
-  )
-
-def laws.tx_named(data, t, rest):
-  -H = hash.Hash
-  -N = word.U64
-  -B = bytes.Bytes
-  -Q = bytes.Reader
-  -V = word.Vec(hash.Hash, 32n)
-  -R = Tx.Got()
-  -T = R & Q
-  -y = {(Some{t}, bytes.Left{rest}) : T}
-  -name = {x => hash.Hash.of(tx.Tx.push(bytes.BNil{}, x)) : tx.Tx -> H}
-  -G = {tx.Tx.hash(t) == name(t) : H}
-  read => Read.bind_four(
-    H,
-    H,
-    N,
-    N,
-    R,
-    hash.Reader.hash(),
-    a => hash.Reader.hash(),
-    a => b => bytes.Reader.u64,
-    a => b => c => bytes.Reader.u64,
-    Tx.read.size,
-    bytes.Left{data},
-    y,
-    G
-  )(read)(
-    a => p1 => e1 => b => p2 => e2 => c => p3 => e3 => d => p4 => e4 =>
-    g => Read.bind_four(
-      N,
-      N,
-      N,
-      B,
-      R,
-      bytes.Reader.u64,
-      i => bytes.Reader.u64,
-      i => j => bytes.Reader.u64,
-      i => j => m => r => bytes.Reader.take_many(r, m),
-      i => j => m => o => Tx.read.link(a, b, c, d, i, j, o),
-      p4,
-      y,
-      G
-    )(g)(
-      i => q => e5 => j => p6 => e6 => m => p7 => e7 => o => p8 => e8 =>
-      g => Read.bind_one(
-        V,
-        R,
-        sign.Reader.hashes(32n),
-        Tx.read.bad(a, b, c, d, i, j, o),
-        p8,
-        y,
-        G
-      )(g)(
-        v => p9 => e9 => g =>
-          Tx.bad_one(p9, a, b, c, d, i, j, o, v, t, rest, G)(g)(
-            w => te => bo =>
-              %te : {tx.Tx.hash(_) == name(_) : H}
-              {==}
           )
       )
     )
@@ -25032,6 +25163,171 @@ def U32.add.assoc(a: U32, b: U32, c: U32) -> {
         l,
         r,
         Word.sum3(32n, x, y, z, False{}, False{}, False{})
+      )
+
+# The name of a Tx read
+# ---------------------
+
+def Reader.many_fits.if(
+  h: Bool,
+  r: bytes.Reader,
+  +lo: U32,
+  -b: bytes.Bytes,
+  -s: bytes.Reader,
+  -rest: bytes.Bytes
+) -> (
+  {
+    bytes.Reader.take_many.if(r, U32.to_nat(lo), h)
+    == (b, s)
+    : (bytes.Bytes & bytes.Reader)
+  } ->
+  {s == bytes.Left{rest} : bytes.Reader} ->
+  {U32.to_nat(U32.from_nat(bytes.Bytes.size(b))) == bytes.Bytes.size(b) : Nat}
+):
+  match h:
+    case False{}:
+      -B = bytes.Bytes
+      -Q = bytes.Reader
+      -n = bytes.Bytes.size(b)
+      -G = {U32.to_nat(U32.from_nat(n)) == n : Nat}
+      -x = {bytes.BNil{} : B}
+      -o = {bytes.Over{} : Q}
+      -l = {bytes.Left{rest} : Q}
+      e => f => Pair.same(B, Q, x, o, b, s, G)(e)(
+        i => j =>
+          Empty.absurd(G, Reader.clash(rest, Equal.trans(Q, o, s, l, j, f)))
+      )
+    case True{}:
+      -N = Nat
+      -n = bytes.Bytes.size(b)
+      +m = U32.to_nat(lo)
+      -G = {U32.to_nat(U32.from_nat(n)) == n : N}
+      e => f => Reader.take_one(m, r, b, s, rest, G)(e)(f)(
+        x => y =>
+          %Equal.sym(N, n, m, y) : {U32.to_nat(U32.from_nat(_)) == _ : N}
+          U32.back(m, lo, Nat.le_refl(m))
+      )
+
+# Bytes that were taken by their size as a number that was read are under
+# 2^32: their size is the number that its U32 holds.
+def Reader.many_fits(
+  s: bytes.Reader,
+  many: word.U64,
+  -b: bytes.Bytes,
+  -q: bytes.Reader,
+  -rest: bytes.Bytes
+) -> (
+  {bytes.Reader.take_many(s, many) == (b, q) : (bytes.Bytes & bytes.Reader)} ->
+  {q == bytes.Left{rest} : bytes.Reader} ->
+  {U32.to_nat(U32.from_nat(bytes.Bytes.size(b))) == bytes.Bytes.size(b) : Nat}
+):
+  match many:
+    case word.U64{lo, hi}:
+      Reader.many_fits.if(U32.is_eq(hi, 0), s, lo, b, q, rest)
+
+def laws.tx_named(data, t, rest):
+  match t:
+    case tx.Tx{from, next, fees, work, size, salt, body, sign.Sign{link}, name}:
+      -H = hash.Hash
+      -N = word.U64
+      -B = bytes.Bytes
+      -Q = bytes.Reader
+      -V = word.Vec(hash.Hash, 32n)
+      -R = Tx.Got()
+      -T = R & Q
+      -ps = bytes.Bytes.push
+      -hs = {x => sign.Bytes.push_hashes(32n, bytes.BNil{}, x) : V -> B}
+      +s = {sign.Sign{link} : sign.Sign}
+      +t = {tx.Tx{from, next, fees, work, size, salt, body, s, name} : tx.Tx}
+      -y = {(Some{t}, bytes.Left{rest}) : T}
+      +x = tx.Tx.push(bytes.BNil{}, t)
+      -took = bytes.Bytes.take(tx.Tx.bytes(t), ps(x, rest))
+      -take = {x => bytes.Bytes.take(tx.Tx.bytes(t), x) : B -> B}
+      -G = {name == hash.Hash.of(x) : H}
+      -fit = {
+        x => {
+          U32.to_nat(U32.from_nat(bytes.Bytes.size(x))) == bytes.Bytes.size(x)
+          : Nat
+        } : B -> Type
+      }
+      read => Equal.twice(T, tx.Tx.read()(bytes.Left{data}), y, G, read)(
+        read => again => Read.bind_four(
+          H,
+          H,
+          N,
+          N,
+          R,
+          hash.Reader.hash(),
+          a => hash.Reader.hash(),
+          a => b => bytes.Reader.u64,
+          a => b => c => bytes.Reader.u64,
+          Tx.read.size(data),
+          bytes.Left{data},
+          y,
+          G
+        )(read)(
+          a => p1 => e1 => b => p2 => e2 => c => p3 => e3 => d => p4 => e4 =>
+          g => Read.bind_four(
+            N,
+            N,
+            N,
+            B,
+            R,
+            bytes.Reader.u64,
+            i => bytes.Reader.u64,
+            i => j => bytes.Reader.u64,
+            i => j => m => r => bytes.Reader.take_many(r, m),
+            i => j => m => o => Tx.read.link(data, a, b, c, d, i, j, o),
+            p4,
+            y,
+            G
+          )(g)(
+            i => q => e5 => j => p6 => e6 => +m => +p7 => e7 => +o => +p8 =>
+            e8 => g => Read.bind_one(
+              V,
+              R,
+              sign.Reader.hashes(32n),
+              Tx.read.bad(data, a, b, c, d, i, j, o),
+              p8,
+              y,
+              G
+            )(g)(
+              +v => +p9 => e9 => g =>
+                Tx.bad_one(p9, data, a, b, c, d, i, j, o, v, t, rest, G)(g)(
+                  w => te => bo =>
+                    l = Reader.hashes_one(32n, p8, v, p9, rest)(e9)(w)
+                    -z9 = ps(hs(v), rest)
+                    fits = Reader.many_fits(p7, m, o, p8, z9)(e8)(l)
+                    one = laws.tx_one(
+                      data,
+                      from,
+                      next,
+                      fees,
+                      work,
+                      size,
+                      salt,
+                      body,
+                      link,
+                      rest,
+                      name
+                    )(again)((
+                      %Equal.sym(B, body, o, bo) : fit(_)
+                      fits
+                    ))
+                    %Equal.sym(B, x, took, Tx.take_push(t, rest)) : {
+                      name == hash.Hash.of(_) : H
+                    }
+                    %one : {name == hash.Hash.of(take(_)) : H}
+                    %te : {
+                      tx.Tx.hash(_)
+                      == hash.Hash.of(bytes.Bytes.take(tx.Tx.bytes(_), data))
+                      : H
+                    }
+                    {==}
+                )
+            )
+          )
+        )
       )
 
 # The order of the numbers
