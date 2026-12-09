@@ -1212,6 +1212,53 @@ law chain_lays:
   -key: hash.Hash = chain.Chain.key(after, place, i)
   (took -> apart -> there -> {key == opens : hash.Hash})
 
+# The key that the chain gives a Tx: when Chain.add takes a block (it
+# says Took) and the Tx i of that block is t, Txns.apply, at t with the
+# index i on the chain that the add leaves, is its own step (Tx.apply,
+# Txns.apply.go, then the Txs after t at i + 1) with the key that the
+# signature of t opens to, whatever Txs come after t and whatever state
+# comes before. `apart` is chain_lays' premise. It is said of the chain
+# as Chain.add leaves it. Not said here: the chain inside Chain.add, when
+# its lead applies the block; a later block; a chain read from a file;
+# that the block read back is the one given.
+law apply_opens:
+  for +net: tx.Net
+  for +c: chain.Chain
+  for +data: bytes.Bytes
+  for +want: Bool
+  for +now: word.U64
+  for +i: Nat
+  for +t: tx.Tx
+  for +rest: List<&2, tx.Tx>
+  for +high: word.U64
+  for +book: vm.Vm
+  for +root: state.Tree
+  for +sum: word.U64
+  for +spent: word.U64
+  for +whys: List<&2, String>
+  -A: Type = chain.After
+  -M: Type = Maybe<&2, chain.After>
+  -end: word.U64 = chain.Chain.end(c)
+  -past: word.U64 = word.U64.from_nat(Nat.add(8n, bytes.Bytes.size(data)))
+  -added: chain.Chain & chain.Took = chain.Chain.add(net, c, data, want, now)
+  -after: chain.Chain = Pair.fst(chain.Chain, chain.Took, added)
+  -said: chain.Took = Pair.snd(chain.Chain, chain.Took, added)
+  -place: U32 = chain.Chain.size(c)
+  -took: Type = {said == chain.Took{} : chain.Took}
+  -keys: U32 = word.U64.lo(word.U64.add(end, past))
+  -apart: Type = {keys == word.U64.lo(end) : U32} -> Empty
+  -txns: List<&2, tx.Tx> = chain.Block.txns(chain.Chain.block(after, place))
+  -there: Type = {List.get(&2, tx.Tx, txns, i) == Some{t} : Maybe<&2, tx.Tx>}
+  -opens: hash.Hash = sign.Sign.open(chain.Tx.sign(t), tx.Tx.digest(net, t))
+  -d: A = chain.After{book, root, sum, spent, whys}
+  -does: M = chain.Txns.apply(t <> rest, after, place, i, net, high, d)
+  -land: Result<&2, &2, String, exec.Land> =
+    exec.Tx.apply(net, book, root, t, opens, high)
+  -went: M = chain.Txns.apply.go(d, tx.Tx.fees(t), tx.Tx.work(t), land)
+  -next: A -> M = d => chain.Txns.apply(rest, after, place, 1n+i, net, high, d)
+  -step: M = Maybe.bind(&2, chain.After, chain.After, went, next)
+  (took -> apart -> there -> {does == step : M})
+
 # Net
 # ---
 #

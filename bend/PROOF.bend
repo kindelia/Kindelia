@@ -77008,6 +77008,77 @@ def laws.chain_lays(net, c, data, want, now, i, t):
           Equal.trans(H, key, File.key(x, m, i), opens, same, laid)
       )
 
+# Txns.apply at a Tx gives Tx.apply the key that the chain reads for it:
+# with that key named `k`, it is its own step with `k`.
+def Txns.apply_key(
+  -t: tx.Tx,
+  -rest: List<&2, tx.Tx>,
+  -c: chain.Chain,
+  -place: U32,
+  -i: Nat,
+  -net: tx.Net,
+  -high: word.U64,
+  -book: vm.Vm,
+  -root: state.Tree,
+  -sum: word.U64,
+  -spent: word.U64,
+  -whys: List<&2, String>,
+  -k: hash.Hash,
+  e: {chain.Chain.key(c, place, i) == k : hash.Hash}
+) -> {
+  chain.Txns.apply(
+    t <> rest, c, place, i, net, high,
+    chain.After{book, root, sum, spent, whys}
+  )
+  == Maybe.bind(
+    &2,
+    chain.After,
+    chain.After,
+    chain.Txns.apply.go(
+      chain.After{book, root, sum, spent, whys},
+      tx.Tx.fees(t),
+      tx.Tx.work(t),
+      exec.Tx.apply(net, book, root, t, k, high)
+    ),
+    d => chain.Txns.apply(rest, c, place, 1n+i, net, high, d)
+  )
+  : Maybe<&2, chain.After>
+}:
+  -A = chain.After
+  -M = Maybe<&2, chain.After>
+  -d = {chain.After{book, root, sum, spent, whys} : A}
+  -f = {
+    k => Maybe.bind(
+      &2,
+      A,
+      A,
+      chain.Txns.apply.go(
+        d, tx.Tx.fees(t), tx.Tx.work(t),
+        exec.Tx.apply(net, book, root, t, k, high)
+      ),
+      d => chain.Txns.apply(rest, c, place, 1n+i, net, high, d)
+    )
+    : hash.Hash -> M
+  }
+  Equal.cong(hash.Hash, M, f, chain.Chain.key(c, place, i), k, e)
+
+# When Chain.add takes a block, the key that the chain reads for its Tx i
+# is what the signature of the Tx i opens to (chain_lays), and that key is
+# the one that Txns.apply gives Tx.apply (Txns.apply_key).
+def laws.apply_opens(
+  net, c, data, want, now, i, t, rest, high, book, root, sum, spent, whys
+):
+  -C = chain.Chain
+  -T = chain.Took
+  -after = Pair.fst(C, T, chain.Chain.add(net, c, data, want, now))
+  -opens = sign.Sign.open(chain.Tx.sign(t), tx.Tx.digest(net, t))
+  took => apart => there => Txns.apply_key(
+    t, rest, after, chain.Chain.size(c), i, net, high, book, root, sum, spent,
+    whys, opens, laws.chain_lays(net, c, data, want, now, i, t)(took)(apart)(
+      there
+    )
+  )
+
 def Chain.add.file_right(
   p: chain.Chain & U32,
   +net: tx.Net,
