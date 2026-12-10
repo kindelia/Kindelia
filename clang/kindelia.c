@@ -428,14 +428,24 @@ static Hash wallet_read(const char* path) {
   LEVEL = (u32)strtoull(wallet_field(info, "level", 0), NULL, 10);
   if (!f) {
     FILE* random = fopen("/dev/urandom", "rb");
-    f = fopen(path, "w");
+    int   fd     = open(path, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    f = fd >= 0 ? fdopen(fd, "w") : NULL;
     if (!random || !f || fread(secret.byte, 1, 32, random) != 32) {
+      if (f) {
+        fclose(f);
+      } else if (fd >= 0) {
+        close(fd);
+      }
+      if (fd >= 0) {
+        unlink(path);
+      }
       die("cannot make %s", path);
     }
     fclose(random);
-    fprintf(f, "%s\n", hash_text(secret));
-    fclose(f);
-    chmod(path, 0600);
+    if (fprintf(f, "%s\n", hash_text(secret)) < 0 || fclose(f)) {
+      unlink(path);
+      die("cannot make %s", path);
+    }
     return secret;
   }
   if (!fgets(hex, sizeof hex, f) || !hash_read(hex, &secret)) {
