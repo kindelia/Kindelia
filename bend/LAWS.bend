@@ -1259,6 +1259,59 @@ law apply_opens:
   -step: M = Maybe.bind(&2, chain.After, chain.After, went, next)
   (took -> apart -> there -> {does == step : M})
 
+# The key that the chain gives a Tx, said of any chain (beside
+# apply_opens, which is of the chain that Chain.add leaves): on any chain
+# that reads, where the block of a place lies, bytes that read as a
+# block, and after them the keys written of that block's Txs (Txns.keys:
+# the two records are those that Chain.add.file lays), when the Tx i of
+# the block at that place is t, Txns.apply, at t with the index i, is its
+# own step (Tx.apply, Txns.apply.go, then the Txs after t at i + 1) with
+# the key that the signature of t opens to, whatever Txs come after t and
+# whatever state comes before. Not said here: that the chain on which the
+# lead of Chain.add applies a block is such a chain (the best block
+# named, the stand and the walk keep the two records: lemmas and reading,
+# not a law), nor that Chain.apply starts at the index 0; that a later
+# block leaves the keys record (the file's end moved past the block alone
+# lets the next block's bytes go over it); the keys record of a chain
+# read from a file; that the two records are two (chain_lays' `apart`);
+# that the best block named keeps the file's map; that add.file lays the
+# block's bytes.
+law apply_reads:
+  for +net: tx.Net
+  for +c: chain.Chain
+  for +place: U32
+  for +data: bytes.Bytes
+  for +b: block.Block
+  for +i: Nat
+  for +t: tx.Tx
+  for +rest: List<&2, tx.Tx>
+  for +high: word.U64
+  for +book: vm.Vm
+  for +root: state.Tree
+  for +sum: word.U64
+  for +spent: word.U64
+  for +whys: List<&2, String>
+  -A: Type = chain.After
+  -M: Type = Maybe<&2, chain.After>
+  -lies: word.U64 = chain.Link.lies(chain.Chain.link(c, place))
+  -past: word.U64 = word.U64.from_nat(Nat.add(8n, bytes.Bytes.size(data)))
+  -laid: bytes.Bytes = chain.Txns.keys(chain.Block.txns(b), net, bytes.BNil{})
+  -after: bytes.Bytes = chain.Chain.bytes(c, word.U64.add(lies, past))
+  -held: Type = {chain.Chain.bytes(c, lies) == data : bytes.Bytes}
+  -kept: Type = {after == laid : bytes.Bytes}
+  -read: Type = {block.Block.read(data) == Some{b} : Maybe<&2, block.Block>}
+  -txns: List<&2, tx.Tx> = chain.Block.txns(chain.Chain.block(c, place))
+  -there: Type = {List.get(&2, tx.Tx, txns, i) == Some{t} : Maybe<&2, tx.Tx>}
+  -opens: hash.Hash = sign.Sign.open(chain.Tx.sign(t), tx.Tx.digest(net, t))
+  -d: A = chain.After{book, root, sum, spent, whys}
+  -does: M = chain.Txns.apply(t <> rest, c, place, i, net, high, d)
+  -land: Result<&2, &2, String, exec.Land> =
+    exec.Tx.apply(net, book, root, t, opens, high)
+  -went: M = chain.Txns.apply.go(d, tx.Tx.fees(t), tx.Tx.work(t), land)
+  -next: A -> M = d => chain.Txns.apply(rest, c, place, 1n+i, net, high, d)
+  -step: M = Maybe.bind(&2, chain.After, chain.After, went, next)
+  (held -> kept -> read -> there -> {does == step : M})
+
 # Net
 # ---
 #

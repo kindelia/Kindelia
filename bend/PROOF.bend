@@ -77320,6 +77320,22 @@ def laws.apply_opens(
     )
   )
 
+# On a chain that holds a block's bytes where a place lies and, after
+# them, the keys written of its Txs, the key read for the Tx i is what
+# its signature opens to (Chain.key_opens), and that key is the one that
+# Txns.apply gives Tx.apply (Txns.apply_key).
+def laws.apply_reads(
+  net, c, place, data, b, i, t, rest, high, book, root, sum, spent, whys
+):
+  -lies = chain.Link.lies(chain.Chain.link(c, place))
+  -opens = sign.Sign.open(chain.Tx.sign(t), tx.Tx.digest(net, t))
+  held => kept => read => there => Txns.apply_key(
+    t, rest, c, place, i, net, high, book, root, sum, spent, whys, opens,
+    Chain.key_opens(
+      c, place, net, lies, data, b, i, t, {==}, held, kept, read, there
+    )
+  )
+
 def Chain.add.file_right(
   p: chain.Chain & U32,
   +net: tx.Net,
