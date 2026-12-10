@@ -50,6 +50,18 @@ law hash_read:
   -result: hash.Hash & bytes.Reader = (h, bytes.Left{rest})
   {hash.Reader.hash()(reader) == result : hash.Hash & bytes.Reader}
 
+# A hash hashed again is the hash of its 32 bytes: Hash.again, which takes
+# the state straight from the hash's four numbers, is Hash.of of the bytes
+# that the hash is pushed as. Else Hash.again could give the hash back:
+# each link of a signature would be its own top, the signature would open
+# to its key against any digest, and a Tx carrying the signature of another
+# Tx of its account would land. Not said here: that Hash.of is SHA3-256,
+# nor that a hash cannot be undone.
+law again_hashes:
+  for +h: hash.Hash
+  -pushed: bytes.Bytes = hash.Bytes.push_hash(bytes.BNil{}, h)
+  {hash.Hash.again(h) == hash.Hash.of(pushed) : hash.Hash}
+
 # Sign
 # ----
 

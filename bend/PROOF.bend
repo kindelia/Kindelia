@@ -3123,10 +3123,7 @@ def Hash.again.with.is(-out: Array<U32> -> hash.Hash, h: hash.Hash) -> {
 
 # The hash of a hash's 32 bytes, taken straight from its numbers, is
 # the hash of those bytes: the same ending of the same state.
-def Hash.again.is(h: hash.Hash) -> {
-  hash.Hash.again(h) == hash.Hash.of(hash.Bytes.push_hash(bytes.BNil{}, h)) :
-  hash.Hash
-}:
+def laws.again_hashes(h):
   Hash.again.with.is(a => hash.Hash.out(a), h)
 
 def Hash.chain_add(a: Nat, -b: Nat, -x: hash.Hash) -> {
