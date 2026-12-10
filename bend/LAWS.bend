@@ -1270,7 +1270,8 @@ law apply_opens:
 # whatever state comes before. Not said here: that the chain on which the
 # lead of Chain.add applies a block is such a chain (the best block
 # named, the stand and the walk keep the two records: lemmas and reading,
-# not a law), nor that Chain.apply starts at the index 0; that a later
+# not a law), nor that Chain.apply starts at the index 0, at the block's
+# own place, with that block's Txs (apply_signed); that a later
 # block leaves the keys record (the file's end moved past the block alone
 # lets the next block's bytes go over it); the keys record of a chain
 # read from a file; that the two records are two (chain_lays' `apart`);
@@ -1311,6 +1312,75 @@ law apply_reads:
   -next: A -> M = d => chain.Txns.apply(rest, c, place, 1n+i, net, high, d)
   -step: M = Maybe.bind(&2, chain.After, chain.After, went, next)
   (held -> kept -> read -> there -> {does == step : M})
+
+# What a block's Txs leave when each is applied, in order, with the key
+# that its signature opens to: Txns.apply's own steps (Tx.apply,
+# Txns.apply.go, then the Txs after), with that key where Txns.apply has
+# the key that the chain reads for the Tx.
+def Laws.signed(
+  txns: List<&2, tx.Tx>, +net: tx.Net, +high: word.U64, d: chain.After
+) -> Maybe<&2, chain.After>:
+  match txns d:
+    case Nil{} d:
+      Some{d}
+    case +t <> txns chain.After{+book, +root, sum, spent, whys}:
+      opens = sign.Sign.open(chain.Tx.sign(t), tx.Tx.digest(net, t))
+      land = exec.Tx.apply(net, book, root, t, opens, high)
+      d = {chain.After{book, root, sum, spent, whys} : chain.After}
+      do Maybe<&2, chain.After>:
+        d : chain.After <- chain.Txns.apply.go(
+          d, tx.Tx.fees(t), tx.Tx.work(t), land
+        )
+        Laws.signed(txns, net, high, d)
+
+# A block applied, said of any chain (apply_reads' chain): on any chain
+# that reads, where the block of a place lies, bytes that read as a block
+# b, and after them the keys written of b's Txs, Chain.apply at that
+# place is Chain.apply.go, at that place, of b and of what b's Txs leave
+# when applied in order from the first, each with the key that its
+# signature opens to (Laws.signed), from the state that the chain stands
+# on, with no fees yet and the work spent up to the block before; a block
+# that this refuses is refused. Not said here: that the chain on which
+# the lead of Chain.add applies a block is such a chain (the best block
+# named, the stand and the walk keep the two records: lemmas and reading,
+# not a law); that the state the chain stands on is the one that the
+# block before left (the walk stands back at a kept block and applies in
+# order: under no law); that the walk applies each place of its path;
+# what Chain.apply.go does with what the Txs leave (the reward and the
+# fees: chain_right, chain_pays); that a later block leaves the keys
+# record; the keys record of a chain read from a file; that the two
+# records are two (chain_lays' `apart`); that a Tx landed or was refused
+# (tx_signed is of one Tx.apply).
+law apply_signed:
+  for +net: tx.Net
+  for +c: chain.Chain
+  for +place: U32
+  for +data: bytes.Bytes
+  for +b: block.Block
+  -lies: word.U64 = chain.Link.lies(chain.Chain.link(c, place))
+  -past: word.U64 = word.U64.from_nat(Nat.add(8n, bytes.Bytes.size(data)))
+  -laid: bytes.Bytes = chain.Txns.keys(chain.Block.txns(b), net, bytes.BNil{})
+  -after: bytes.Bytes = chain.Chain.bytes(c, word.U64.add(lies, past))
+  -held: Type = {chain.Chain.bytes(c, lies) == data : bytes.Bytes}
+  -kept: Type = {after == laid : bytes.Bytes}
+  -read: Type = {block.Block.read(data) == Some{b} : Maybe<&2, block.Block>}
+  -own: chain.Link = chain.Chain.link(c, place)
+  -parent: chain.Link = chain.Chain.link(c, chain.Link.prev(own))
+  -l: chain.Link = chain.Link.hold(own, chain.Link.since(parent))
+  -high: word.U64 = chain.Link.high(l)
+  -first: chain.After = chain.After{
+    chain.Chain.book(c),
+    chain.Chain.state(c),
+    word.U64.zero(),
+    chain.Link.spent(parent),
+    Nil{}
+  }
+  -signed: Maybe<&2, chain.After> =
+    Laws.signed(chain.Block.txns(b), net, high, first)
+  -R: Type = chain.Chain & Bool
+  -does: R = chain.Chain.apply(net, c, place)
+  -goes: R = chain.Chain.apply.go(c, place, l, b, signed)
+  (held -> kept -> read -> {does == goes : R})
 
 # Net
 # ---
@@ -1572,10 +1642,11 @@ law tx_counts:
   -given: N = Pair.fst(N, Bool, node.Node.tx(n, data, from))
   (Laws.fresh(n) -> Laws.fresh(given))
 
-# The block being built after a tick is not marked as old: a tick that
-# finds it marked builds it again (Node.fill, which starts the block with
-# no mark), and one that does not leaves the mark as it was. That the Tx
-# that marked the block is in the one built again is not said here.
+# The block being built after a tick is not marked as old. Not said
+# here: that a tick which finds it marked builds it again (the mark is
+# cleared before any build: a tick that only clears it keeps this law);
+# that the Tx that marked the block is in the next block built; which Txs
+# or which parent that block has; the bytes handed to the miners.
 law tick_fills:
   for +n: node.Node
   -d: node.Draft = node.Node.get.draft(node.Node.tick(n))

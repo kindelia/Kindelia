@@ -77336,6 +77336,311 @@ def laws.apply_reads(
     )
   )
 
+# Two steps that agree on every state agree after any first step.
+def Maybe.bind.same(
+  -A: Data,
+  -B: Data,
+  m: Maybe<&2, A>,
+  -f: A -> Maybe<&2, B>,
+  -g: A -> Maybe<&2, B>,
+  h: @x: A -> {f(x) == g(x) : Maybe<&2, B>}
+) -> {
+  Maybe.bind(&2, A, B, m, f) == Maybe.bind(&2, A, B, m, g) : Maybe<&2, B>
+}:
+  match m:
+    case None{}:
+      {==}
+    case Some{x}:
+      h(x)
+
+# The item n of a list is the first of the list with n dropped; a list
+# with none dropped is itself; with one more dropped it is the tail.
+def List.get_drop(-A: Data, xs: List<&2, A>, n: Nat) -> {
+  List.get(&2, A, xs, n) == List.head(&2, A, List.drop(&2, A, xs, n))
+  : Maybe<&2, A>
+}:
+  match xs n:
+    case Nil{} n:
+      {==}
+    case h <> t 0n:
+      {==}
+    case h <> t 1n+p:
+      List.get_drop(A, t, p)
+
+def List.drop_zero(-A: Data, xs: List<&2, A>) -> {
+  List.drop(&2, A, xs, 0n) == xs : List<&2, A>
+}:
+  match xs:
+    case Nil{}:
+      {==}
+    case h <> t:
+      {==}
+
+def List.drop_tail(-A: Data, xs: List<&2, A>, n: Nat) -> {
+  List.drop(&2, A, xs, 1n+n) == List.tail(&2, A, List.drop(&2, A, xs, n))
+  : List<&2, A>
+}:
+  match xs n:
+    case Nil{} n:
+      {==}
+    case h <> t 0n:
+      List.drop_zero(A, t)
+    case h <> t 1n+p:
+      List.drop_tail(A, t, p)
+
+# The block of a place is the block that the bytes held where it lies
+# read as.
+def Chain.block_read(
+  -c: chain.Chain,
+  -place: U32,
+  -data: bytes.Bytes,
+  -b: block.Block,
+  held: {
+    chain.Chain.bytes(c, chain.Link.lies(chain.Chain.link(c, place))) == data
+    : bytes.Bytes
+  },
+  read: {block.Block.read(data) == Some{b} : Maybe<&2, block.Block>}
+) -> {chain.Chain.block(c, place) == b : block.Block}:
+  -B = bytes.Bytes
+  -K = block.Block
+  -M = Maybe<&2, block.Block>
+  -blk = {m => Maybe.default(&2, K, m, chain.Block.none()) : M -> K}
+  -v = {d => blk(block.Block.read(d)) : B -> K}
+  -D = chain.Chain.bytes(c, chain.Link.lies(chain.Chain.link(c, place)))
+  r = Equal.cong(B, K, v, D, data, held)
+  q = Equal.cong(M, K, blk, block.Block.read(data), Some{b}, read)
+  Equal.trans(K, chain.Chain.block(c, place), v(data), b, r, q)
+
+# Chain.apply is Chain.apply.go of what Txns.apply leaves of the Txs of
+# the block at the place, on that chain, at that place, from the index 0,
+# from the state that the chain stands on.
+def Chain.apply.is(-net: tx.Net, c: chain.Chain, -place: U32) -> {
+  chain.Chain.apply(net, c, place)
+  == chain.Chain.apply.go(
+    c,
+    place,
+    chain.Link.hold(
+      chain.Chain.link(c, place),
+      chain.Link.since(
+        chain.Chain.link(c, chain.Link.prev(chain.Chain.link(c, place)))
+      )
+    ),
+    chain.Chain.block(c, place),
+    chain.Txns.apply(
+      chain.Block.txns(chain.Chain.block(c, place)),
+      c,
+      place,
+      0n,
+      net,
+      chain.Link.high(
+        chain.Link.hold(
+          chain.Chain.link(c, place),
+          chain.Link.since(
+            chain.Chain.link(c, chain.Link.prev(chain.Chain.link(c, place)))
+          )
+        )
+      ),
+      chain.After{
+        chain.Chain.book(c),
+        chain.Chain.state(c),
+        word.U64.zero(),
+        chain.Link.spent(
+          chain.Chain.link(c, chain.Link.prev(chain.Chain.link(c, place)))
+        ),
+        Nil{}
+      }
+    )
+  )
+  : chain.Chain & Bool
+}:
+  match c:
+    case chain.Chain{
+      links, size, index, line, best, at, ahead, root, book, origin, near,
+      map, end
+    }:
+      {==}
+
+# On a chain that reads a block's two records where a place lies,
+# Txns.apply over the Txs of the block at that place from the index i on
+# is Laws.signed over them: at each Tx the key read is what its signature
+# opens to (Chain.key_opens), and that key is the one that Txns.apply
+# gives Tx.apply (Txns.apply_key).
+def Txns.apply_signed(
+  rest: List<&2, tx.Tx>,
+  +c: chain.Chain,
+  +place: U32,
+  +i: Nat,
+  +net: tx.Net,
+  +high: word.U64,
+  d: chain.After,
+  -data: bytes.Bytes,
+  +b: block.Block,
+  held: {
+    chain.Chain.bytes(c, chain.Link.lies(chain.Chain.link(c, place))) == data
+    : bytes.Bytes
+  },
+  kept: {
+    chain.Chain.bytes(
+      c,
+      word.U64.add(
+        chain.Link.lies(chain.Chain.link(c, place)),
+        word.U64.from_nat(Nat.add(8n, bytes.Bytes.size(data)))
+      )
+    )
+    == chain.Txns.keys(chain.Block.txns(b), net, bytes.BNil{})
+    : bytes.Bytes
+  },
+  read: {block.Block.read(data) == Some{b} : Maybe<&2, block.Block>}
+) -> (
+  {
+    List.drop(
+      &2, tx.Tx, chain.Block.txns(chain.Chain.block(c, place)), i
+    )
+    == rest
+    : List<&2, tx.Tx>
+  } ->
+  {
+    chain.Txns.apply(rest, c, place, i, net, high, d)
+    == laws.Laws.signed(rest, net, high, d)
+    : Maybe<&2, chain.After>
+  }
+):
+  match rest d:
+    case Nil{} chain.After{book, root, sum, spent, whys}:
+      from => {==}
+    case +t <> rest chain.After{+book, +root, +sum, +spent, +whys}:
+      -T = tx.Tx
+      -L = List<&2, tx.Tx>
+      -O = Maybe<&2, tx.Tx>
+      -A = chain.After
+      -M = Maybe<&2, chain.After>
+      -B = bytes.Bytes
+      -R = Maybe<&2, block.Block>
+      -lies = chain.Link.lies(chain.Chain.link(c, place))
+      -past = word.U64.from_nat(Nat.add(8n, bytes.Bytes.size(data)))
+      -laid = chain.Txns.keys(chain.Block.txns(b), net, bytes.BNil{})
+      +all = chain.Block.txns(chain.Chain.block(c, place))
+      -left = List.drop(&2, T, all, i)
+      +opens = sign.Sign.open(chain.Tx.sign(t), tx.Tx.digest(net, t))
+      +d = {chain.After{book, root, sum, spent, whys} : A}
+      +went = chain.Txns.apply.go(
+        d, tx.Tx.fees(t), tx.Tx.work(t),
+        exec.Tx.apply(net, book, root, t, opens, high)
+      )
+      -f = {
+        x => chain.Txns.apply(rest, c, place, 1n+i, net, high, x) : A -> M
+      }
+      -g = {x => laws.Laws.signed(rest, net, high, x) : A -> M}
+      -does = chain.Txns.apply(t <> rest, c, place, i, net, high, d)
+      -G = {does == laws.Laws.signed(t <> rest, net, high, d) : M}
+      -hd = {v => List.head(&2, T, v) : L -> O}
+      -tl = {v => List.tail(&2, T, v) : L -> L}
+      -D = chain.Chain.bytes(c, lies)
+      -E = chain.Chain.bytes(c, word.U64.add(lies, past))
+      from => Equal.twice(L, left, t <> rest, G, from)(
+        from => here => Equal.twice(B, D, data, G, held)(
+          held => hold => Equal.twice(B, E, laid, G, kept)(
+            kept => keep => Equal.twice(
+              R, block.Block.read(data), Some{b}, G, read
+            )(
+              read => reads =>
+                there = Equal.trans(
+                  O, List.get(&2, T, all, i), hd(left), Some{t},
+                  List.get_drop(T, all, i),
+                  Equal.cong(L, O, hd, left, t <> rest, here)
+                )
+                key = Chain.key_opens(
+                  c, place, net, lies, data, b, i, t, {==}, held, kept, read,
+                  there
+                )
+                step = Txns.apply_key(
+                  t, rest, c, place, i, net, high, book, root, sum, spent,
+                  whys, opens, key
+                )
+                next = Equal.trans(
+                  L, List.drop(&2, T, all, 1n+i), tl(left), rest,
+                  List.drop_tail(T, all, i),
+                  Equal.cong(L, L, tl, left, t <> rest, from)
+                )
+                same = Maybe.bind.same(
+                  A, A, went, f, g,
+                  x => Txns.apply_signed(
+                    rest, c, place, 1n+i, net, high, x, data, b, hold, keep,
+                    reads
+                  )(next)
+                )
+                Equal.trans(
+                  M, does, Maybe.bind(&2, A, A, went, f),
+                  Maybe.bind(&2, A, A, went, g), step, same
+                )
+            )
+          )
+        )
+      )
+
+# Chain.apply is Chain.apply.go of what Txns.apply leaves (Chain.apply.is);
+# on a chain that reads the block's two records that is what Laws.signed
+# leaves (Txns.apply_signed, from the index 0), and the block of the place
+# is the block read (Chain.block_read).
+def laws.apply_signed(net, c, place, data, b):
+  -B = bytes.Bytes
+  -K = block.Block
+  -A = chain.After
+  -M = Maybe<&2, chain.After>
+  -N = Maybe<&2, block.Block>
+  -L = List<&2, tx.Tx>
+  -P = chain.Chain & Bool
+  -lies = chain.Link.lies(chain.Chain.link(c, place))
+  -past = word.U64.from_nat(Nat.add(8n, bytes.Bytes.size(data)))
+  -laid = chain.Txns.keys(chain.Block.txns(b), net, bytes.BNil{})
+  -D = chain.Chain.bytes(c, lies)
+  +own = chain.Chain.link(c, place)
+  +parent = chain.Chain.link(c, chain.Link.prev(own))
+  +l = chain.Link.hold(own, chain.Link.since(parent))
+  +high = chain.Link.high(l)
+  +first = {
+    chain.After{
+      chain.Chain.book(c),
+      chain.Chain.state(c),
+      word.U64.zero(),
+      chain.Link.spent(parent),
+      Nil{}
+    } : A
+  }
+  +was = chain.Chain.block(c, place)
+  +all = chain.Block.txns(was)
+  -does = chain.Chain.apply(net, c, place)
+  -by = {m => chain.Chain.apply.go(c, place, l, was, m) : M -> P}
+  -of = {
+    x => chain.Chain.apply.go(
+      c, place, l, x, laws.Laws.signed(chain.Block.txns(x), net, high, first)
+    )
+    : K -> P
+  }
+  -G = {does == of(b) : P}
+  held => kept => read => Equal.twice(B, D, data, G, held)(
+    held => hold => Equal.twice(N, block.Block.read(data), Some{b}, G, read)(
+      read => reads =>
+        runs = Txns.apply_signed(
+          all, c, place, 0n, net, high, first, data, b, held, kept, read
+        )(List.drop_zero(tx.Tx, all))
+        goes = Equal.cong(
+          M, P, by, chain.Txns.apply(all, c, place, 0n, net, high, first),
+          laws.Laws.signed(all, net, high, first), runs
+        )
+        goes = Equal.trans(
+          P, does, by(chain.Txns.apply(all, c, place, 0n, net, high, first)),
+          of(was), Chain.apply.is(net, c, place), goes
+        )
+        Equal.trans(
+          P, does, of(was), of(b), goes,
+          Equal.cong(
+            K, P, of, was, b, Chain.block_read(c, place, data, b, hold, reads)
+          )
+        )
+    )
+  )
+
 def Chain.add.file_right(
   p: chain.Chain & U32,
   +net: tx.Net,
