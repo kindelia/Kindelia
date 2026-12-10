@@ -442,6 +442,9 @@ static void pool_least(Node* n) {
 static void node_pack(Node* n) {
   static Wait none;
   Chain* c    = &n->chain;
+  if (!n->pool_size) {
+    return;
+  }
   Wait*  end  = n->pool + n->pool_size;
   u128   lost = 0;
   for (u32 i = 0; i < n->pool_size; i++) {
