@@ -74,6 +74,47 @@ law again_hashes:
   -pushed: bytes.Bytes = hash.Bytes.push_hash(bytes.BNil{}, h)
   {hash.Hash.again(h) == hash.Hash.of(pushed) : hash.Hash}
 
+# The hash that the bytes left make of a state of 50 numbers, as SHA3-256
+# soaks them, 136 bytes a block. Four bytes are one number, mixed into the
+# slot i; when the block's 34th slot is mixed, the 24 rounds turn the state
+# and the next block starts at slot 0 (`left`: the slots that the block
+# still lacks, less one). Under four bytes left, each is mixed at its own
+# place, then the pads: 0x06 after the last byte, 0x80 at the block's last;
+# the state turned once more gives its first 32 bytes.
+def Laws.soak.end(
+  data: bytes.Bytes, +i: U32, a: Array<U32>
+) -> hash.Hash:
+  match data:
+    case bytes.BNil{}:
+      hash.Hash.out(hash.Keccak.byte(hash.Keccak.byte(a, i, 6), 135, 128))
+    case bytes.BCon{h, t}:
+      a = hash.Keccak.byte(a, i, word.Byte.to_u32(h))
+      Laws.soak.end(t, (i + 1 : U32), a)
+
+def Laws.soak(
+  data: bytes.Bytes, +left: Nat, +i: U32, a: Array<U32>
+) -> hash.Hash:
+  match data left:
+    case bytes.BCon{b, bytes.BCon{c, bytes.BCon{d, bytes.BCon{e, t}}}} 0n:
+      a = hash.Keccak.mix(a[33], 33, bytes.Bytes.u32(b, c, d, e))
+      Laws.soak(t, 33n, 0, hash.Keccak.keccak(a))
+    case bytes.BCon{b, bytes.BCon{c, bytes.BCon{d, bytes.BCon{e, t}}}} 1n+p:
+      a = hash.Keccak.mix(a[i], i, bytes.Bytes.u32(b, c, d, e))
+      Laws.soak(t, p, (i + 1 : U32), a)
+    case data left:
+      Laws.soak.end(data, (4 * i : U32), a)
+
+# The hash of some bytes is what all of them, soaked from the state of
+# zeros, make: no byte is left out, whatever their count. Else Hash.of could
+# hash the first bytes alone: a Tx's digest would leave out its body, and
+# the Tx that an account signed would land with another body. Trusted, not
+# said: the 24 rounds are Keccak-f[1600] at every input: read, and one
+# vector.
+law hash_soaks:
+  for +data: bytes.Bytes
+  -zeros: Array<U32> = [0 : U32^6n]
+  {hash.Hash.of(data) == Laws.soak(data, 33n, 0, zeros) : hash.Hash}
+
 # Sign
 # ----
 

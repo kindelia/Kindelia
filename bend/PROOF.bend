@@ -3092,6 +3092,49 @@ def Hash.sum_le(
         f => g => Nat.le_sum(i, j, k, l)(f)(Hash.sum_le(p, s, t)(g))
       )
 
+# The client soaks the bytes under four as the law does.
+def Hash.soak.end_is(data: bytes.Bytes, -i: U32, -a: Array<U32>) -> {
+  hash.Hash.soak.end(s => hash.Hash.out(s), data, i, a)
+  == laws.Laws.soak.end(data, i, a) : hash.Hash
+}:
+  match data:
+    case bytes.BNil{}:
+      {==}
+    case bytes.BCon{h, t}:
+      -s = hash.Keccak.byte(a, i, word.Byte.to_u32(h))
+      Hash.soak.end_is(t, (i + 1 : U32), s)
+
+# The client soaks the bytes as the law does: number by number, block by
+# block.
+def Hash.soak.is(data: bytes.Bytes, left: Nat, -i: U32, -a: Array<U32>) -> {
+  hash.Hash.soak(s => hash.Hash.out(s), data, left, i, a)
+  == laws.Laws.soak(data, left, i, a) : hash.Hash
+}:
+  match data left:
+    case bytes.BCon{b, bytes.BCon{c, bytes.BCon{d, bytes.BCon{e, t}}}} 0n:
+      -s = hash.Keccak.mix(a[33], 33, bytes.Bytes.u32(b, c, d, e))
+      Hash.soak.is(t, 33n, 0, hash.Keccak.keccak(s))
+    case bytes.BCon{b, bytes.BCon{c, bytes.BCon{d, bytes.BCon{e, t}}}} 1n+p:
+      -s = hash.Keccak.mix(a[i], i, bytes.Bytes.u32(b, c, d, e))
+      Hash.soak.is(t, p, (i + 1 : U32), s)
+    case bytes.BNil{} left:
+      Hash.soak.end_is(bytes.BNil{}, (4 * i : U32), a)
+    case bytes.BCon{b, bytes.BNil{}} left:
+      Hash.soak.end_is(bytes.BCon{b, bytes.BNil{}}, (4 * i : U32), a)
+    case bytes.BCon{b, bytes.BCon{c, bytes.BNil{}}} left:
+      Hash.soak.end_is(
+        bytes.BCon{b, bytes.BCon{c, bytes.BNil{}}}, (4 * i : U32), a
+      )
+    case bytes.BCon{b, bytes.BCon{c, bytes.BCon{d, bytes.BNil{}}}} left:
+      Hash.soak.end_is(
+        bytes.BCon{b, bytes.BCon{c, bytes.BCon{d, bytes.BNil{}}}},
+        (4 * i : U32),
+        a
+      )
+
+def laws.hash_soaks(data):
+  Hash.soak.is(data, 33n, 0, [0 : U32^6n])
+
 # Hashed a times, then b times, is hashed a + b times.
 # What `out` makes of the state of a hash whose eight numbers are these.
 def Hash.again.of(
