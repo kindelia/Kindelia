@@ -1269,9 +1269,9 @@ law apply_opens:
 # the key that the signature of t opens to, whatever Txs come after t and
 # whatever state comes before. Not said here: that the chain on which the
 # lead of Chain.add applies a block is such a chain (the best block
-# named, the stand and the walk keep the two records: walk_keeps; that
-# the lead is those steps on the chain laid: lemmas and reading, not a
-# law), nor that Chain.apply starts at the index 0, at the block's
+# named, a stand back and the walk keep the two records: walk_keeps;
+# that the lead is those steps on the chain laid: lemmas and reading,
+# not a law), nor that Chain.apply starts at the index 0, at the block's
 # own place, with that block's Txs (apply_signed); that a later
 # block leaves the keys record (the file's end moved past the block alone
 # lets the next block's bytes go over it); the keys record of a chain
@@ -1342,8 +1342,8 @@ def Laws.signed(
 # on, with no fees yet and the work spent up to the block before. What
 # Chain.apply.go does with a block that this refuses is go_refuses, not
 # this law. Not said here: that the chain on which the lead of Chain.add
-# applies a block is such a chain (the best block named, the stand and
-# the walk keep the two records: walk_keeps; that the lead is those
+# applies a block is such a chain (the best block named, a stand back
+# and the walk keep the two records: walk_keeps; that the lead is those
 # steps on the chain laid: lemmas and reading, not a law); that the
 # state the chain stands on is the one that the block before left (the
 # walk stands back at a kept block and applies in order: under no law);
@@ -1496,7 +1496,8 @@ law file_grows:
 # Not said here: that the lead of Chain.add is these steps on the chain
 # that add.file laid (Chain.lead's turns: lemmas and reading); that a
 # later block keeps the records (the map is keyed by the low 32 bits of
-# the place in the file); the other fields of a block's link; the state.
+# the place in the file); the file's end and the chain's size, so where
+# the next block is laid; the other fields of a block's link; the state.
 law walk_keeps:
   for +net: tx.Net
   for +c: chain.Chain
