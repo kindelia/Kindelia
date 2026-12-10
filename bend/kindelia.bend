@@ -13,7 +13,7 @@
 # byte, and what the C prints on a Bytes is given: so the action that a
 # command's body does is a text made by Actn.send, Actn.inst and
 # Actn.defn, which the C writes where it reads the command. The network's
-# two numbers are a tx.Net, which comes first where it is needed.
+# constants are a tx.Net, which comes first where it is needed.
 #
 # The wallet's effects are Base's: a TCP socket to the node, files, and
 # the lines it prints (say). What the node says is read until it hangs
@@ -73,7 +73,7 @@ def Node.Web() -> Type:
 
 def USAGE() -> String:
   String.concat([
-    "kindelia node [--dir DIR] [--net START:LEVEL] [--port N] [--http N]\n",
+    "kindelia node [--dir DIR] [--net START:LEVEL:SEED] [--port N] [--http N]\n",
     "              [--open] [--peer HOST:PORT].. [--mine ADDR] [--threads N]\n",
     "kindelia key [FILE]                      a wallet's address on the",
     " node's\n",
@@ -315,85 +315,148 @@ def String.skip(text: String, c: U32) -> String:
 # Node
 # ----
 
-# As fgets reads a line: `room` chars at the most, its newline with it.
-def Node.network.line(text: String, room: Nat) -> String:
-  match text room:
-    case SNil{} _:
-      SNil{}
-    case _ 0n:
-      SNil{}
-    case SCon{Chr{+c}, t} 1n+room:
-      word.Bool.if(
-        String,
-        U32.is_eq(c, 10),
-        u => SCon{Chr{10}, SNil{}},
-        u => SCon{Chr{c}, Node.network.line(t, room)}
-      )
-
-def Node.network.of(
-  dir: String, +text: String, level: Maybe<&2, String>, other: Bool
-) -> IO(tx.Net):
-  match level other:
-    case Some{level} False{}:
-      level = word.U64.lo(word.U64.numb(level, 10))
-      IO.pure(tx.Net, tx.Net{word.U64.numb(text, 10), word.U64.from_u32(level)})
-    case _ _:
-      bytes.die(tx.Net, String.concat([dir, " is of the network ", text]))
-
-def Node.network.end(dir: String, net: Maybe<&2, String>, +text: String) ->
-  IO(tx.Net):
+def Network.show(net: tx.Net) -> String:
   match net:
-    case None{}:
-      Node.network.of(dir, text, String.after(text, ":"), False{})
-    case Some{net}:
-      other = Bool.not(String.starts_with(text, net))
-      Node.network.of(dir, text, String.after(text, ":"), other)
+    case tx.Net{start, level, seed}:
+      String.concat([
+        word.U64.show(start),
+        ":",
+        U32.show(word.U64.lo(level)),
+        ":",
+        hash.Hash.text(seed)
+      ])
 
-def Node.network.new(
-  dir: String, net: Maybe<&2, String>, path: String, text: String, ok: Bool
-) -> IO(tx.Net):
+def Network.same(a: tx.Net, b: tx.Net) -> Bool:
+  match a b:
+    case tx.Net{s1, l1, h1} tx.Net{s2, l2, h2}:
+      word.U64.is_eq(s1, s2)
+        && word.U64.is_eq(l1, l2)
+        && hash.Hash.same(h1, h2)
+
+def Network.read.done(
+  +text: String, end: String, start: word.U64, level: word.U64,
+  seed: Maybe<&2, hash.Hash>
+) -> Maybe<&2, tx.Net>:
+  match seed:
+    case None{}:
+      None{}
+    case Some{seed}:
+      +net = {tx.Net{start, level, seed} : tx.Net}
+      same = String.append(Network.show(net), end)
+      Bool.pick(Maybe<&2, tx.Net>, String.eq(same, text), Some{net}, None{})
+
+def Network.read.tail(
+  +text: String, end: String, +rest: String, tail: Maybe<&2, String>
+) -> Maybe<&2, tx.Net>:
+  match tail:
+    case None{}:
+      None{}
+    case Some{tail}:
+      start = word.U64.numb(text, 10)
+      level = word.U64.from_u32(word.U64.lo(word.U64.numb(rest, 10)))
+      Network.read.done(text, end, start, level, hash.Hash.read(String.take(tail, 64n)))
+
+def Network.read.rest(
+  +text: String, end: String, rest: Maybe<&2, String>
+) -> Maybe<&2, tx.Net>:
+  match rest:
+    case None{}:
+      None{}
+    case Some{+rest}:
+      Network.read.tail(text, end, rest, String.after(rest, ":"))
+
+def Network.read(+text: String, end: String) -> Maybe<&2, tx.Net>:
+  Network.read.rest(text, end, String.after(text, ":"))
+
+def Node.network.wrote(net: tx.Net, ok: Bool) -> IO(tx.Net):
   match ok:
     case False{}:
-      bytes.die(tx.Net, String.append("cannot write ", path))
+      bytes.die(tx.Net, "cannot read or make the directory's net file")
     case True{}:
-      Node.network.end(dir, net, text)
+      IO.pure(tx.Net, net)
 
-def Node.network.made(
-  dir: String, net: Maybe<&2, String>, +path: String, +text: String
-) -> IO(tx.Net):
-  line = bytes.Bytes.print(bytes.BNil{}, String.append(text, "\n"))
+def Node.network.save(path: String, +net: tx.Net) -> IO(tx.Net):
+  line = bytes.Bytes.print(bytes.BNil{}, String.append(Network.show(net), "\n"))
   do IO<tx.Net>:
     ok : Bool <- bytes.Bytes.save(path, "w", line)
-    Node.network.new(dir, net, path, text, ok)
+    Node.network.wrote(net, ok)
+
+def Node.network.rand(
+  path: String, now: word.U64, drawn: Maybe<&2, bytes.Bytes>
+) -> IO(tx.Net):
+  match drawn:
+    case None{}:
+      bytes.die(tx.Net, "cannot read /dev/urandom")
+    case Some{drawn}:
+      seed = Pair.fst(hash.Hash, bytes.Reader, hash.Reader.hash()(bytes.Left{drawn}))
+      Node.network.save(path, tx.Net{now, TEST_LEVEL(), seed})
+
+def Node.network.check(
+  ask: Maybe<&2, tx.Net>, had: Maybe<&2, tx.Net>
+) -> IO(tx.Net):
+  match ask had:
+    case _ None{}:
+      bytes.die(tx.Net, "the directory's net file is not a network")
+    case None{} Some{had}:
+      IO.pure(tx.Net, had)
+    case Some{ask} Some{+had}:
+      word.Bool.if(
+        IO(tx.Net),
+        Network.same(had, ask),
+        u => IO.pure(tx.Net, had),
+        u => bytes.die(
+          tx.Net, String.append("the directory is of the network ", Network.show(had))
+        )
+      )
 
 def Node.network.file(
-  +net: Maybe<&2, String>,
+  ask: Maybe<&2, tx.Net>,
   zero: word.U64,
-  dir: String,
-  +path: String,
+  path: String,
   file: Maybe<&2, bytes.Bytes>
 ) -> IO(tx.Net):
-  match file:
-    case Some{file}:
-      text = Node.network.line(exec.Bytes.text(file), 63n)
-      Node.network.end(dir, net, text)
-    case None{}:
+  match ask file:
+    case ask Some{file}:
+      Node.network.check(ask, Network.read(exec.Bytes.text(file), "\n"))
+    case Some{net} None{}:
+      Node.network.save(path, net)
+    case None{} None{}:
       do IO<tx.Net>:
         now : word.U64 <- bytes.Time.now(zero)
-        test : String =
-          String.concat([word.U64.show(now), ":", word.U64.show(TEST_LEVEL())])
-        text : String = Maybe.default(&2, String, net, test)
-        Node.network.made(dir, net, path, text)
+        drawn : Maybe<&2, bytes.Bytes> <- bytes.Bytes.random(32)
+        Node.network.rand(path, now, drawn)
 
-# The network that the directory's `net` file names, or the one asked for, or
-# else a new test network that starts now.
-def Node.network(a: Args, zero: word.U64) -> IO(tx.Net):
-  +opts = Args.opts(a)
-  +dir = Opt.word(opts, "--dir")
-  +path = String.append(dir, "/net")
+def Node.network.open(
+  ask: Maybe<&2, tx.Net>, zero: word.U64, +path: String
+) -> IO(tx.Net):
   do IO<tx.Net>:
     file : Maybe<&2, bytes.Bytes> <- bytes.Bytes.load(path)
-    Node.network.file(Opt.text(opts, "--net"), zero, dir, path, file)
+    Node.network.file(ask, zero, path, file)
+
+def Node.network.parsed(
+  ask: Maybe<&2, tx.Net>, zero: word.U64, path: String
+) -> IO(tx.Net):
+  match ask:
+    case None{}:
+      bytes.die(tx.Net, "--net takes a network: START:LEVEL:SEED")
+    case Some{ask}:
+      Node.network.open(Some{ask}, zero, path)
+
+def Node.network.arg(
+  net: Maybe<&2, String>, zero: word.U64, path: String
+) -> IO(tx.Net):
+  match net:
+    case None{}:
+      Node.network.open(None{}, zero, path)
+    case Some{text}:
+      Node.network.parsed(Network.read(text, ""), zero, path)
+
+# The network of a directory: the one its `net` file names, or --net, or a
+# new test network that starts now with a random 32-byte seed.
+def Node.network(a: Args, zero: word.U64) -> IO(tx.Net):
+  +opts = Args.opts(a)
+  path = String.append(Opt.word(opts, "--dir"), "/net")
+  Node.network.arg(Opt.text(opts, "--net"), zero, path)
 
 def Node.run.chain.end(c: chain.Chain, path: String, ok: Bool) ->
   IO(chain.Chain):
@@ -998,12 +1061,9 @@ def Node.run.start(
   +opts = Args.opts(a)
   +home = node.Node.get.home(n)
   threads = word.U64.lo(Opt.numb(opts, "--threads"))
-  level = U32.show(word.U64.lo(node.Net.level(home)))
   line = String.concat([
     "network ",
-    word.U64.show(node.Net.start(home)),
-    ":",
-    level,
+    Network.show(home),
     ", ",
     word.U64.show(node.Node.height(n)),
     " blocks, UDP ",
@@ -1389,6 +1449,17 @@ def Wallet.read.end(net: tx.Net, +path: String, file: Maybe<&2, bytes.Bytes>) ->
       hex = exec.Bytes.text(bytes.Bytes.take(64n, file))
       Wallet.read.hex(net, path, hash.Hash.read(hex))
 
+def Wallet.read.seed(
+  start: word.U64, level: word.U64, seed: Maybe<&2, hash.Hash>, +path: String
+) -> IO(tx.Net & hash.Hash):
+  match seed:
+    case None{}:
+      bytes.die(tx.Net & hash.Hash, "the node said a bad seed")
+    case Some{seed}:
+      do IO<tx.Net & hash.Hash>:
+        file : Maybe<&2, bytes.Bytes> <- bytes.Bytes.load(path)
+        Wallet.read.end(tx.Net{start, level, seed}, path, file)
+
 # A wallet's file: its secret, 64 hex digits; made of 32 bytes from the system
 # if it is not there. Its secrets are of the node's network alone.
 def Wallet.read(a: Args, +path: String) -> IO(tx.Net & hash.Hash):
@@ -1396,18 +1467,19 @@ def Wallet.read(a: Args, +path: String) -> IO(tx.Net & hash.Hash):
     +info : String <- Wallet.ask(a, "/info", None{})
     start : String <- Wallet.said(info, "start")
     level : String <- Wallet.said(info, "level")
+    seed : String <- Wallet.said(info, "seed")
     level : word.U64 = word.U64.from_u32(word.U64.lo(word.U64.numb(level, 10)))
-    file : Maybe<&2, bytes.Bytes> <- bytes.Bytes.load(path)
-    Wallet.read.end(tx.Net{word.U64.numb(start, 10), level}, path, file)
+    Wallet.read.seed(word.U64.numb(start, 10), level, hash.Hash.read(seed), path)
 
 # Each secret signs one Tx. The network is in it, so that one file never signs
 # twice with one secret on two networks.
 def Wallet.nth(net: tx.Net, wallet: hash.Hash, n: word.U64) -> hash.Hash:
   match net:
-    case tx.Net{start, level}:
+    case tx.Net{start, level, seed}:
       b = hash.Bytes.push_hash(bytes.BNil{}, wallet)
       b = bytes.Bytes.push_u64(b, start)
       b = bytes.Bytes.push_u64(b, level)
+      b = hash.Bytes.push_hash(b, seed)
       hash.Hash.of(bytes.Bytes.push_u64(b, n))
 
 def Wallet.account(net: tx.Net, wallet: hash.Hash) -> hash.Hash:
@@ -1697,11 +1769,12 @@ def Wallet.send.kind(
       addr = hash.Hash.text(addr)
       why = String.concat(["the account ", addr, " has no coin yet"])
       bytes.die(U32, why)
-    case tx.Net{+start, +level} True{}:
+    case tx.Net{+start, +level, +seed} True{}:
       low = U32.show(word.U64.lo(level))
       high = word.U64.show(start)
-      +sent = String.concat([path, ".", high, ".", low, ".sent"])
-      net = {tx.Net{start, level} : tx.Net}
+      +sent =
+        String.concat([path, ".", high, ".", low, ".", hash.Hash.text(seed), ".sent"])
+      net = {tx.Net{start, level, seed} : tx.Net}
       do IO<U32>:
         key : String <- Wallet.said(entry, "key")
         none : hash.Hash = hash.Hash.of(bytes.BNil{})
@@ -1726,7 +1799,7 @@ def Wallet.send.read(
         Wallet.send.kind(a, body, path, net, wallet, addr, entry, account)
 
 # A secret signs once, and no block is final: so the wallet keeps for ever, in
-# FILE.START.LEVEL.sent, each Tx it signed after the number of its secret. Each
+# FILE.START.LEVEL.SEED.sent, each Tx it signed after the number of its secret. Each
 # kept Tx of a secret that no block has seen is given again, never signed anew,
 # and the new Tx takes the secret after the last kept one's. Prints what became
 # of it: 0 if it joined the node's pool.

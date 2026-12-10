@@ -16,9 +16,8 @@
 //   salt   any number: the signer picks one that makes the digest's bytes
 //          sum to 4,080, the only kind of digest that is signed
 //   body   a NanoBend file, whose last definition is the main to run
-//   sign   the signature of the digest: the hash of the network's two
-//          numbers and all the fields before, so a Tx of one network is
-//          none on another
+//   sign   the signature of the digest: the hash of the network's constants
+//          and all the fields before, so a Tx of one network is none on another
 //
 // Bytes: from 32 | next 32 | fees 8 | work 8 | size 8 | salt 8 | the body's
 // length 8 | body | sign 1,024. A Tx's name is the hash of those bytes.
@@ -64,10 +63,11 @@ typedef struct {
 // Globals
 // -------
 
-// The network that this process is of: the second it started, and the
-// log2 of its first difficulty.
-static u64 START;
-static u32 LEVEL;
+// The network that this process is of: start second, log2 of its first
+// difficulty, and the first block's prev hash.
+static u64  START;
+static u32  LEVEL;
+static Hash SEED;
 
 // Each at the place that its Tx's hash names, until another is opened
 // over it.
@@ -121,6 +121,7 @@ static Hash tx_digest(const Tx* tx) {
   Bytes b = {0};
   bytes_push_u64(&b, START);
   bytes_push_u64(&b, LEVEL);
+  bytes_push_hash(&b, SEED);
   tx_push_head(&b, tx);
   Hash h = hash_of(b.data, b.size);
   bytes_free(&b);

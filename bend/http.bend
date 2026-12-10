@@ -364,6 +364,7 @@ def Http.info(+n: node.Node, +name: String) ->
     "{",
     Json.numb("start", node.Net.start(home)),
     Json.numb("level", word.U64.from_u32(word.U64.lo(node.Net.level(home)))),
+    Json.hash("seed", node.Net.seed(home)),
     Json.numb("clock", clock),
     Json.numb("blocks", word.U64.from_u32(chain.Chain.size(c))),
     Json.numb("book", word.U64.from_u32(book)),

@@ -57,13 +57,14 @@ A rule with no mark follows from the marked ones.
 | difficulty | doubles per 2^10 blocks ahead of the clock | T |
 | D0 | 2^32 = 2^level; mainnet level 32 | T |
 | start | mainnet's first second: a launch-day constant, NOT SET | T |
+| seed | first block's `prev`: 32-byte launch hash, NOT SET | M |
 | cell | 16 bytes of size | T |
 | file | under 2^16 bytes | U |
 | ports | UDP 42000, HTTP 8420 (this client's defaults) | U |
 
-A network is its two numbers, `(start : U64, level : U64)`. A test network
-picks its own (`--net START:LEVEL`); level 21 is one block a second on one
-M4 core [U].
+A network is `(start : U64, level : U64, seed : Hash)`. Test networks use
+`--net START:LEVEL:SEED` (default: now, level 21 — ~1 block/s on one M4
+core — and 32 random bytes) [U].
 
 ## 3. Bytes
 
@@ -397,11 +398,11 @@ Inst, its address. A contract that sends is not set by the sending [M].
 
     bytes  = from 32 | next 32 | fees 8 | work 8 | size 8 | salt 8
            | length of body 8 | body | sign 1,024
-    digest = H(start 8 | level 8 | bytes before sign)
+    digest = H(start 8 | level 8 | seed 32 | bytes before sign)
     name   = H(bytes)
 
-An empty-bodied Tx is 1,128 bytes. The digest covers the network's two
-numbers, so a Tx signed for one network is no Tx on another [M].
+An empty-bodied Tx is 1,128 bytes. The digest covers `(start, level, seed)`,
+so a Tx is valid on one network only [M].
 
 A Tx is **valid** after a state when [T, A3]:
 
@@ -557,7 +558,7 @@ goes to the miner [T].
 bytes a try [T]. The head alone proves the work [T: the hash covers
 H(txs)].
 
-    height     = 0 if prev is 32 zeros, else prev.height + 1
+    height     = 0 if prev is seed, else prev.height + 1
     x          = height - (prev.time - start)      (signed, 64 bits)
     q, r       = floor(x / 2^10), x - q * 2^10     (floor for x < 0 too)
     difficulty = (2^10 + r) * 2^(level + q - 10)
@@ -571,7 +572,7 @@ difficulty, and every block on one parent has one [T, A4]. The rule moves
 
 A block is **valid** when:
 
-1. `prev` is 32 zeros, or a valid block;
+1. `prev` is `seed`, or a valid block;
 2. `time >= prev.time` (in whole seconds; the first: `time >= start`);
 3. `hash * difficulty < 2^256`;
 4. no byte follows its Txs; each `tx.work <= 2^28` and `tx.size <= 2^14`;
@@ -612,7 +613,7 @@ A message is `count <= 32` packets, each but the last full; `name` tells
 one sender's messages apart. A lost packet is a lost message: what matters
 is asked again.
 
-    'h' hello   start 8 | level 8 | mine 8 | yours 8 | ask 8 | who 8
+    'h' hello   start 8 | level 8 | seed 32 | mine 8 | yours 8 | ask 8 | who 8
     'p' tip     hash 32               my best block
     'n' next    yours 8 | hashes      send the 256 heads after the first of
                                       these that your best line holds
@@ -684,7 +685,7 @@ with a walk not worth enough, after a full answer of heads that were all
 its or the tree's, 'n' from its last head (from its start, if it has
 none); else 'g' from its best block. Each question then says where
 the best line stands: its last hash, three more one apart, then twice as
-far each time, then 32 zeros. An answer that brings a walk to fetch, a
+far each time, then `seed`. An answer that brings a walk to fetch, a
 full message of heads or a block taken is asked on at once; any other
 question only when a second passed: a lost answer costs its peer a
 second, a tip over 8 s ahead of its clock one question a second. A head
@@ -737,27 +738,19 @@ a client, to read a request or to write an answer: 16 connections, a
 request under 2^16 bytes, an answer written as its socket takes it, and a
 connection closed once it is 2 s old and stands still [M].
 
-**Wallet** [U]. Secret `n` is `H(wallet | start | level | n)`, 56 bytes
-hashed, each number 8 [M]: its node's `/info` names the network, so one
-wallet file is a different account on each network, and no secret of it
-signs on two. It never signs twice with one secret, and no block is final:
-so it keeps every Tx it signed, for ever, in a file of that network's own.
-Each command gives the node again, as it is and in order, every kept Tx
-whose secret the chain does not show used; a new Tx takes the secret after
-the last kept one's [M]. A command whose body is that of a kept Tx in no
-block yet signs nothing, at any fee: given twice it pays once, and a stuck
-payment cannot be re-priced by typing it again [U]. Each kept line ends
-with the hash of all of the file before it: a file whose last byte is not a
-line end, or whose last hash is not that, stops the wallet, and nothing is
-signed [M]. The hash has no key: it finds damage, not a file written again
-with its hashes. Of such a file, the lines to give before a bad one are
-given before the wallet stops, and a changed number or a 0 byte can make it
-sign a second Tx with a secret it used [M]. A file that lost its last lines
-signs again the secrets of the Txs it gave that no block holds [M].
-`deploy` asks `/check` first and signs nothing
-if the file is refused: a refused file would cost its fee; a file whose
-bytes alone no block can hold is not asked about. It asks for the size of
-its Tx's bytes and of the cells that the file adds, no more. Commands:
+**Wallet** [U]. Secret `n` is `H(wallet | start | level | seed | n)`, 88 bytes
+(each integer 8) [M]: its node's `/info` names the network, isolating wallet
+accounts and one-time keys per network. Because keys sign once and no block
+is final, every signed Tx is appended to a per-network file. Each command
+re-submits pending kept Txs as-is in order and allocates the next secret
+after the last kept entry [M]. Repeating a pending body signs nothing at any
+fee (no duplicate spend, and no fee bump by re-running) [U]. Each line ends
+with the unkeyed hash of all preceding file bytes; a missing trailing newline
+or hash mismatch stops before signing [M]. Earlier valid lines in a rewritten
+file are still sent before stopping, and an altered index or NUL byte can
+reuse a secret [M]. Truncating trailing lines re-uses secrets of unconfirmed
+Txs [M]. `deploy` checks `/check` before signing (unless raw bytes alone
+exceed a block) and sets `size` to Tx bytes plus added Book cells. Commands:
 README.
 
 **Build.** `clang -O2 -o kindelia clang/kindelia.c`, with the compilers
@@ -880,8 +873,10 @@ What the client does not do yet, and what is not decided.
    starts a year of empty blocks in 118 s in 10 MB (in memory: 111 s,
    5.4 GB, over the testnet's 4).
 6. **Prices**: section 6.
-7. **Mainnet's `start` is not set.** Why: a first difficulty too low
-   gives the first blocks away. D0 = 2^32 is audited by reading and
+7. **Mainnet's `start` and `seed` are not set.** `seed` must come from an
+   unpredictable pre-committed public value (e.g., a future Bitcoin block
+   hash) revealed at `start`; otherwise empty blocks stamped `start` can be
+   mined offline early [M]. First difficulty too low gives early blocks away. D0 = 2^32 is audited by reading and
    simulation, not proved. Not audited: rival miners with delay. On 64
    Macs (626 blocks) clocks up to 2.1 s behind kept within 1 block of the
    tip and mined their share; over 8 s ahead a node's blocks wait (by

@@ -18,7 +18,7 @@
 # that is put out is fetched by the next question. A message of one
 # packet takes no part; only a peer's take one.
 #
-#   'h' hello   start 8 | level 8 | mine 8 | yours 8 | ask 8
+#   'h' hello   start 8 | level 8 | seed 32 | mine 8 | yours 8 | ask 8 | who 8
 #   'p' tip     hash 32                    my best block
 #   'n' next    hashes                     send me the heads of your line
 #                                          after the first of these that

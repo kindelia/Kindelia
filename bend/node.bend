@@ -59,7 +59,7 @@
 # (done, done_nonc, done_turn).
 #
 # Here a Node is a value. It holds what the C has as globals or asks of
-# the system: the network's two numbers (home) and the clock as its loop
+# the system: the network's constants (home) and the clock as its loop
 # last read it (now, in ms). It leaves to its loop what the C does on
 # the spot (todo): the lines to print, the blocks to write to the
 # chain's file, and why the process must end (dead: the C dies there).
@@ -127,7 +127,7 @@ type Todo is Data:
   Todo{acts: List<&2, Act>, dead: String}
 
 # `mine`: the address it mines for, if it mines. Bend's own: `home` (the C's
-# START and LEVEL), `now` (the clock as the loop last read it, ms), `todo` (what
+# START, LEVEL and SEED), `now` (the clock as the loop last read it, ms), `todo` (what
 # waits for the loop: the C does it at once).
 type Node is Data:
   Node{
@@ -343,13 +343,18 @@ def Node.dead(+n: Node, why: String) -> Node:
 
 def Net.start(home: tx.Net) -> word.U64:
   match home:
-    case tx.Net{start, level}:
+    case tx.Net{start, level, seed}:
       start
 
 def Net.level(home: tx.Net) -> word.U64:
   match home:
-    case tx.Net{start, level}:
+    case tx.Net{start, level, seed}:
       level
+
+def Net.seed(home: tx.Net) -> hash.Hash:
+  match home:
+    case tx.Net{start, level, seed}:
+      seed
 
 def Draft.work(d: Draft) -> word.U64:
   match d:
@@ -496,13 +501,14 @@ def Node.job.go(+n: Node, mine: Maybe<&2, hash.Hash>, stale: Bool) -> Node:
       +c = Node.get.chain(n)
       +l = chain.Chain.link(c, chain.Chain.tip(c))
       +none = U32.is_eq(chain.Chain.tip(c), chain.NOWHERE())
-      +start = Net.start(Node.get.home(n))
+      +home = Node.get.home(n)
+      +start = Net.start(home)
       +time = Node.clock(n)
       +last = chain.Link.time(l)
       late = Bool.pick(word.U64, word.U64.is_lt(last, time), time, last)
       time = Bool.pick(word.U64, none, time, late)
       +last = Bool.pick(word.U64, none, start, last)
-      prev = Bool.pick(hash.Hash, none, hash.Hash.zero(), chain.Link.hash(l))
+      prev = Bool.pick(hash.Hash, none, Net.seed(home), chain.Link.hash(l))
       +txns = Draft.txns(Node.get.draft(n))
       b = hash.Bytes.push_hash(bytes.BNil{}, prev)
       b = bytes.Bytes.push_u64(b, time)
@@ -918,8 +924,9 @@ def Peer.head.base(
   +prev: hash.Hash,
   now: word.U64
 ) -> net.Peer & chain.Took:
-  +place = chain.Chain.find(c, prev)
-  lone = U32.is_eq(place, chain.NOWHERE()) && Bool.not(chain.Hash.zero(prev))
+  +free = hash.Hash.same(prev, Net.seed(home))
+  +place = Bool.pick(U32, free, chain.NOWHERE(), chain.Chain.find(c, prev))
+  lone = U32.is_eq(place, chain.NOWHERE()) && Bool.not(free)
   word.Bool.if(
     net.Peer & chain.Took,
     lone,
@@ -2054,14 +2061,15 @@ def Node.ask.line(
         )
       )
 
-def Node.ask.at(c: chain.Chain, +p: net.Peer, +want: Bool, +more: Bool) ->
-  hash.Hash:
+def Node.ask.at(
+  c: chain.Chain, seed: hash.Hash, +p: net.Peer, +want: Bool, +more: Bool
+) -> hash.Hash:
   +base = Peer.get.base(p)
   +took = Peer.get.took(p)
   +size = Peer.get.size(p)
   based = U32.is_ne(base, chain.NOWHERE()) && (want || more)
   at = chain.Link.hash(chain.Chain.link(c, base))
-  at = Bool.pick(hash.Hash, based, at, hash.Hash.zero())
+  at = Bool.pick(hash.Hash, based, at, seed)
   +first = want && U32.is_ne(took, 0)
   last = Bool.not(first) && more && U32.is_ne(size, 0)
   a = Line.at(Peer.get.line(p), (took - 1 : U32))
@@ -2070,13 +2078,14 @@ def Node.ask.at(c: chain.Chain, +p: net.Peer, +want: Bool, +more: Bool) ->
 
 def Node.ask.send(+n: Node, p: net.Peer, +want: Bool, +more: Bool) -> Node:
   +c = Node.get.chain(n)
+  +seed = Net.seed(Node.get.home(n))
   +p = Peer.set.asked(p, Node.get.now(n))
   +b = bytes.Bytes.push_u64(bytes.BNil{}, net.Peer.token(p))
-  at = hash.Bytes.push_hash(b, Node.ask.at(c, p, want, more))
+  at = hash.Bytes.push_hash(b, Node.ask.at(c, seed, p, want, more))
   b = Bool.pick(bytes.Bytes, want || more, at, b)
   one = word.U64.from_u32(1)
   b = Node.ask.line(29n, c, Node.height(n), one, 0, b)
-  b = hash.Bytes.push_hash(b, hash.Hash.zero())
+  b = hash.Bytes.push_hash(b, seed)
   kind = Bool.pick(Char, more, 'n', 'g')
   net = net.Net.put(Node.get.net(n), p)
   Node.set.net(n, net.Net.send(net, net.Peer.addr(p), kind, b))
@@ -2103,7 +2112,7 @@ def Node.ask.go(+n: Node, must: Bool, r: net.Peer & Bool) -> Node:
 # question says the peer's token, names that block, then the best line's
 # hashes: the last one,
 # each of the first 4 one lower than the one before, then twice as far
-# each time, then 32 zeros (the hash before the first block). Not twice
+# each time, then the network seed (the hash before the first block). Not twice
 # within ASK_WAIT, unless it `must`: the last answer came.
 def Node.ask(+n: Node, p: net.Peer, must: Bool) -> Node:
   Node.ask.go(n, must, Node.peer.wants(n, p))
@@ -2157,9 +2166,14 @@ def Node.owes(+net: net.Net, +to: net.Addr, now: word.U64) -> net.Net & U32:
   Node.owes.go(net, i, now)
 
 # An answer starts after the first block that r names that the best line holds
-# (32 zeros name the one before the first block), or at `top`.
+# (the network seed names the one before the first block), or at `top`.
 def Node.serve.from(
-  turns: Nat, +c: chain.Chain, +r: bytes.Bytes, +top: word.U64, +named: U32
+  turns: Nat,
+  +c: chain.Chain,
+  +seed: hash.Hash,
+  +r: bytes.Bytes,
+  +top: word.U64,
+  +named: U32
 ) -> word.U64 & U32:
   match turns:
     case 0n:
@@ -2167,20 +2181,20 @@ def Node.serve.from(
     case 1n+turns:
       +hash = chain.Head.at(r, 0n)
       +place = chain.Chain.find(c, hash)
-      +zero = chain.Hash.zero(hash)
+      +root = hash.Hash.same(hash, seed)
       leads = U32.is_ne(place, chain.NOWHERE()) && chain.Chain.leads(c, place)
       high = chain.Link.high(chain.Chain.link(c, place))
       next = word.U64.add(high, word.U64.from_u32(1))
-      from = Bool.pick(word.U64, zero, word.U64.zero(), next)
+      from = Bool.pick(word.U64, root, word.U64.zero(), next)
       +count = (named + 1 : U32)
       word.Bool.if(
         word.U64 & U32,
         bytes.Bytes.has(32n, r),
         u => word.Bool.if(
           word.U64 & U32,
-          zero || leads,
+          root || leads,
           u => (from, count),
-          u => Node.serve.from(turns, c, bytes.Bytes.drop(32n, r), top, count)
+          u => Node.serve.from(turns, c, seed, bytes.Bytes.drop(32n, r), top, count)
         ),
         u => (top, named)
       )
@@ -2280,7 +2294,7 @@ def Node.serve.end(
       Node.serve.owed(n, to, heads, from, top, owed)
 
 # Answers an address that named blocks, after the first of them that the
-# best line holds (32 zeros name the one before the first block), with one
+# best line holds (the network seed names the one before the first block), with one
 # message: the line's next heads ('d'), if it asked for heads ('n'), or if
 # that block is not the first that it named (the two lines part there, and
 # the heads say what this one is worth); else the line's next blocks
@@ -2289,7 +2303,8 @@ def Node.serve.end(
 def Node.serve(+n: Node, to: net.Addr, kind: Char, +r: bytes.Bytes) -> Node:
   +top = Node.height(n)
   turns = Nat.add(1n, Nat.div(bytes.Bytes.size(r), 32n))
-  from = Node.serve.from(turns, Node.get.chain(n), r, top, 0)
+  seed = Net.seed(Node.get.home(n))
+  from = Node.serve.from(turns, Node.get.chain(n), seed, r, top, 0)
   Node.serve.end(n, to, kind, top, from)
 
 def Node.best.go(
@@ -2539,7 +2554,7 @@ def Node.hello.who(+net: net.Net, addr: net.Addr, now: word.U64) -> word.U64:
     )
   )
 
-# A hello: the network's two numbers, this node's token for the address, the
+# A hello: the network's constants, this node's token for the address, the
 # token that the address gave (0: none yet), whether an answer is asked, and one
 # peer that speaks (0: none).
 def Node.hello(+n: Node, +addr: net.Addr, yours: word.U64, ask: Bool) -> Node:
@@ -2547,6 +2562,7 @@ def Node.hello(+n: Node, +addr: net.Addr, yours: word.U64, ask: Bool) -> Node:
   +net = Node.get.net(n)
   b = bytes.Bytes.push_u64(bytes.BNil{}, Net.start(home))
   b = bytes.Bytes.push_u64(b, Net.level(home))
+  b = hash.Bytes.push_hash(b, Net.seed(home))
   b = bytes.Bytes.push_u64(b, net.Net.token(net, addr))
   b = bytes.Bytes.push_u64(b, yours)
   b = bytes.Bytes.push_u64(b, word.U64.from_u32(Bool.to_u32(ask)))
@@ -2656,25 +2672,27 @@ def Node.greet.go(
         u => Node.hello(n, from, mine, True{})
       )
 
-def Node.greet.read() -> bytes.Read(List<&2, word.U64> & Bool):
-  do bytes.Read<List<&2, word.U64> & Bool>:
+def Node.greet.read() -> bytes.Read(hash.Hash & (List<&2, word.U64> & Bool)):
+  do bytes.Read<hash.Hash & (List<&2, word.U64> & Bool)>:
     start : word.U64 <- bytes.Reader.u64
     level : word.U64 <- bytes.Reader.u64
+    seed : hash.Hash <- hash.Reader.hash()
     mine : word.U64 <- bytes.Reader.u64
     yours : word.U64 <- bytes.Reader.u64
     ask : word.U64 <- bytes.Reader.u64
     who : word.U64 <- bytes.Reader.u64
     bad : Bool <- bytes.Reader.bad
-    return ([start, level, mine, yours, ask, who], Bool.not(bad))
+    return (seed, [start, level, mine, yours, ask, who], Bool.not(bad))
 
 def Node.greet.said(
-  +n: Node, +from: net.Addr, said: List<&2, word.U64> & Bool
+  +n: Node, +from: net.Addr, said: hash.Hash & (List<&2, word.U64> & Bool)
 ) -> Node:
   match said:
-    case (a <> b <> +mine <> yours <> ask <> who <> Nil{}, whole):
+    case (seed, a <> b <> +mine <> yours <> ask <> who <> Nil{}, whole):
       +home = Node.get.home(n)
       ours = word.U64.is_eq(a, Net.start(home))
       ours = ours && word.U64.is_eq(b, Net.level(home))
+      ours = ours && hash.Hash.same(seed, Net.seed(home))
       ask = Bool.not(word.U64.is_zero(ask))
       +token = net.Net.token(Node.get.net(n), from)
       own = word.U64.is_eq(mine, token)
@@ -2694,7 +2712,7 @@ def Node.greet.said(
 # dropped.
 def Node.greet(n: Node, from: net.Addr, r: bytes.Bytes) -> Node:
   said = Node.greet.read()(bytes.Left{r})
-  said = Pair.fst(List<&2, word.U64> & Bool, bytes.Reader, said)
+  said = Pair.fst(hash.Hash & (List<&2, word.U64> & Bool), bytes.Reader, said)
   Node.greet.said(n, from, said)
 
 def Node.hear.tip.wants(+n: Node, r: net.Peer & Bool) -> Node:

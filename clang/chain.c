@@ -192,11 +192,6 @@ static u128 chain_work(Chain* c) {
   return c->best == NOWHERE ? 0 : c->links[c->best].work;
 }
 
-static u32 hash_zero(Hash h) {
-  static const Hash zero;
-  return hash_same(h, zero);
-}
-
 // Where the index holds the place, plus 1, of the block of this hash, or
 // 0 where it would: a tree of the blocks, walked from the first to the kid
 // that the hash's next four bits name. No block of it ever moves.
@@ -432,7 +427,7 @@ static u32 chain_add(Chain* c, const u8* data, u64 size, u32 want) {
   memcpy(prev.byte, head, 32);
   memcpy(l.pack.byte, head + 80, 32);
   l.hash = head_hash(head);
-  l.prev = hash_zero(prev) ? NOWHERE : chain_find(c, prev);
+  l.prev = hash_same(prev, SEED) ? NOWHERE : chain_find(c, prev);
   if (l.prev != NOWHERE) {
     Link* parent = &c->links[l.prev];
     l.height = parent->height + 1;
@@ -442,7 +437,7 @@ static u32 chain_add(Chain* c, const u8* data, u64 size, u32 want) {
   }
   u32* slot = chain_slot(c, l.hash);
   if (!*slot) {
-    took = l.prev == NOWHERE && !hash_zero(prev)
+    took = l.prev == NOWHERE && !hash_same(prev, SEED)
          ? LONE : head_fits(head, l.height, after, &diff);
     took = took == SOON && !c->file ? TOOK : took;
   }

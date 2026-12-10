@@ -148,3 +148,9 @@ static const char* hash_text(Hash h) {
 static u32 hash_read(const char* text, Hash* h) {
   return strlen(text) == 64 && hex_read(text, h->byte, 32);
 }
+
+static u32 hash_rand(Hash* h) {
+  FILE* f = fopen("/dev/urandom", "rb");
+  u32 ok = f && fread(h->byte, 1, 32, f) == 32;
+  return f ? !fclose(f) && ok : 0;
+}

@@ -204,8 +204,9 @@ static u32 peer_head(Chain* c, Peer* p, const u8* head) {
     return TOOK;
   }
   if (!p->size || !hash_same(prev, p->line[p->size - 1])) {
-    place = chain_find(c, prev);
-    if (place == NOWHERE && !hash_zero(prev)) {
+    u32 root = hash_same(prev, SEED);
+    place = root ? NOWHERE : chain_find(c, prev);
+    if (place == NOWHERE && !root) {
       return LONE;
     }
     peer_start(c, p, place);
@@ -281,7 +282,7 @@ static void node_job(Node* n) {
   Link*  best = c->best == NOWHERE ? NULL : &c->links[c->best];
   u64    time = time_now();
   u64    last = START;
-  Hash   prev = {{0}};
+  Hash   prev = SEED;
   if (!n->mining || n->stale) {
     return;
   }
@@ -658,7 +659,7 @@ static u32 node_add(Node* n, const u8* data, u64 size, u8* head) {
 // question says the peer's token, names that block, then the best line's
 // hashes: the last one,
 // each of the first 4 one lower than the one before, then twice as far
-// each time, then 32 zeros (the hash before the first block). Not twice
+// each time, then SEED (the hash before the first block). Not twice
 // within ASK_WAIT, unless it `must`: the last answer came.
 static void node_ask(Node* n, Peer* p, u32 must) {
   Chain* c    = &n->chain;
@@ -667,7 +668,7 @@ static void node_ask(Node* n, Peer* p, u32 must) {
   u64    step = 1;
   u32    want = peer_wants(c, p);
   u32    more = !want && (p->goal || p->open);
-  Hash   at   = {{0}};
+  Hash   at   = SEED;
   if (!must && now - p->asked < ASK_WAIT) {
     return;
   }
@@ -689,7 +690,7 @@ static void node_ask(Node* n, Peer* p, u32 must) {
     step = i < 3 ? 1 : 2 * step;
     bytes_push_hash(&b, c->links[c->line[h]].hash);
   }
-  bytes_push_hash(&b, (Hash){{0}});
+  bytes_push_hash(&b, SEED);
   net_send(&n->net, p->addr, more ? 'n' : 'g', b.data, b.size);
   bytes_free(&b);
 }
@@ -708,7 +709,7 @@ static u64* node_owes(Net* net, Addr to) {
 }
 
 // Answers an address that named blocks, after the first of them that the best
-// line holds (32 zeros name the one before the first block), with one
+// line holds (SEED names the one before the first block), with one
 // message: the line's next heads ('d'), if it asked for heads ('n'), or if
 // that block is not the first that it named (the two lines part there, and
 // the heads say what this one is worth); else the line's next blocks
@@ -724,9 +725,9 @@ static void node_serve(Node* n, Addr to, u8 kind, Reader r) {
   for (u32 held = 0; r.size >= 32 && !held; named++) {
     Hash hash  = reader_hash(&r);
     u32  place = chain_find(c, hash);
-    u32  zero  = hash_zero(hash);
-    held = zero || (place != NOWHERE && chain_leads(c, place));
-    from = !held ? top : zero ? 0 : c->links[place].height + 1;
+    u32  seed  = hash_same(hash, SEED);
+    held = seed || (place != NOWHERE && chain_leads(c, place));
+    from = !held ? top : seed ? 0 : c->links[place].height + 1;
   }
   kind = kind == 'n' || named > 1 ? 'd' : 'a';
   for (u64 h = from; h < top && (kind == 'a' || h < from + SERVE_HEADS); h++) {
@@ -826,7 +827,7 @@ static u32 peer_speaks(Peer* p) {
   return p->known && time_ms() - p->seen < QUIET;
 }
 
-// Says hello to addr: the network's two numbers, this node's token for the
+// Says hello to addr: the network's constants, this node's token for the
 // address, `yours`, the token that the address gave (0: none yet),
 // whether an answer is asked, and any one peer that speaks (its IP, then
 // its port; 0: none).
@@ -839,6 +840,7 @@ static void node_hello(Node* n, Addr addr, u64 yours, u32 ask) {
   Bytes b   = {0};
   bytes_push_u64(&b, START);
   bytes_push_u64(&b, LEVEL);
+  bytes_push_hash(&b, SEED);
   bytes_push_u64(&b, net_token(&n->net, addr));
   bytes_push_u64(&b, yours);
   bytes_push_u64(&b, ask);
@@ -857,14 +859,16 @@ static void node_hello(Node* n, Addr addr, u64 yours, u32 ask) {
 // its own pace. Its own hello (`mine` is its token for the sender) is
 // dropped.
 static void node_greet(Node* n, Addr from, Reader r) {
-  u64 start = reader_u64(&r);
-  u64 level = reader_u64(&r);
-  u64 mine  = reader_u64(&r);
-  u64 yours = reader_u64(&r);
-  u64 ask   = reader_u64(&r);
-  u64 who   = reader_u64(&r);
-  u64 token = net_token(&n->net, from);
-  if (r.bad || start != START || level != LEVEL || mine == token) {
+  u64  start = reader_u64(&r);
+  u64  level = reader_u64(&r);
+  Hash seed  = reader_hash(&r);
+  u64  mine  = reader_u64(&r);
+  u64  yours = reader_u64(&r);
+  u64  ask   = reader_u64(&r);
+  u64  who   = reader_u64(&r);
+  u64  token = net_token(&n->net, from);
+  if (r.bad || start != START || level != LEVEL
+      || !hash_same(seed, SEED) || mine == token) {
     return;
   }
   if (yours != token) {

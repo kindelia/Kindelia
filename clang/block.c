@@ -7,7 +7,7 @@
 //
 //   Block = (prev, time, nonc, mine, txns)
 //
-//   prev   the hash of the block before (the first block's is 32 zeros)
+//   prev   the hash of the block before (the first block's is SEED)
 //   time   its time, in seconds since 1970: its parent's at the least
 //   nonc   any number: the miner's tries
 //   mine   the address that gets the reward and the fees

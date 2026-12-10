@@ -25,7 +25,7 @@
 # is its head's numbers and where it lies in the file: its Txs are read
 # there when it is applied or asked for.
 #
-# Here a Chain is a value, and the network's two numbers and the clock
+# Here a Chain is a value, and the network's constants and the clock
 # come to it as arguments. The links, the line and the blocks near are
 # tables by number (word's Tab), and the index by hash is the C's: slots
 # that hold a place and one, tried in a row from the hash's first number.
@@ -335,9 +335,6 @@ def Chain.built(c: Chain, book: vm.Vm, root: state.Tree) -> Chain:
         links, size, index, line, best, at, True{}, root, book, origin, near,
         map, end
       }
-
-def Hash.zero(h: hash.Hash) -> Bool:
-  hash.Hash.same(h, hash.Hash.zero())
 
 def Chain.near(c: Chain, h: U32) -> Near:
   match c:
@@ -1105,11 +1102,11 @@ def Chain.add.go(
   +file: Bool
 ) -> Chain & Took:
   match net:
-    case tx.Net{start, level}:
+    case tx.Net{start, level, seed}:
       +head = block.Block.head(data)
       +prev = Head.at(head, 0n)
       +hash = block.Head.hash(head)
-      +free = Hash.zero(prev)
+      +free = hash.Hash.same(prev, seed)
       +p = Bool.pick(U32, free, NOWHERE(), Chain.find(c, prev))
       +first = U32.is_eq(p, NOWHERE())
       +parent = Chain.link(c, p)
