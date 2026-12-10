@@ -85750,6 +85750,78 @@ def laws.node_stays(n, book, m, home, c, nets, mine):
     ({==}, ({==}, (Nil{}, {==})))
   )
 
+# made_signed, of the chain that a node holds, under the node's own net
+# -----------------------------------------------------------------------
+#
+# A lemma, not a law: it is made_signed (law 59) with the node's chain
+# put for the chain that the steps made, by the equality that node_stays
+# keeps over every move of the node; no client that passes law 59 fails
+# it. Not said: that a node starts with such a chain (Node.init takes
+# any chain; one read from a file at a start is under no law); that
+# kindelia.bend and http.bend change the node by node_stays's moves alone
+# (read); the steps, and that each block taken was laid under 2^32.
+
+# What made_signed says of a chain, at a place: the bytes that the chain
+# reads where the place lies read as the block that the chain gives, and
+# the chain applies the block there as Chain.apply.go of its Txs, each
+# applied with the key that its own signature opens to.
+def Chain.applied(+net: tx.Net, +c: chain.Chain, +place: U32) -> Type:
+  -K: Data = block.Block
+  -lies: word.U64 = chain.Link.lies(chain.Chain.link(c, place))
+  -data: bytes.Bytes = chain.Chain.bytes(c, lies)
+  -b: K = chain.Chain.block(c, place)
+  -read: Data = {block.Block.read(data) == Some{b} : Maybe<&2, K>}
+  -own: chain.Link = chain.Chain.link(c, place)
+  -parent: chain.Link = chain.Chain.link(c, chain.Link.prev(own))
+  -l: chain.Link = chain.Link.hold(own, chain.Link.since(parent))
+  -high: word.U64 = chain.Link.high(l)
+  -first: chain.After = chain.After{
+    chain.Chain.book(c),
+    chain.Chain.state(c),
+    word.U64.zero(),
+    chain.Link.spent(parent),
+    Nil{}
+  }
+  -signed: Maybe<&2, chain.After> =
+    laws.Laws.signed(chain.Block.txns(b), net, high, first)
+  -R: Type = chain.Chain & Bool
+  -does: R = chain.Chain.apply(net, c, place)
+  -goes: R = chain.Chain.apply.go(c, place, l, b, signed)
+  read & {does == goes : R}
+
+def Node.signed(
+  +n: node.Node,
+  +book: vm.Vm,
+  +steps: List<&2, laws.Grow>,
+  +most: U32,
+  +place: U32
+) -> (
+  {
+    node.Node.get.chain(n)
+    == laws.Chain.grown(node.Node.get.home(n), book, steps)
+    : chain.Chain
+  } ->
+  laws.Laws.under(node.Node.get.home(n), book, steps, most) ->
+  {
+    True{} == U32.is_lt(place, chain.Chain.size(node.Node.get.chain(n)))
+    : Bool
+  } ->
+  Chain.applied(node.Node.get.home(n), node.Node.get.chain(n), place)
+):
+  +net = node.Node.get.home(n)
+  +c = node.Node.get.chain(n)
+  -C = chain.Chain
+  -old = laws.Chain.grown(net, book, steps)
+  -M = {
+    x =>
+      {True{} == U32.is_lt(place, chain.Chain.size(x)) : Bool} ->
+      Chain.applied(net, x, place)
+    : C -> Type
+  }
+  made => under =>
+    %Equal.sym(C, c, old, made) : M(_)
+    laws.made_signed(net, book, steps, most, place)(under)
+
 # The chain that a node holds after its pool's build (Node.pack), the
 # node given a chain whose marks are right: its marks are right.
 def Chain.pack_right(n: node.Node, c: chain.Chain) -> (
