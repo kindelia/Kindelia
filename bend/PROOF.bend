@@ -80985,6 +80985,902 @@ def Node.fill_files(+n: node.Node, +was: U32) -> Node.files(
 def laws.node_files(n, was, c, book, root):
   (Chain.built_files(c, book, root), Node.fill_files(n, was))
 
+# Every place of a chain that a node's steps made reads its records
+# -----------------------------------------------------------------
+#
+# What a place reads, said of the file alone: the slot s of its bytes,
+# the bytes `data` read there, the slot t of its keys, the bytes `keys`
+# read there, and the slot e of the file's end. The bytes read as a
+# block; the key of each of its Txs is the one that the Tx's signature
+# opens to (Laws.kept); the bytes' slot is under the end's; and so is
+# the keys', if the block has a Tx.
+def File.says(
+  +net: tx.Net,
+  +s: U32,
+  +data: bytes.Bytes,
+  +keys: bytes.Bytes,
+  +t: U32,
+  +e: U32
+) -> Data:
+  -K = block.Block
+  -b = Maybe.default(&2, K, block.Block.read(data), chain.Block.none())
+  -txns = chain.Block.txns(b)
+  -laid = chain.Txns.keys(txns, net, bytes.BNil{})
+  -read: Data = {block.Block.read(data) == Some{b} : Maybe<&2, K>}
+  -kept: Data = laws.Laws.kept(txns, keys, laid, 0n)
+  -low: Data = {True{} == U32.is_lt(s, e) : Bool}
+  -top: Data = File.past(txns, t, e)
+  -ends: Data = +Sigma<low, _ => top>
+  -keep: Data = +Sigma<kept, _ => ends>
+  +Sigma<read, _ => keep>
+
+# The slot of the keys of a block of the bytes d that lies at x.
+def File.there(x: word.U64, d: bytes.Bytes) -> U32:
+  size = Nat.add(8n, bytes.Bytes.size(d))
+  word.U64.lo(word.U64.add(x, word.U64.from_nat(size)))
+
+# What the place that lies at x reads in the map m, the file's end at
+# the slot e.
+def File.reads(
+  +net: tx.Net, +x: word.U64, +m: word.Tab<bytes.Bytes>, +e: U32
+) -> Data:
+  -B = bytes.Bytes
+  +none = {bytes.BNil{} : B}
+  +s = word.U64.lo(x)
+  +data = word.Tab.get(B, none, m, s)
+  +t = File.there(x, data)
+  File.says(net, s, data, word.Tab.get(B, none, m, t), t, e)
+
+# Keys read again where they lay, and the end's slot not back: what was
+# kept is kept, and the keys are still under the end.
+def Keys.kept_past(
+  txns: List<&2, tx.Tx>,
+  -keys: bytes.Bytes,
+  -next: bytes.Bytes,
+  -laid: bytes.Bytes,
+  -i: Nat,
+  +t: U32,
+  +e: U32,
+  +f: U32,
+  +ge: {False{} == U32.is_lt(f, e) : Bool},
+  same: {True{} == U32.is_lt(t, e) : Bool} -> {keys == next : bytes.Bytes}
+) -> (
+  laws.Laws.kept(txns, keys, laid, i) ->
+  File.past(txns, t, e) ->
+  +Sigma<laws.Laws.kept(txns, next, laid, i), _ => File.past(txns, t, f)>
+):
+  match txns:
+    case Nil{}:
+      k => p => (Unit{}, Unit{})
+    case x <> txns:
+      -B = bytes.Bytes
+      -P = {v => laws.Laws.kept(x <> txns, v, laid, i) : B -> Type}
+      k => +p => (
+        Equal.move(B, P, keys, next, same(p), k),
+        U32.lt.past(t, e, f, p, ge)
+      )
+
+# A block laid in order at the end leaves what each older place reads:
+# its bytes lie under the old end, and so do its keys if it has a Tx.
+def File.reads_laid(
+  +net: tx.Net,
+  +x: word.U64,
+  +m: word.Tab<bytes.Bytes>,
+  +e: U32,
+  +t: U32,
+  +f: U32,
+  +data: bytes.Bytes,
+  +keys: bytes.Bytes,
+  +apart: {True{} == U32.is_lt(e, t) : Bool},
+  +ge: {False{} == U32.is_lt(f, e) : Bool},
+  h: File.reads(net, x, m, e)
+) -> File.reads(
+  net,
+  x,
+  word.Tab.set(bytes.Bytes, word.Tab.set(bytes.Bytes, m, e, data), t, keys),
+  f
+):
+  (r, (k, (+low, top))) = h
+  -B = bytes.Bytes
+  -K = block.Block
+  +none = {bytes.BNil{} : B}
+  +laid = word.Tab.set(B, word.Tab.set(B, m, e, data), t, keys)
+  +s = word.U64.lo(x)
+  +was = word.Tab.get(B, none, m, s)
+  +tt = File.there(x, was)
+  +b = Maybe.default(&2, K, block.Block.read(was), chain.Block.none())
+  +txns = chain.Block.txns(b)
+  -made = chain.Txns.keys(txns, net, bytes.BNil{})
+  -old = word.Tab.get(B, none, m, tt)
+  -new = word.Tab.get(B, none, laid, tt)
+  -D = {
+    d =>
+      File.says(
+        net, s, d, word.Tab.get(B, none, laid, File.there(x, d)),
+        File.there(x, d), f
+      )
+    : B -> Type
+  }
+  -KA = laws.Laws.kept(txns, new, made, 0n)
+  -KB = File.past(txns, tt, f)
+  same = File.laid_keeps(m, s, e, t, data, keys, low, apart)
+  +both = Keys.kept_past(
+    txns, old, new, made, 0n, tt, e, f, ge,
+    p => Equal.sym(
+      B, new, old, File.laid_keeps(m, tt, e, t, data, keys, p, apart)
+    )
+  )(k)(top)
+  Equal.move(
+    B,
+    D,
+    was,
+    word.Tab.get(B, none, laid, s),
+    Equal.sym(B, word.Tab.get(B, none, laid, s), was, same),
+    (
+      r,
+      (
+        Both.fst(KA, KB, both),
+        (U32.lt.past(s, e, f, low, ge), Both.snd(KA, KB, both))
+      )
+    )
+  )
+
+# The block laid in order at the end reads its two records: its bytes,
+# which read as the block that Chain.add read, and the keys that the
+# client wrote for its Txs.
+def File.reads_new(
+  +net: tx.Net,
+  +end: word.U64,
+  +m: word.Tab<bytes.Bytes>,
+  +data: bytes.Bytes,
+  +got: block.Block,
+  +f: U32,
+  +reads: {block.Block.read(data) == Some{got} : Maybe<&2, block.Block>},
+  +apart: {
+    True{} == U32.is_lt(word.U64.lo(end), File.there(end, data)) : Bool
+  },
+  back: {False{} == U32.is_lt(f, File.there(end, data)) : Bool},
+  past: File.past(chain.Block.txns(got), File.there(end, data), f)
+) -> File.reads(
+  net,
+  end,
+  word.Tab.set(
+    bytes.Bytes,
+    word.Tab.set(bytes.Bytes, m, word.U64.lo(end), data),
+    File.there(end, data),
+    chain.Txns.keys(chain.Block.txns(got), net, bytes.BNil{})
+  ),
+  f
+):
+  -B = bytes.Bytes
+  -K = block.Block
+  -M = Maybe<&2, K>
+  +none = {bytes.BNil{} : B}
+  +e = word.U64.lo(end)
+  +t = File.there(end, data)
+  +keys = chain.Txns.keys(chain.Block.txns(got), net, bytes.BNil{})
+  +held = word.Tab.set(B, m, e, data)
+  +laid = word.Tab.set(B, held, t, keys)
+  -b = Maybe.default(&2, K, block.Block.read(data), chain.Block.none())
+  -of = {v => Maybe.default(&2, K, v, chain.Block.none()) : M -> K}
+  +same = {
+    Equal.cong(M, K, of, block.Block.read(data), Some{got}, reads)
+    : {b == got : K}
+  }
+  -back_b = Equal.sym(K, b, got, same)
+  -R = {z => {block.Block.read(data) == Some{z} : M} : K -> Type}
+  -Q = {
+    z =>
+      laws.Laws.kept(
+        chain.Block.txns(z),
+        word.Tab.get(B, none, laid, t),
+        chain.Txns.keys(chain.Block.txns(z), net, bytes.BNil{}),
+        0n
+      )
+    : K -> Type
+  }
+  -T = {z => File.past(chain.Block.txns(z), t, f) : K -> Type}
+  -D = {
+    d =>
+      File.says(
+        net, e, d, word.Tab.get(B, none, laid, File.there(end, d)),
+        File.there(end, d), f
+      )
+    : B -> Type
+  }
+  r = Equal.move(K, R, got, b, Equal.sym(K, b, got, same), reads)
+  k = Keys.kept_all(
+    chain.Block.txns(got),
+    word.Tab.get(B, none, laid, t),
+    keys,
+    0n,
+    Tab.set.same(B, held, t, keys, none)
+  )
+  k = Equal.move(K, Q, got, b, Equal.sym(K, b, got, same), k)
+  top = Equal.move(K, T, got, b, Equal.sym(K, b, got, same), past)
+  a = Tab.set.other(B, held, t, e, keys, none, U32.lt.apart(e, t, apart))
+  a = Equal.trans(
+    B,
+    word.Tab.get(B, none, laid, e),
+    word.Tab.get(B, none, held, e),
+    data,
+    a,
+    Tab.set.same(B, m, e, data, none)
+  )
+  Equal.move(
+    B,
+    D,
+    data,
+    word.Tab.get(B, none, laid, e),
+    Equal.sym(B, word.Tab.get(B, none, laid, e), data, a),
+    (r, (k, (U32.lt.past(e, t, f, apart, back), top)))
+  )
+
+# One more than a number that 32 bits hold: its number is one more, or
+# the sum wraps to none.
+def U32.under.last.go(
+  +z: U32, +w: Word(32n), -s: Word(32n), r: Word.next(32n, w, s)
+) -> (
+  {True{} == Nat.is_lt(U32.to_nat(z), Word.to_nat(32n, s)) : Bool} ->
+  U32.under.says(z, U32{w})
+):
+  match r:
+    case Inl{e}:
+      -P = {v => {True{} == Nat.is_lt(U32.to_nat(z), v) : Bool} : Nat -> Type}
+      lt => U32.under.of(
+        z,
+        U32{w},
+        Nat.lt.split(
+          U32.to_nat(z),
+          Word.to_nat(32n, w),
+          Equal.move(
+            Nat, P, Word.to_nat(32n, s), 1n+Word.to_nat(32n, w), e, lt
+          )
+        )
+      )
+    case Inr{full}:
+      (zero, most) = full
+      -P = {v => {True{} == Nat.is_lt(U32.to_nat(z), v) : Bool} : Nat -> Type}
+      lt => Empty.absurd(
+        U32.under.says(z, U32{w}),
+        Bool.differ(
+          Equal.trans(
+            Bool,
+            True{},
+            Nat.is_lt(U32.to_nat(z), 0n),
+            False{},
+            Equal.move(Nat, P, Word.to_nat(32n, s), 0n, zero, lt),
+            Nat.lt.zero(U32.to_nat(z))
+          )
+        )
+      )
+
+# A number under one more than x is under x, or is x: whatever x is
+# (under the sum that wraps there is none).
+def U32.under.last(+z: U32, x: U32) -> (
+  {True{} == U32.is_lt(z, (x + 1 : U32)) : Bool} ->
+  U32.under.says(z, x)
+):
+  match x:
+    case U32{+w}:
+      +b = U32.word(1)
+      +s = Word.sum(32n, w, b, False{})
+      h => U32.under.last.go(
+        z,
+        w,
+        s,
+        Word.succ.go(
+          32n,
+          Word.carry(32n, w, b, False{}),
+          w,
+          s,
+          Word.sum.nat(32n, w, b, False{})
+        )
+      )(U32.lt.to(z, U32{s}, True{}, h))
+
+def U32.lt.none(+z: U32, lt: {True{} == U32.is_lt(z, 0) : Bool}) -> Empty:
+  Bool.differ(
+    Equal.trans(
+      Bool,
+      True{},
+      Nat.is_lt(U32.to_nat(z), 0n),
+      False{},
+      U32.lt.to(z, 0, True{}, lt),
+      Nat.lt.zero(U32.to_nat(z))
+    )
+  )
+
+def Either.fold(
+  -A: Data,
+  -B: Data,
+  -P: Type,
+  r: Either<&2, &2, A, B>,
+  left: A -> P,
+  right: B -> P
+) -> P:
+  match r:
+    case Inl{a}:
+      left(a)
+    case Inr{b}:
+      right(b)
+
+def Chain.sizes_fst(-B: Data, p: chain.Chain & B, -s: U32) -> (
+  Chain.fst_sizes(B, p, s) ->
+  Chain.sizes(Pair.fst(chain.Chain, B, p), s)
+):
+  match p:
+    case (c, b):
+      h => h
+
+# What a place that lies at x reads in the map m, the file ending at e:
+# said of a chain whose place lies at x, with the map m, that ends at e.
+def Chain.filed_says(
+  +net: tx.Net,
+  c: chain.Chain,
+  -j: U32,
+  +x: word.U64,
+  +m: word.Tab<bytes.Bytes>,
+  +e: word.U64,
+  hc: Chain.filed(c, j, x, m),
+  he: Chain.ends(c, e),
+  h: File.reads(net, x, m, word.U64.lo(e))
+) -> File.reads(
+  net,
+  chain.Link.lies(chain.Chain.link(c, j)),
+  Chain.map(c),
+  word.U64.lo(chain.Chain.end(c))
+):
+  match c:
+    case chain.Chain{
+      +links, size, index, line, best, at, ahead, root, book, origin, near,
+      +map, +end
+    }:
+      (hl, hm) = hc
+      -W = word.U64
+      -T = word.Tab<bytes.Bytes>
+      -X = {v => File.reads(net, v, m, word.U64.lo(e)) : W -> Type}
+      -Y = {
+        v => File.reads(net, Links.lie(links, j), v, word.U64.lo(e))
+        : T -> Type
+      }
+      -Z = {
+        v => File.reads(net, Links.lie(links, j), map, word.U64.lo(v))
+        : W -> Type
+      }
+      h = Equal.move(
+        W, X, x, Links.lie(links, j), Equal.sym(W, Links.lie(links, j), x, hl),
+        h
+      )
+      h = Equal.move(T, Y, m, map, Equal.sym(T, map, m, hm), h)
+      Equal.move(W, Z, e, end, Equal.sym(W, end, e, he), h)
+
+# A block being built, and a stand: the chain reads at each place what
+# it read (the file, the places and the size are as they were).
+def Chain.built_reads(
+  +net: tx.Net, c: chain.Chain, -book: vm.Vm, -root: state.Tree
+) -> (
+  (
+    @j: U32 ->
+    {True{} == U32.is_lt(j, chain.Chain.size(c)) : Bool} ->
+    File.reads(
+      net,
+      chain.Link.lies(chain.Chain.link(c, j)),
+      Chain.map(c),
+      word.U64.lo(chain.Chain.end(c))
+    )
+  ) ->
+  @j: U32 ->
+  {
+    True{}
+    == U32.is_lt(j, chain.Chain.size(chain.Chain.built(c, book, root)))
+    : Bool
+  } ->
+  File.reads(
+    net,
+    chain.Link.lies(chain.Chain.link(chain.Chain.built(c, book, root), j)),
+    Chain.map(chain.Chain.built(c, book, root)),
+    word.U64.lo(chain.Chain.end(chain.Chain.built(c, book, root)))
+  )
+):
+  match c:
+    case chain.Chain{
+      links, size, index, line, best, at, ahead, old, vm, origin, near, map,
+      end
+    }:
+      inv => inv
+
+def Chain.stood_reads(+net: tx.Net, +c: chain.Chain, +to: U32) -> (
+  (
+    @j: U32 ->
+    {True{} == U32.is_lt(j, chain.Chain.size(c)) : Bool} ->
+    File.reads(
+      net,
+      chain.Link.lies(chain.Chain.link(c, j)),
+      Chain.map(c),
+      word.U64.lo(chain.Chain.end(c))
+    )
+  ) ->
+  @j: U32 ->
+  {
+    True{}
+    == U32.is_lt(
+      j,
+      chain.Chain.size(
+        Pair.fst(chain.Chain, Bool, chain.Chain.stand(net, c, to))
+      )
+    )
+    : Bool
+  } ->
+  File.reads(
+    net,
+    chain.Link.lies(
+      chain.Chain.link(
+        Pair.fst(chain.Chain, Bool, chain.Chain.stand(net, c, to)), j
+      )
+    ),
+    Chain.map(Pair.fst(chain.Chain, Bool, chain.Chain.stand(net, c, to))),
+    word.U64.lo(
+      chain.Chain.end(
+        Pair.fst(chain.Chain, Bool, chain.Chain.stand(net, c, to))
+      )
+    )
+  )
+):
+  -C = chain.Chain
+  +after = Pair.fst(C, Bool, chain.Chain.stand(net, c, to))
+  +end = chain.Chain.end(c)
+  +m = Chain.map(c)
+  inv => +j => lt =>
+    +x = chain.Link.lies(chain.Chain.link(c, j))
+    -S = {v => {True{} == U32.is_lt(j, v) : Bool} : U32 -> Type}
+    hf = Chain.filed_fst(Bool, chain.Chain.stand(net, c, to), j, x, m)(
+      Chain.stand_file(net, c, to, j, x, m)(Chain.filed_self(c, j))
+    )
+    he = Chain.ends_fst(Bool, chain.Chain.stand(net, c, to), end)(
+      Chain.stand_ends(net, c, to, end)({==})
+    )
+    hs = Chain.sizes_fst(
+      Bool, chain.Chain.stand(net, c, to), chain.Chain.size(c)
+    )(Chain.stand_sizes(net, c, to, chain.Chain.size(c))({==}))
+    lt = Equal.move(
+      U32, S, chain.Chain.size(after), chain.Chain.size(c), hs, lt
+    )
+    Chain.filed_says(net, after, j, x, m, end, hf, he, inv(j)(lt))
+
+# An add: no block taken, the chain is as it was. A block taken, laid
+# under 2^32 (Laws.fits): each older place lies where it lay (push sets
+# the new place alone), under the old end, and reads what it read
+# (File.reads_laid); the new place lies at the old end and reads the
+# block and its keys (File.reads_new); the rest of the add keeps where
+# the places lie, the map, the end and the size (add.best_file,
+# add.best_ends, add.best_sizes); and a place under the new size is the
+# new place or an older one (U32.under.last).
+def Chain.add_reads(
+  +net: tx.Net,
+  c: chain.Chain,
+  +data: bytes.Bytes,
+  +want: Bool,
+  +now: word.U64,
+  +top: U32
+) -> (
+  (
+    @j: U32 ->
+    {True{} == U32.is_lt(j, chain.Chain.size(c)) : Bool} ->
+    File.reads(
+      net,
+      chain.Link.lies(chain.Chain.link(c, j)),
+      Chain.map(c),
+      word.U64.lo(chain.Chain.end(c))
+    )
+  ) ->
+  laws.Laws.fits(
+    Pair.snd(
+      chain.Chain, chain.Took, chain.Chain.add(net, c, data, want, now)
+    ),
+    net,
+    chain.Chain.end(c),
+    data,
+    top
+  ) ->
+  @j: U32 ->
+  {
+    True{}
+    == U32.is_lt(
+      j,
+      chain.Chain.size(
+        Pair.fst(
+          chain.Chain, chain.Took, chain.Chain.add(net, c, data, want, now)
+        )
+      )
+    )
+    : Bool
+  } ->
+  File.reads(
+    net,
+    chain.Link.lies(
+      chain.Chain.link(
+        Pair.fst(
+          chain.Chain, chain.Took, chain.Chain.add(net, c, data, want, now)
+        ),
+        j
+      )
+    ),
+    Chain.map(
+      Pair.fst(
+        chain.Chain, chain.Took, chain.Chain.add(net, c, data, want, now)
+      )
+    ),
+    word.U64.lo(
+      chain.Chain.end(
+        Pair.fst(
+          chain.Chain, chain.Took, chain.Chain.add(net, c, data, want, now)
+        )
+      )
+    )
+  )
+):
+  match c:
+    case chain.Chain{
+      +links, +size, +index, +line, +best, +at, +ahead, +root, +book, +origin,
+      +near, +map, +end
+    }:
+      -C = chain.Chain
+      -T = chain.Took
+      -L = chain.Link
+      -W = word.U64
+      -B = bytes.Bytes
+      -K = block.Block
+      -M = Maybe<&2, K>
+      +c0 = {
+        chain.Chain{
+          links, size, index, line, best, at, ahead, root, book, origin, near,
+          map, end
+        } : C
+      }
+      -P = {
+        p =>
+          (
+            @j: U32 ->
+            {True{} == U32.is_lt(j, size) : Bool} ->
+            File.reads(net, Links.lie(links, j), map, word.U64.lo(end))
+          ) ->
+          laws.Laws.fits(Pair.snd(C, T, p), net, end, data, top) ->
+          @j: U32 ->
+          {
+            True{} == U32.is_lt(j, chain.Chain.size(Pair.fst(C, T, p)))
+            : Bool
+          } ->
+          File.reads(
+            net,
+            chain.Link.lies(chain.Chain.link(Pair.fst(C, T, p), j)),
+            Chain.map(Pair.fst(C, T, p)),
+            word.U64.lo(chain.Chain.end(Pair.fst(C, T, p)))
+          )
+        : (C & T) -> Type
+      }
+      +most = Nat.add(block.BLOCK_BYTES(), block.BLOCK_ROOM())
+      +whole = bytes.Bytes.has(block.BLOCK_BYTES(), data)
+      +short = Bool.not(bytes.Bytes.has(1n+most, data))
+      Chain.add.read_gives(
+        net,
+        c0,
+        data,
+        want,
+        now,
+        True{},
+        block.Block.read(data),
+        whole && short,
+        P,
+        +got => +reads => +l => +lead => lies => inv => fits => +j => lt =>
+          +n = bytes.Bytes.size(data)
+          +txns = chain.Block.txns(got)
+          +keys = chain.Txns.keys(txns, net, bytes.BNil{})
+          +k = bytes.Bytes.size(keys)
+          +e = word.U64.lo(end)
+          +t = File.there(end, data)
+          +past = word.U64.from_nat(Nat.add(8n, Nat.add(n, k)))
+          +end2 = word.U64.add(end, past)
+          +f = word.U64.lo(end2)
+          +laid = word.Tab.set(B, word.Tab.set(B, map, e, data), t, keys)
+          +put = word.Tab.set(L, links, size, l)
+          +c1 = Pair.fst(C, U32, Chain.laid(c0, l, net, data, got))
+          +after = chain.Chain.add.best(net, c1, size, lead, True{})
+          -b = Maybe.default(&2, K, block.Block.read(data), chain.Block.none())
+          -of = {v => Maybe.default(&2, K, v, chain.Block.none()) : M -> K}
+          -F = {
+            z => {
+              Nat.is_le(
+                Nat.add(
+                  U32.to_nat(e),
+                  Nat.add(
+                    8n,
+                    Nat.add(
+                      n,
+                      bytes.Bytes.size(
+                        chain.Txns.keys(
+                          chain.Block.txns(z), net, bytes.BNil{}
+                        )
+                      )
+                    )
+                  )
+                ),
+                U32.to_nat(top)
+              )
+              == True{}
+              : Bool
+            } : K -> Type
+          }
+          +fit = {
+            Equal.move(
+              K,
+              F,
+              b,
+              got,
+              Equal.cong(M, K, of, block.Block.read(data), Some{got}, reads),
+              fits
+            ) : {
+              Nat.is_le(
+                Nat.add(U32.to_nat(e), Nat.add(8n, Nat.add(n, k))),
+                U32.to_nat(top)
+              )
+              == True{}
+              : Bool
+            }
+          }
+          -OA = {True{} == U32.is_lt(e, t) : Bool}
+          -OB = {False{} == U32.is_lt(f, t) : Bool}
+          +apart = {
+            Pair.fst(OA, OB, File.laid_order(end, n, k, top, fit)) : OA
+          }
+          +back = {
+            Pair.snd(OA, OB, File.laid_order(end, n, k, top, fit)) : OB
+          }
+          +ge = U32.ge.trans(e, t, f, U32.lt.flip(e, t, apart), back)
+          -S = {v => {True{} == U32.is_lt(j, v) : Bool} : U32 -> Type}
+          -G = File.reads(
+            net,
+            chain.Link.lies(chain.Chain.link(after, j)),
+            Chain.map(after),
+            word.U64.lo(chain.Chain.end(after))
+          )
+          hs = Chain.add.best_sizes(
+            net, c1, size, lead, True{}, (size + 1 : U32)
+          )({==})
+          lt = Equal.move(
+            U32, S, chain.Chain.size(after), (size + 1 : U32), hs, lt
+          )
+          Either.fold(
+            {True{} == U32.is_lt(j, size) : Bool},
+            {j == size : U32},
+            G,
+            U32.under.last(j, size)(lt),
+            +old =>
+              +x = Links.lie(links, j)
+              hf = Chain.add.best_file(
+                net, c1, size, lead, True{}, j, x, laid
+              )(
+                (
+                  Links.lie_other(
+                    links, size, l, j, U32.lt.apart(j, size, old)
+                  ),
+                  {==}
+                )
+              )
+              he = Chain.add.best_ends(net, c1, size, lead, True{}, end2)(
+                {==}
+              )
+              Chain.filed_says(
+                net, after, j, x, laid, end2, hf, he,
+                File.reads_laid(
+                  net, x, map, e, t, f, data, keys, apart, ge, inv(j)(old)
+                )
+              ),
+            same =>
+              -N = {
+                v => File.reads(
+                  net,
+                  chain.Link.lies(chain.Chain.link(after, v)),
+                  Chain.map(after),
+                  word.U64.lo(chain.Chain.end(after))
+                )
+                : U32 -> Type
+              }
+              -lies_of = {v => chain.Link.lies(v) : L -> W}
+              set = Tab.set.same(L, links, size, l, chain.Link.none())
+              set = Equal.cong(
+                L, W, lies_of, word.Tab.get(L, chain.Link.none(), put, size),
+                l, set
+              )
+              set = Equal.trans(
+                W, Links.lie(put, size), lies_of(l), end, set, lies
+              )
+              hf = Chain.add.best_file(
+                net, c1, size, lead, True{}, size, end, laid
+              )((set, {==}))
+              he = Chain.add.best_ends(net, c1, size, lead, True{}, end2)(
+                {==}
+              )
+              Equal.move(
+                U32,
+                N,
+                size,
+                j,
+                Equal.sym(U32, j, size, same),
+                Chain.filed_says(
+                  net, after, size, end, laid, end2, hf, he,
+                  File.reads_new(
+                    net, end, map, data, got, f, reads, apart, back,
+                    File.keys_past(txns, net, end, n, top)(fit)
+                  )
+                )
+              )
+          ),
+        k => n => inv => fits => inv
+      )
+
+# One step of a node's chain keeps what every place reads.
+def Chain.grow_reads(
+  +net: tx.Net, +c: chain.Chain, g: laws.Grow, +top: U32
+) -> (
+  (
+    @j: U32 ->
+    {True{} == U32.is_lt(j, chain.Chain.size(c)) : Bool} ->
+    File.reads(
+      net,
+      chain.Link.lies(chain.Chain.link(c, j)),
+      Chain.map(c),
+      word.U64.lo(chain.Chain.end(c))
+    )
+  ) ->
+  laws.Laws.fit(net, c, g, top) ->
+  @j: U32 ->
+  {
+    True{} == U32.is_lt(j, chain.Chain.size(laws.Chain.grow(net, c, g)))
+    : Bool
+  } ->
+  File.reads(
+    net,
+    chain.Link.lies(chain.Chain.link(laws.Chain.grow(net, c, g), j)),
+    Chain.map(laws.Chain.grow(net, c, g)),
+    word.U64.lo(chain.Chain.end(laws.Chain.grow(net, c, g)))
+  )
+):
+  match g:
+    case laws.Add{+data, +want, +now}:
+      inv => fit => Chain.add_reads(net, c, data, want, now, top)(inv)(fit)
+    case laws.Build{book, root}:
+      inv => fit => Chain.built_reads(net, c, book, root)(inv)
+    case laws.Stood{+to}:
+      inv => fit => Chain.stood_reads(net, c, to)(inv)
+
+# Every place under the size of a chain that the steps made, each block
+# taken laid under 2^32, reads its two records: by the steps, from the
+# chain of no block, which has no place.
+def Chain.grown_reads(
+  +net: tx.Net, +book: vm.Vm, steps: List<&2, laws.Grow>, +top: U32
+) -> (
+  laws.Laws.under(net, book, steps, top) ->
+  @j: U32 ->
+  {
+    True{}
+    == U32.is_lt(j, chain.Chain.size(laws.Chain.grown(net, book, steps)))
+    : Bool
+  } ->
+  File.reads(
+    net,
+    chain.Link.lies(
+      chain.Chain.link(laws.Chain.grown(net, book, steps), j)
+    ),
+    Chain.map(laws.Chain.grown(net, book, steps)),
+    word.U64.lo(chain.Chain.end(laws.Chain.grown(net, book, steps)))
+  )
+):
+  match steps:
+    case Nil{}:
+      -c = chain.Chain.init(book)
+      -G = {
+        j => File.reads(
+          net,
+          chain.Link.lies(chain.Chain.link(c, j)),
+          Chain.map(c),
+          word.U64.lo(chain.Chain.end(c))
+        )
+        : U32 -> Type
+      }
+      u => j => lt => Empty.absurd(G(j), U32.lt.none(j, lt))
+    case g <> +steps:
+      +c = laws.Chain.grown(net, book, steps)
+      -A = laws.Laws.fit(net, c, g, top)
+      -B = laws.Laws.under(net, book, steps, top)
+      +u => Chain.grow_reads(net, c, g, top)(
+        Chain.grown_reads(net, book, steps, top)(Both.snd(A, B, u))
+      )(Both.fst(A, B, u))
+
+# A place that reads its two records is applied with the keys that its
+# Txs' signatures open to (apply_signed).
+def Chain.reads_signed(
+  +net: tx.Net,
+  c: chain.Chain,
+  +place: U32,
+  h: File.reads(
+    net,
+    chain.Link.lies(chain.Chain.link(c, place)),
+    Chain.map(c),
+    word.U64.lo(chain.Chain.end(c))
+  )
+) -> (
+  {
+    block.Block.read(
+      chain.Chain.bytes(c, chain.Link.lies(chain.Chain.link(c, place)))
+    )
+    == Some{chain.Chain.block(c, place)}
+    : Maybe<&2, block.Block>
+  } &
+  {
+    chain.Chain.apply(net, c, place)
+    == chain.Chain.apply.go(
+      c,
+      place,
+      chain.Link.hold(
+        chain.Chain.link(c, place),
+        chain.Link.since(
+          chain.Chain.link(c, chain.Link.prev(chain.Chain.link(c, place)))
+        )
+      ),
+      chain.Chain.block(c, place),
+      laws.Laws.signed(
+        chain.Block.txns(chain.Chain.block(c, place)),
+        net,
+        chain.Link.high(
+          chain.Link.hold(
+            chain.Chain.link(c, place),
+            chain.Link.since(
+              chain.Chain.link(
+                c, chain.Link.prev(chain.Chain.link(c, place))
+              )
+            )
+          )
+        ),
+        chain.After{
+          chain.Chain.book(c),
+          chain.Chain.state(c),
+          word.U64.zero(),
+          chain.Link.spent(
+            chain.Chain.link(c, chain.Link.prev(chain.Chain.link(c, place)))
+          ),
+          Nil{}
+        }
+      )
+    )
+    : chain.Chain & Bool
+  }
+):
+  match c:
+    case chain.Chain{
+      +links, +size, +index, +line, +best, +at, +ahead, +root, +book, +origin,
+      +near, +map, +end
+    }:
+      (+r, (k, rest)) = h
+      +c0 = {
+        chain.Chain{
+          links, size, index, line, best, at, ahead, root, book, origin, near,
+          map, end
+        } : chain.Chain
+      }
+      +lies = chain.Link.lies(chain.Chain.link(c0, place))
+      +data = chain.Chain.bytes(c0, lies)
+      +b = chain.Chain.block(c0, place)
+      runs = laws.apply_signed(net, c0, place, data, b)
+      (r, runs({==})(k)(r))
+
+def laws.made_signed(net, book, steps, most, place):
+  +c = laws.Chain.grown(net, book, steps)
+  under => has =>
+    Chain.reads_signed(
+      net, c, place,
+      Chain.grown_reads(net, book, steps, most)(under)(place)(has)
+    )
+
 # The chain that a node holds after its pool's build (Node.pack), the
 # node given a chain whose marks are right: its marks are right.
 def Chain.pack_right(n: node.Node, c: chain.Chain) -> (

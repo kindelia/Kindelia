@@ -1726,6 +1726,163 @@ law node_files:
   {Laws.file(built) == Laws.file(c) : F} &
   {Laws.file(filled) == Laws.file(held) : F}
 
+# A step that a node's chain takes (made_signed): a block's bytes given
+# to Chain.add (with whether the block is wanted, and the clock); the
+# state and the book that a block being built left (Chain.built); the
+# state stood after a block (Chain.stand).
+type Grow is Data:
+  Add{data: bytes.Bytes, want: Bool, now: word.U64}
+  Build{book: vm.Vm, root: state.Tree}
+  Stood{to: U32}
+
+def Chain.grow(+net: tx.Net, c: chain.Chain, g: Grow) -> chain.Chain:
+  match g:
+    case Add{data, want, now}:
+      -T: Type = chain.Took
+      Pair.fst(chain.Chain, T, chain.Chain.add(net, c, data, want, now))
+    case Build{book, root}:
+      chain.Chain.built(c, book, root)
+    case Stood{to}:
+      Pair.fst(chain.Chain, Bool, chain.Chain.stand(net, c, to))
+
+# The chain that the steps made, the last one first, from the chain of
+# no block (Chain.init).
+def Chain.grown(+net: tx.Net, +book: vm.Vm, steps: List<&2, Grow>) ->
+  chain.Chain:
+  match steps:
+    case Nil{}:
+      chain.Chain.init(book)
+    case g <> steps:
+      Chain.grow(net, Chain.grown(net, book, steps), g)
+
+# A block taken is laid under 2^32 (made_signed): the number of the
+# slot of the file's end (its low 32 bits), 8, the block's bytes and its
+# keys' bytes make no more than a number that 32 bits hold. An add that
+# takes no block lays none.
+def Laws.fits(
+  said: chain.Took,
+  +net: tx.Net,
+  +end: word.U64,
+  +data: bytes.Bytes,
+  +most: U32
+) -> Data:
+  match said:
+    case chain.Took{}:
+      -K: Data = block.Block
+      -read: Maybe<&2, K> = block.Block.read(data)
+      -b: K = Maybe.default(&2, K, read, chain.Block.none())
+      -keys: bytes.Bytes =
+        chain.Txns.keys(chain.Block.txns(b), net, bytes.BNil{})
+      -both: Nat = Nat.add(bytes.Bytes.size(data), bytes.Bytes.size(keys))
+      -slot: Nat = U32.to_nat(word.U64.lo(end))
+      -sum: Nat = Nat.add(slot, Nat.add(8n, both))
+      {Nat.is_le(sum, U32.to_nat(most)) == True{} : Bool}
+    case chain.Have{}:
+      Unit
+    case chain.Lone{}:
+      Unit
+    case chain.Pass{}:
+      Unit
+    case chain.Soon{}:
+      Unit
+    case chain.Void{}:
+      Unit
+
+def Laws.fit(+net: tx.Net, +c: chain.Chain, g: Grow, +most: U32) -> Data:
+  match g:
+    case Add{+data, want, now}:
+      -C: Type = chain.Chain
+      -T: Type = chain.Took
+      said = Pair.snd(C, T, chain.Chain.add(net, c, data, want, now))
+      Laws.fits(said, net, chain.Chain.end(c), data, most)
+    case Build{book, root}:
+      Unit
+    case Stood{to}:
+      Unit
+
+# Every block that the steps took was laid under 2^32 (Laws.fits).
+def Laws.under(
+  +net: tx.Net, +book: vm.Vm, steps: List<&2, Grow>, +most: U32
+) -> Data:
+  match steps:
+    case Nil{}:
+      Unit
+    case g <> steps:
+      -c: chain.Chain = Chain.grown(net, book, steps)
+      -rest: Data = Laws.under(net, book, steps, most)
+      +Sigma<Laws.fit(net, c, g, most), _ => rest>
+
+# The end statement of the chain's keys. On every chain that the steps
+# of a node make from the chain of no block (Chain.grown: Chain.add,
+# whatever it says, Chain.built and Chain.stand, in any order), at every
+# place under the chain's size: the bytes that the chain reads where the
+# block of the place lies read as a block b, the one that Chain.block
+# gives; and Chain.apply at the place is Chain.apply.go of what b's Txs
+# leave when each is applied, in order, from the state that the chain
+# stands on, with the key that its own signature opens to (Laws.signed;
+# tx_signed says who signed a Tx that lands with such a key). It joins
+# the laws of the file and of the keys: the keys laid are those that the
+# signatures open to (chain_keeps, chain_lays), an add keeps the file
+# and where each block lies (file_grows, add_files, add_keeps,
+# walk_keeps), a block applied reads its keys there (apply_signed),
+# and, in PROOF.bend, a later block is laid past every older record
+# (File.laid_keeps, Chain.add_reads).
+# Its three premises:
+# 1. The chain is made by those three steps from Chain.init. That a
+#    node holds no other chain is READ in node.bend, not proved: a node
+#    is given a chain by Node.set.chain, in three places: what Chain.add
+#    gave (Node.add.took), Chain.built of its chain (Node.pack.took),
+#    and Chain.stand of its chain (Node.fill.go). A chain read from a
+#    file at a start (kindelia.bend: Chain.lay, Chain.past, Chain.take
+#    with `file` False, Chain.load.lead) is not one of these: no law
+#    reads kindelia.bend, and such a chain believes the file's keys, on
+#    trust.
+# 2. Every block taken was laid under 2^32 (Laws.under): it is said of
+#    each block, on the low 32 bits of the file's end, by which the map
+#    is keyed; past it a block is laid over older records.
+# 3. The place is under the chain's size.
+# Else a block applied again (a stand back, a new best line) could read,
+# as the key of one of its Txs, bytes that a later block's maker chose.
+# Not said here: that the state that the chain stands on when a block is
+# applied is the one that its parent left, nor that the walk applies
+# each block of its path once and in order (Chain.stand, Chain.walk:
+# under no law); that a block with a Tx whose key is not its account's
+# is refused (PROOF.bend's lemma Chain.apply_refuses says it of a chain
+# that reads its records; no checked text joins it to this law yet);
+# the fields of a link but where it lies; a size past 2^32 - 1.
+law made_signed:
+  for +net: tx.Net
+  for +book: vm.Vm
+  for +steps: List<&2, Grow>
+  for +most: U32
+  for +place: U32
+  -C: Type = chain.Chain
+  -K: Data = block.Block
+  -c: C = Chain.grown(net, book, steps)
+  -under: Type = Laws.under(net, book, steps, most)
+  -has: Type = {True{} == U32.is_lt(place, chain.Chain.size(c)) : Bool}
+  -lies: word.U64 = chain.Link.lies(chain.Chain.link(c, place))
+  -data: bytes.Bytes = chain.Chain.bytes(c, lies)
+  -b: K = chain.Chain.block(c, place)
+  -read: Data = {block.Block.read(data) == Some{b} : Maybe<&2, K>}
+  -own: chain.Link = chain.Chain.link(c, place)
+  -parent: chain.Link = chain.Chain.link(c, chain.Link.prev(own))
+  -l: chain.Link = chain.Link.hold(own, chain.Link.since(parent))
+  -high: word.U64 = chain.Link.high(l)
+  -first: chain.After = chain.After{
+    chain.Chain.book(c),
+    chain.Chain.state(c),
+    word.U64.zero(),
+    chain.Link.spent(parent),
+    Nil{}
+  }
+  -signed: Maybe<&2, chain.After> =
+    Laws.signed(chain.Block.txns(b), net, high, first)
+  -R: Type = chain.Chain & Bool
+  -does: R = chain.Chain.apply(net, c, place)
+  -goes: R = chain.Chain.apply.go(c, place, l, b, signed)
+  (under -> has -> read & {does == goes : R})
+
 # Net
 # ---
 #
