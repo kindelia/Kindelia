@@ -2254,12 +2254,14 @@ def Node.serve.send(
       some = bytes.Bytes.has(1n, all)
       Node.set.net(n, Bool.pick(net.Net, some, sent, net))
 
+# The turns are the heights left to serve and one, 4,096 at most: a turn
+# serves one height, and the turn at the top serves none.
 def Node.serve.owed(
   +n: Node,
   to: net.Addr,
   +heads: Bool,
   +from: word.U64,
-  top: word.U64,
+  +top: word.U64,
   r: net.Net & U32
 ) -> Node:
   match r:
@@ -2267,7 +2269,11 @@ def Node.serve.owed(
       last = word.U64.add(from, word.U64.from_u32(SERVE_HEADS()))
       c = Node.get.chain(n)
       owed = Net.get.owed(net, i)
-      sent = Node.serve.go(4096n, c, owed, heads, from, top, last, 0n, Nil{})
+      +left = word.U64.sub(top, from)
+      few = word.U64.is_lt(left, word.U64.from_u32(4095))
+      most = Bool.pick(U32, few, word.U64.lo(left), 4095)
+      turns = Nat.add(1n, U32.to_nat(most))
+      sent = Node.serve.go(turns, c, owed, heads, from, top, last, 0n, Nil{})
       Node.serve.send(Node.set.net(n, net), to, i, heads, sent)
 
 def Node.serve.end(
