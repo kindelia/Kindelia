@@ -75903,9 +75903,95 @@ def Chain.push_right(
       (hr, all) = hc
       (hr, Links.put(links, size, l, all, hl))
 
+# The premise `kept` of laws 50 and 51 as it stood before (the bytes read
+# after a block are the keys written of its Txs) gives the one that
+# stands now: the key at any i (Keys.kept_one: law 50's), so the key of
+# each Tx (Keys.kept_all: law 51's, Laws.kept).
+def Keys.kept_one(
+  -after: bytes.Bytes,
+  -laid: bytes.Bytes,
+  -i: Nat,
+  e: {after == laid : bytes.Bytes}
+) -> {chain.Keys.at(after, i) == chain.Keys.at(laid, i) : hash.Hash}:
+  -at = {v => chain.Keys.at(v, i) : bytes.Bytes -> hash.Hash}
+  Equal.cong(bytes.Bytes, hash.Hash, at, after, laid, e)
+
+def Keys.kept_all(
+  txns: List<&2, tx.Tx>,
+  -after: bytes.Bytes,
+  -laid: bytes.Bytes,
+  -i: Nat,
+  e: {after == laid : bytes.Bytes}
+) -> laws.Laws.kept(txns, after, laid, i):
+  match txns:
+    case Nil{}:
+      Unit{}
+    case t <> txns:
+      -B = bytes.Bytes
+      -G = laws.Laws.kept(t <> txns, after, laid, i)
+      Equal.twice(B, after, laid, G, e)(
+        e => f => (
+          Keys.kept_one(after, laid, i, e),
+          Keys.kept_all(txns, after, laid, 1n+i, f)
+        )
+      )
+
+# Laws.kept, the Data, says the equation of law 50's premise at each Tx:
+# where the Tx i of the Txs is t, the key at n + i of the bytes read is
+# the key at n + i of the keys written (n: the index that Laws.kept
+# starts from; law 51 starts from 0).
+def Keys.kept_at(
+  txns: List<&2, tx.Tx>,
+  -after: bytes.Bytes,
+  -laid: bytes.Bytes,
+  +n: Nat,
+  i: Nat,
+  -t: tx.Tx
+) -> (
+  laws.Laws.kept(txns, after, laid, n) ->
+  {List.get(&2, tx.Tx, txns, i) == Some{t} : Maybe<&2, tx.Tx>} ->
+  {
+    chain.Keys.at(after, Nat.add(n, i)) == chain.Keys.at(laid, Nat.add(n, i))
+    : hash.Hash
+  }
+):
+  match txns i:
+    case Nil{} i:
+      -P = {
+        x => {chain.Keys.at(after, x) == chain.Keys.at(laid, x) : hash.Hash}
+        : Nat -> Type
+      }
+      all => e => Empty.absurd(P(Nat.add(n, i)), Maybe.clash(tx.Tx, t, e))
+    case u <> txns 0n:
+      -P = {
+        x => {chain.Keys.at(after, x) == chain.Keys.at(laid, x) : hash.Hash}
+        : Nat -> Type
+      }
+      -m = Nat.add(n, 0n)
+      -A = {chain.Keys.at(after, n) == chain.Keys.at(laid, n) : hash.Hash}
+      -S = laws.Laws.kept(txns, after, laid, 1n+n)
+      all => e => Equal.move(
+        Nat, P, n, m, Equal.sym(Nat, m, n, Nat.add.zero(n)),
+        Both.fst(A, S, all)
+      )
+    case u <> txns 1n+p:
+      -P = {
+        x => {chain.Keys.at(after, x) == chain.Keys.at(laid, x) : hash.Hash}
+        : Nat -> Type
+      }
+      -m = Nat.add(n, 1n+p)
+      -k = {1n+Nat.add(n, p) : Nat}
+      -A = {chain.Keys.at(after, n) == chain.Keys.at(laid, n) : hash.Hash}
+      -S = laws.Laws.kept(txns, after, laid, 1n+n)
+      all => e => Equal.move(
+        Nat, P, k, m, Equal.sym(Nat, m, k, Nat.add_succ(n, p)),
+        Keys.kept_at(txns, after, laid, 1n+n, p, t)(Both.snd(A, S, all))(e)
+      )
+
 # A chain that holds the bytes of a block where the link of a place lies,
-# and after them the keys written of its Txs, reads for the Tx i of the
-# block at that place what the signature of the Tx i opens to.
+# and after them, if the Tx i of that block is t, the key at i written of
+# its Txs, reads for the Tx i of the block at that place what the
+# signature of the Tx i opens to.
 def Chain.key_opens(
   -c: chain.Chain,
   -place: U32,
@@ -75917,14 +76003,27 @@ def Chain.key_opens(
   -t: tx.Tx,
   lies: {chain.Link.lies(chain.Chain.link(c, place)) == end : word.U64},
   held: {chain.Chain.bytes(c, end) == data : bytes.Bytes},
-  kept: {
-    chain.Chain.bytes(
-      c,
-      word.U64.add(end, word.U64.from_nat(Nat.add(8n, bytes.Bytes.size(data))))
-    )
-    == chain.Txns.keys(chain.Block.txns(b), net, bytes.BNil{})
-    : bytes.Bytes
-  },
+  kept: (
+    {
+      List.get(&2, tx.Tx, chain.Block.txns(b), i) == Some{t}
+      : Maybe<&2, tx.Tx>
+    } ->
+    {
+      chain.Keys.at(
+        chain.Chain.bytes(
+          c,
+          word.U64.add(
+            end, word.U64.from_nat(Nat.add(8n, bytes.Bytes.size(data)))
+          )
+        ),
+        i
+      )
+      == chain.Keys.at(
+        chain.Txns.keys(chain.Block.txns(b), net, bytes.BNil{}), i
+      )
+      : hash.Hash
+    }
+  ),
   read: {block.Block.read(data) == Some{b} : Maybe<&2, block.Block>},
   there: {
     List.get(&2, tx.Tx, chain.Block.txns(chain.Chain.block(c, place)), i)
@@ -75966,7 +76065,8 @@ def Chain.key_opens(
   }
   -L = chain.Link.lies(chain.Chain.link(c, place))
   -D = chain.Chain.bytes(c, end)
-  -E = chain.Chain.bytes(c, word.U64.add(end, past(data)))
+  -O = Maybe<&2, tx.Tx>
+  -N = List.get(&2, tx.Tx, chain.Block.txns(b), i)
   Equal.twice(W, L, end, G, lies)(
     lies => link => Equal.twice(B, D, data, G, held)(
       held => hold =>
@@ -75975,15 +76075,15 @@ def Chain.key_opens(
         r = Equal.trans(K, u(L), u(end), v(data), r, q)
         q = Equal.cong(M, K, blk, block.Block.read(data), Some{b}, read)
         r = Equal.trans(K, u(L), v(data), b, r, q)
-        o = Keys.at_opens(chain.Block.txns(b), net, i, t)(
-          Equal.move(K, P, u(L), b, r, there)
-        )
         s = Equal.cong(W, H, f, L, end, lies)
         p = Equal.cong(B, H, g, D, data, held)
         s = Equal.trans(H, f(L), f(end), g(data), s, p)
-        p = Equal.cong(B, H, at, E, keys, kept)
-        s = Equal.trans(H, f(L), g(data), at(keys), s, p)
-        Equal.trans(H, f(L), at(keys), opens, s, o)
+        Equal.twice(O, N, Some{t}, G, Equal.move(K, P, u(L), b, r, there))(
+          there => has =>
+            o = Keys.at_opens(chain.Block.txns(b), net, i, t)(there)
+            s = Equal.trans(H, f(L), g(data), at(keys), s, kept(has))
+            Equal.trans(H, f(L), at(keys), opens, s, o)
+        )
     )
   )
 
@@ -76082,7 +76182,11 @@ def Chain.add.file_lays(
         -y = word.Tab.get(B, bytes.BNil{}, laid_map, lo)
         h = Equal.trans(B, x, y, data, h, d)
         k = Tab.set.same(B, laid_map, hi, keys, bytes.BNil{})
-        Chain.key_opens(c1, size, net, end, data, b, i, t, a, h, k, read, there)
+        -after = chain.Chain.bytes(c1, word.U64.add(end, past))
+        Chain.key_opens(
+          c1, size, net, end, data, b, i, t, a, h,
+          has => Keys.kept_one(after, keys, i, k), read, there
+        )
 
 # The rest of Chain.add keeps what was laid
 # -----------------------------------------
@@ -77460,9 +77564,10 @@ def Chain.apply.is(-net: tx.Net, c: chain.Chain, -place: U32) -> {
     }:
       {==}
 
-# On a chain that reads a block's two records where a place lies,
-# Txns.apply over the Txs of the block at that place from the index i on
-# is Laws.signed over them: at each Tx the key read is what its signature
+# On a chain that reads, where a place lies, a block's bytes and, after
+# them, the key of each Tx from the index i on (Laws.kept), Txns.apply
+# over the Txs of the block at that place from the index i on is
+# Laws.signed over them: at each Tx the key read is what its signature
 # opens to (Chain.key_opens), and that key is the one that Txns.apply
 # gives Tx.apply (Txns.apply_key).
 def Txns.apply_signed(
@@ -77479,19 +77584,20 @@ def Txns.apply_signed(
     chain.Chain.bytes(c, chain.Link.lies(chain.Chain.link(c, place))) == data
     : bytes.Bytes
   },
-  kept: {
+  read: {block.Block.read(data) == Some{b} : Maybe<&2, block.Block>}
+) -> (
+  laws.Laws.kept(
+    rest,
     chain.Chain.bytes(
       c,
       word.U64.add(
         chain.Link.lies(chain.Chain.link(c, place)),
         word.U64.from_nat(Nat.add(8n, bytes.Bytes.size(data)))
       )
-    )
-    == chain.Txns.keys(chain.Block.txns(b), net, bytes.BNil{})
-    : bytes.Bytes
-  },
-  read: {block.Block.read(data) == Some{b} : Maybe<&2, block.Block>}
-) -> (
+    ),
+    chain.Txns.keys(chain.Block.txns(b), net, bytes.BNil{}),
+    i
+  ) ->
   {
     List.drop(
       &2, tx.Tx, chain.Block.txns(chain.Chain.block(c, place)), i
@@ -77507,7 +77613,7 @@ def Txns.apply_signed(
 ):
   match rest d:
     case Nil{} chain.After{book, root, sum, spent, whys}:
-      from => {==}
+      kept => from => {==}
     case +t <> rest chain.After{+book, +root, +sum, +spent, +whys}:
       -T = tx.Tx
       -L = List<&2, tx.Tx>
@@ -77537,51 +77643,52 @@ def Txns.apply_signed(
       -tl = {v => List.tail(&2, T, v) : L -> L}
       -D = chain.Chain.bytes(c, lies)
       -E = chain.Chain.bytes(c, word.U64.add(lies, past))
-      from => Equal.twice(L, left, t <> rest, G, from)(
+      -Q = {chain.Keys.at(E, i) == chain.Keys.at(laid, i) : hash.Hash}
+      -S = laws.Laws.kept(rest, E, laid, 1n+i)
+      kept => from => Equal.twice(L, left, t <> rest, G, from)(
         from => here => Equal.twice(B, D, data, G, held)(
-          held => hold => Equal.twice(B, E, laid, G, kept)(
-            kept => keep => Equal.twice(
-              R, block.Block.read(data), Some{b}, G, read
-            )(
-              read => reads =>
-                there = Equal.trans(
-                  O, List.get(&2, T, all, i), hd(left), Some{t},
-                  List.get_drop(T, all, i),
-                  Equal.cong(L, O, hd, left, t <> rest, here)
-                )
-                key = Chain.key_opens(
-                  c, place, net, lies, data, b, i, t, {==}, held, kept, read,
-                  there
-                )
-                step = Txns.apply_key(
-                  t, rest, c, place, i, net, high, book, root, sum, spent,
-                  whys, opens, key
-                )
-                next = Equal.trans(
-                  L, List.drop(&2, T, all, 1n+i), tl(left), rest,
-                  List.drop_tail(T, all, i),
-                  Equal.cong(L, L, tl, left, t <> rest, from)
-                )
-                same = Maybe.bind.same(
-                  A, A, went, f, g,
-                  x => Txns.apply_signed(
-                    rest, c, place, 1n+i, net, high, x, data, b, hold, keep,
-                    reads
-                  )(next)
-                )
-                Equal.trans(
-                  M, does, Maybe.bind(&2, A, A, went, f),
-                  Maybe.bind(&2, A, A, went, g), step, same
-                )
-            )
+          held => hold => Equal.twice(
+            R, block.Block.read(data), Some{b}, G, read
+          )(
+            read => reads =>
+              +kept = kept
+              there = Equal.trans(
+                O, List.get(&2, T, all, i), hd(left), Some{t},
+                List.get_drop(T, all, i),
+                Equal.cong(L, O, hd, left, t <> rest, here)
+              )
+              key = Chain.key_opens(
+                c, place, net, lies, data, b, i, t, {==}, held,
+                has => Both.fst(Q, S, kept), read, there
+              )
+              step = Txns.apply_key(
+                t, rest, c, place, i, net, high, book, root, sum, spent,
+                whys, opens, key
+              )
+              next = Equal.trans(
+                L, List.drop(&2, T, all, 1n+i), tl(left), rest,
+                List.drop_tail(T, all, i),
+                Equal.cong(L, L, tl, left, t <> rest, from)
+              )
+              same = Maybe.bind.same(
+                A, A, went, f, g,
+                x => Txns.apply_signed(
+                  rest, c, place, 1n+i, net, high, x, data, b, hold, reads
+                )(Both.snd(Q, S, kept))(next)
+              )
+              Equal.trans(
+                M, does, Maybe.bind(&2, A, A, went, f),
+                Maybe.bind(&2, A, A, went, g), step, same
+              )
           )
         )
       )
 
 # Chain.apply is Chain.apply.go of what Txns.apply leaves (Chain.apply.is);
-# on a chain that reads the block's two records that is what Laws.signed
-# leaves (Txns.apply_signed, from the index 0), and the block of the place
-# is the block read (Chain.block_read).
+# on a chain that reads the block's bytes and the key of each of its Txs
+# that is what Laws.signed leaves (Txns.apply_signed, from the index 0),
+# and the block of the place is the block read (Chain.block_read: so the
+# keys of the Txs of the block read are those of the block of the place).
 def laws.apply_signed(net, c, place, data, b):
   -B = bytes.Bytes
   -K = block.Block
@@ -77618,26 +77725,30 @@ def laws.apply_signed(net, c, place, data, b):
     : K -> P
   }
   -G = {does == of(b) : P}
+  -E = chain.Chain.bytes(c, word.U64.add(lies, past))
+  -Q = {x => laws.Laws.kept(chain.Block.txns(x), E, laid, 0n) : K -> Type}
   held => kept => read => Equal.twice(B, D, data, G, held)(
     held => hold => Equal.twice(N, block.Block.read(data), Some{b}, G, read)(
-      read => reads =>
-        runs = Txns.apply_signed(
-          all, c, place, 0n, net, high, first, data, b, held, kept, read
-        )(List.drop_zero(tx.Tx, all))
-        goes = Equal.cong(
-          M, P, by, chain.Txns.apply(all, c, place, 0n, net, high, first),
-          laws.Laws.signed(all, net, high, first), runs
-        )
-        goes = Equal.trans(
-          P, does, by(chain.Txns.apply(all, c, place, 0n, net, high, first)),
-          of(was), Chain.apply.is(net, c, place), goes
-        )
-        Equal.trans(
-          P, does, of(was), of(b), goes,
-          Equal.cong(
-            K, P, of, was, b, Chain.block_read(c, place, data, b, hold, reads)
+      read => reads => Equal.twice(
+        K, was, b, G, Chain.block_read(c, place, data, b, hold, reads)
+      )(
+        same => back =>
+          kept = Equal.move(K, Q, b, was, Equal.sym(K, was, b, back), kept)
+          runs = Txns.apply_signed(
+            all, c, place, 0n, net, high, first, data, b, held, read
+          )(kept)(List.drop_zero(tx.Tx, all))
+          goes = Equal.cong(
+            M, P, by, chain.Txns.apply(all, c, place, 0n, net, high, first),
+            laws.Laws.signed(all, net, high, first), runs
           )
-        )
+          goes = Equal.trans(
+            P, does, by(chain.Txns.apply(all, c, place, 0n, net, high, first)),
+            of(was), Chain.apply.is(net, c, place), goes
+          )
+          Equal.trans(
+            P, does, of(was), of(b), goes, Equal.cong(K, P, of, was, b, same)
+          )
+      )
     )
   )
 

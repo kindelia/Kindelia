@@ -1262,12 +1262,23 @@ law apply_opens:
 # The key that the chain gives a Tx, said of any chain (beside
 # apply_opens, which is of the chain that Chain.add leaves): on any chain
 # that reads, where the block of a place lies, bytes that read as a
-# block, and after them the keys written of that block's Txs (Txns.keys:
-# the two records are those that Chain.add.file lays), when the Tx i of
-# the block at that place is t, Txns.apply, at t with the index i, is its
-# own step (Tx.apply, Txns.apply.go, then the Txs after t at i + 1) with
-# the key that the signature of t opens to, whatever Txs come after t and
-# whatever state comes before. Not said here: that the chain on which the
+# block, and after them, at the index i, the key written at i of that
+# block's Txs if its Tx i is t (`kept`; Txns.keys: the two records are
+# those that Chain.add.file lays), when the Tx i of the block at that
+# place is t, Txns.apply, at t with the index i, is its own step
+# (Tx.apply, Txns.apply.go, then the Txs after t at i + 1) with the key
+# that the signature of t opens to, whatever Txs come after t and
+# whatever state comes before. `kept` asks the key of the one Tx, not the
+# whole keys record. As it stood before (the bytes read after the block
+# are the keys written of its Txs), the premise `kept` of laws 50 and 51
+# was false on the right client at a block of no Tx once a later block
+# is laid (such a block writes no key, and the next block's bytes lie
+# where its keys record is read); so the two laws said nothing of
+# applying such a block again (a walk after a stand back). Now `kept` is
+# what the Txs need: this law, of one Tx, asks one key; apply_signed, of
+# a block, asks one of each of its Txs, and nothing of a block of no Tx
+# (Laws.kept). That closes this fault of the statement, not the gap by
+# which a forged Tx lands. Not said here: that the chain on which the
 # lead of Chain.add applies a block is such a chain (the best block
 # named, a stand back and the walk keep the two records: walk_keeps;
 # that the lead is those steps on the chain laid: lemmas and reading,
@@ -1299,7 +1310,11 @@ law apply_reads:
   -laid: bytes.Bytes = chain.Txns.keys(chain.Block.txns(b), net, bytes.BNil{})
   -after: bytes.Bytes = chain.Chain.bytes(c, word.U64.add(lies, past))
   -held: Type = {chain.Chain.bytes(c, lies) == data : bytes.Bytes}
-  -kept: Type = {after == laid : bytes.Bytes}
+  -has: Type = {
+    List.get(&2, tx.Tx, chain.Block.txns(b), i) == Some{t} : Maybe<&2, tx.Tx>
+  }
+  -key: Type = {chain.Keys.at(after, i) == chain.Keys.at(laid, i) : hash.Hash}
+  -kept: Type = has -> key
   -read: Type = {block.Block.read(data) == Some{b} : Maybe<&2, block.Block>}
   -txns: List<&2, tx.Tx> = chain.Block.txns(chain.Chain.block(c, place))
   -there: Type = {List.get(&2, tx.Tx, txns, i) == Some{t} : Maybe<&2, tx.Tx>}
@@ -1333,10 +1348,36 @@ def Laws.signed(
         )
         Laws.signed(txns, net, high, d)
 
+# The keys record that a chain reads for a block holds the key of each of
+# the block's Txs: the key at i of the bytes read (`after`) is the key at
+# i of the keys written of the block's Txs (`laid`), for the first of
+# `txns` at the index i, the next at i + 1, and so on; of no Tx it asks
+# nothing. It is apply_reads' premise of every Tx ("for every i and t, if
+# the Tx i is t, the two keys at i are one") written as Data, one
+# equation for each Tx: the checker lets a premise that is a function be
+# used once in a proof (MintOx's measure, its test ka_t1: "consumed more
+# than once"), and a block's Txs need one use each. PROOF.bend's
+# Keys.kept_at ties the two wordings: where the Tx i of `txns` is t, this
+# Data gives the equation at i past the index that it starts from.
+def Laws.kept(
+  txns: List<&2, tx.Tx>, +after: bytes.Bytes, +laid: bytes.Bytes, +i: Nat
+) -> Data:
+  match txns:
+    case Nil{}:
+      Unit
+    case t <> txns:
+      -read: hash.Hash = chain.Keys.at(after, i)
+      -made: hash.Hash = chain.Keys.at(laid, i)
+      -rest: Data = Laws.kept(txns, after, laid, 1n+i)
+      +Sigma<{read == made : hash.Hash}, _ => rest>
+
 # A block applied, said of any chain (apply_reads' chain): on any chain
 # that reads, where the block of a place lies, bytes that read as a block
-# b, and after them the keys written of b's Txs, Chain.apply at that
-# place is Chain.apply.go, at that place, of b and of what b's Txs leave
+# b, and after them, for each Tx of b, the key written of it (Laws.kept:
+# what the Txs need; the fault of the premise as it stood before is told
+# at apply_reads: restating it closes that fault of the statement, not
+# the gap by which a forged Tx lands), Chain.apply at that place is
+# Chain.apply.go, at that place, of b and of what b's Txs leave
 # when applied in order from the first, each with the key that its
 # signature opens to (Laws.signed), from the state that the chain stands
 # on, with no fees yet and the work spent up to the block before. What
@@ -1365,7 +1406,7 @@ law apply_signed:
   -laid: bytes.Bytes = chain.Txns.keys(chain.Block.txns(b), net, bytes.BNil{})
   -after: bytes.Bytes = chain.Chain.bytes(c, word.U64.add(lies, past))
   -held: Type = {chain.Chain.bytes(c, lies) == data : bytes.Bytes}
-  -kept: Type = {after == laid : bytes.Bytes}
+  -kept: Type = Laws.kept(chain.Block.txns(b), after, laid, 0n)
   -read: Type = {block.Block.read(data) == Some{b} : Maybe<&2, block.Block>}
   -own: chain.Link = chain.Chain.link(c, place)
   -parent: chain.Link = chain.Chain.link(c, chain.Link.prev(own))
