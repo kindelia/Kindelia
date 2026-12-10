@@ -18,7 +18,7 @@
 // is over LEAD seconds ahead of the clock is not taken yet.
 //
 // The state stands after one block (`at`), on one line of the tree. Each
-// of the last BACK blocks of that line holds the state's root as it was
+// of the last HELD blocks of that line holds the state's root as it was
 // after it, and the mark of the Book and of the state's files (Keep): a
 // kept value never changes, so holding one costs nothing. To stand
 // elsewhere, the state goes back to the last block of the new line whose
@@ -28,12 +28,10 @@
 // blocks after it. A block is
 // applied whole or not at all: if one of its Txs is not valid, the state
 // is the one before the block again, and the block is bad, with all that
-// follow it. The last KEEP blocks applied are held read, with why each of
-// their Txs' bodies failed.
+// follow it.
 //
 // The blocks are kept in one file, in the order they were taken, each
-// after its length and before its Txs' keys (what each signature opened
-// to, so that it is opened once), and nothing else. The file is mapped,
+// after its length, and nothing else. The file is mapped,
 // and a block is read where it lies. A start reads the blocks back, which
 // builds the tree and the state again, and cuts the file, saying so, at
 // the first record that the chain does not take again (a node that died
@@ -47,20 +45,18 @@
 // Types
 // -----
 
-// How many blocks back a state is kept, and a block whole.
-#ifndef KEEP
-#define KEEP 256
-#endif
-
 // The most blocks back that a state is held (2^16): the steps' ring. Every
 // SEAL blocks, a head is written.
-#define BACK (KEEP << 8)
+#ifndef HELD
+#define HELD ((u32)1 << 16)
+#endif
 #define SEAL 64
 
 // A block of the tree: where it lies in the file, its time, the hash of
 // its Txs (so that its head is said without hashing them again), its hash,
-// its height, the summed difficulty up to it, its parent's place, and
-// whether it or one before it is not valid: written once, as it is taken.
+// its height, the summed difficulty up to it, its parent's place, whether
+// it or one before it is not valid (written once, as it is taken), and the
+// places, plus 1, of the 16 under it in the index (0: none).
 typedef struct {
   u64  lies;
   u64  time;
@@ -70,6 +66,7 @@ typedef struct {
   u128 work;
   u32  prev;
   u32  bad;
+  u32  kids[16];
 } Link;
 
 // A block applied, whose state is held: its place, and its root and mark.
@@ -90,28 +87,18 @@ typedef struct {
   Hash seal;
 } Head;
 
-// A block applied: its place, the block, and why each of its Txs' bodies
-// failed ("" if it ran).
-typedef struct {
-  u32   place;
-  Block block;
-  char  why[BLOCK_SIZE / TX_BYTES][160];
-} Near;
-
-// The tree, its index by hash (the first block's place, and the 16 under
-// each) and the line that the state stands on by height (each a table,
-// with its file), the best block, the block the state stands after,
-// whether Txs were applied past it (a block being built), the state, the
-// Book's mark before any block, the last block applied at each height of
-// KEEP and its step at each of BACK, and the blocks' file: mapped,
-// its size at start, where it ends, and to write.
+// The tree, its index by hash (the first block's place; the 16 under each
+// are in its Link) and the line that the state stands on by height (each
+// a table, with its file), the best block, the block the state stands
+// after, whether Txs were applied past it (a block being built), the
+// state, the Book's mark before any block, the step at each height of
+// HELD, and the blocks' file: mapped, its size at start, where it ends,
+// and to write.
 typedef struct {
   Link* links;
   FILE* links_file;
   u32   size;
   u32   index;
-  u32   (*kids)[16];
-  FILE* kids_file;
   u32*  line;
   FILE* line_file;
   u32   best;
@@ -119,8 +106,7 @@ typedef struct {
   u32   ahead;
   Val   root;
   Mark  origin;
-  Near  near[KEEP];
-  Step  steps[BACK];
+  Step  steps[HELD];
   u8*   map;
   u64   full;
   u64   end;
@@ -208,7 +194,7 @@ static u32 hash_zero(Hash h) {
 static u32* chain_slot(Chain* c, Hash hash) {
   u32* slot = &c->index;
   for (u32 i = 0; *slot && !hash_same(c->links[*slot - 1].hash, hash); i++) {
-    slot = &c->kids[*slot - 1][hash.byte[i / 2] >> 4 * (i % 2) & 15];
+    slot = &c->links[*slot - 1].kids[hash.byte[i / 2] >> 4 * (i % 2) & 15];
   }
   return slot;
 }
@@ -222,7 +208,6 @@ static u32 chain_find(Chain* c, Hash hash) {
 static u32 chain_push(Chain* c, Link link, u32* slot) {
   if (c->size % 1024 == 0) {
     table_grow(c->links_file, sizeof link);
-    table_grow(c->kids_file, sizeof *c->kids);
     table_grow(c->line_file, sizeof *c->line);
   }
   c->links[c->size] = link;
@@ -230,10 +215,10 @@ static u32 chain_push(Chain* c, Link link, u32* slot) {
 }
 
 // The step of the block at `place`: NULL if its state is not held: it was
-// not applied, or a block was since at its height, or BACK above, or the
+// not applied, or a block was since at its height, or HELD above, or the
 // state went back before it.
 static Step* chain_step(Chain* c, u32 place) {
-  Step* s = &c->steps[c->links[place].height % BACK];
+  Step* s = &c->steps[c->links[place].height % HELD];
   return s->place == place ? s : NULL;
 }
 
@@ -321,32 +306,24 @@ static Block chain_block(Chain* c, u32 place) {
   return b;
 }
 
-// The key that the file keeps for the Tx i of the block at `place`.
-static Hash chain_key(Chain* c, u32 place, u64 i) {
-  Reader r = chain_bytes(c, c->links[place].lies);
-  Hash   key;
-  memcpy(key.byte, r.data + r.size + 32 * i, 32);
-  return key;
-}
-
 // Applies the block at `place`, whose parent the state stands after: each
 // Tx in order, then the reward and the fees to `mine`. Returns 0, the
 // state as it was, if a Tx is not valid. Every SEAL blocks, its head.
 static u32 chain_apply(Chain* c, u32 place) {
   Link*  l    = &c->links[place];
-  Near*  n    = &c->near[l->height % KEEP];
-  Block* b    = &n->block;
+  Block  full = chain_block(c, place);
+  Block* b    = &full;
+  char   why[160];
   Mark   mark = book_mark();
   Val    past = c->root;
   u64    fees = 0;
-  block_free(b);
-  *b       = chain_block(c, place);
-  n->place = place;
   for (u64 i = 0; i < b->count; i++) {
-    Hash key = chain_key(c, place, i);
-    if (!tx_apply(&c->root, &b->txns[i], key, l->height, n->why[i])) {
+    Hash key;
+    if (!tx_open(&b->txns[i], &key)
+        || !tx_apply(&c->root, &b->txns[i], key, l->height, why)) {
       c->root = past;
       vm_undo(mark);
+      block_free(b);
       return 0;
     }
     fees += b->txns[i].fees;
@@ -359,11 +336,12 @@ static u32 chain_apply(Chain* c, u32 place) {
   state_put(&c->root, b->mine, mine);
   val_keep(&c->root, TYPE_MAP, HEAP_RUN);
   c->at   = place;
-  Step* s = &c->steps[l->height % BACK];
+  Step* s = &c->steps[l->height % HELD];
   *s = (Step){place, c->root, book_mark()};
   if (c->file && l->height % SEAL == 0) {
     head_write(head_make(c, place), l->height / SEAL % 2);
   }
+  block_free(b);
   return 1;
 }
 
@@ -474,7 +452,7 @@ static u32 chain_add(Chain* c, const u8* data, u64 size, u32 want) {
     more    = l.work > chain_work(c);
     took    = want || more ? TOOK : WAIT;
   }
-  if (!c->file && c->end + 8 + size + 32 * b.count > c->full) {
+  if (!c->file && c->end + 8 + size > c->full) {
     took = VOID;
   }
   if (took != TOOK) {
@@ -485,15 +463,12 @@ static u32 chain_add(Chain* c, const u8* data, u64 size, u32 want) {
   if (c->file) {
     fwrite(&size, 1, 8, c->file);
     fwrite(data, 1, size, c->file);
-    for (u64 i = 0; i < b.count; i++) {
-      fwrite(tx_key(&b.txns[i]).byte, 1, 32, c->file);
-    }
     fflush(c->file);
     if (ferror(c->file)) {
       die("the blocks file: cannot write");
     }
   }
-  c->end += 8 + size + 32 * b.count;
+  c->end += 8 + size;
   block_free(&b);
   if (!l.bad && more) {
     c->best = place;
@@ -509,7 +484,7 @@ static u32 chain_add(Chain* c, const u8* data, u64 size, u32 want) {
 // state is then its root, held at its block. With none, nothing is held,
 // and the blocks are applied from the first.
 static void chain_start(Chain* c) {
-  for (u32 i = 0; i < BACK; i++) {
+  for (u32 i = 0; i < HELD; i++) {
     c->steps[i].place = NOWHERE;
   }
   u32 i = head_at(1)->height > head_at(0)->height;
@@ -533,7 +508,7 @@ static void chain_start(Chain* c) {
       vm_undo(c->origin);
       continue;
     }
-    c->steps[h.height % BACK] = (Step){place, h.root, h.mark};
+    c->steps[h.height % HELD] = (Step){place, h.root, h.mark};
     for (u32 p = place; p != NOWHERE; p = c->links[p].prev) {
       c->line[c->links[p].height] = p;
     }
@@ -553,7 +528,6 @@ static void chain_init(Chain* c, const char* dir) {
   char path[1024];
   *c = (Chain){.best = NOWHERE, .at = NOWHERE};
   c->links  = table_make(dir, &c->links_file);
-  c->kids   = table_make(dir, &c->kids_file);
   c->line   = table_make(dir, &c->line_file);
   FILE* file = dir ? fopen(dir_path(path, dir, "blocks"), "a+b") : tmpfile();
   if (!file) {

@@ -2,31 +2,15 @@
 // ==
 //
 // A transaction: a program that an account pays to run once. Its fields,
-// its bytes, its digest, its name and when it is valid: SPEC.md,
-// section 7.
+// its digest and when it is valid: SPEC.md, section 7.
 //
-//   Tx = (from, next, fees, work, size, salt, body, sign)
+//   bytes  = from 32 | next 32 | fees 8 | work 8 | size 8 | salt 8
+//          | length of body 8 | body | sign 1,024
+//   digest = H(START 8 | LEVEL 8 | bytes before sign)
+//   name   = H(bytes)
 //
-//   from   the account that pays, and whose key the signature opens to
-//   next   the key of that account's next signature: a key signs once
-//   fees   what the miner gets, whatever the body does
-//   work   the most work the body may count
-//   size   the most bytes it may add: its own, and 16 per cell that the
-//          state and the Book grow by
-//   salt   any number: the signer picks one that makes the digest's bytes
-//          sum to 4,080, the only kind of digest that is signed
-//   body   a NanoBend file, whose last definition is the main to run
-//   sign   the signature of the digest: the hash of the network's two
-//          numbers and all the fields before, so a Tx of one network is
-//          none on another
-//
-// Bytes: from 32 | next 32 | fees 8 | work 8 | size 8 | salt 8 | the body's
-// length 8 | body | sign 1,024. A Tx's name is the hash of those bytes.
-//
-// A node opens a signature once (tx_key): the key that it opened to is
-// remembered by the Tx's name, and who has a Tx applied gives that key
-// with it. If it is the account's key, the signature is not opened again;
-// any other key costs an opening, never a verdict (tx_signed).
+// `next` is the key of the account's next signature (a key signs once);
+// `salt` is what the signer tries until the digest's bytes sum to 4,080.
 
 // Types
 // -----
@@ -46,20 +30,11 @@ typedef struct {
   Hash      hash;
 } Tx;
 
-// What a signature opened to: its Tx's hash, and the key.
-typedef struct {
-  Hash hash;
-  Hash key;
-} Opened;
-
 // Constants
 // ---------
 
 // The bytes of a Tx with an empty body.
 #define TX_BYTES 1128
-
-// The openings that are remembered: a megabyte, the Txs of 16 pools.
-#define OPENS (1 << 14)
 
 // Globals
 // -------
@@ -68,10 +43,6 @@ typedef struct {
 // log2 of its first difficulty.
 static u64 START;
 static u32 LEVEL;
-
-// Each at the place that its Tx's hash names, until another is opened
-// over it.
-static Opened OPENED[OPENS];
 
 // Tx
 // --
@@ -127,19 +98,6 @@ static Hash tx_digest(const Tx* tx) {
   return h;
 }
 
-// The key that a read Tx's signature opens to. A node opens a signature
-// once: the key is remembered by the Tx's hash, which is of all its bytes,
-// the signature's too. The same bytes heard again cost that hash and a
-// table read, taken or refused alike; any other bytes are opened.
-static Hash tx_key(const Tx* tx) {
-  Opened* o = &OPENED[hash_numb(tx->hash, 0) % OPENS];
-  if (!hash_same(o->hash, tx->hash)) {
-    o->key  = sign_open(&tx->sign, tx_digest(tx));
-    o->hash = tx->hash;
-  }
-  return o->key;
-}
-
 // Signs tx with a secret: finds the salt, about 1,000 tries.
 static void tx_sign(Tx* tx, Hash secret) {
   Hash digest = tx_digest(tx);
@@ -150,13 +108,14 @@ static void tx_sign(Tx* tx, Hash secret) {
   tx->sign = sign_make(secret, digest);
 }
 
-// Whether tx is signed by the secret of `key`: `kept`, what its giver
-// keeps as the opening of its signature, saves the opening if it is `key`.
-static u32 tx_signed(const Tx* tx, Hash kept, Hash key) {
+// Opens tx's signature: 1, and in *key the key of the secret that signed
+// it; or 0 if its digest's bytes do not sum to SIGN_SUM, as no signed
+// digest does. The one way a Tx's key is known.
+static u32 tx_open(const Tx* tx, Hash* key) {
   Hash digest = tx_digest(tx);
   if (hash_sum(digest) != SIGN_SUM) {
     return 0;
   }
-  return hash_same(kept, key)
-      || hash_same(sign_open(&tx->sign, digest), key);
+  *key = sign_open(&tx->sign, digest);
+  return 1;
 }

@@ -1,93 +1,50 @@
 // Net
 // ===
 //
-// How nodes talk: messages over UDP, cut in packets of 1,024 bytes at
-// most, to a few peers. None of this is the chain's rule: a node may talk
-// any way it likes. The packet, the kinds of message, the parts in which a
-// message is put together, and how an address proves that it is a peer:
-// SPEC.md, section 10 (Packets, Peers).
+// How nodes talk: messages over TCP, one stream a peer, `kind 1 | size 4 |
+// bytes`; the kinds, the hello and the places: SPEC.md, section 10. None
+// of this is the chain's rule. The stream proves the address: no answer
+// goes where it was not asked from.
 //
-//   packet = kind 1 | name 4 | index 1 | count 1 | up to 1,017 bytes
-//
-// A message of `count` packets, 32 at the most and each but the last
-// full, is whole when all have come; `name` tells one sender's messages
-// apart. A packet lost is a message lost: what matters is asked again (a
-// node says its best block every second).
-//
-// A question ('n', 'g') has one answer, one message ('d', 'a'), and a peer
-// is asked one at a time: again once its answer came, or a second passed.
-// A message of more packets than one, a peer's alone, is put together in
-// one of that peer's own 8 parts, where a new one puts out the least
-// lately seen: no peer's packets put out another's, and they come in any
-// order. A told block that is put out is fetched by the next question. A
-// message of one packet takes no part.
-//
-//   'h' hello   start 8 | level 8 | mine 8 | yours 8 | ask 8 | who 8
-//   'p' tip     hash 32                    my best block
-//   'n' next    yours 8 | hashes           send me the heads of your line
-//                                          after the first of these that
-//                                          it holds
-//   'd' heads   up to 256 heads
-//   'g' get     yours 8 | hashes           send me its blocks after that
-//                                          one, or its heads if that one
-//                                          is not the first
-//   'a' blocks  blocks, each after its size (8)
-//   'b' block   a block's bytes
-//   't' tx      a transaction's bytes
-//
-// A packet says where it came from, and that can be a lie: a node that
-// answered anyone would send its blocks to whoever a liar named. So a peer
-// is an address that proved it reads what is sent to it: each node has a
-// token for each address (a hash of the address under a secret of its
-// own), says it in its hello (`mine`), and takes as a peer the address
-// whose hello says it back (`yours`). A hello that does not is answered
-// with a hello, never with more than it sent. A question says the token
-// too, and no other is answered; all else is heard of a peer alone. A
-// hello names in `who` a peer of its sender that speaks (0: none), so that
-// a node finds peers. There are 64 peers at the most, and no IP holds
-// them all (net_gives); one quiet for 30 s is told nothing but a hello.
+// A place is DIALED (this node opened the stream) or ACCEPTED, and nobody
+// is put out of one: no number of streams that others open takes a place
+// that the node chose. It dials the addresses given by hand, and others
+// told by peers, kept one a network (IPv4 /16) in slots that a secret
+// picks: an attacker of k networks holds k slots. Of the ACCEPTS places,
+// a network takes 2 at most.
 
 // Types
 // -----
 
 typedef struct sockaddr_in Addr;
 
-// A message whose packets are still coming.
+// A connection: its socket (-1: none), what came and what waits to go (of
+// which `sent` went), and when a byte last came (ms).
 typedef struct {
-  u32  name;
-  u32  count;
-  u32  have;
-  u64  last;
-  u64  seen;
-  u8   data[32 * 1017];
-} Part;
-
-// A peer: where it is, its count as it came, when it last spoke (ms),
-// whether it was given by hand (such a peer is never forgotten), whether
-// it proved its address, its token for this node, whether it was asked
-// for a name that it did not give yet, the Txs that it said and that wait
-// to be taken (each after its size), when it was last asked for its line
-// (ms), the parts of its messages (for one more, the least lately seen
-// goes: no peer's packets put out another's), and its walk (Node): the
-// hashes of the heads that it showed, in their order after the block of
-// the tree at `base` (NOWHERE: before the first block), how many of the
-// first of them the tree has, how many blocks its line has up to the
-// last, that one's time, the line's summed difficulty, and whether the
-// peer's last answer of heads was full, and all taken: its line goes on
-// after the walk; and, of a line longer than a walk, its marks, their
-// count, the one that the walk must end at, and what the line was proved
-// to be worth (0: not yet).
-typedef struct {
-  Addr  addr;
-  u64   came;
+  int   sock;
+  Bytes in;
+  Bytes out;
+  u64   sent;
   u64   seen;
-  u32   fixed;
+} Conn;
+
+// A peer: its connection, the address it listens on (its hello says the
+// port), whether it was dialed, whether its hello came, its name, whether
+// a question to it waits, and its Txs that wait (each after its size).
+// And its walk (Node): the hashes of the heads that it showed, after the
+// block of the tree at `base` (NOWHERE: before the first), how many of
+// the first the tree has, the line's count, last time and summed work, and
+// whether its last answer of heads was full and all taken; of a line
+// longer than a walk, its marks, their count, the one that the walk must
+// end at, and what the line was proved to be worth (0: not yet).
+typedef struct {
+  Conn  conn;
+  Addr  addr;
+  u32   dialed;
   u32   known;
-  u64   token;
-  u32   sought;
-  Bytes waits[2];
-  u64   asked;
-  Part  parts[8];
+  u64   name;
+  u32   asked;
+  Bytes txs;
   Hash* line;
   u32   size;
   u32   took;
@@ -102,33 +59,36 @@ typedef struct {
   u128  goal;
 } Peer;
 
-// The peers are those that are told. `came` counts the places taken,
-// `seen` the packets put in parts. `owed` is the bytes of blocks that a
-// place, or after the places the addresses of one share of the IPs, may
-// still be sent, as of `paid`.
+// The socket that takes streams, the node's name, port and secret, the
+// peers and the told addresses.
 typedef struct {
   int  sock;
-  u32  name;
+  u64  name;
+  u64  port;
   Hash secret;
+  u64  draws;
   Peer peers[64];
   u32  size;
-  u64  came;
-  u64  seen;
-  u64  owed[128];
-  u64  paid[128];
+  Addr told[256];
 } Net;
 
 // Constants
 // ---------
 
-#define PACKET 1024
-#define CHUNK  (PACKET - 7)
+// The places that the node dials, and those that it accepts.
+#define DIALS   16
+#define ACCEPTS 48
 
-// A peer that said nothing for this long (ms) is told nothing but a hello.
+// The bytes of a message, and those that may wait to go to a connection.
+#define MESSAGE_MOST ((u64)1 << 20)
+#define OUT_MOST     ((u64)1 << 22)
+
+// A peer that said nothing for this long (ms) is closed: each says its
+// best block every second.
 #define QUIET 30000
 
-// Net
-// ---
+// Conn
+// ----
 
 static u32 addr_same(Addr a, Addr b) {
   return a.sin_addr.s_addr == b.sin_addr.s_addr && a.sin_port == b.sin_port;
@@ -176,39 +136,100 @@ static u32 addr_read(const char* text, Addr* addr) {
   return 1;
 }
 
-// Opens the socket of a net that is all zero (a static one) on a port,
-// with its 4 MB buffer or not at all, and draws the secret of the tokens.
-static void net_init(Net* net, u32 port) {
-  Addr      addr   = {0};
-  int       big    = 1 << 22;
-  socklen_t size   = sizeof big;
-  FILE*     random = fopen("/dev/urandom", "rb");
-  if (!random || fread(net->secret.byte, 1, 32, random) != 32) {
-    die("cannot read /dev/urandom");
-  }
-  fclose(random);
-  net->sock = socket(AF_INET, SOCK_DGRAM, 0);
+// A socket that takes TCP streams on a port, of every address or of this
+// machine's alone, that never waits.
+static int conn_listen(u32 port, u32 open) {
+  Addr addr = {0};
+  int  yes  = 1;
+  int  sock = socket(AF_INET, SOCK_STREAM, 0);
   addr.sin_family      = AF_INET;
   addr.sin_port        = htons((uint16_t)port);
-  addr.sin_addr.s_addr = htonl(INADDR_ANY);
-  setsockopt(net->sock, SOL_SOCKET, SO_RCVBUF, &big, sizeof big);
-  setsockopt(net->sock, SOL_SOCKET, SO_SNDBUF, &big, sizeof big);
-  getsockopt(net->sock, SOL_SOCKET, SO_RCVBUF, &big, &size);
-  if (big < 1 << 22) {
-    die("the socket's buffer is under 4 MB (Linux: raise net.core.rmem_max)");
+  addr.sin_addr.s_addr = htonl(open ? INADDR_ANY : INADDR_LOOPBACK);
+  setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof yes);
+  if (bind(sock, (struct sockaddr*)&addr, sizeof addr) || listen(sock, 64)) {
+    die("cannot listen on TCP port %u", port);
   }
-  if (bind(net->sock, (struct sockaddr*)&addr, sizeof addr)) {
-    die("cannot listen on UDP port %u", port);
-  }
+  fcntl(sock, F_SETFL, O_NONBLOCK);
+  return sock;
 }
 
-// This node's token for an address.
-static u64 net_token(Net* net, Addr addr) {
-  u8 seed[38];
-  memcpy(seed, net->secret.byte, 32);
-  memcpy(seed + 32, &addr.sin_addr.s_addr, 4);
-  memcpy(seed + 36, &addr.sin_port, 2);
-  return hash_numb(hash_of(seed, 38), 0);
+// A connection of a socket that never waits.
+static Conn conn_make(int sock) {
+  fcntl(sock, F_SETFL, O_NONBLOCK);
+  return (Conn){.sock = sock, .seen = time_ms()};
+}
+
+// Starts a stream to addr; it opens while the loop goes on.
+static Conn conn_dial(Addr addr) {
+  Conn c = conn_make(socket(AF_INET, SOCK_STREAM, 0));
+  connect(c.sock, (struct sockaddr*)&addr, sizeof addr);
+  return c;
+}
+
+static void conn_shut(Conn* c) {
+  if (c->sock >= 0) {
+    close(c->sock);
+  }
+  bytes_free(&c->in);
+  bytes_free(&c->out);
+  *c = (Conn){.sock = -1};
+}
+
+// Takes what the socket has, up to `most` bytes waiting: 0 if the stream
+// ended or failed.
+static u32 conn_read(Conn* c, u64 most) {
+  u8      buf[1 << 16];
+  u64     room = most - c->in.size;
+  ssize_t got  = room ? read(c->sock, buf, room < sizeof buf ? room : sizeof buf) : 1;
+  if (!room) {
+    return 1;
+  }
+  if (got <= 0) {
+    return got < 0 && errno == EAGAIN;
+  }
+  bytes_push(&c->in, buf, (u64)got);
+  c->seen = time_ms();
+  return 1;
+}
+
+// Gives the socket what it takes of what waits: 0 if the stream failed.
+static u32 conn_write(Conn* c) {
+  ssize_t put = write(c->sock, c->out.data + c->sent, c->out.size - c->sent);
+  if (put < 0) {
+    return errno == EAGAIN;
+  }
+  c->sent += (u64)put;
+  if (c->sent == c->out.size) {
+    c->sent     = 0;
+    c->out.size = 0;
+  }
+  return 1;
+}
+
+// Adds a connection's socket to the sets that the loop waits on: to read
+// if `read`, to write if anything waits to go.
+static void conn_wait(Conn* c, u32 read, fd_set* r, fd_set* w, int* top) {
+  if (c->sock < 0) {
+    return;
+  }
+  if (read) {
+    FD_SET(c->sock, r);
+  }
+  if (c->out.size) {
+    FD_SET(c->sock, w);
+  }
+  *top = *top > c->sock ? *top : c->sock;
+}
+
+// Net
+// ---
+
+// Draws the node's name and secret, and opens its socket on a port.
+static void net_init(Net* net, u32 port) {
+  net->name   = hash_numb(hash_random(), 0);
+  net->secret = hash_random();
+  net->sock = conn_listen(port, 1);
+  net->port = port;
 }
 
 // The peer at addr, or NULL.
@@ -221,157 +242,106 @@ static Peer* net_find(Net* net, Addr addr) {
   return NULL;
 }
 
-// The places that the IP of addr holds.
-static u32 net_held(Net* net, Addr addr) {
-  u32 held = 0;
-  for (u32 i = 0; i < net->size; i++) {
-    held += net->peers[i].addr.sin_addr.s_addr == addr.sin_addr.s_addr;
-  }
-  return held;
+// The network of an address: its IPv4 /16.
+static u64 net_of(Addr addr) {
+  return ntohl(addr.sin_addr.s_addr) >> 16;
 }
 
-// The place that a full table gives to addr, or NULL: the last come, not
-// given by hand, of the IP that holds most, if that is two more than the
-// IP of addr holds. Each take evens two IPs: the takes end.
-static Peer* net_gives(Net* net, Addr addr) {
-  Peer* last = NULL;
-  u32   most = net_held(net, addr) + 1;
-  for (u32 i = 0; i < net->size; i++) {
-    Peer* p    = &net->peers[i];
-    u32   held = net_held(net, p->addr);
-    if (!p->fixed
-        && (held > most || (last && held == most && p->came > last->came))) {
-      last = p;
-      most = held;
-    }
-  }
-  return last;
-}
-
-// The peer at addr, who just spoke. A new one takes a free place, or else
-// that of a peer, not given by hand, that said nothing for QUIET, or else
-// what a full table gives, or it is no peer (NULL).
-static Peer* net_peer(Net* net, Addr addr, u32 fixed) {
-  u64   now  = time_ms();
-  Peer* peer = net_find(net, addr);
-  if (peer) {
-    peer->seen   = now;
-    peer->fixed |= fixed;
-    return peer;
-  }
-  if (net->size < 64) {
-    peer = &net->peers[net->size++];
-  }
-  for (u32 i = 0; i < net->size && !peer; i++) {
-    Peer* p = &net->peers[i];
-    peer = !p->fixed && now - p->seen >= QUIET ? p : NULL;
-  }
-  if (!peer) {
-    peer = net_gives(net, addr);
-  }
-  if (peer) {
-    free(peer->line);
-    free(peer->marks);
-    bytes_free(&peer->waits[0]);
-    bytes_free(&peer->waits[1]);
-    memset(peer, 0, sizeof *peer);
-    peer->addr  = addr;
-    peer->came  = ++net->came;
-    peer->seen  = now;
-    peer->fixed = fixed;
-  }
-  return peer;
-}
-
-// Sends a message to addr, in as many packets as it takes.
-static void net_send(Net* net, Addr addr, u8 kind, const u8* data, u64 size) {
-  u8  packet[PACKET];
-  u32 count = (u32)((size + CHUNK - 1) / CHUNK);
-  u32 name  = net->name++;
-  count = count ? count : 1;
-  for (u32 i = 0; i < count; i++) {
-    u64 from = (u64)i * CHUNK;
-    u64 part = size - from < CHUNK ? size - from : CHUNK;
-    packet[0] = kind;
-    memcpy(packet + 1, &name, 4);
-    packet[5] = (u8)i;
-    packet[6] = (u8)count;
-    memcpy(packet + 7, data + from, part);
-    struct sockaddr* to = (struct sockaddr*)&addr;
-    sendto(net->sock, packet, 7 + part, 0, to, sizeof addr);
-  }
-}
-
-// Sends a message to every peer that spoke of late, but `not` (NULL: to
-// all).
-static void net_tell(Net* net, Addr* not, u8 kind, const u8* data, u64 size) {
-  u64 now = time_ms();
+// The places, dialed or not, that peers hold: of addr's network alone, or
+// of all (addr NULL).
+static u32 net_count(Net* net, u32 dialed, const Addr* addr) {
+  u32 count = 0;
   for (u32 i = 0; i < net->size; i++) {
     Peer* p = &net->peers[i];
-    u32   live = p->known && now - p->seen < QUIET;
-    u32   skip = not && addr_same(*not, p->addr);
-    if (live && !skip) {
-      net_send(net, p->addr, kind, data, size);
+    count  += p->dialed == dialed && (!addr || net_of(p->addr) == net_of(*addr));
+  }
+  return count;
+}
+
+// Puts an address that a peer told in its network's slot.
+static void net_told(Net* net, Addr addr) {
+  net->told[hash_numb(hash_with(net->secret, net_of(addr)), 0) % 256] = addr;
+}
+
+// A told address, drawn at random: the first one from a slot drawn on.
+static Addr net_draw(Net* net) {
+  u64 at = hash_numb(hash_with(net->secret, ++net->draws), 1);
+  for (u32 i = 0; i < 256 && !net->told[at % 256].sin_port; i++) {
+    at++;
+  }
+  return net->told[at % 256];
+}
+
+// Puts a peer out of its place: its stream is closed, and the last peer
+// takes the place.
+static void net_drop(Net* net, Peer* p) {
+  conn_shut(&p->conn);
+  free(p->line);
+  free(p->marks);
+  bytes_free(&p->txs);
+  *p = net->peers[--net->size];
+}
+
+// A place for a stream of addr: one that the node dialed has one; one
+// that it accepted, while fewer than ACCEPTS are and fewer than 2 of its
+// network. Else NULL, and the stream is closed.
+static Peer* net_peer(Net* net, Conn c, Addr addr, u32 dialed) {
+  u32 room = dialed || (net_count(net, 0, NULL) < ACCEPTS
+                        && net_count(net, 0, &addr) < 2);
+  if (!room || net->size == 64) {
+    conn_shut(&c);
+    return NULL;
+  }
+  Peer* p = &net->peers[net->size++];
+  *p = (Peer){.conn = c, .addr = addr, .dialed = dialed};
+  return p;
+}
+
+// Sends a message to a peer. One that does not read what it is sent is
+// closed (its out holds OUT_MOST).
+static void net_send(Peer* p, u8 kind, const u8* data, u64 size) {
+  u32 head = (u32)size;
+  if (p->conn.out.size + 5 + size > OUT_MOST) {
+    conn_shut(&p->conn);
+  }
+  if (p->conn.sock < 0) {
+    return;
+  }
+  bytes_push(&p->conn.out, &kind, 1);
+  bytes_push(&p->conn.out, &head, 4);
+  bytes_push(&p->conn.out, data, size);
+}
+
+// Sends a message to every peer whose hello came, but `not` (NULL: to all).
+static void net_tell(Net* net, Peer* not, u8 kind, const u8* data, u64 size) {
+  for (u32 i = 0; i < net->size; i++) {
+    Peer* p = &net->peers[i];
+    if (p->known && p != not) {
+      net_send(p, kind, data, size);
     }
   }
 }
 
-// Takes packets off the socket until one makes a message whole: 1, with
-// its kind, its sender and its bytes (which stay good until the next
-// call); 0 when no packet waits.
-static u32 net_recv(Net* net, u8* kind, Addr* from, Reader* r) {
-  static u8 packet[PACKET];
-  for (;;) {
-    socklen_t len = sizeof *from;
-    ssize_t   n   = recvfrom(net->sock, packet, PACKET, MSG_DONTWAIT,
-                             (struct sockaddr*)from, &len);
-    if (n < 0) {
-      return 0;
-    }
-    if (n < 7 || packet[6] == 0 || packet[6] > 32 ||
-        packet[5] >= packet[6] || (packet[5] + 1 < packet[6] && n != PACKET)) {
-      continue;
-    }
-    u32   name;
-    u32   index = packet[5];
-    u32   count = packet[6];
-    Peer* peer  = net_find(net, *from);
-    Part* part  = NULL;
-    memcpy(&name, packet + 1, 4);
-    *kind = packet[0];
-    *r    = (Reader){packet + 7, (u64)n - 7, 0};
-    if (count == 1) {
-      return 1;
-    }
-    if (!peer || !peer->known) {
-      continue;
-    }
-    for (u32 i = 0; i < 8; i++) {
-      Part* p = &peer->parts[i];
-      if (p->count && p->name == name) {
-        part = p;
-        break;
-      }
-      if (!part || p->seen < part->seen) {
-        part = p;
-      }
-    }
-    if (!part->count || part->name != name) {
-      part->name  = name;
-      part->count = count;
-      part->have  = 0;
-    }
-    part->seen  = ++net->seen;
-    part->have |= (u32)1 << index;
-    memcpy(part->data + (u64)index * CHUNK, packet + 7, (size_t)n - 7);
-    if (index == count - 1) {
-      part->last = (u64)n - 7;
-    }
-    if (part->count == count && part->have == (u32)(((u64)1 << count) - 1)) {
-      *r = (Reader){part->data, (u64)(count - 1) * CHUNK + part->last, 0};
-      part->count = 0;
-      part->seen  = 0;
-      return 1;
-    }
+// The first whole message that came of a connection: 1, with its kind and
+// bytes (good until the connection is read again); 0 if none is whole. A
+// message too big ends the stream (*bad).
+static u32 conn_message(Conn* c, u8* kind, Reader* r, u32* bad) {
+  u32 size;
+  if (c->in.size < 5) {
+    return 0;
   }
+  memcpy(&size, c->in.data + 1, 4);
+  *bad |= size >= MESSAGE_MOST;
+  if (*bad || c->in.size < 5 + (u64)size) {
+    return 0;
+  }
+  *kind = c->in.data[0];
+  *r    = (Reader){c->in.data + 5, size, 0};
+  return 1;
+}
+
+// Drops the first `size` bytes that came of a connection.
+static void conn_take(Conn* c, u64 size) {
+  memmove(c->in.data, c->in.data + size, c->in.size - size);
+  c->in.size -= size;
 }

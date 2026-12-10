@@ -59,7 +59,7 @@ A rule with no mark follows from the marked ones.
 | start | mainnet's first second: a launch-day constant, NOT SET | T |
 | cell | 16 bytes of size | T |
 | file | under 2^16 bytes | U |
-| ports | UDP 42000, HTTP 8420 (this client's defaults) | U |
+| ports | TCP 42000 (this client's default) | U |
 
 A network is its two numbers, `(start : U64, level : U64)`. A test network
 picks its own (`--net START:LEVEL`); level 21 is one block a second on one
@@ -326,7 +326,9 @@ that key signed can land again.
 
 Then the body runs (section 8). If it **fails**, all it did is undone; the
 fee and the new key stay [T]. A body that is no program fails too: a key
-signs once, so what it signed must be able to land [T].
+signs once, so what it signed must be able to land [T]. So a deploy whose
+file the Book refuses (a name taken, a text that does not parse) loses
+its fee: no node is asked before [M].
 
 No block rule floors the fee [T]: how a miner fills a block is the miner's
 matter. A stuck Tx is never re-signed. A second Tx, signed by `next` with
@@ -334,7 +336,8 @@ a higher fee, is valid only after the first, so a miner takes both [T]:
 as one bid, all or none, if one block holds them; failed bids fit one
 more block [M].
 The price: a signed Tx cannot be cancelled, and a wallet restored from its
-seed must not sign while an old Tx may still land.
+seed, or from an older copy of its kept file, must not sign while a Tx it
+signed may still land.
 
 ## 8. Run
 
@@ -490,48 +493,45 @@ year, and so does their sum [T: up to 1 TB a year is acceptable].
 
 ## 10. Not consensus: how our nodes talk
 
-**Packets.** UDP, at most 1,024 bytes:
+**Streams** [M]. Nodes talk over TCP, one stream a peer. A message is
+`kind 1 | size 4 | size bytes`, under 2^20 bytes; a bigger one ends the
+stream.
 
-    packet = kind 1 | name 4 | index 1 | count 1 | up to 1,017 bytes
-
-A message is `count <= 32` packets, each but the last full; `name` tells
-one sender's messages apart. A lost packet is a lost message: what matters
-is asked again.
-
-    'h' hello   start 8 | level 8 | mine 8 | yours 8 | ask 8 | who 8
-    'p' tip     hash 32               my best block
-    'n' next    yours 8 | hashes      send the 256 heads after the first of
-                                      these that your best line holds
-    'd' heads   up to 256 heads
-    'g' get     yours 8 | hashes      send the blocks after that one, as
-                                      many as a message holds; or the
-                                      heads, if that one is not the first
-    'a' blocks  blocks, each after its size (8)
-    'b' block   a block's bytes
+    'h' hello   start 8 | level 8 | name 8 | port 8
+    'p' tip     hash 32 | who 8       my best block (32 zeros: none), a peer
+    'g' get     heads 1 | hashes      your line after the first of these
+                                      that it holds: its blocks, as many as
+                                      a message holds; or its heads, if
+                                      asked or that one is not the first
+    'd' heads   up to 4,096 heads
+    'a' blocks  blocks, each after its size (8): an answer, or a new best
     't' tx      a Tx's bytes
+    'w' wallet  op 1 | bytes          a wallet's question: 'e' ADDR (the
+                                      entry's kind, coin, key or main),
+                                      't' TX (does it join the pool; its
+                                      hash; why)
 
-A question ('n', 'g') has one answer, one message ('d', 'a'), and a peer
-is asked one at a time. A message of more packets takes one of its
-peer's own 8 parts [M], its least lately seen put out: no peer's
-packets put out another's, and they land in any order. A told block
-that is put out is fetched by the next question.
+Each side says hello first. One of another network, of the node itself or
+of a node that is a peer already (`name`, drawn at start) ends the stream.
+A tip names in `who` one peer of the sender (IP << 16 | port; 0: none).
+A question ('g', 'w') has one answer ('w' answers in lines of `name
+value`), empty if there is nothing, and a peer is asked one at a time. Each second a node says its
+tip; a peer quiet for 30 s is closed.
 
-**Peers.** A peer is an address that proved it reads what is sent to it:
-`mine` is the node's token for that address (8 bytes of H(secret | ip |
-port)), and a hello that says it back in `yours` makes its sender a peer.
-Any other hello is answered with a hello, never with more than it sent. A
-question says the token and needs no place: a peer is whom a node tells
-and hears unasked. At most 64 peers; one that speaks is never put out; one
-quiet for 30 s is not spoken to. One given by hand is followed with no
-place. A port given by hand is 1 to 5 decimal digits, at most 65,535, and
-an address (`--peer`, `--node`) `host:port`, the host an IPv4 address or a
-name; no other text is taken [M]. An option given no value, or an empty
-one, is refused in one line before any file opens [M]. Each hello names
-in `who` a peer of its sender that speaks (IP, port; 0: none). While fewer
-than 8 of its peers spoke within 30 s, a node says hello each second to
-one of them, in turn, and then to the one that the answer names: one name
-an asking, at its own pace; a lost peer is replaced [U]. It drops its own
-hello (`mine` is its token for the sender).
+**Places** [M]. A node dials 16 places and accepts 48; nobody is put out
+of one. It dials each address given by hand, always, and the rest at
+random from a table of told addresses (in `who`, and the ports of the
+streams it accepts), one slot a network (IPv4 /16; the slot a hash of it
+under the node's secret; the newest wins), one dialed peer a network. An
+accepted stream is closed at once if 48 are taken or its network holds 2.
+So no number of incoming streams takes a place that the node chose, and
+an attacker of k networks holds k slots of the table.
+
+**Turns** [M]. What peers say is done in turns: one message of each, and
+one Tx of one; a peer's Txs wait apart, 2^20 bytes at most (more are not
+heard), so no flood of Txs keeps a node from a block. A peer's message is
+done only while less than a message waits to go to it: it is answered as
+fast as it reads. One that lets 4 MiB wait is closed.
 
 **Sync** [U]. The law: a node spends memory or disk on a block only when
 work pays for it. The tree holds whole blocks alone. A block from the
@@ -558,46 +558,34 @@ the line is walked again from its start, a walk at a time: one that ends
 at the next mark is the proved line's, and its blocks are wanted; one that
 fills before its mark is another line, and the proof is void.
 
-A block not taken is held (64 at most), and its head joins its sender's
-walk. So a block that lost a race waits: when its child comes from the
-same peer the two heads are a walk worth more than the best, and both are
-taken with no question; from another peer, with one.
+Of a block not taken, the head joins its sender's walk: when its child
+comes, the two heads are a walk worth more than the best, and both blocks
+are asked for.
 
 Each second a node says its best block's hash ('p'). A node asks a peer
 that names a tip it lacks, or sends a block that joins nothing it knows or
-holds: with a walk that is wanted, 'g' from the last block taken of it;
+holds: with a walk that is wanted, blocks from the last block taken of it;
 with a walk not worth enough, after a full answer of heads that were all
-its or the tree's, 'n' from its last head (from its start, if it has
-none); else 'g' from its best block. Each question then says where
+its or the tree's, heads from its last head (from its start, if it has
+none); else blocks from its best block. Each question then says where
 the best line stands: its last hash, three more one apart, then twice as
 far each time, then 32 zeros. An answer that brings a walk to fetch, a
-full message of heads or a block taken is asked on at once; any other
-question only when a second passed: a lost answer costs its peer a
-second, a tip over 8 s ahead of its clock one question a second. A head
-that far ahead ends a walk there; such a block is held. A
-peer's place is sent at most the bytes of 16 full blocks a second, 64 at
-once; so is a keyed 64th of the IPs with no place, where who asks most
-starves the rest.
+full message of heads or a block taken is asked on at once; else the next
+tip asks. A head over 8 s ahead of the clock ends a walk there.
 
 **Pool.** It holds only Txs that can land: each signed by the key its
 account has after the pool's earlier Txs of it, fees covered. Full, it
-gives way only to a Tx that pays more for its share of a block, found
-without a walk [M]. Blocks fill best-paying first. Txs of blocks that
+gives way only to a Tx that pays more for its share of a block than the
+one that pays least of those that end their account's chain [M]. Blocks
+fill best-paying first, an account's Txs bid as one; one that cannot pay
+keeps its account's later Txs out of that block [M]. Txs of blocks that
 left the best line go back first while it has room: one with none lands
 only when its sender, or a node that holds it, tells it again [M]. A Tx
 that comes builds no block: a miner builds at the second's tick or at a
-new best block, and no other runs a body that no block holds [M]. What
-a peer says waits at that peer, 64 blocks' bytes at most; between two
-readings of its socket a node does one message and at most one Tx, the
-peers in turn [M].
+new best block, and no other runs a body that no block holds [M].
 
-**Storage.** Blocks go to one file (`DIR/blocks`), each after its length
-and before its Txs' keys: what each signature opened to, so it is opened
-once [M]. A kept key equal to the account's signs the Tx; else the
-signature is opened again: a wrong byte costs time, never a verdict. The
-file's keys are believed: a file from another hand, with a block's
-work, can land an unsigned Tx on that node alone; a node's file is its
-own, another's chain comes over the network. The file holds, in order,
+**Storage.** Blocks go to one file (`DIR/blocks`), each after its length;
+each signature is opened when its block is applied [M]. The file holds, in order,
 only blocks that the node took: a start, with no clock, cuts it, saying
 so, at the first that is none, and rebuilds the state and the tree (three
 unnamed mapped files, 180 written bytes a block): killed at any point a
@@ -617,16 +605,9 @@ saying so, and the blocks are applied from the first [M]. A run's memory
 stays the node's [M]: a run's cells are taken again (section 6), and a
 cell past a run's peak pays for its page's first touch.
 
-**HTTP** (this machine only unless `--open`) serves the explorer's page,
-JSON (`/info /blocks /block/HASH /tx/HASH /txs /entry/ADDR /book /pool`),
-`POST /tx` (a Tx in hex) and `POST /check` (does this file load, and under
-which numbers). A list is 32 items at most, and `?from=` names the first: of
-`/blocks` a height (and down), of `/book` an entry's number (its file, and
-on), of `/pool` a place (from 0); the state has no list (an entry is asked
-by its address), so no answer grows with the chain [M]. It never waits for
-a client, to read a request or to write an answer: 16 connections, a
-request under 2^16 bytes, an answer written as its socket takes it, and a
-connection closed once it is 2 s old and stands still [M].
+The node has one door, its peer port; a wallet speaks it ('w'). The
+explorer (clang/explorer.c, built in or not) adds an HTTP door: its own
+text.
 
 **Wallet** [U]. Secret `n` is `H(wallet | start | level | n)`, 56 bytes
 hashed, each number 8 [M]: its node's `/info` names the network, so one
@@ -635,21 +616,17 @@ signs on two. It never signs twice with one secret, and no block is final:
 so it keeps every Tx it signed, for ever, in a file of that network's own.
 Each command gives the node again, as it is and in order, every kept Tx
 whose secret the chain does not show used; a new Tx takes the secret after
-the last kept one's [M]. A command whose body is that of a kept Tx in no
-block yet signs nothing, at any fee: given twice it pays once, and a stuck
-payment cannot be re-priced by typing it again [U]. Each kept line ends
-with the hash of all of the file before it: a file whose last byte is not a
-line end, or whose last hash is not that, stops the wallet, and nothing is
-signed [M]. The hash has no key: it finds damage, not a file written again
-with its hashes. Of such a file, the lines to give before a bad one are
-given before the wallet stops, and a changed number or a 0 byte can make it
-sign a second Tx with a secret it used [M]. A file that lost its last lines
-signs again the secrets of the Txs it gave that no block holds [M].
-`deploy` asks `/check` first and signs nothing
-if the file is refused: a refused file would cost its fee; a file whose
-bytes alone no block can hold is not asked about. It asks for the size of
-its Tx's bytes and of the cells that the file adds, no more. Commands:
-README.
+the last kept one's [M]. A kept line is a Tx in hex, on the disk before
+it goes, and no number: the key that its signature opens to says which
+secret signed it; the new Tx takes the secret after the last line's (at
+least the lines' count less one) or the chain's. A line that is no whole
+Tx, or a last one that no secret of the wallet signed, stops it [M]. A command whose body is that of a kept Tx in no
+block yet signs nothing: given twice it pays once [U]. A file that lost
+its last lines signs again the secrets of the Txs it gave that no block
+holds [M]. A Tx asks for its bytes and 256 cells (`deploy`: and its
+numbers'), unless told. The wallet's verbs are `key`, `send`, `deploy`
+and `run` (a Tx of a body written by hand: so a contract is made, with an
+Inst, and called, with a Send).
 
 **Build.** `clang -O2 -o kindelia clang/kindelia.c`, with the compilers
 of gap 4: no other was tried. The tests are not in the repository.
@@ -716,10 +693,9 @@ of gap 4: no other was tried. The tests are not in the repository.
   them: Map, Leaf, Node, Body.
 - **The pool holds only Txs that can land** [U]: it took any signed Tx,
   and 1,024 free ones filled it.
-- **Packets of 1,024 bytes** [U]: passed 13 of 13 real paths; 1,500 bytes
-  passed 0 of 13.
-- **A node hears only proved peers** [U]: a forged sender address made a
-  node send 512 KiB to a victim for 15 bytes.
+- **Streams, not packets** [M]: a lost packet lost a whole answer and a
+  second (2.5 full blocks a second from New York); TCP fetched the same
+  chain at 10.5 (2,000 full blocks, a link of 78 ms and 0.97% loss).
 - **The first difficulty matters little** [T: audit]: at 1,000 times 2^32
   of power, 10,205 blocks come early, 0.0076% of all Ki.
 - **Ki = 10^6 units, 10 Ki a block** [T]: the largest round supply whose
@@ -831,9 +807,9 @@ What the client does not do yet, and what is not decided.
     the run's peak of held cells (section 6): a shuffled walk of many
     cells misses the cache at each step, and pays for it.
 23. **A teller names whom it likes.** Why: an attack on joiners: who
-    hears only an attacker's nodes sees only his line. A share f of the
-    speaking places captures about f of the joiners; a seed naming its
-    own, all. A node whose peers all died finds none.
+    hears only an attacker's nodes sees only his line. A node's 16 dialed
+    places are its own pick, one a network, but a joiner's first peers
+    are those given by hand. A node whose peers all died finds none.
 24. **Telling and fetching.** Why: a node's bandwidth, and a slow sync.
     A Tx, then its block, goes to every speaking peer but its sender: 2
     MB a second at 64 peers, full blocks. A waiting Tx is told again
@@ -842,9 +818,8 @@ What the client does not do yet, and what is not decided.
     30 s passed. Named costs: at worst 16,384 Tx bytes a peer a second,
     and a Tx's turn within 30 s + a second a Tx of the pool or that a
     fork gave back since (17.6 min with none) [M].
-    A chain comes a block a round trip, a full block one answer: 12 a
-    second from a peer while answers come; a year of full blocks in a
-    month (computed).
+    A chain comes as fast as the joiner runs it on a near link (48.6 full
+    blocks a second, one M4), 10.5 over 78 ms with 0.97% loss.
 25. **One Tx could end a node.** Why: an attack on every node. A load
     compiles its file to at most 16 bytes of code a term (4 words an
     instruction, one instruction a term or two), and a Tx's body has

@@ -142,15 +142,6 @@ static Val val_snd(Val v) {
   return val_read(v)[1];
 }
 
-// The text of v, of type t, in the `room` bytes at text: cut if longer.
-static void val_text(Val v, u32 t, char* text, u64 room) {
-  SHOW     = text;
-  SHOW_LEN = 0;
-  SHOW_MAX = room - 1;
-  val_show(v, t);
-  text[SHOW_LEN] = 0;
-}
-
 // Keep
 // ----
 

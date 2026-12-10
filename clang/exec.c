@@ -12,30 +12,10 @@
 //
 // A main is a pure function. To act, it returns Exec: the node does the
 // action and calls the same main again, with the state it left and the
-// action's answer as argm. Done ends it. The body's main starts from the
-// state -$ and is called by its own account; a contract's main starts from
-// its stored state, and what Done leaves is stored.
-//
-//   Defn(code)                    adds a file's definitions to the Book;
-//                                 answers the number of the first. The
-//                                 code is the file's bytes, 8 a number,
-//                                 the low byte first, zeros after its end;
-//                                 it costs a cell of size per 2 numbers,
-//                                 2 per entry, 1 per type written. The
-//                                 body that asks does not see them: it
-//                                 was loaded before
-//   Inst(main, init, salt, argm)  makes a contract of state init(argm), at
-//                                 the address H(maker, salt); answers it.
-//                                 An account there becomes the contract
-//   Send(addr, coin, argm)        moves coin to addr; if a contract is
-//                                 there, runs its main to its Done, and
-//                                 answers what it returned
-//   Hash(data)                    answers SHA3-256 of the numbers' bytes
-//
-// While a contract's main waits for an answer, the contract is BUSY: a
-// Send to it fails, so a contract never runs inside itself. A body that
-// fails (no work, stack or size left, no coin, a missing arm, a bad
-// action) leaves the state as it was before it; its fee stays paid.
+// answer as argm; Done ends it. While a contract's main waits for an
+// answer, the contract is BUSY: a Send to it fails, so no contract runs
+// inside itself. A body that fails leaves the state as it was before it;
+// its fee stays paid.
 //
 // The Tx's work pays, beside the run's own counts, for what the node does:
 // each call of a main and each action, before it is done; what the node
@@ -353,7 +333,7 @@ static u32 exec_loop(Exec* e, Val io) {
 // as any other: a key signs once, so what it signed must be able to land.
 // FUEL is then the work that the Tx left: none if it failed, wherever it
 // did.
-static u32 tx_apply(Val* root, const Tx* tx, Hash kept, u64 height,
+static u32 tx_apply(Val* root, const Tx* tx, Hash key, u64 height,
                     char* why) {
   page_clear();
   Entry from  = state_get(*root, tx->from);
@@ -372,7 +352,7 @@ static u32 tx_apply(Val* root, const Tx* tx, Hash kept, u64 height,
     snprintf(why, 160, "the work or the size is under a Tx's least");
     return 0;
   }
-  if (!tx_signed(tx, kept, from.key)) {
+  if (!hash_same(key, from.key)) {
     snprintf(why, 160, "the signature is not of the account's key");
     return 0;
   }
