@@ -3106,6 +3106,20 @@ def Hash.soak.end_is(data: bytes.Bytes, -i: U32, -a: Array<U32>) -> {
       -s = hash.Keccak.byte(a, i, word.Byte.to_u32(h))
       Hash.soak.end_is(t, (i + 1 : U32), s)
 
+# Four bytes' bits by one match (Bytes.word) are the number that
+# Bytes.u32 joins bit by bit.
+def Bytes.word_is(a: word.Byte, b: word.Byte, c: word.Byte, d: word.Byte) -> {
+  bytes.Bytes.word(a, b, c, d) == bytes.Bytes.u32(a, b, c, d) : U32
+}:
+  match a b c d:
+    case word.Byte{WCon{a0, WCon{a1, WCon{a2, WCon{a3, WCon{a4, WCon{a5,
+    WCon{a6, WCon{a7, WNil{}}}}}}}}}} word.Byte{WCon{b0, WCon{b1, WCon{b2,
+    WCon{b3, WCon{b4, WCon{b5, WCon{b6, WCon{b7, WNil{}}}}}}}}}}
+    word.Byte{WCon{c0, WCon{c1, WCon{c2, WCon{c3, WCon{c4, WCon{c5, WCon{c6,
+    WCon{c7, WNil{}}}}}}}}}} word.Byte{WCon{d0, WCon{d1, WCon{d2, WCon{d3,
+    WCon{d4, WCon{d5, WCon{d6, WCon{d7, WNil{}}}}}}}}}}:
+      {==}
+
 # The client soaks the bytes as the law does: number by number, block by
 # block.
 def Hash.soak.is(data: bytes.Bytes, left: Nat, -i: U32, -a: Array<U32>) -> {
@@ -3115,10 +3129,38 @@ def Hash.soak.is(data: bytes.Bytes, left: Nat, -i: U32, -a: Array<U32>) -> {
   match data left:
     case bytes.BCon{b, bytes.BCon{c, bytes.BCon{d, bytes.BCon{e, t}}}} 0n:
       -s = hash.Keccak.mix(a[33], 33, bytes.Bytes.u32(b, c, d, e))
-      Hash.soak.is(t, 33n, 0, hash.Keccak.keccak(s))
+      -P = {
+        z => {
+          hash.Hash.soak(
+            s => hash.Hash.out(s), t, 33n, 0,
+            hash.Keccak.keccak(hash.Keccak.mix(a[33], 33, z))
+          )
+          == laws.Laws.soak(t, 33n, 0, hash.Keccak.keccak(s)) : hash.Hash
+        } : U32 -> Type
+      }
+      -u = bytes.Bytes.u32(b, c, d, e)
+      -w = bytes.Bytes.word(b, c, d, e)
+      Equal.move(
+        U32, P, u, w, Equal.sym(U32, w, u, Bytes.word_is(b, c, d, e)),
+        Hash.soak.is(t, 33n, 0, hash.Keccak.keccak(s))
+      )
     case bytes.BCon{b, bytes.BCon{c, bytes.BCon{d, bytes.BCon{e, t}}}} 1n+p:
       -s = hash.Keccak.mix(a[i], i, bytes.Bytes.u32(b, c, d, e))
-      Hash.soak.is(t, p, (i + 1 : U32), s)
+      -P = {
+        z => {
+          hash.Hash.soak(
+            s => hash.Hash.out(s), t, p, (i + 1 : U32),
+            hash.Keccak.mix(a[i], i, z)
+          )
+          == laws.Laws.soak(t, p, (i + 1 : U32), s) : hash.Hash
+        } : U32 -> Type
+      }
+      -u = bytes.Bytes.u32(b, c, d, e)
+      -w = bytes.Bytes.word(b, c, d, e)
+      Equal.move(
+        U32, P, u, w, Equal.sym(U32, w, u, Bytes.word_is(b, c, d, e)),
+        Hash.soak.is(t, p, (i + 1 : U32), s)
+      )
     case bytes.BNil{} left:
       Hash.soak.end_is(bytes.BNil{}, (4 * i : U32), a)
     case bytes.BCon{b, bytes.BNil{}} left:
@@ -3141,6 +3183,29 @@ def laws.hash_empty():
   {==}
 
 # Hashed a times, then b times, is hashed a + b times.
+# The number that Bytes.word makes of a number's own four bytes is that
+# number (as word.U32.from_bytes: U32.bytes_back).
+def Bytes.word.of(v: word.Vec(word.Byte, 4n)) -> U32:
+  match v:
+    case (a, (b, (c, (d, Unit{})))):
+      bytes.Bytes.word(a, b, c, d)
+
+def Bytes.word.of_is(v: word.Vec(word.Byte, 4n)) -> {
+  Bytes.word.of(v) == word.U32.from_bytes(v) : U32
+}:
+  match v:
+    case (a, (b, (c, (d, Unit{})))):
+      Bytes.word_is(a, b, c, d)
+
+def Bytes.word.back(+x: U32) -> {
+  Bytes.word.of(word.U32.bytes(x)) == x : U32
+}:
+  -v = word.U32.bytes(x)
+  Equal.trans(
+    U32, Bytes.word.of(v), word.U32.from_bytes(v), x,
+    Bytes.word.of_is(word.U32.bytes(x)), U32.bytes_back(x)
+  )
+
 # What `out` makes of the state of a hash whose eight numbers are these.
 def Hash.again.of(
   out: Array<U32> -> hash.Hash,
@@ -3172,23 +3237,23 @@ def Hash.again.with.is(-out: Array<U32> -> hash.Hash, h: hash.Hash) -> {
       +xf = {U32{f} : U32}
       +xg = {U32{g} : U32}
       +xi = {U32{i} : U32}
-      -ba = word.U32.from_bytes(word.U32.bytes(xa))
-      -bb = word.U32.from_bytes(word.U32.bytes(xb))
-      -bc = word.U32.from_bytes(word.U32.bytes(xc))
-      -bd = word.U32.from_bytes(word.U32.bytes(xd))
-      -be = word.U32.from_bytes(word.U32.bytes(xe))
-      -bf = word.U32.from_bytes(word.U32.bytes(xf))
-      -bg = word.U32.from_bytes(word.U32.bytes(xg))
-      -bi = word.U32.from_bytes(word.U32.bytes(xi))
+      -ba = Bytes.word.of(word.U32.bytes(xa))
+      -bb = Bytes.word.of(word.U32.bytes(xb))
+      -bc = Bytes.word.of(word.U32.bytes(xc))
+      -bd = Bytes.word.of(word.U32.bytes(xd))
+      -be = Bytes.word.of(word.U32.bytes(xe))
+      -bf = Bytes.word.of(word.U32.bytes(xf))
+      -bg = Bytes.word.of(word.U32.bytes(xg))
+      -bi = Bytes.word.of(word.U32.bytes(xi))
       -l = Hash.again.of(out, xa, xb, xc, xd, xe, xf, xg, xi)
-      %Equal.sym(U32, bi, xi, U32.bytes_back(xi)) : {l == Hash.again.of(out, ba, bb, bc, bd, be, bf, bg, _) : H}
-      %Equal.sym(U32, bg, xg, U32.bytes_back(xg)) : {l == Hash.again.of(out, ba, bb, bc, bd, be, bf, _, xi) : H}
-      %Equal.sym(U32, bf, xf, U32.bytes_back(xf)) : {l == Hash.again.of(out, ba, bb, bc, bd, be, _, xg, xi) : H}
-      %Equal.sym(U32, be, xe, U32.bytes_back(xe)) : {l == Hash.again.of(out, ba, bb, bc, bd, _, xf, xg, xi) : H}
-      %Equal.sym(U32, bd, xd, U32.bytes_back(xd)) : {l == Hash.again.of(out, ba, bb, bc, _, xe, xf, xg, xi) : H}
-      %Equal.sym(U32, bc, xc, U32.bytes_back(xc)) : {l == Hash.again.of(out, ba, bb, _, xd, xe, xf, xg, xi) : H}
-      %Equal.sym(U32, bb, xb, U32.bytes_back(xb)) : {l == Hash.again.of(out, ba, _, xc, xd, xe, xf, xg, xi) : H}
-      %Equal.sym(U32, ba, xa, U32.bytes_back(xa)) : {l == Hash.again.of(out, _, xb, xc, xd, xe, xf, xg, xi) : H}
+      %Equal.sym(U32, bi, xi, Bytes.word.back(xi)) : {l == Hash.again.of(out, ba, bb, bc, bd, be, bf, bg, _) : H}
+      %Equal.sym(U32, bg, xg, Bytes.word.back(xg)) : {l == Hash.again.of(out, ba, bb, bc, bd, be, bf, _, xi) : H}
+      %Equal.sym(U32, bf, xf, Bytes.word.back(xf)) : {l == Hash.again.of(out, ba, bb, bc, bd, be, _, xg, xi) : H}
+      %Equal.sym(U32, be, xe, Bytes.word.back(xe)) : {l == Hash.again.of(out, ba, bb, bc, bd, _, xf, xg, xi) : H}
+      %Equal.sym(U32, bd, xd, Bytes.word.back(xd)) : {l == Hash.again.of(out, ba, bb, bc, _, xe, xf, xg, xi) : H}
+      %Equal.sym(U32, bc, xc, Bytes.word.back(xc)) : {l == Hash.again.of(out, ba, bb, _, xd, xe, xf, xg, xi) : H}
+      %Equal.sym(U32, bb, xb, Bytes.word.back(xb)) : {l == Hash.again.of(out, ba, _, xc, xd, xe, xf, xg, xi) : H}
+      %Equal.sym(U32, ba, xa, Bytes.word.back(xa)) : {l == Hash.again.of(out, _, xb, xc, xd, xe, xf, xg, xi) : H}
       {==}
 
 # The hash of a hash's 32 bytes, taken straight from its numbers, is

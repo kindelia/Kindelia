@@ -418,10 +418,10 @@ def Hash.soak(
 ) -> Hash:
   match data left:
     case bytes.BCon{b, bytes.BCon{c, bytes.BCon{d, bytes.BCon{e, t}}}} 0n:
-      a = Keccak.mix(a[33], 33, bytes.Bytes.u32(b, c, d, e))
+      a = Keccak.mix(a[33], 33, bytes.Bytes.word(b, c, d, e))
       Hash.soak(out, t, 33n, 0, Keccak.keccak(a))
     case bytes.BCon{b, bytes.BCon{c, bytes.BCon{d, bytes.BCon{e, t}}}} 1n+p:
-      a = Keccak.mix(a[i], i, bytes.Bytes.u32(b, c, d, e))
+      a = Keccak.mix(a[i], i, bytes.Bytes.word(b, c, d, e))
       Hash.soak(out, t, p, (i + 1 : U32), a)
     case data left:
       Hash.soak.end(out, data, (4 * i : U32), a)
