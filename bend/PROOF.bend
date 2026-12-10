@@ -81881,6 +81881,141 @@ def laws.made_signed(net, book, steps, most, place):
       Chain.grown_reads(net, book, steps, most)(under)(place)(has)
     )
 
+# Every place of a chain that a node's steps made refuses a stranger
+# ------------------------------------------------------------------
+#
+# What made_refuses says of a chain c at a place, past the premises of
+# the chain: Chain.apply.Refuses's words, of a chain and not of its
+# fields, the block and the state read from the chain.
+def Chain.Refuses(
+  +net: tx.Net,
+  +c: chain.Chain,
+  +place: U32,
+  +before: List<&2, tx.Tx>,
+  +from: hash.Hash,
+  +next: hash.Hash,
+  +fees: word.U64,
+  +work: word.U64,
+  +room: word.U64,
+  +salt: word.U64,
+  +body: bytes.Bytes,
+  +link: word.Vec(hash.Hash, 32n),
+  +name: hash.Hash,
+  +rest: List<&2, tx.Tx>,
+  +book1: vm.Vm,
+  +root1: state.Tree,
+  +sum: word.U64,
+  +spent: word.U64,
+  +whys: List<&2, String>
+) -> Type:
+  -C = chain.Chain
+  -A = chain.After
+  -b = chain.Chain.block(c, place)
+  -own = chain.Chain.link(c, place)
+  -parent = chain.Chain.link(c, chain.Link.prev(own))
+  -l = chain.Link.hold(own, chain.Link.since(parent))
+  -high = chain.Link.high(l)
+  -first = {
+    chain.After{
+      chain.Chain.book(c),
+      chain.Chain.state(c),
+      word.U64.zero(),
+      chain.Link.spent(parent),
+      Nil{}
+    } : A
+  }
+  -s = {sign.Sign{link} : sign.Sign}
+  -t = {tx.Tx{from, next, fees, work, room, salt, body, s, name} : tx.Tx}
+  -T = List<&2, tx.Tx>
+  -whole = {
+    chain.Block.txns(b) == List.append(&2, tx.Tx, before, t <> rest) : T
+  }
+  -d = {chain.After{book1, root1, sum, spent, whys} : A}
+  -M = Maybe<&2, A>
+  -lands = {laws.Laws.signed(before, net, high, first) == Some{d} : M}
+  -Got = Maybe<&2, state.Entry>
+  -digest = tx.Tx.digest(net, t)
+  -fits = Nat.is_eq(sign.Hash.sum(digest), sign.SIGN_SUM())
+  -Signed = Bool & hash.Hash
+  -stranger = (
+    @key: hash.Hash ->
+    @coin: word.U64 ->
+    {state.State.get(root1, from) == Some{state.User{key, coin}} : Got} ->
+    {(fits, sign.Sign.open(s, digest)) == (True{}, key) : Signed} ->
+    Empty
+  )
+  -slot = (chain.Link.height(l) % chain.KEEP() : U32)
+  -note = {chain.Near{place, b, Nil{}} : chain.Near}
+  -left = laws.Laws.noted(c, slot, note)
+  -does = chain.Chain.apply(net, c, place)
+  (whole -> lands -> stranger -> {does == (left, False{}) : C & Bool})
+
+# A chain that reads its records at a place (File.reads) holds the
+# block's bytes there, reads them as its block, and keeps the key of
+# each of its Txs: what Chain.apply_refuses asks of the records.
+def Chain.reads_refuses(
+  +net: tx.Net,
+  c: chain.Chain,
+  +place: U32,
+  +before: List<&2, tx.Tx>,
+  +from: hash.Hash,
+  +next: hash.Hash,
+  +fees: word.U64,
+  +work: word.U64,
+  +room: word.U64,
+  +salt: word.U64,
+  +body: bytes.Bytes,
+  +link: word.Vec(hash.Hash, 32n),
+  +name: hash.Hash,
+  +rest: List<&2, tx.Tx>,
+  +book1: vm.Vm,
+  +root1: state.Tree,
+  +sum: word.U64,
+  +spent: word.U64,
+  +whys: List<&2, String>,
+  h: File.reads(
+    net,
+    chain.Link.lies(chain.Chain.link(c, place)),
+    Chain.map(c),
+    word.U64.lo(chain.Chain.end(c))
+  )
+) -> Chain.Refuses(
+  net, c, place, before, from, next, fees, work, room, salt, body, link, name,
+  rest, book1, root1, sum, spent, whys
+):
+  match c:
+    case chain.Chain{
+      +links, +size, +index, +line, +best, +at, +ahead, +root, +book, +origin,
+      +near, +map, +end
+    }:
+      (r, (k, more)) = h
+      +c0 = {
+        chain.Chain{
+          links, size, index, line, best, at, ahead, root, book, origin, near,
+          map, end
+        } : chain.Chain
+      }
+      +lies = chain.Link.lies(chain.Chain.link(c0, place))
+      +data = chain.Chain.bytes(c0, lies)
+      +b = chain.Chain.block(c0, place)
+      Chain.apply_refuses(
+        net, links, size, index, line, best, at, ahead, root, book, origin,
+        near, map, end, place, data, b, before, from, next, fees, work, room,
+        salt, body, link, name, rest, book1, root1, sum, spent, whys
+      )({==})(k)(r)
+
+def laws.made_refuses(
+  net, book, steps, most, place, before, from, next, fees, work, room, salt,
+  body, link, name, rest, book1, root1, sum, spent, whys
+):
+  +c = laws.Chain.grown(net, book, steps)
+  under => has =>
+    Chain.reads_refuses(
+      net, c, place, before, from, next, fees, work, room, salt, body, link,
+      name, rest, book1, root1, sum, spent, whys,
+      Chain.grown_reads(net, book, steps, most)(under)(place)(has)
+    )
+
 # The chain that a node holds after its pool's build (Node.pack), the
 # node given a chain whose marks are right: its marks are right.
 def Chain.pack_right(n: node.Node, c: chain.Chain) -> (

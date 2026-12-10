@@ -1847,8 +1847,8 @@ def Laws.under(
 # applied is the one that its parent left, nor that the walk applies
 # each block of its path once and in order (Chain.stand, Chain.walk:
 # under no law); that a block with a Tx whose key is not its account's
-# is refused (PROOF.bend's lemma Chain.apply_refuses says it of a chain
-# that reads its records; no checked text joins it to this law yet);
+# is refused (made_refuses says it of this chain, of a Tx that no user
+# of its account signed);
 # the fields of a link but where it lies; a size past 2^32 - 1.
 law made_signed:
   for +net: tx.Net
@@ -1882,6 +1882,111 @@ law made_signed:
   -does: R = chain.Chain.apply(net, c, place)
   -goes: R = chain.Chain.apply.go(c, place, l, b, signed)
   (under -> has -> read & {does == goes : R})
+
+# The chain c with one note of a block tried set (made_refuses): field
+# by field the chain, but for `near` at the slot.
+def Laws.noted(c: chain.Chain, +slot: U32, +note: chain.Near) -> chain.Chain:
+  match c:
+    case chain.Chain{
+      links, size, index, line, best, at, ahead, root, book, origin, near,
+      map, end
+    }:
+      noted = word.Tab.set(chain.Near, near, slot, note)
+      chain.Chain{
+        links, size, index, line, best, at, ahead, root, book, origin, noted,
+        map, end
+      }
+
+# The end statement of a block that a stranger's Tx refuses. On every
+# chain that the steps of a node make from the chain of no block
+# (made_signed's chain, under its three premises: the steps, every block
+# taken laid under 2^32, the place under the chain's size), if the Txs
+# of the block at the place are some Txs, then a Tx t, then the rest
+# (`whole`); the Txs before t, applied in order from the state that the
+# chain stands on, each with the key that its own signature opens to,
+# all land (`lands`: Laws.signed leaves a state); and, in the state that
+# they leave, the entry at t's account is no user's with a key that t's
+# signature is of (`stranger`: the digest's sum fits and the signature
+# opens to the key, tx_signed's words): then Chain.apply at the place
+# says False, and leaves the chain field by field as it was, but for the
+# note of the last block tried at that height (Laws.noted: the place,
+# the block, no reason). It joins made_signed to PROOF.bend's lemma
+# Chain.apply_refuses: such a chain reads its two records at the place,
+# so what the lemma asks of the records is shown here, not asked.
+# Not said here: that the state that the chain stands on when a block is
+# applied is the one that its parent left, nor that the walk applies
+# each place of its path once and in order (Chain.stand, Chain.walk:
+# under no law); that the walk stops at a block refused and marks it
+# (Chain.walk, Chain.bad), nor what Chain.add then says of the block;
+# that a block is refused for a Tx that fails otherwise (a fee that its
+# account cannot pay, a size below its bytes); a Tx after one that
+# refuses the block; that a node holds no chain but one so made (premise
+# 1 of made_signed: read in node.bend); a size past 2^32 - 1.
+law made_refuses:
+  for +net: tx.Net
+  for +book: vm.Vm
+  for +steps: List<&2, Grow>
+  for +most: U32
+  for +place: U32
+  for +before: List<&2, tx.Tx>
+  for +from: hash.Hash
+  for +next: hash.Hash
+  for +fees: word.U64
+  for +work: word.U64
+  for +room: word.U64
+  for +salt: word.U64
+  for +body: bytes.Bytes
+  for +link: word.Vec(hash.Hash, 32n)
+  for +name: hash.Hash
+  for +rest: List<&2, tx.Tx>
+  for +book1: vm.Vm
+  for +root1: state.Tree
+  for +sum: word.U64
+  for +spent: word.U64
+  for +whys: List<&2, String>
+  -C: Type = chain.Chain
+  -A: Data = chain.After
+  -c: C = Chain.grown(net, book, steps)
+  -under: Type = Laws.under(net, book, steps, most)
+  -has: Type = {True{} == U32.is_lt(place, chain.Chain.size(c)) : Bool}
+  -b: block.Block = chain.Chain.block(c, place)
+  -own: chain.Link = chain.Chain.link(c, place)
+  -parent: chain.Link = chain.Chain.link(c, chain.Link.prev(own))
+  -l: chain.Link = chain.Link.hold(own, chain.Link.since(parent))
+  -high: word.U64 = chain.Link.high(l)
+  -first: A = chain.After{
+    chain.Chain.book(c),
+    chain.Chain.state(c),
+    word.U64.zero(),
+    chain.Link.spent(parent),
+    Nil{}
+  }
+  -s: sign.Sign = sign.Sign{link}
+  -t: tx.Tx = tx.Tx{from, next, fees, work, room, salt, body, s, name}
+  -T: Type = List<&2, tx.Tx>
+  -whole: Type = {
+    chain.Block.txns(b) == List.append(&2, tx.Tx, before, t <> rest) : T
+  }
+  -d: A = chain.After{book1, root1, sum, spent, whys}
+  -M: Type = Maybe<&2, A>
+  -lands: Type = {Laws.signed(before, net, high, first) == Some{d} : M}
+  -Got: Type = Maybe<&2, state.Entry>
+  -digest: hash.Hash = tx.Tx.digest(net, t)
+  -fits: Bool = Nat.is_eq(sign.Hash.sum(digest), sign.SIGN_SUM())
+  -Signed: Type = Bool & hash.Hash
+  -stranger: Type = (
+    @key: hash.Hash ->
+    @coin: word.U64 ->
+    {state.State.get(root1, from) == Some{state.User{key, coin}} : Got} ->
+    {(fits, sign.Sign.open(s, digest)) == (True{}, key) : Signed} ->
+    Empty
+  )
+  -slot: U32 = (chain.Link.height(l) % chain.KEEP() : U32)
+  -note: chain.Near = chain.Near{place, b, Nil{}}
+  -left: C = Laws.noted(c, slot, note)
+  -does: C & Bool = chain.Chain.apply(net, c, place)
+  (under -> has -> whole -> lands -> stranger ->
+    {does == (left, False{}) : C & Bool})
 
 # Net
 # ---
