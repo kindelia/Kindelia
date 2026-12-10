@@ -737,6 +737,9 @@ a client, to read a request or to write an answer: 16 connections, a
 request under 2^16 bytes, an answer written as its socket takes it, and a
 connection closed once it is 2 s old and stands still [M].
 
+The JSON's fields are named in `clang/http.c`. A `/tx/HASH` result
+found in a block names that block as `block_hash`; a pool result does not.
+
 **Wallet** [U]. Secret `n` is `H(wallet | start | level | n)`, 56 bytes
 hashed, each number 8 [M]: its node's `/info` names the network, so one
 wallet file is a different account on each network, and no secret of it
