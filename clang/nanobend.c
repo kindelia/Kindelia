@@ -197,7 +197,7 @@
 // that entered HOT pages before it, the run pays COLD_WORK, and the page's
 // lines are fetched, so that what is hot is in the processor's reach. A hot
 // read of a cell that is not fresh pays P_MISS, and no birth is tested. A
-// kept cell's read is no cold one: it spends KEPT_WORK.
+// kept cell's read is no cold one: it pays its page's price (Keep).
 //
 // The layout makes the test of a fresh cell one comparison. A value's bits
 // ROW to 62 are the word of its cell in the heap plus twice WINDOW: the kept
@@ -232,6 +232,8 @@
 
 #include <ctype.h>
 #include <errno.h>
+#include <stddef.h>
+#include <fcntl.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -241,6 +243,7 @@
 #include <signal.h>
 #include <setjmp.h>
 #include <time.h>
+#include <unistd.h>
 
 // macOS maps anonymous memory as one kernel object per 128 MB unless mmap's
 // fd asks for 4 GB ones (HVM5's finding: ~800 objects cost more than a run).
@@ -518,7 +521,7 @@ static const u8 SLOTS[] = {1, 7, 1, 1, 3, 3, 14, 10, 1, 0, 3, 0, 1};
 // own code is the far rule of a pair's read (END); or it leaves the run
 // (OUT).
 enum {
-  HELP_BOX, HELP_SIGN, HELP_HALT, HELPS,
+  HELP_BOX, HELP_SIGN, HELP_HALT, HELP_KEPT, HELPS,
   STUB_END = HELPS, STUB_OUT, STUB_PAGE, STUB_STACK,
 };
 
@@ -573,11 +576,8 @@ enum {
 #define CELL_PAGE 1024
 #define HOT       256
 #define COLD_WORK 1787
-// In a cell's count: the cell is of a kept value (Keep), and no run writes
-// it or its count. It is under HEAP_RUN, and the kept cells end WINDOW cells
-// before it: HEAP_RUN's bit of its value's number is clear. A run spends
-// KEPT_WORK before it reads one.
-#define KEPT  ((u32)1 << 31)
+// A kept cell (Keep) is under HEAP_RUN, and the kept cells end WINDOW cells
+// before it: HEAP_RUN's bit of its value's number is clear.
 #define KEPT_WORK 260
 #define ANY   2
 
@@ -733,12 +733,6 @@ static u32  RING[HOT + 1];       // the hot pages (0: none); how many entered
 static u32  ENTER;               // the code of a cold read's entry
 // The cells born since the last heap_back.
 #define BORN ((BUMP - HEAP_RUN) / 2)
-// The cells that the kept values gave back (Keep): a keep takes them
-// before fresh ones. The command keeps nothing, and has none.
-static u64* FREE;
-static u64  FREE_LEN;
-// The cells of the tree under each cell, once counted (0: not yet).
-static u64* SIZE;
 static u64  FUEL = ~(u64)0;
 
 // The Book: an entry a definition kept, by its number: where its name
@@ -1618,233 +1612,7 @@ INRUN u32 word_type(u32 k, Val* cell, u32 i) {
   return TYPES[t].tag == U64 ? NIL : t;
 }
 
-// Val, by hand
-// ------------
-
-// A value is made and read by its type. A number is its 64 bits, and needs
-// no call.
-static Val val_pair(Val a, Val b) {
-  u64 loc = hand_new();
-  HEAP[loc + 0] = a;
-  HEAP[loc + 1] = b;
-  return val_cell(loc);
-}
-
-// v, of type t, under one more sign: side 0 is "-", 1 is "+". A number
-// goes in a cell, and a full chain is boxed.
-static Val val_sign(Val v, u32 t, u32 side) {
-  v = TYPES[t].tag == U64 ? val_pair(v, 0) : v & FULL ? hand_box(v) : v;
-  return val_wrap(v, 1, side);
-}
-
-// Takes the outermost sign off *v, of the sum type t, and returns its
-// side: a number then comes out of its cell, and a sum left no sign in
-// its word out of its box.
-static u32 val_side(Val* v, u32 t) {
-  u32 side = *v & 1;
-  Val w    = val_peel(*v);
-  u32 tag  = TYPES[side ? TYPES[t].b : TYPES[t].a].tag;
-  *v = tag == U64 ? val_at(w)[0]
-       : tag == SUM && (w & ~HIGH) == UNIT ? val_rest(w) : w;
-  return side;
-}
-
-// The two parts of the pair v.
-static void val_open(Val v, Val* a, Val* b) {
-  *a = val_at(v)[0];
-  *b = val_at(v)[1];
-}
-
-// A pair's parts, one at a time.
-static Val val_fst(Val v) {
-  return val_at(v)[0];
-}
-
-static Val val_snd(Val v) {
-  return val_at(v)[1];
-}
-
-// The text of v, of type t, in the `room` bytes at text: cut if longer.
-static void val_text(Val v, u32 t, char* text, u64 room) {
-  SHOW     = text;
-  SHOW_LEN = 0;
-  SHOW_MAX = room - 1;
-  val_show(v, t);
-  text[SHOW_LEN] = 0;
-}
-
-// Keep
-// ----
-//
-// A value kept (val_keep) outlives the runs. The heap is two parts of the
-// same cell numbers: the kept cells are in the words under HEAP_RUN, and
-// a run's from there on. A kept cell is KEPT: no run writes it, or its
-// count: a run that takes the value apart reads it, and builds what it
-// makes of it in cells of its own. So all that the runs wrote since the
-// last keep is in their part:
-// forgetting it (heap_back) takes the runs back, and keeping a value
-// copies what it reaches there into kept cells. A kept cell's count is of
-// its holders: the kept cells that refer to it, and whoever holds it by
-// hand (val_hold, val_lose).
-
-// A size stops here. Over it, in a kept cell's SIZE: whether the cell's
-// first word, and its second, is a value's (WORD): no number's 64 bits, and
-// not the 0 after a box's word or a number's. So a kept cell is read with
-// no type (val_keep).
-#define SIZE_MOST ((u64)1 << 61)
-#define WORD(i)   ((u64)1 << (62 + (i)))
-
-// The kept part's next fresh cell: a keep takes it when no kept cell is
-// free. KEEPS counts the cells that keeps took.
-static u64 KEPT_BUMP = 2;
-static u64 KEEPS;
-// The cells that a walk has yet to see; val_keep's, each under what it is,
-// a copy marked COPY.
-#define COPY ((u64)1 << 63)
-static u64* WALK;
-static u64  WALK_LEN;
-static u64  WALK_ROOM;
-
-static void walk_push(u64 cell) {
-  if (WALK_LEN == WALK_ROOM) {
-    WALK_ROOM = WALK_ROOM ? 2 * WALK_ROOM : 1024;
-    WALK      = realloc(WALK, WALK_ROOM * sizeof *WALK);
-  }
-  WALK[WALK_LEN++] = cell;
-}
-
-// The count of a cell: the counts follow the heap.
-static u32* cell_refs(u64 cell) {
-  return (u32*)(HEAP + HEAP_SIZE) + cell;
-}
-
-// The cells of the kept value v, no number, as a tree: a pair, a number
-// under a sign and a box are one cell each, and a cell counts once for
-// each path that reaches it.
-static u64 val_size(Val v) {
-  return val_loc(v) ? SIZE[val_loc(v)] & (WORD(0) - 1) : 0;
-}
-
-// One more holder of the kept value v, no number.
-static Val val_hold(Val v) {
-  *cell_refs(val_loc(v)) += val_loc(v) != 0;
-  return v;
-}
-
-// One holder less of the kept cell `at` (0: none). A cell that nothing
-// holds is free as it is: it holds its parts until a keep takes it again,
-// so no loss is a walk. A cell that waits so is under a free one: when
-// FREE is empty, every kept cell is in use.
-static void cell_lose(u64 at) {
-  if (at && --*cell_refs(at) == KEPT) {
-    FREE[FREE_LEN++] = 2 * at;
-  }
-}
-
-// One holder less of the kept value v, no number, after a heap_back.
-static void val_lose(Val v) {
-  heap_back();
-  cell_lose(val_loc(v));
-}
-
-// The work of keeping v, of type t: KEEP_WORK for each cell of it that is
-// not kept yet, once for each path that reaches the cell, as a size counts
-// it: more than the keep of that cell and its loss to come take of the
-// machine. A kept cell is not entered: it was paid for when it was kept.
-// The work is taken from FUEL: 1; or 0 when FUEL does not last, out of
-// work (WHY says): the walk ends there, no FUEL is left, and nothing was
-// written.
-#define KEEP_WORK 2304
-static int val_pay(Val v, u32 t) {
-  u32 k = NIL;
-  walk_push(val_in(v, t, &k));
-  walk_push(k);
-  while (WALK_LEN) {
-    u32  k    = (u32)WALK[--WALK_LEN];
-    u64  at   = WALK[--WALK_LEN];
-    Val* cell = HEAP + 2 * at;
-    if (at >= HEAP_RUN / 2) {
-      if (FUEL < KEEP_WORK) {
-        WALK_LEN = 0;
-        FUEL     = 0;
-        snprintf(WHY, sizeof WHY, "out of work");
-        return 0;
-      }
-      FUEL -= KEEP_WORK;
-      for (u32 i = 0; i < 2; i++) {
-        u32 w = word_type(k, cell, i);
-        u32 u = NIL;
-        walk_push(w ? val_in(cell[i], w, &u) : 0);
-        walk_push(u);
-      }
-    }
-  }
-  return 1;
-}
-
-// Keeps the value at v, of type t, and returns its size. Each cell that v
-// reaches and is not kept is copied into a kept one (a free one, its parts
-// lost now, or the next fresh one), the copy's only holder the reference
-// that found it. The copy holds its parts, the
-// words that its type says are values (its SIZE says which from now on),
-// and its size is counted after theirs (a size stops at SIZE_MOST). A cell
-// kept already has one more holder, and is not entered. Nothing is written
-// in the runs' part, so a cell there that two paths reach is copied twice:
-// as a size counts it, and as val_pay paid for it. A value that a run made
-// is paid for before it is kept, so its copy is as long as its pay (unpaid,
-// a shared value's keep is as long as its paths are many). The walk has
-// each reference found, under its type (word 0 is *v meanwhile), and each
-// copy, with KEPT, to count its size after its parts. Then the runs' cells
-// are forgotten.
-static u64 val_keep(Val* v, u32 t) {
-  u32 k = NIL;
-  HEAP[0] = *v;
-  walk_push(0);
-  walk_push(t);
-  while (WALK_LEN) {
-    u32 t   = (u32)WALK[--WALK_LEN];
-    u64 at  = WALK[--WALK_LEN];
-    u64 old = at & COPY ? 0 : val_in(HEAP[at], t, &k);
-    if (at & COPY) {
-      Val* cell = HEAP + 2 * (at &= ~COPY);
-      u64  size = 1;
-      for (u32 i = 0; i < 2; i++) {
-        size += SIZE[at] & WORD(i) ? val_size(cell[i]) : 0;
-      }
-      SIZE[at] |= size < SIZE_MOST ? size : SIZE_MOST;
-    } else if (old && old < HEAP_RUN / 2) {
-      ++*cell_refs(old);
-    } else if (old) {
-      if (!FREE_LEN && KEPT_BUMP == HEAP_RUN - 2 * WINDOW) {
-        machine_die("out of memory");
-      }
-      u64  loc  = FREE_LEN ? FREE[--FREE_LEN] : (KEPT_BUMP += 2) - 2;
-      KEEPS++;
-      Val* cell = HEAP + loc;
-      for (u32 i = 0; i < 2; i++) {
-        cell_lose(SIZE[loc / 2] & WORD(i) ? val_loc(cell[i]) : 0);
-      }
-      memcpy(cell, HEAP + 2 * old, 2 * sizeof *cell);
-      HEAP[at] = (val_cell(loc) ^ UNIT) | (HEAP[at] & ~HIGH);
-      *cell_refs(loc / 2) = KEPT | 1;
-      SIZE[loc / 2]       = 0;
-      walk_push(loc / 2 | COPY);
-      walk_push(NIL);
-      for (u32 i = 0; i < 2; i++) {
-        u32 w = word_type(k, cell, i);
-        if (w) {
-          SIZE[loc / 2] |= WORD(i);
-          walk_push(loc + i);
-          walk_push(w);
-        }
-      }
-    }
-  }
-  *v      = HEAP[0];
-  HEAP[0] = 0;
-  heap_back();
-  return val_in(*v, t, &k) ? val_size(*v) : 0;
-}
+#include "keep.c"
 
 // What keep.c asks of an engine, on the heap between the runs: the written
 // code does these in its own instructions. A cell is the next of the bump,
@@ -1919,9 +1687,15 @@ static void fun_halt(const char* name, u32 n) {
   fail(NULL, "%.*s has no arm for %c", (int)(n / 2), name, "-+"[n & 1]);
 }
 
+// A run's read of the kept cell of v: it pays what its page asks (Keep).
+static Val kept_pay(Val v) {
+  help_pay(page_read(val_loc(v)));
+  return v;
+}
+
 // The helpers, by number: plain C functions, as a door keeps the registers
 // that C's functions do not.
-static void* const HELPERS[HELPS] = {box_rest, val_signs, fun_halt};
+static void* const HELPERS[HELPS] = {box_rest, val_signs, fun_halt, kept_pay};
 
 // Assembler
 // =========
@@ -3142,8 +2916,9 @@ static void stub_back(Stub* u) {
 // pair's, not fresh, or a box's, read by its helper if it is fresh. Not
 // fresh, the cell's page's byte says: hot, the read goes on, the pair's in
 // the written code (`load`), with the cell's number in T0. Else it is a kept
-// cell, whose byte is never set, read by a run that spends first; or a
-// cold read: the page enters, and the byte is asked again.
+// cell, whose byte is never set, read after its helper paid its page's
+// price (Keep); or a cold read: the page enters, and the byte is asked
+// again.
 static void stub_emit(Stub* u) {
   u32 r    = u->r;
   u32 read = u->load;
@@ -3204,11 +2979,10 @@ static void stub_emit(Stub* u) {
     asm_loc(T0, r);
     asm_patch(asm_jump(), hot);
     asm_patch(kept, HERE);
-    u32 owed = asm_spend(KEPT_WORK);
+    code_help(HELP_KEPT, r, u->link);
     asm_loc(T0, r);
     asm_patch(asm_jump(), read);
     asm_patch(out, HERE);
-    asm_patch(owed, HERE);
     code_go(OUT);
     return;
   }
@@ -4059,8 +3833,8 @@ static void file_emit(void) {
 // ====
 
 // The rooms are plain memory, one span, open: the heap (the kept cells'
-// part, then the runs'), the kept cells' counts, the free cells, the sizes;
-// the loads' stack, over a closed span; and the runs' stack, FLOW_MOST
+// part, which the state's file then holds (Keep), and the runs'); the
+// loads' stack, over a closed span; and the runs' stack, FLOW_MOST
 // bytes and the GUARD words that one frame may name over what its run paid.
 // The pages' bytes are a span of their own. Nothing opens a room and no
 // touch is caught: the system gives a page at its first touch, and the
@@ -4096,7 +3870,7 @@ static void file_emit(void) {
 #endif
 
 static void rooms(void) {
-  HEAP = mmap(NULL, 8 * (HEAP_SIZE + FLOW_MOST / 8 + GUARD) + 10 * HEAP_RUN
+  HEAP = mmap(NULL, 8 * (HEAP_SIZE + FLOW_MOST / 8 + GUARD)
                     + DEEP_SIZE + STACK_SIZE,
               PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON | MAP_NORESERVE,
               MAP_FD, 0);
@@ -4107,9 +3881,7 @@ static void rooms(void) {
   if (FLAGS == MAP_FAILED) {
     machine_die("out of memory");
   }
-  FREE = HEAP + HEAP_SIZE + HEAP_RUN / 4;
-  SIZE = FREE + HEAP_RUN / 2;
-  DEEP = (char*)(SIZE + HEAP_RUN / 2);
+  DEEP = (char*)(HEAP + HEAP_SIZE);
   FLOW = (Val*)(DEEP + DEEP_SIZE + STACK_SIZE);
   mprotect(DEEP, DEEP_SIZE, PROT_NONE);
 }
@@ -4145,26 +3917,31 @@ static u32   FILES_MAX;
 typedef struct {
   u32 types;
   u32 book;
+  u64 end;
+  u64 text;
 } Mark;
 
 static Mark book_mark(void) {
-  Mark m = {TYPES_LEN, BOOK_LEN};
+  Mark m = {TYPES_LEN, BOOK_LEN, END, TEXT_END};
   return m;
 }
 
 static void book_undo(Mark m) {
   TYPES_LEN = m.types;
   BOOK_LEN  = m.book;
+  END       = m.end;
+  TEXT_END  = m.text;
   while (FILES_LEN && FILES[FILES_LEN - 1].book >= m.book) {
     FILES_LEN--;
   }
 }
 
-// Opens the rooms, and maps the room of code. The types' first room is the
-// body's, for a type a byte of the longest file and two; the type of the
-// numbers comes after it.
+// Opens the rooms, with state's files that have no name (Keep), and maps
+// the room of code. The types' first room is the body's, for a type a byte
+// of the longest file and two; the type of the numbers comes after it.
 static void book_init(void) {
   rooms();
+  keep_open(NULL);
   TYPES_LEN = FILE_MOST + 3;
   tables(TYPES_LEN + 1, 0, 0);
   type_num();

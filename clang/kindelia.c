@@ -124,7 +124,7 @@ static Opt OPTS[] = {
   {"--wallet",  "wallet.key"},
   {"--node",    "127.0.0.1:8420"},
   {"--fee",     NULL},
-  {"--work",    "4194304"},
+  {"--work",    "8388608"},
   {"--size",    "0"},
   {NULL,        NULL},
 };
@@ -465,7 +465,7 @@ static Hash wallet_nth(Hash wallet, u64 n) {
 static u64 wallet_size(Args* a, const char* body) {
   u64 bytes = TX_BYTES + strlen(body);
   u64 size  = opt_numb("--size");
-  size = size ? size : bytes + 16 * a->cells;
+  size = size ? size : bytes + 16 * (LEAST_ROOM + a->cells);
   if (size < bytes || size > BLOCK_SIZE || a->work > BLOCK_WORK) {
     die("no block can hold this transaction: %llu bytes, size %llu, work %llu",
         bytes, size, a->work);
@@ -580,7 +580,7 @@ static u64 wallet_room(Args* a, const char* hex) {
   snprintf(path, sizeof path, "/entry/%.64s", hex);
   char* kind = wallet_field(wallet_ask(path, NULL), "kind", 0);
   return !strcmp(kind, "account") ? 0
-       : !strcmp(kind, "none")    ? SIZE_USER
+       : !strcmp(kind, "none")    ? LEAST_ROOM
        : a->cells;
 }
 

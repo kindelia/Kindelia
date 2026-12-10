@@ -474,7 +474,7 @@ static void node_pack(Node* n) {
       return;
     }
     Mark  mark = book_mark();
-    Val   past = val_hold(c->root);
+    Val   past = c->root;
     u32   many = best->room > best->tx.size;
     Wait* fail = NULL;
     for (Wait* w = n->pool; !fail && w <= best; w++) {
@@ -484,14 +484,12 @@ static void node_pack(Node* n) {
       }
     }
     if (fail) {
-      val_lose(c->root);
       c->root = past;
       vm_undo(mark);
       fail->late |= many ? 1 : 2;
       lost       += many ? most : 0;
       continue;
     }
-    val_lose(past);
     n->block_work += best->work;
     n->block_size += best->room;
     c->ahead       = 1;

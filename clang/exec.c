@@ -38,12 +38,10 @@
 // action) leaves the state as it was before it; its fee stays paid.
 //
 // The Tx's work pays, beside the run's own counts, for what the node does:
-// each call of a main and each action, before it is done; each node of
-// the map that an action's walks met, with the next call; each file that
-// the Tx reaches, once (the Book keeps no code: it is made for the Tx);
-// and, after the body's Done, each new cell of the state that it leaves
-// (val_pay), before its size is asked. A Tx spends the larger of that
-// work and of what its cold reads count (NanoBend's far rule).
+// each call of a main and each action, before it is done; what the node
+// read of the state (Keep's pages), with the next call; and each file that
+// the Tx reaches, once (the Book keeps no code: it is made for the Tx).
+// Its size pays 16 bytes for each cell that it writes (Keep).
 
 // Types
 // -----
@@ -83,16 +81,18 @@ enum { FAIL, ANSWER, CALLED };
 // ---------
 
 // The work of what the node does for a body: each call of a main, and each
-// action; of Hash, per number read; and each node of the state's map that
-// an action's walks meet, as any address can be sent to, the deepest too.
-// A Defn loads its file, so it costs what reaching that file costs
+// action; and of Hash, per number read. A Defn loads its file, so it costs what reaching that file costs
 // (NanoBend's REACH_WORK, and REACH_BYTE a byte).
 // Each price is the worst time measured of its step, on a state of 5.2 GB
 // and the slower machine, over the unit's (SPEC "Work").
 #define WORK_CALL ((u64)2560)
+// The least work and room of a Tx: they pay its account's walk, 32 first
+// reads of pages, and its set, 8 cells and 56 nodes, whatever the map is:
+// no Tx's validity hangs on the map's shape, which others can change.
+#define LEAST_WORK ((u64)1 << 23)
+#define LEAST_ROOM 64
 #define WORK_INST ((u64)1 << 13)
 #define WORK_SEND ((u64)7936)
-#define WORK_NODE 434
 #define WORK_HASH ((u64)325)
 
 // Exec
@@ -138,12 +138,12 @@ static u32 exec_run(Exec* e, u8* code, Val arg, Val* out) {
 }
 
 // Calls the main of c on (stat, from, coin, height, argm): its IO in *io.
-// With it are paid the nodes that the map's walks met since the last call.
+// With it is paid what the node read of the state since the last call.
 static u32 exec_call(Exec* e, Call* c, Val stat, u64 coin, Val argm, Val* io) {
-  if (!exec_pay(e, WORK_CALL + MET * WORK_NODE)) {
+  if (!exec_pay(e, WORK_CALL + OWED)) {
     return 0;
   }
-  MET = 0;
+  OWED = 0;
   u8*  code = c == e->calls ? e->entry : exec_code(e, c->main);
   Val  arg  = hash_val(c->from);
   arg = val_pair(arg, val_pair(coin, val_pair(e->height, argm)));
@@ -340,23 +340,25 @@ static u32 exec_loop(Exec* e, Val io) {
 // Tx
 // --
 
-// Applies tx to the state at *root, a kept value that the caller holds,
-// in a block of this height. Returns 0 if tx is not valid there, with why:
-// then nothing changed, and a block that holds it is not valid. A Tx is
-// valid if its account can pay the fee, its size covers its bytes, and its
-// signature is of the account's key. Else 1, and *root is the new state,
-// kept and held: the fee is paid and the key is the next, and that state
-// is kept; then the body runs on it, and its state is kept in turn, unless
-// it failed, when the cells it was given are forgotten, or grew the state
-// (a value, sized as a tree) and the Book by more cells than the Tx's size
-// pays, 16 bytes each. why says how it failed (empty if it ran). A body
-// that is no program, or whose last definition is no main, fails as any
-// other: a key signs once, so what it signed must be able to land. FUEL is
-// then the work that the Tx left: none if it failed, wherever it did.
+// Applies tx to the state at *root, a kept value, in a block of this
+// height. Returns 0 if tx is not valid there, with why: then nothing
+// changed, and a block that holds it is not valid. A Tx is valid if its
+// account can pay the fee, its work and its size are at least a Tx's
+// (LEAST_WORK, and its bytes and LEAST_ROOM cells), and its signature is of the
+// account's key. Else 1, and
+// *root is the new state, kept: the fee is paid and the key is the next;
+// and the body's state, if it ran and its size pays the cells that the Tx
+// writes, 16 bytes each (Keep). why says how it failed (empty if it ran).
+// A body that is no program, or whose last definition is no main, fails
+// as any other: a key signs once, so what it signed must be able to land.
+// FUEL is then the work that the Tx left: none if it failed, wherever it
+// did.
 static u32 tx_apply(Val* root, const Tx* tx, Hash kept, u64 height,
                     char* why) {
+  page_clear();
   Entry from  = state_get(*root, tx->from);
   Mark  mark  = book_mark();
+  u64   room  = tx->size < tx_bytes(tx) ? 0 : (tx->size - tx_bytes(tx)) / 16;
   u8*   entry = NULL;
   Def   last  = {0};
   u32   stat  = 0;
@@ -366,8 +368,8 @@ static u32 tx_apply(Val* root, const Tx* tx, Hash kept, u64 height,
     snprintf(why, 160, "the account cannot pay the fee");
     return 0;
   }
-  if (tx->size < tx_bytes(tx)) {
-    snprintf(why, 160, "size is less than the bytes of the transaction");
+  if (tx->work < LEAST_WORK || room < LEAST_ROOM) {
+    snprintf(why, 160, "the work or the size is under a Tx's least");
     return 0;
   }
   if (!tx_signed(tx, kept, from.key)) {
@@ -376,15 +378,12 @@ static u32 tx_apply(Val* root, const Tx* tx, Hash kept, u64 height,
   }
   from.coin -= tx->fees;
   from.key   = tx->next;
-  Val paid = *root;
-  state_put(&paid, tx->from, from);
-  val_keep(&paid, TYPE_MAP);
-  val_lose(*root);
-  *root = paid;
-  Val   next = paid;
+  Val   next = *root;
   char* body = malloc(tx->body_size + 1);
-  Exec  e    = {&next, height, tx->work, 0, malloc(4 * sizeof(Call)), 1, 4,
-                NULL, {0}};
+  Exec  e    = {&next, height, tx->work > OWED ? tx->work - OWED : 0, 0,
+                malloc(4 * sizeof(Call)), 1, 4, NULL, {0}};
+  OWED = 0;
+  state_put(&next, tx->from, from);
   memcpy(body, tx->body, tx->body_size);
   body[tx->body_size] = 0;
   FUEL = e.work;
@@ -398,32 +397,26 @@ static u32 tx_apply(Val* root, const Tx* tx, Hash kept, u64 height,
     exec_fail(&e, "body: its last definition is not a main");
   }
   if (ok) {
-    MET        = 0;
     e.entry    = entry;
     e.calls[0] = (Call){tx->from, tx->from, last.ret, 0, 0, 0};
     ok = exec_call(&e, e.calls, val_sign(UNIT, TYPES[stat].a, 0), 0,
                    data_val(NULL, 0), &io)
       && exec_loop(&e, io);
   }
-  if (!ok) {
-    heap_back();
-  } else if (FUEL = e.work, !val_pay(next, TYPE_MAP)) {
+  if (ok && (e.code > room || val_keep(&next, TYPE_MAP, room - e.code)
+                              > room - e.code)) {
     ok = 0;
-    heap_back();
-    exec_fail(&e, "%s", WHY);
-  } else if (val_keep(&next, TYPE_MAP) + e.code
-             > val_size(paid) + (tx->size - tx_bytes(tx)) / 16) {
-    ok = 0;
-    val_lose(next);
     exec_fail(&e, "out of size");
-  } else {
-    val_lose(paid);
-    *root = next;
   }
   if (!ok) {
+    heap_back();
     vm_undo(mark);
-    FUEL = 0;
+    next = *root;
+    state_put(&next, tx->from, from);
+    val_keep(&next, TYPE_MAP, HEAP_RUN);
   }
+  FUEL  = ok ? e.work : 0;
+  *root = next;
   snprintf(why, 160, "%s", e.why);
   free(e.calls);
   free(body);

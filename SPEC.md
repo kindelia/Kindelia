@@ -120,10 +120,9 @@ A secret signs once. Two signatures by one key leave a forgery at about
 
 - There is no genesis block [U]: before block 0 the State is empty.
 
-### Size of the state
+### Cells
 
-The state's size is a number of cells [T: size as a tree, A1]. It is a
-property of the values alone, never of a node's memory or history:
+A value lies in cells of 16 bytes, a property of the value alone:
 
     cells($)              = 0
     cells(n : U64)        = 0            a number in a pair
@@ -132,31 +131,29 @@ property of the values alone, never of a node's memory or history:
     cells(k signs over x) = (k - 1) / 20 + (x : U64 ? 1 : cells(x))
 
 (`k >= 1` signs in a row, `x` no sign and no `$`, the division rounded
-down.)
+down.) A Hash is 3 cells; `Data` of `n` numbers is `n` cells.
 
-    size(State) = sum over entries of (4 + body) + 2 * (entries - 1)
-    body        = 4 for an account, 2 + cells(stat) for a contract
+### The map [M]
 
-So a new account adds 10 cells and a new contract 8 plus its state's,
-wherever the address falls (the first entry ever: 2 fewer) [U]. A Hash is
-3 cells; `Data` of `n` numbers is `n` cells.
+    Map  = ⊤ | Leaf | Node       Leaf = Hash & Body
+    Node = Bits(Map & Map)       Bits(X): 8 sums of X: the node's bit
+    Body = Hash & U64 | U64 & U64 & S | ⊤
 
-### The map
+A node parts the addresses under it at the first bit (section 3) where
+they are not all the same, its first side those where it is 0; its 8
+signs spell that bit, the highest outermost. So a set of addresses has
+one map. A set of an entry writes anew its leaf (the pair and the
+address, 4 cells), its body (an account's 4; a contract's 2 and what is
+new of its state) and each node above it (1).
 
-The size does not see the map's shape; the count of the cells kept anew
-(section 6) does, so the shape is consensus [M]:
+### Storage [M]
 
-- A node of the map parts the addresses under it at the first bit
-  (section 3) where they are not all the same. So a set of addresses has
-  one map, `n` entries have `n - 1` nodes, and an entry has 0 to 256
-  nodes above it.
-- A set of an entry writes anew: its leaf, 4 cells (the pair and the
-  address's 3), whether the address was there or not; its body, 4 for
-  an account (its key is written again), 2 for a contract, and what is
-  new of its state; and 2 for each node above it in the map that the Tx
-  leaves. So the count of a set never hangs on what the map held there.
-- A node above several entries changed is written once: what counts is
-  the state after the Tx against the state before its body.
+The state's cells are numbered from 0 in the order written, along the
+line. A Tx writes once, after its body: the new cells (section 6) of the
+state it leaves, each a cell then its first part's then its second's,
+one held twice written twice. A block's reward is written after its Txs.
+A page is 256 cells (n >> 8). A state of the line, taken back, takes its
+number back: the cells after it are written again.
 
 ## 6. NanoBend
 
@@ -261,10 +258,10 @@ a block's signatures and text, over 2^28 (gap 22).
 | a call not its body's last; a row of signs passed (below) | 8; 31 [M] | 0.510 / 0.462; 0.140 / 0.214 |
 | a last call, `$`, an erasure | 0 [M] | 0.225 / 0.341 |
 | a constant's last mention | 1 [M] | 0.228 / 0.256 |
-| a read of an old cell; a map node met | 260; 434 [M] | 106 / 133; 39 / 34 |
+| a read of an old cell: its page's first in the Tx; any other | 2^18; 260 [M] | 144 / 59 us; 106 / 133 |
+| a map node that the node's walk meets, beside its cell's read | 512 [M] | 280 (deepmap) |
 | a read of the run's own cell, not fresh, on a hot page | 46 [M] | 6.3 / 7.5 |
 | a cold read, more | 1,787 [M] | 367 / 788 |
-| a new cell a Tx leaves in the state | 2,304 [M] | 119 / 122 |
 | a number hashed by Hash | 325 [M] | 134 / 171 |
 | a main called | 2,560 [M] | 1,125 / 1,000 |
 | Send; Inst | 7,936; 2^13 [M] | 12 / 13; 17 / 20 ms a block |
@@ -285,8 +282,8 @@ A run that would count past its limit ends: "out of work". Every cell is
 made by something that counts, and a run takes no freed cell again [U]: a
 run's cells are at most its work, of 2^4 bytes each. So a node needs
 1.0 GB free for a block's worst runs: 0.43 of cells and 0.36 of stack,
-paid by the page, and 0.2 of machine code (gap 25), beside its
-state and the older states it holds (gap 8). Cells the node makes
+paid by the page, and 0.2 of machine code (gap 25); its state is a
+file (gap 5). Cells the node makes
 between a Tx's runs (a set address's leaf and map path, then what it
 makes for a call) are born as a run's: the Tx's next run, if any,
 first pays the pages of 256 cells they reached.
@@ -337,24 +334,21 @@ putting it back makes a new cell. What the node makes for a call (an
 answer, then the caller's address and the argument, as a term written)
 is new, and counts if the body leaves it in a state.
 
-A run pays 260 work before each read of an old cell: a pair taken apart
-(`λ!`), a number taken from under its sign, the signs of a cell that a
-`λ{}` goes on to. A cell read twice pays twice; a copy or an erasure of an
-old value reads and pays nothing, nor does a `λ{}` whose arm starts
-with `λ-`; but a call that hands nothing reads the pairs of its function's
-shape first (gap 22), erased after or not.
+A run pays before each read of an old cell (a pair taken apart, a
+number taken from under its sign, the signs of a cell that a `λ{}` goes
+on to) 2^18 if it is its Tx's first read of a cell of that page
+(Storage), else 260; a copy or an erasure of an old value reads nothing,
+nor does a `λ{}` whose arm starts with `λ-`; but a call that hands
+nothing reads the pairs of its function's shape first (gap 22). The
+node's own reads of the state (the map's walks, an entry) count the
+same, paid with the next call of a main; the Tx's account's walk, from
+its work first.
 
 A run's own cells are priced by the far rule [T: the model; M: its
 numbers]. A cell's read is free while the cell is fresh, one of the last
 2^11 - 1 born in its Tx; on a hot page (2^10 cells in the order of
 birth, one of the last 2^8 pages a cold read entered) it counts 46.
 Any other read is cold: its page enters, and it counts 1,787 more.
-
-After the body the Tx pays 2,304 work for each new cell of what it
-leaves, counted as the size counts cells (section 5), an old part
-counting 0: for each address that the body set, what its set writes
-anew (section 5, The map). A new cell held in two places counts in each:
-it is new for this whole count, old only after it.
 
 A body **sets** an address at: each Send that the body's own main asks,
 the Tx's account (of 0 coin too, and to itself); each Send to an account
@@ -390,7 +384,7 @@ Inst, its address. A contract that sends is not set by the sending [M].
     next   the key of that account's next signature
     fees   what the miner gets, whatever the body does
     work   the most work the body may count
-    size   the most bytes it may add: its own, and 16 per cell
+    size   the most bytes it may add: its own, and 16 per cell written
     salt   any number: the signer tries salts until the digest sums 4,080
     body   a NanoBend file (text)
     sign   the signature of the digest
@@ -406,7 +400,9 @@ numbers, so a Tx signed for one network is no Tx on another [M].
 A Tx is **valid** after a state when [T, A3]:
 
 1. `from` is an account there, with `coin >= fees`;
-2. `size >= ` the Tx's bytes;
+2. `work >= 2^23` and `size >=` the Tx's bytes + 1,024: what its
+   account's walk (32 first pages) and set (8 + 56 nodes) may cost,
+   whatever the map is, so no Tx's validity hangs on the map's shape;
 3. the digest's bytes sum to 4,080, and `sign` opens to the account's key.
 
 Then, always: `coin -= fees`, `key := next`. There is no nonce [T]: a Tx
@@ -508,19 +504,6 @@ the Tx, or the contract whose main asked) has less than `coin`. Moves it.
 **Hash(data).** Answer: the 4 numbers of H of the
 numbers' bytes, 8 each [T].
 
-**The map.** A read of an entry walks the map once, a write twice. A Send
-by the body's own main reads the Tx's account and writes it, then reads
-the receiver and writes it (an account's coin; a contract's busy mark); a
-Send by a contract reads and writes the receiver only; an Inst reads its
-address and writes it; a contract's Done writes the contract. A walk meets
-the nodes whose side it takes (a leaf is no node). A read, and a write's
-first walk, go down to the address's leaf, or to the nearest leaf if it
-has none. A write's second walk meets the same nodes if the address has a
-leaf; if not, only those whose bit comes before the first bit at which
-the address and that nearest leaf's differ: the node made there is not
-met. Each node met costs 434 work, paid with the next call of a main; the
-Tx's own walks (its fee) are free [M].
-
 An action's work is paid before the action checks anything (Inst: before
 its Book entries; Send: before the coin). That only picks which failure a
 body meets first (section 6): not consensus.
@@ -529,18 +512,10 @@ A body **fails** when: its file does not load; its last definition is no
 main with `S = ⊤ | K`; a run ends out of work, out of stack or with no arm;
 an action fails; or it is out of size:
 
-    cells(State after) + cells of code added
-      > cells(State before) + (tx.size - bytes) / 16     (rounded down)
+    cells written + cells of code added > (tx.size - bytes) / 16
 
-The keep's count (section 6) is paid at the body's Done, before the node
-keeps that state. A Tx whose work does not last fails "out of work"; only a
-state paid for is kept and sized. So out of work comes before out of size
-[M]. The state after the fee, and the one after a block's reward, are the
-node's own to keep: one path of the map each, counted by nothing.
-
-"Before" is after the fee. So a Tx pays 16 bytes per cell the state grows
-by, net over the whole Tx; a Tx that shrinks the state uses no less than
-its own bytes [T]. No Ki is held for space and none is refunded: every fee
+The Tx then writes the state after its fee alone, whatever it costs. So a Tx pays 16 bytes
+per cell it writes [T: 16 bytes a cell; M: written, not grown]. No Ki is held for space and none is refunded: every fee
 goes to the miner [T].
 
 ## 9. Block
@@ -718,11 +693,16 @@ unnamed mapped files, 180 written bytes a block): killed at any point a
 node starts right, and its page tables alone grow, 0.14 bytes a block
 [M]. It is mapped (2^44 bytes: 34 years of full blocks) and a block is
 read where it lies: only the line's last 256 blocks are held read, with
-why each Tx's body failed (573,440 bytes) [M]. The state is a kept value
-that no run writes: a failed body's cells are forgotten
-[T, A2: no undo list], and a block of the line holds its root while the
-blocks after it kept at most 2^26 cells anew, 2^16 blocks at most (gap
-8), so a reorg that leaves from it takes that root [M]. A run's memory
+why each Tx's body failed (573,440 bytes) [M]. The state's cells are a
+file (`DIR/state`, mapped; section 5, Storage), the Book's texts another
+(`DIR/book`); a failed body's cells are forgotten [T, A2: no undo list].
+A cell is never written again, so each of the line's last 2^16 blocks
+holds its state as a root and the files' ends, for nothing [M]. Every 64
+blocks both files are synced to the disk, then a head (the block, the
+root, the ends, and SHA3 of these) into one of the file's first two
+pages, synced: a start stands on the newer good head and applies only
+the blocks after it; a torn head or a file short of its ends is refused,
+saying so, and the blocks are applied from the first [M]. A run's memory
 stays the node's [M]: given back, 2^28 work of pairs cost 1.6 s of page
 faults on Linux x86-64 (0.3 s now).
 
@@ -792,8 +772,7 @@ of gap 4: no other was tried. The tests are not in the repository.
 - **A contract's state is one value, not slots** [T]: it adds no action,
   no price and no slot format to the frozen protocol, and the state is
   typed. The price: an access walks a path, where a slot is one read: a
-  level of a binary trie is 434 work for its read and, when written,
-  2,304 for its new pair.
+  level of a binary trie is a cell read and, when written, 16 bytes.
 - **2^28 work** [T]: a block of token transfers on a million accounts took
   0.27 s compiled and 0.45 s interpreted; V1 is for ever, so the limit is
   set for the compiled engine now.
@@ -866,19 +845,15 @@ What the client does not do yet, and what is not decided.
    clang and Linux clang 14 and 19. STANDING: the machine code calls C
    helpers, so it leans on the C compiler's calling conventions, and a C
    compiler's bug can split nodes.
-5. **State on disk.** Why: a node whose state outgrows its memory ends.
-   One mapped file is agreed [T], not built. The state lives in memory
-   (at most 2^37 - 2^18 stored cells of 28 bytes; 16 GB hold 571
-   million); past about 300 million cells (an 8.4 GB process) a 16 GB
-   machine compresses or pages out, its blocks outside the 0.2 s bar [M].
-   `nanobend: out of memory` is printed only where the process
-   itself finds a bound: the kept cells' cap, the rooms' cap, the code
-   room, or a reservation or allocation that the system refuses. When
-   the machine's memory ends first, the system ends the process, with no
-   line. A start replays the blocks file. A node needs 26 TB of address
-   space; with less it ends at its start, with a line. The disk tree [M]
-   starts a year of empty blocks in 118 s in 10 MB (in memory: 111 s,
-   5.4 GB, over the testnet's 4).
+5. **State on disk** [M]. A node needs a disk that reads a cold 4 KB
+   page, one read after another, in 160 us on average or less: a block
+   reads at most 2^28 / 2^18 = 1,024 pages first, and with its
+   signatures must end in 0.2 s (measured: PC 58 us; M4s 83 to 144 us;
+   the worst block on a 16 GB M4 0.089 s at 34 and 67 GB of state, 0.139
+   s on the slowest disk). Its memory does not grow with the state. Both
+   files grow at most a block's 2^14 bytes, its reward's set and a head a
+   second: 0.65 TB a year. Cells written are never freed: past 2^37
+   cells (2 TB) the node ends, "out of memory".
 6. **Prices**: section 6.
 7. **Mainnet's `start` is not set.** Why: a first difficulty too low
    gives the first blocks away. D0 = 2^32 is audited by reading and
@@ -886,22 +861,11 @@ What the client does not do yet, and what is not decided.
    Macs (626 blocks) clocks up to 2.1 s behind kept within 1 block of the
    tip and mined their share; over 8 s ahead a node's blocks wait (by
    reading, not run).
-8. **Deep reorgs.** Why: states held are memory, and a block may write
-   2^20 cells for no size. A node holds the state after a block of its
-   line while the blocks after it kept at most 2^26 cells anew (counted
-   as kept: an upper bound), 2^16 blocks at most, and no other [M]: the
-   stored part stays under the largest state held + 2^26 cells + one
-   block's new. After a reorg, the new line's first block counts from the
-   block it leaves from, and the states dropped while the node stood on
-   the other line stay dropped: so fewer states can be held than these
-   bounds say. So the reach is 2^16 blocks, and 64 under blocks full of
-   writes: at the pool's least fee (section 6) 0.0164 Ki a block, 0.16%
-   of its reward. A reorg past the reach replays the line from its first
-   block, as a start does; the node answers and mines nothing until it
-   ends: 14.0 s for 126,988 blocks (M4; Ryzen not run), more with every
-   block. If the heavier line then proves not valid past the reach, a
-   second replay brings the old line back. State on disk (gap 5) is the
-   cure.
+8. **Deep reorgs** [M]. A node holds the states of its line's last 2^16
+   blocks, none of another line: a reorg of k blocks applies k blocks,
+   and a heavier line found bad at its tip applies both lines again. A
+   reorg past the reach, or past the head after a start, applies the
+   line from its first block, as a start without a good head does.
 9. **Lines longer than a walk.** Why: who out-works a network's first 18
    hours once could else hold every new node on his line. They are
    followed by marks (section 10).

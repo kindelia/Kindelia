@@ -153,8 +153,7 @@ static void json_entry(Bytes* b, Hash addr, Entry e) {
   } else if (e.kind == CONT) {
     u32 stat = type_stat(e.main);
     val_text(e.stat, stat, text, sizeof text);
-    bytes_print(b, "\"kind\":\"contract\",\"main\":%llu,\"cells\":%llu,",
-                e.main, CELLS(stat) ? val_size(e.stat) : 0);
+    bytes_print(b, "\"kind\":\"contract\",\"main\":%llu,", e.main);
     json_text(b, "stat", text, strlen(text));
   } else {
     bytes_print(b, "\"kind\":\"none\"");

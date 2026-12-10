@@ -18,14 +18,14 @@
 // is over LEAD seconds ahead of the clock is not taken yet.
 //
 // The state stands after one block (`at`), on one line of the tree. Each
-// of the last blocks of that line holds the state's root as it was after
-// it (a state shares all but what changed since), and the mark of the
-// Book: as far back as the blocks since kept at most HOLD cells anew
-// (KEEPS), BACK blocks at most, and no other. So what the states held
-// take beside the largest of them is at most HOLD cells and one block's
-// new, whatever the blocks wrote. To stand elsewhere, the state goes back
-// to the last block of the new line whose state is held (none: before the
-// first block), and the blocks from there are applied again. A block is
+// of the last BACK blocks of that line holds the state's root as it was
+// after it, and the mark of the Book and of the state's files (Keep): a
+// kept value never changes, so holding one costs nothing. To stand
+// elsewhere, the state goes back to the last block of the new line whose
+// state is held (none: before the first block), which sets the files' ends
+// back, and the blocks from there are applied again. A start stands on
+// the newest head that the state's file holds (Head), and applies only the
+// blocks after it. A block is
 // applied whole or not at all: if one of its Txs is not valid, the state
 // is the one before the block again, and the block is bad, with all that
 // follow it. The last KEEP blocks applied are held read, with why each of
@@ -52,11 +52,10 @@
 #define KEEP 256
 #endif
 
-// The cells that the blocks after a state may keep anew while it is held;
-// and BACK, the most blocks back that a state is held (2^16): the steps'
-// ring.
-#define HOLD ((u64)1 << 26)
+// The most blocks back that a state is held (2^16): the steps' ring. Every
+// SEAL blocks, a head is written.
 #define BACK (KEEP << 8)
+#define SEAL 64
 
 // A block of the tree: where it lies in the file, its time, the hash of
 // its Txs (so that its head is said without hashing them again), its hash,
@@ -73,17 +72,23 @@ typedef struct {
   u32  bad;
 } Link;
 
-// A block applied: its place, whether the state and the Book after it are
-// kept, the cells that its line kept anew up to it, the height from which
-// its line's states are held, and those.
+// A block applied, whose state is held: its place, and its root and mark.
 typedef struct {
   u32  place;
-  u32  kept;
-  u64  spent;
-  u64  since;
   Val  root;
   Mark mark;
 } Step;
+
+// Where a start may stand: a block, its height and its step's root and
+// mark, sealed by the hash of the rest. The state's file holds two, in
+// its first two pages: a start takes the higher of those whose seal holds.
+typedef struct {
+  Hash block;
+  u64  height;
+  Val  root;
+  Mark mark;
+  Hash seal;
+} Head;
 
 // A block applied: its place, the block, and why each of its Txs' bodies
 // failed ("" if it ran).
@@ -224,8 +229,9 @@ static u32 chain_push(Chain* c, Link link, u32* slot) {
   return (*slot = ++c->size) - 1;
 }
 
-// The step of the block at `place`: NULL if it was not applied, or a
-// block was since at its height, or BACK above.
+// The step of the block at `place`: NULL if its state is not held: it was
+// not applied, or a block was since at its height, or BACK above, or the
+// state went back before it.
 static Step* chain_step(Chain* c, u32 place) {
   Step* s = &c->steps[c->links[place].height % BACK];
   return s->place == place ? s : NULL;
@@ -246,25 +252,58 @@ static u32 chain_leads(Chain* c, u32 place) {
 // The state after the block at `place` is held no more.
 static void chain_lose(Chain* c, u32 place) {
   Step* s = chain_step(c, place);
-  if (s && s->kept) {
-    val_lose(s->root);
-    s->kept = 0;
+  if (s) {
+    s->place = NOWHERE;
   }
 }
 
+// The head of the block at `place`, sealed (NOWHERE: a head of nothing,
+// which no start takes).
+static Head head_make(Chain* c, u32 place) {
+  Head h = {0};
+  if (place != NOWHERE) {
+    Step* s  = chain_step(c, place);
+    h.block  = c->links[place].hash;
+    h.height = c->links[place].height;
+    h.root   = s->root;
+    h.mark   = s->mark;
+    h.seal   = hash_of((u8*)&h, offsetof(Head, seal));
+  }
+  return h;
+}
+
+// The head in slot i of the state's file.
+static Head* head_at(u32 i) {
+  return (Head*)((u8*)HEAP + 4096 * i);
+}
+
+// Writes h in slot i, after the files are on the disk; and it too.
+static void head_write(Head h, u32 i) {
+  keep_sync();
+  keep_write(KEEP_FILE, &h, sizeof h, 4096 * i);
+  keep_sync();
+}
+
 // Puts the state back after the block `to` of its line, whose state is
-// kept (NOWHERE: before the first block). The blocks after it keep none.
+// kept (NOWHERE: before the first block). The blocks after it keep none,
+// and their cells are written over: a head that names one is first made
+// that of `to`.
 static void chain_back(Chain* c, u32 to) {
   u64 from = to == NOWHERE ? 0 : c->links[to].height + 1;
   u64 upto = c->at == NOWHERE ? 0 : c->links[c->at].height + 1;
+  Mark mark = to == NOWHERE ? c->origin : chain_step(c, to)->mark;
   for (u64 h = from; h < upto; h++) {
     chain_lose(c, c->line[h]);
   }
-  val_lose(c->root);
-  c->root  = to == NOWHERE ? map_none() : val_hold(chain_step(c, to)->root);
+  for (u32 i = 0; i < 2; i++) {
+    if (head_at(i)->mark.end > mark.end) {
+      head_write(head_make(c, to), i);
+    }
+  }
+  c->root  = to == NOWHERE ? map_none() : chain_step(c, to)->root;
   c->at    = to;
   c->ahead = 0;
-  vm_undo(to == NOWHERE ? c->origin : chain_step(c, to)->mark);
+  vm_undo(mark);
 }
 
 // The bytes of the block that lies at `at` in the file, after its length.
@@ -292,24 +331,20 @@ static Hash chain_key(Chain* c, u32 place, u64 i) {
 
 // Applies the block at `place`, whose parent the state stands after: each
 // Tx in order, then the reward and the fees to `mine`. Returns 0, the
-// state as it was, if a Tx is not valid.
+// state as it was, if a Tx is not valid. Every SEAL blocks, its head.
 static u32 chain_apply(Chain* c, u32 place) {
-  Link*  l     = &c->links[place];
-  Near*  n     = &c->near[l->height % KEEP];
-  Block* b     = &n->block;
-  Mark   mark  = book_mark();
-  Val    past  = val_hold(c->root);
-  u64    fees  = 0;
-  u64    spent = l->prev == NOWHERE ? 0 : chain_step(c, l->prev)->spent;
-  u64    since = l->prev == NOWHERE ? 0 : chain_step(c, l->prev)->since;
-  u64    keeps = KEEPS;
+  Link*  l    = &c->links[place];
+  Near*  n    = &c->near[l->height % KEEP];
+  Block* b    = &n->block;
+  Mark   mark = book_mark();
+  Val    past = c->root;
+  u64    fees = 0;
   block_free(b);
   *b       = chain_block(c, place);
   n->place = place;
   for (u64 i = 0; i < b->count; i++) {
     Hash key = chain_key(c, place, i);
     if (!tx_apply(&c->root, &b->txns[i], key, l->height, n->why[i])) {
-      val_lose(c->root);
       c->root = past;
       vm_undo(mark);
       return 0;
@@ -321,25 +356,13 @@ static u32 chain_apply(Chain* c, u32 place) {
     mine = (Entry){USER, b->mine, 0, 0, 0};
   }
   mine.coin += block_reward(l->height) + fees;
-  Val next = c->root;
-  state_put(&next, b->mine, mine);
-  val_keep(&next, TYPE_MAP);
-  val_lose(c->root);
-  val_lose(past);
-  c->root = next;
+  state_put(&c->root, b->mine, mine);
+  val_keep(&c->root, TYPE_MAP, HEAP_RUN);
   c->at   = place;
   Step* s = &c->steps[l->height % BACK];
-  if (s->kept) {
-    val_lose(s->root);
-  }
-  spent += KEEPS - keeps;
-  *s = (Step){place, 1, spent, since, val_hold(c->root), book_mark()};
-  for (;; s->since++) {
-    Step* o = chain_step(c, c->line[s->since]);
-    if (o && spent - o->spent <= HOLD) {
-      break;
-    }
-    chain_lose(c, c->line[s->since]);
+  *s = (Step){place, c->root, book_mark()};
+  if (c->file && l->height % SEAL == 0) {
+    head_write(head_make(c, place), l->height / SEAL % 2);
   }
   return 1;
 }
@@ -362,7 +385,7 @@ static u32 chain_stand(Chain* c, u32 to) {
   u64 upto = to == NOWHERE ? 0 : c->links[to].height + 1;
   u64 from = upto;
   u32 ok   = 1;
-  while (to != NOWHERE && !(chain_step(c, to) && chain_step(c, to)->kept)) {
+  while (to != NOWHERE && !chain_step(c, to)) {
     to = c->links[to].prev;
   }
   if (to != c->at || c->ahead) {
@@ -481,16 +504,57 @@ static u32 chain_add(Chain* c, const u8* data, u64 size, u32 want) {
   return TOOK;
 }
 
+// Stands on the higher head whose seal holds, whose block the tree has,
+// and whose Book, loaded again from the texts' file, has its mark: the
+// state is then its root, held at its block. With none, nothing is held,
+// and the blocks are applied from the first.
+static void chain_start(Chain* c) {
+  for (u32 i = 0; i < BACK; i++) {
+    c->steps[i].place = NOWHERE;
+  }
+  u32 i = head_at(1)->height > head_at(0)->height;
+  for (u32 n = 0; n < 2; n++, i = !i) {
+    Head h     = *head_at(i);
+    u32  place = chain_find(c, h.block);
+    Hash seal  = hash_of((u8*)&h, offsetof(Head, seal));
+    u64  at    = TEXT_END;
+    if (!hash_same(seal, h.seal) || place == NOWHERE
+        || h.mark.end > KEEP_SIZE / 8
+        || h.mark.text > (u64)lseek(TEXT_FILE, 0, SEEK_END)) {
+      continue;
+    }
+    while (at < h.mark.text && book_load((const char*)TEXTS + at)) {
+      at += strlen((const char*)TEXTS + at) + 1;
+    }
+    TEXT_END = at;
+    END      = h.mark.end;
+    Mark now = book_mark();
+    if (memcmp(&h.mark, &now, sizeof now)) {
+      vm_undo(c->origin);
+      continue;
+    }
+    c->steps[h.height % BACK] = (Step){place, h.root, h.mark};
+    for (u32 p = place; p != NOWHERE; p = c->links[p].prev) {
+      c->line[c->links[p].height] = p;
+    }
+    return;
+  }
+  if (c->size) {
+    fprintf(stderr, "kindelia: the state's file has no good head: "
+                    "the blocks are applied from the first\n");
+  }
+}
+
 // Starts a chain with the blocks of its directory's file, to which the
-// next ones go; with no directory, the file is new, and has no name.
+// next ones go; with no directory, the file is new, and has no name. The
+// state's files there (Keep) are opened once the blocks file is: a
+// directory refused is left as it was.
 static void chain_init(Chain* c, const char* dir) {
   char path[1024];
   *c = (Chain){.best = NOWHERE, .at = NOWHERE};
   c->links  = table_make(dir, &c->links_file);
   c->kids   = table_make(dir, &c->kids_file);
   c->line   = table_make(dir, &c->line_file);
-  c->root   = map_none();
-  c->origin = book_mark();
   FILE* file = dir ? fopen(dir_path(path, dir, "blocks"), "a+b") : tmpfile();
   if (!file) {
     die("cannot write the blocks file");
@@ -501,6 +565,11 @@ static void chain_init(Chain* c, const char* dir) {
   if (c->map == MAP_FAILED) {
     die("cannot map the blocks file");
   }
+  if (dir) {
+    keep_open(dir);
+  }
+  c->root   = map_none();
+  c->origin = book_mark();
   while (c->end + 8 <= full) {
     Reader b = chain_bytes(c, c->end);
     if (b.size > full - c->end - 8 || chain_add(c, b.data, b.size, 1) != TOOK) {
@@ -515,5 +584,6 @@ static void chain_init(Chain* c, const char* dir) {
     die("cannot write the blocks file");
   }
   c->file = file;
+  chain_start(c);
   chain_lead(c);
 }
