@@ -1617,14 +1617,10 @@ law add_files:
   -laid: word.Tab<B> = word.Tab.set(B, held, word.U64.lo(there), keys)
   (took -> read -> {Laws.file(after) == (laid, past) : F})
 
-# An add that takes no block (add_keeps): the file (Laws.file: the map
-# and the end) and the size are as they were.
+# An add that takes no block (add_keeps): the chain that it gives is the
+# chain given, field by field.
 def Laws.same(+c: chain.Chain, +after: chain.Chain) -> Data:
-  -B: Data = bytes.Bytes
-  -F: Type = word.Tab<B> & word.U64
-  -file: Data = {Laws.file(after) == Laws.file(c) : F}
-  -size: Data = {chain.Chain.size(after) == chain.Chain.size(c) : U32}
-  +Sigma<file, _ => size>
+  {after == c : chain.Chain}
 
 # What an add leaves, by what it says (add_keeps). Took: the size is one
 # more, and the block of the new place, the old size, lies at the old
@@ -1652,27 +1648,31 @@ def Laws.added(said: chain.Took, +c: chain.Chain, +after: chain.Chain) ->
 # What Chain.add keeps of where the blocks lie, whatever it says: over
 # the whole of Chain.add, the block of every place but the chain's size
 # lies in the file where it lay. If Chain.add does not say Took (Have,
-# Lone, Pass, Soon, Void), the file (Laws.file: the map and the end) and
-# the size are as they were; if it says Took, the size is one more, and
-# the block of the new place, the old size, lies at the old end of the
-# file (Laws.added). The laws before say Chain.add only when it takes a
-# block (laws 47, 48 and 55: their premise `took`), and where a block
-# lies only over the lead's steps (walk_keeps). Else an add that takes
-# no block could move the end back, and the next block taken would be
-# laid over the keys of an older one (add_files' fault by another arm);
-# or an add could move an older block's place, and the chain would read
-# there another block's bytes and keys. In the proofs the size has its
-# own family of lemmas (`_sizes`), beside the end's (`_ends`) and the
-# map's (`_file`). Not said here: the other fields of a link (its time,
-# its hashes, its height, its work, its parent; the bad mark, the work
-# spent and the state kept, which the lead writes); the line, the best
-# block and the state of a chain that takes no block; that a block laid
-# at the end leaves every record that starts before the end (the map is
-# keyed by the low 32 bits of a place in the file: add_files gives the
-# map); a size past 2^32 - 1 (the sum wraps); a chain read from a file
-# (Chain.take with `file` False); and anything over more than one add:
-# that every block ever taken keeps its place and its two records is no
-# law yet.
+# Lone, Pass, Soon, Void), the chain that it gives is the chain given
+# (Laws.same, an equality of chains: the tree, the size, the line, the
+# best block, the state that the chain stands on and where, the book,
+# the file); if it says Took, the size is one more, and the block of the
+# new place, the old size, lies at the old end of the file (Laws.added).
+# The laws before say Chain.add only when it takes a block (laws 47, 48
+# and 55: their premise `took`), and where a block lies only over the
+# lead's steps (walk_keeps). Else an add that takes no block could move
+# the end back, and the next block taken would be laid over the keys of
+# an older one (add_files' fault by another arm); or bytes that are no
+# block could empty the state that the chain stands on, or drop its best
+# block; or an add could move an older block's place, and the chain
+# would read there another block's bytes and keys. In the proofs the
+# size has its own family of lemmas (`_sizes`), beside the end's
+# (`_ends`) and the map's (`_file`). Not said here, all of a chain that
+# takes a block (the equality is of the other five words alone): the
+# other fields of a link (its time, its hashes, its height, its work,
+# its parent; the bad mark, the work spent and the state kept, which the
+# lead writes); the line, the best block and the state of the chain
+# after; that a block laid at the end leaves every record that starts
+# before the end (the map is keyed by the low 32 bits of a place in the
+# file: add_files gives the map); a size past 2^32 - 1 (the sum wraps).
+# And of any add: a chain read from a file (Chain.take with `file`
+# False); and anything over more than one add: that every block ever
+# taken keeps its place and its two records is no law yet.
 law add_keeps:
   for +net: tx.Net
   for +c: chain.Chain

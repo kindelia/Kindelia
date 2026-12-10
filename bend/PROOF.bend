@@ -79640,15 +79640,15 @@ def Chain.added_same(k: chain.Took, -c: chain.Chain) -> (
     case chain.Took{}:
       n => Empty.absurd(laws.Laws.added(chain.Took{}, c, c), n)
     case chain.Have{}:
-      n => ({==}, {==})
+      n => {==}
     case chain.Lone{}:
-      n => ({==}, {==})
+      n => {==}
     case chain.Pass{}:
-      n => ({==}, {==})
+      n => {==}
     case chain.Soon{}:
-      n => ({==}, {==})
+      n => {==}
     case chain.Void{}:
-      n => ({==}, {==})
+      n => {==}
 
 # Chain.add that takes no block gives the chain as it was. Chain.add
 # that takes one: push sets the new place alone (Links.lie_other), at
