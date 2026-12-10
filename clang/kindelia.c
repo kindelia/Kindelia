@@ -361,9 +361,17 @@ static char* wallet_ask(const char* path, const char* post) {
   bytes_print(&ask, " HTTP/1.1\r\nHost: node\r\nContent-Length: %zu\r\n\r\n",
               strlen(post));
   bytes_push(&ask, post, strlen(post));
-  if (write(sock, ask.data, ask.size) != (ssize_t)ask.size) {
-    die("the node hung up");
+  for (u64 sent = 0; sent < ask.size;) {
+    ssize_t more = write(sock, ask.data + sent, ask.size - sent);
+    if (more < 0 && errno == EINTR) {
+      continue;
+    }
+    if (more <= 0) {
+      die("the node hung up");
+    }
+    sent += (u64)more;
   }
+  bytes_free(&ask);
   for (ssize_t more; (more = read(sock, text, sizeof text)) > 0;) {
     bytes_push(&out, text, (u64)more);
   }
@@ -503,7 +511,9 @@ static int wallet_send(Args* a, const char* body) {
   if (strcmp(wallet_field(entry, "kind", 0), "account")) {
     die("the account %s has no coin yet", hash_text(addr));
   }
-  hash_read(wallet_field(entry, "key", 0), &key);
+  if (!hash_read(wallet_field(entry, "key", 0), &key)) {
+    die("the node gave no key for %s", hash_text(addr));
+  }
   snprintf(path, sizeof path, "%s.%llu.%u.sent", opt_text("--wallet"), START,
            LEVEL);
   Bytes old  = bytes_load(path);
@@ -512,11 +522,27 @@ static int wallet_send(Args* a, const char* body) {
       || memcmp(old.data + seal, hash_text(hash_of(old.data, seal)), 64))) {
     die("%s is not as it was written: nothing was signed", path);
   }
-  u64   last = old.size;
-  while (last && (last == old.size || old.data[last - 1] != '\n')) {
-    last--;
+  u64   nth  = 0;
+  for (u64 pos = 0; pos < old.size;) {
+    u64 end = pos;
+    while (end < old.size && old.data[end] != '\n') {
+      end++;
+    }
+    if (end > pos) {
+      char* line = (char*)old.data + pos;
+      char* hex  = NULL;
+      errno = 0;
+      u64 was = strtoull(line, &hex, 10);
+      if (errno || !isdigit((u8)*line) || hex >= (char*)old.data + end ||
+          *hex != ' ' || was == ~(u64)0) {
+        die("%s is corrupt", path);
+      }
+      if (was + 1 > nth) {
+        nth = was + 1;
+      }
+    }
+    pos = end + 1;
   }
-  u64   nth  = old.size ? strtoull((char*)old.data + last, NULL, 10) + 1 : 0;
   u64   seen = nth;
   while (!hash_same(sign_key(wallet_nth(wallet, seen)), key)) {
     seen = seen > nth ? seen + 1 : seen ? seen - 1 : nth + 1;
