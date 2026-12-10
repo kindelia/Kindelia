@@ -194,8 +194,8 @@ static u64 http_from(const char* name, u64 none) {
 static u32 http_blocks(Node* n, Bytes* b, const char* name) {
   Chain* c    = &n->chain;
   u64    top  = node_height(n);
-  u64    from = http_from(name, top - 1) + 1;
-  from = from < top ? from : top;
+  u64    req  = http_from(name, top);
+  u64    from = req < top ? req + 1 : top;
   bytes_print(b, "[");
   for (u32 i = 0; i < HTTP_PAGE && from; i++) {
     json_block(b, c, c->line[--from], 0);
@@ -392,16 +392,35 @@ static void http_shut(Conn* c) {
   c->open = 0;
 }
 
-// Whether a request is whole: its head, and its Content-Length of body.
+// Whether a request is whole (1), incomplete (0), or malformed/oversized (2).
 static u32 http_whole(const char* text, u64 size) {
-  char* body = strstr(text, "\r\n\r\n");
-  char* len  = strcasestr(text, "Content-Length:");
+  const char* body = strstr(text, "\r\n\r\n");
+  const char* len  = strcasestr(text, "Content-Length:");
   if (!body) {
     return 0;
   }
-  u64 need = (u64)(body + 4 - text);
-  need += len && len < body ? strtoull(len + 15, NULL, 10) : 0;
-  return size >= need;
+  u64 head = (u64)(body + 4 - text);
+  u64 want = 0;
+  if (len && len < body) {
+    const char* p = len + 15;
+    while (*p == ' ' || *p == '\t') {
+      p++;
+    }
+    if (!isdigit((u8)*p)) {
+      return 2;
+    }
+    char* end = NULL;
+    errno = 0;
+    want  = strtoull(p, &end, 10);
+    while (*end == ' ' || *end == '\t') {
+      end++;
+    }
+    if (errno == ERANGE || (*end != '\r' && *end != '\n')
+        || want > sizeof((Conn*)0)->text - 1 - head) {
+      return 2;
+    }
+  }
+  return size >= head + want;
 }
 
 // Adds the node's HTTP sockets to the sets that the loop waits on: to
@@ -431,9 +450,10 @@ static void http_serve(Node* n, fd_set* reads, fd_set* writes) {
       ssize_t more = read(c->sock, c->text + c->size, room);
       c->size += more > 0 ? (u64)more : 0;
       c->text[c->size] = 0;
-      if (more > 0 && http_whole(c->text, c->size)) {
+      u32 whole = more > 0 ? http_whole(c->text, c->size) : 0;
+      if (whole == 1) {
         http_answer(n, c);
-      } else if (more <= 0 || (u64)more == room) {
+      } else if (more <= 0 || whole == 2 || (u64)more == room) {
         http_shut(c);
       }
     } else if (c->open && FD_ISSET(c->sock, writes)) {
@@ -452,6 +472,10 @@ static void http_serve(Node* n, fd_set* reads, fd_set* writes) {
   if (FD_ISSET(n->http, reads)) {
     int sock = accept(n->http, NULL, NULL);
     if (sock < 0) {
+      return;
+    }
+    if (sock >= FD_SETSIZE) {
+      close(sock);
       return;
     }
     if (spot->open) {
