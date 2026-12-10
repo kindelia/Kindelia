@@ -76241,12 +76241,15 @@ def Chain.apply.put_right(
       +more = U32.is_ge(h, chain.KEEP())
       +links2 = chain.Chain.thin(9n, more, links1, line1, h, chain.KEEP())
       +old = chain.Link.since(l)
+      +left = (h - old : U32)
+      most = Bool.pick(U32, U32.is_lt(left, 65536), left, 65536)
+      turns = Nat.add(1n, U32.to_nat(most))
       +a1 = Links.put(links, place, l, all, hl)
       +a2 = Chain.thin_right(9n, more, links1, line1, h, chain.KEEP(), a1)
       (
         hk,
         Chain.hold_right(
-          65537n, links2, line1, chain.Link.spent(l), place, old, a2
+          turns, links2, line1, chain.Link.spent(l), place, old, a2
         )
       )
 
@@ -77287,14 +77290,17 @@ def Chain.apply.put_file(
       +links2 = chain.Chain.thin(9n, more, links1, line1, h, chain.KEEP())
       +old = chain.Link.since(l)
       +spent = chain.Link.spent(l)
-      -links3 = chain.Chain.hold(65537n, links2, line1, spent, place, old)
+      +left = (h - old : U32)
+      most = Bool.pick(U32, U32.is_lt(left, 65536), left, 65536)
+      +turns = Nat.add(1n, U32.to_nat(most))
+      -links3 = chain.Chain.hold(turns, links2, line1, spent, place, old)
       -x3 = Links.lie(links3, j)
       -x2 = Links.lie(links2, j)
       -x1 = Links.lie(links1, j)
       -x0 = Links.lie(links, j)
       a = Links.lie_put(links, place, l, j, same)
       b = Chain.thin_lies(9n, more, links1, line1, h, chain.KEEP(), j)
-      d = Chain.hold_lies(65537n, links2, line1, spent, place, old, j)
+      d = Chain.hold_lies(turns, links2, line1, spent, place, old, j)
       e = Equal.trans(W, x3, x2, x1, d, b)
       e = Equal.trans(W, x3, x1, x0, e, a)
       (Equal.trans(W, x3, x0, x, e, hl), hm)
