@@ -80153,6 +80153,473 @@ def Node.pack_right(turns: Nat, +n: node.Node, +lost: word.U128) -> (
         n, lost, rest, best, m => l => q => Node.pack_right(turns, m, l)(q)
       )(was)
 
+# A node's steps but the add leave the file of its chain
+# ------------------------------------------------------
+#
+# A node whose chain has the file f (Laws.file: the map and the end).
+# Each step of Node.fill keeps it so: the family `_files`, beside the
+# `_right`, `_lands`, `_counted` and `_unmarked` ones of the same steps.
+def Node.files(n: node.Node, f: word.Tab<bytes.Bytes> & word.U64) -> Data:
+  -F = word.Tab<bytes.Bytes> & word.U64
+  {laws.Laws.file(node.Node.get.chain(n)) == f : F}
+
+def Chain.built_files(c: chain.Chain, -book: vm.Vm, -root: state.Tree) -> {
+  laws.Laws.file(chain.Chain.built(c, book, root)) == laws.Laws.file(c)
+  : word.Tab<bytes.Bytes> & word.U64
+}:
+  match c:
+    case chain.Chain{
+      links, size, index, line, best, at, ahead, old, held, origin, near, map,
+      end
+    }:
+      {==}
+
+def Chain.filed_self(c: chain.Chain, -j: U32) -> Chain.filed(
+  c, j, chain.Link.lies(chain.Chain.link(c, j)), Chain.map(c)
+):
+  match c:
+    case chain.Chain{
+      links, size, index, line, best, at, ahead, root, book, origin, near,
+      map, end
+    }:
+      ({==}, {==})
+
+def Chain.file_self(c: chain.Chain) -> {
+  (Chain.map(c), chain.Chain.end(c)) == laws.Laws.file(c)
+  : word.Tab<bytes.Bytes> & word.U64
+}:
+  match c:
+    case chain.Chain{
+      links, size, index, line, best, at, ahead, root, book, origin, near,
+      map, end
+    }:
+      {==}
+
+def Chain.ends_fst(-B: Data, p: chain.Chain & B, -e: word.U64) -> (
+  Chain.fst_ends(B, p, e) ->
+  Chain.ends(Pair.fst(chain.Chain, B, p), e)
+):
+  match p:
+    case (c, b):
+      h => h
+
+# A stand leaves the file: no place's block and no map (stand_file), no
+# end (stand_ends).
+def Chain.stand_files(+net: tx.Net, +c: chain.Chain, +to: U32) -> {
+  laws.Laws.file(Pair.fst(chain.Chain, Bool, chain.Chain.stand(net, c, to)))
+  == laws.Laws.file(c)
+  : word.Tab<bytes.Bytes> & word.U64
+}:
+  -C = chain.Chain
+  -F = word.Tab<bytes.Bytes> & word.U64
+  +after = Pair.fst(C, Bool, chain.Chain.stand(net, c, to))
+  -x = chain.Link.lies(chain.Chain.link(c, 0))
+  -m = Chain.map(c)
+  -e = chain.Chain.end(c)
+  hf = Chain.filed_fst(Bool, chain.Chain.stand(net, c, to), 0, x, m)(
+    Chain.stand_file(net, c, to, 0, x, m)(Chain.filed_self(c, 0))
+  )
+  he = Chain.ends_fst(Bool, chain.Chain.stand(net, c, to), e)(
+    Chain.stand_ends(net, c, to, e)({==})
+  )
+  Equal.trans(
+    F,
+    laws.Laws.file(after),
+    (m, e),
+    laws.Laws.file(c),
+    Chain.filed_ends(after, 0, x, m, e, hf, he),
+    Chain.file_self(c)
+  )
+
+def Node.chain_files(n: node.Node, -c: chain.Chain) -> {
+  laws.Laws.file(node.Node.get.chain(node.Node.set.chain(n, c)))
+  == laws.Laws.file(c)
+  : word.Tab<bytes.Bytes> & word.U64
+}:
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      {==}
+
+def Node.pool_files(
+  n: node.Node, -pool: Pool(), -f: word.Tab<bytes.Bytes> & word.U64
+) -> (
+  Node.files(n, f) ->
+  Node.files(node.Node.set.pool(n, pool), f)
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+def Node.draft_files(
+  n: node.Node, -d: node.Draft, -f: word.Tab<bytes.Bytes> & word.U64
+) -> (
+  Node.files(n, f) ->
+  Node.files(node.Node.set.draft(n, d), f)
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+def Node.why_files(
+  n: node.Node, -why: String, -f: word.Tab<bytes.Bytes> & word.U64
+) -> (
+  Node.files(n, f) ->
+  Node.files(node.Node.set.why(n, why), f)
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+# A unit that landed: the state and the book that it left are kept by
+# Chain.built, which leaves the file.
+def Node.landed_files(
+  n: node.Node,
+  -from: hash.Hash,
+  -last: hash.Hash,
+  -book: vm.Vm,
+  -root: state.Tree,
+  -txs: List<&2, node.Pend>,
+  -why: String,
+  -f: word.Tab<bytes.Bytes> & word.U64
+) -> (
+  Node.files(n, f) ->
+  Node.files(Node.landed(n, from, last, book, root, txs, why), f)
+):
+  match n:
+    case node.Node{c, _, _, _, _, _, _, _, _, _, _, _}:
+      -F = word.Tab<bytes.Bytes> & word.U64
+      -built = chain.Chain.built(c, book, root)
+      was => Equal.trans(
+        F,
+        laws.Laws.file(built),
+        laws.Laws.file(c),
+        f,
+        Chain.built_files(c, book, root),
+        was
+      )
+
+def Node.took_files(
+  +n: node.Node,
+  u: node.Bid,
+  +lost: word.U128,
+  -rest: node.Node -> word.U128 -> node.Node,
+  +txs: List<&2, node.Pend>,
+  land: Result<&2, &2, hash.Hash, exec.Land>,
+  -f: word.Tab<bytes.Bytes> & word.U64,
+  h:
+    @m: node.Node ->
+    @l: word.U128 ->
+    Node.files(m, f) ->
+    Node.files(rest(m)(l), f)
+) -> (
+  Node.files(n, f) ->
+  Node.files(node.Node.pack.took(n, u, lost, rest, txs, land), f)
+):
+  match u land:
+    case node.Bid{from, last, fees, work, room, +many, out, late} Fail{+name}:
+      +bit = Bool.pick(U32, many, 1, 2)
+      +pool = node.Pool.late(node.Node.get.pool(n), name, bit)
+      more = word.U128.add(lost, node.Pool.share(work, room))
+      was => h(node.Node.set.pool(n, pool))(
+        Bool.pick(word.U128, many, more, lost)
+      )(Node.pool_files(n, pool, f)(was))
+    case node.Bid{+from, +last, _, _, _, _, _, _} Done{exec.Land{b, r, y, _}}:
+      was => h(Node.landed(n, from, last, b, r, txs, y))(lost)(
+        Node.landed_files(n, from, last, b, r, txs, y, f)(was)
+      )
+
+def Node.best_files(
+  +n: node.Node,
+  +lost: word.U128,
+  -rest: node.Node -> word.U128 -> node.Node,
+  best: Maybe<&2, node.Bid>,
+  -f: word.Tab<bytes.Bytes> & word.U64,
+  h:
+    @m: node.Node ->
+    @l: word.U128 ->
+    Node.files(m, f) ->
+    Node.files(rest(m)(l), f)
+) -> (
+  Node.files(n, f) ->
+  Node.files(node.Node.pack.put(n, lost, rest, best), f)
+):
+  match best:
+    case None{}:
+      was => was
+    case Some{+u}:
+      +c = node.Node.get.chain(n)
+      +txs = node.Node.pack.txs(node.Node.get.pool(n), u)
+      +home = node.Node.get.home(n)
+      +high = node.Node.height(n)
+      +first = {
+        exec.Land{chain.Chain.book(c), chain.Chain.state(c), "", 0n} : exec.Land
+      }
+      land = node.Bid.land(txs, home, high, first)
+      was => Node.took_files(n, u, lost, rest, txs, land, f, h)(was)
+
+# The pool's build (Node.pack.go), with all the units that it takes.
+def Node.pack_files(
+  turns: Nat,
+  +n: node.Node,
+  +lost: word.U128,
+  -f: word.Tab<bytes.Bytes> & word.U64
+) -> (
+  Node.files(n, f) ->
+  Node.files(node.Node.pack.go(turns, n, lost), f)
+):
+  match turns:
+    case 0n:
+      was => was
+    case 1n+turns:
+      +d = node.Node.get.draft(n)
+      best = node.Node.pack.best(
+        node.Node.get.pool(n),
+        Nil{},
+        node.Draft.work(d),
+        node.Draft.size(d),
+        lost,
+        None{}
+      )
+      -rest = {
+        m => l => node.Node.pack.go(turns, m, l)
+        : node.Node -> word.U128 -> node.Node
+      }
+      was => Node.best_files(
+        n, lost, rest, best, f,
+        m => l => q => Node.pack_files(turns, m, l, f)(q)
+      )(was)
+
+def Node.mine_files(
+  +n: node.Node,
+  mine: Maybe<&2, hash.Hash>,
+  -f: word.Tab<bytes.Bytes> & word.U64
+) -> (
+  Node.files(n, f) ->
+  Node.files(node.Node.fill.pack(n, mine), f)
+):
+  match mine:
+    case None{}:
+      was => was
+    case Some{addr}:
+      turns = List.length(&2, node.Pend, node.Node.get.pool(n))
+      was => Node.pack_files(
+        1n+Nat.mul(3n, turns), n, word.U128.wide(word.U64.zero(), 0n), f
+      )(was)
+
+# The job: the block handed to the miners.
+def Node.job_go_files(
+  n: node.Node,
+  mine: Maybe<&2, hash.Hash>,
+  stale: Bool,
+  -f: word.Tab<bytes.Bytes> & word.U64
+) -> (
+  Node.files(n, f) ->
+  Node.files(node.Node.job.go(n, mine, stale), f)
+):
+  match n mine stale:
+    case node.Node{_, _, _, _, _, _, node.Draft{b, w, z, x, o}, _, _, _, _,
+      _} Some{mine} False{}:
+      was => was
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _} Some{mine} True{}:
+      was => was
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _} None{} False{}:
+      was => was
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _} None{} True{}:
+      was => was
+
+def Node.job_files(+n: node.Node, -f: word.Tab<bytes.Bytes> & word.U64) -> (
+  Node.files(n, f) ->
+  Node.files(node.Node.job(n), f)
+):
+  Node.job_go_files(
+    n, node.Node.get.mine(n), node.Draft.stale(node.Node.get.draft(n)), f
+  )
+
+# The block built again, and the job.
+def Node.end_files(+n: node.Node, -f: word.Tab<bytes.Bytes> & word.U64) -> (
+  Node.files(n, f) ->
+  Node.files(node.Node.fill.end(n), f)
+):
+  +d = node.Draft.none(node.Node.get.draft(n))
+  +m = node.Node.set.draft(n, d)
+  +p = node.Node.fill.pack(m, node.Node.get.mine(m))
+  was => Node.job_files(node.Node.set.why(p, ""), f)(
+    Node.why_files(p, "", f)(
+      Node.mine_files(m, node.Node.get.mine(m), f)(
+        Node.draft_files(n, d, f)(was)
+      )
+    )
+  )
+
+# The Txs of the blocks that left the line, put back in the pool.
+def Node.one_files(
+  +n: node.Node,
+  +at: Nat,
+  -next: node.Node -> Nat -> node.Node,
+  w: node.Pend,
+  room: Bool,
+  -f: word.Tab<bytes.Bytes> & word.U64,
+  h: @m: node.Node -> @a: Nat -> Node.files(m, f) -> Node.files(next(m)(a), f)
+) -> (
+  Node.files(n, f) ->
+  Node.files(node.Node.fill.one(n, at, next, w, room), f)
+):
+  match room:
+    case True{}:
+      +pool = node.Pool.put.go(node.Node.get.pool(n), w, at)
+      was => h(node.Node.set.pool(n, pool))(1n+at)(
+        Node.pool_files(n, pool, f)(was)
+      )
+    case False{}:
+      was => h(n)(at)(was)
+
+def Node.txns_files(
+  txns: List<&2, tx.Tx>,
+  +place: U32,
+  +i: Nat,
+  +n: node.Node,
+  +at: Nat,
+  -rest: node.Node -> Nat -> node.Node,
+  -f: word.Tab<bytes.Bytes> & word.U64,
+  h: @m: node.Node -> @a: Nat -> Node.files(m, f) -> Node.files(rest(m)(a), f)
+) -> (
+  Node.files(n, f) ->
+  Node.files(node.Node.fill.txns(txns, place, i, n, at, rest), f)
+):
+  match txns:
+    case Nil{}:
+      was => h(n)(at)(was)
+    case t <> +txns:
+      -N = node.Node
+      size = List.length(&2, node.Pend, node.Node.get.pool(n))
+      key = chain.Chain.key(node.Node.get.chain(n), place, i)
+      -next = {
+        m => a => node.Node.fill.txns(txns, place, 1n+i, m, a, rest)
+        : N -> Nat -> N
+      }
+      was => Node.one_files(
+        n,
+        at,
+        next,
+        node.Pend{t, key, 0, 0, word.U64.zero()},
+        Nat.is_lt(size, node.POOL_SIZE()),
+        f,
+        m => a => q => Node.txns_files(txns, place, 1n+i, m, a, rest, f, h)(q)
+      )(was)
+
+def Node.back_files(
+  left: List<&2, U32>,
+  +n: node.Node,
+  +at: Nat,
+  -f: word.Tab<bytes.Bytes> & word.U64
+) -> (
+  Node.files(n, f) ->
+  Node.files(node.Node.fill.back(left, n, at), f)
+):
+  match left:
+    case Nil{}:
+      was => was
+    case +place <> +left:
+      -N = node.Node
+      b = chain.Chain.block(node.Node.get.chain(n), place)
+      -rest = {m => a => node.Node.fill.back(left, m, a) : N -> Nat -> N}
+      was => Node.txns_files(
+        chain.Block.txns(b),
+        place,
+        0n,
+        n,
+        at,
+        rest,
+        f,
+        m => a => q => Node.back_files(left, m, a, f)(q)
+      )(was)
+
+# The pool asked again.
+def Node.kept_files(
+  +n: node.Node,
+  +w: node.Pend,
+  why: Maybe<&2, String>,
+  -f: word.Tab<bytes.Bytes> & word.U64
+) -> (
+  Node.files(n, f) ->
+  Node.files(node.Node.fill.kept(n, w, why), f)
+):
+  match why:
+    case None{}:
+      +pool = List.append(&2, node.Pend, node.Node.get.pool(n), [w])
+      was => Node.pool_files(n, pool, f)(was)
+    case Some{why}:
+      was => was
+
+def Node.keep_files(
+  pool: Pool(), +n: node.Node, -f: word.Tab<bytes.Bytes> & word.U64
+) -> (
+  Node.files(n, f) ->
+  Node.files(node.Node.fill.keep(pool, n), f)
+):
+  match pool:
+    case Nil{}:
+      was => was
+    case +w <> pool:
+      +x = node.Pend.mark(node.Pend.use(w, 0), (node.Pend.late(w) .&. 1 : U32))
+      +why = node.Pool.takes(n, x, node.POOL_SIZE())
+      +m = node.Node.fill.kept(n, x, why)
+      was => Node.keep_files(pool, m, f)(Node.kept_files(n, x, why, f)(was))
+
+# Node.fill.go, given a chain that stood with the file f.
+def Node.go_files(
+  +n: node.Node,
+  +was: U32,
+  stood: chain.Chain & Bool,
+  -f: word.Tab<bytes.Bytes> & word.U64
+) -> (
+  {
+    laws.Laws.file(Pair.fst(chain.Chain, Bool, stood)) == f
+    : word.Tab<bytes.Bytes> & word.U64
+  } ->
+  Node.files(node.Node.fill.go(n, was, stood), f)
+):
+  match stood:
+    case (+c, ok):
+      -F = word.Tab<bytes.Bytes> & word.U64
+      +turns = U32.to_nat(chain.Chain.size(c))
+      +left = node.Node.fill.left(turns, c, was, Nil{})
+      +held = node.Node.set.chain(n, c)
+      +m = node.Node.fill.back(left, held, 0n)
+      +pool = node.Node.get.pool(m)
+      +none = node.Node.set.pool(m, Nil{})
+      hc => Node.end_files(node.Node.fill.keep(pool, none), f)(
+        Node.keep_files(pool, none, f)(
+          Node.pool_files(m, Nil{}, f)(
+            Node.back_files(left, held, 0n, f)(
+              Equal.trans(
+                F,
+                laws.Laws.file(node.Node.get.chain(held)),
+                laws.Laws.file(c),
+                f,
+                Node.chain_files(n, c),
+                hc
+              )
+            )
+          )
+        )
+      )
+
+# Node.fill: the stand leaves the file (Chain.stand_files), and so does
+# all that follows it.
+def Node.fill_files(+n: node.Node, +was: U32) -> Node.files(
+  node.Node.fill(n, was), laws.Laws.file(node.Node.get.chain(n))
+):
+  +c = node.Node.get.chain(n)
+  +home = node.Node.get.home(n)
+  +to = chain.Chain.tip(c)
+  Node.go_files(n, was, chain.Chain.stand(home, c, to), laws.Laws.file(c))(
+    Chain.stand_files(home, c, to)
+  )
+
+def laws.node_files(n, was, c, book, root):
+  (Chain.built_files(c, book, root), Node.fill_files(n, was))
+
 # The chain that a node holds after its pool's build (Node.pack), the
 # node given a chain whose marks are right: its marks are right.
 def Chain.pack_right(n: node.Node, c: chain.Chain) -> (

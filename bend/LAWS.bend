@@ -1689,6 +1689,43 @@ law add_keeps:
   -other: Type = {chain.Chain.size(c) == j : U32} -> Empty
   (other -> {lies == lay : word.U64}) & Laws.added(said, c, after)
 
+# The file of a node's chain changes only where a block is taken: so of
+# the two other steps by which node.bend gives its node a chain. The
+# state and the book that a block being built left (Chain.built, at each
+# unit of the pool that lands: Node.pack.took) leave the file
+# (Laws.file: the map and the end) as it was; and the chain of a node
+# after Node.fill (the stand after the best block, the Txs of the blocks
+# that left the line put back, the pool asked again, the block built
+# again by Node.pack, the job) has the file of the node's chain before
+# it. With add_files and add_keeps (a block taken lays its two records
+# at the end; an add that takes none leaves the file), every step that
+# a node's chain takes is said. Else a node could move the file's end
+# back between two blocks, and the next block taken would be laid over
+# the keys of the newest one: the chain would read, as the key of a Tx
+# of that block, bytes that the next block's maker chose. Not said
+# here: the chain's other fields after these steps (where each block
+# lies, the size: Chain.built and a stand write neither, by reading and
+# by the lemmas `_file` and `_sizes`, under no law of a node); that
+# node.bend gives its node a chain by these steps alone (read:
+# Node.set.chain, in Node.add.took, Node.pack.took and Node.fill.go);
+# and the chain that kindelia.bend reads from a file at a start
+# (Chain.lay, Chain.past, Chain.take with `file` False,
+# Chain.load.lead): no law reads kindelia.bend, and what a node does at
+# its start is on trust, as the file's keys are.
+law node_files:
+  for +n: node.Node
+  for +was: U32
+  for +c: chain.Chain
+  for +book: vm.Vm
+  for +root: state.Tree
+  -B: Data = bytes.Bytes
+  -F: Type = word.Tab<B> & word.U64
+  -built: chain.Chain = chain.Chain.built(c, book, root)
+  -held: chain.Chain = node.Node.get.chain(n)
+  -filled: chain.Chain = node.Node.get.chain(node.Node.fill(n, was))
+  {Laws.file(built) == Laws.file(c) : F} &
+  {Laws.file(filled) == Laws.file(held) : F}
+
 # Net
 # ---
 #
