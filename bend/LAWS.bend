@@ -1900,6 +1900,95 @@ law add_keeps:
   -other: Type = {chain.Chain.size(c) == j : U32} -> Empty
   (other -> {lies == lay : word.U64}) & Laws.added(said, c, after)
 
+# The link of a block of the tree, less what the lead writes on it: the
+# work that its line spent, the height from which that work holds, the
+# bad mark and the state kept.
+def Laws.block(l: chain.Link) -> chain.Link:
+  match l:
+    case chain.Link{
+      lies, time, pack, hash, height, spent, since, work, prev, bad, kept
+    }:
+      chain.Link{
+        lies, time, pack, hash, height, word.U64.zero(), 0, work, prev,
+        False{}, None{}
+      }
+
+# The link of a block given, as its bytes and the chain say it
+# (add_links): it lies at the file's end; its time is its head's, its
+# two hashes the hash of its Txs that the head says and the head's own;
+# its parent is the place of the block that the head names, or nowhere
+# for a head that names none; its height is one more than the parent's,
+# or zero with no parent; its work is the parent's and the work of the
+# difficulty of that height after the parent's time (after the net's
+# start with no parent); no work spent, no state kept; and it is bad as
+# its parent is.
+def Laws.link(net: tx.Net, +c: chain.Chain, +data: bytes.Bytes) -> chain.Link:
+  match net:
+    case tx.Net{+start, +level}:
+      +home = {tx.Net{start, level} : tx.Net}
+      +head = block.Block.head(data)
+      +prev = chain.Head.at(head, 0n)
+      +free = chain.Hash.zero(prev)
+      +p = Bool.pick(U32, free, chain.NOWHERE(), chain.Chain.find(c, prev))
+      +first = U32.is_eq(p, chain.NOWHERE())
+      +parent = chain.Chain.link(c, p)
+      +next = word.U64.add(chain.Link.high(parent), word.U64.from_u32(1))
+      +height = Bool.pick(word.U64, first, word.U64.zero(), next)
+      +after = Bool.pick(word.U64, first, start, chain.Link.time(parent))
+      +d = block.Diff.at(home, height, after)
+      +work = word.U128.add(chain.Link.work(parent), block.Diff.work(d))
+      chain.Link{
+        chain.Chain.end(c), block.Head.time(head), chain.Head.at(head, 80n),
+        block.Head.hash(head), height, word.U64.zero(), 0, work, p,
+        chain.Link.bad(parent), None{}
+      }
+
+# A link that is the link x but for what the lead writes, and is bad if
+# x is.
+def Laws.kin(-l: chain.Link, -x: chain.Link) -> Type:
+  -same: Type = {Laws.block(l) == Laws.block(x) : chain.Link}
+  -was: Type = {chain.Link.bad(x) == True{} : Bool}
+  -bad: Type = {chain.Link.bad(l) == True{} : Bool}
+  same & (was -> bad)
+
+# The link that a block taken gets is the block's. When Chain.add says
+# Took, the link at the new place, the old size, is the one that the
+# block's bytes and the chain given say (Laws.link: where it lies, its
+# time, the hash of its Txs and its own, its height, its work and its
+# parent's place), but for what the lead writes on a link (Laws.block:
+# the work spent, the height from which it holds, the bad mark, the
+# state kept); and if the parent is bad, the block is bad after the
+# whole of Chain.add (Laws.kin). The next block's time and difficulty
+# are checked against this link's time and height, the best block is
+# picked by its work, and a line is walked by its parent's place: else a
+# node could keep every block with the time zero or with the parent 0
+# and pass every law before this one, and two honest nodes would take
+# different blocks after it. In the proofs the links have their own
+# family of lemmas (`_kin`: each step of the rest of Chain.add leaves
+# each link the same but for the lead's four fields, and leaves a bad
+# block bad), beside the map's (`_file`). Not said here: the same of the
+# older blocks' links (the family gives it; no law says it); that a
+# block is bad only if its parent is or one of its Txs fails (the lead
+# marks; a good parent's block may be marked or not); the work spent,
+# the height it holds from and the state kept; that the parent found is
+# the block with that hash (Chain.find, the index); the line, the best
+# block and the state of the chain after; a chain read from a file
+# (Chain.take with `file` False); what the block's head must be for the
+# block to be taken (Head.fits).
+law add_links:
+  for +net: tx.Net
+  for +c: chain.Chain
+  for +data: bytes.Bytes
+  for +want: Bool
+  for +now: word.U64
+  -C: Type = chain.Chain
+  -added: C & chain.Took = chain.Chain.add(net, c, data, want, now)
+  -after: C = Pair.fst(C, chain.Took, added)
+  -said: chain.Took = Pair.snd(C, chain.Took, added)
+  -took: Type = {said == chain.Took{} : chain.Took}
+  -last: chain.Link = chain.Chain.link(after, chain.Chain.size(c))
+  (took -> Laws.kin(last, Laws.link(net, c, data)))
+
 # The file of a node's chain changes only where a block is taken: so of
 # the two other steps by which node.bend gives its node a chain. The
 # state and the book that a block being built left (Chain.built, at each
