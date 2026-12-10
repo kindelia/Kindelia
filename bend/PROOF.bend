@@ -3451,6 +3451,68 @@ def laws.sign_steps(n, link, row, s, digest):
         {==}
       )
 
+# Sign.make.go and Sign.key.go, part by part: Sign.part is the hash of
+# the secret's bytes and the place's byte by running, and Hash.chain
+# hashes again that many times; Sign.make and Sign.key are what they give.
+def laws.sign_makes(n, secret, i, row, digest):
+  match n:
+    case 0n:
+      match row:
+        case Unit{}:
+          (({==}, {==}), ({==}, {==}))
+    case 1n+p:
+      (d, r) = row
+      -H = hash.Hash
+      -S = sign.Sign
+      -U = word.Vec(H, p)
+      -V = word.Vec(H, 1n+p)
+      -W = word.Vec(H, 32n)
+      +j = (i + 1 : U32)
+      +k = word.Byte.to_nat(d)
+      -x = sign.Sign.part(secret, i)
+      -m = sign.Sign.make.go(p, secret, j, r)
+      -t = sign.Sign.key.go(p, secret, j)
+      -made = sign.Sign.make.go(32n, secret, 0, hash.Hash.bytes(digest))
+      -all = sign.Sign.key.go(32n, secret, 0)
+      -key = hash.Hash.of(sign.Bytes.push_hashes(32n, bytes.BNil{}, all))
+      -A = {m == laws.Laws.links(p, secret, j, r) : U}
+      -B = {t == laws.Laws.keys(p, secret, j) : U}
+      -C = {sign.Sign.make(secret, digest) == sign.Sign{made} : S}
+      -D = {sign.Sign.key(secret) == key : H}
+      -L = (A & B)
+      -R = (C & D)
+      a = Pair.fst(
+        A, B, Pair.fst(L, R, laws.sign_makes(p, secret, j, r, digest))
+      )
+      b = Pair.snd(
+        A, B, Pair.fst(L, R, laws.sign_makes(p, secret, j, r, digest))
+      )
+      (
+        (
+          (
+            %a : {
+              (sign.Hash.chain(k, x), m) == (laws.Laws.hashed(k, x), _) : V
+            }
+            %Hash.chain_hashed(k, x) : {
+              (sign.Hash.chain(k, x), m) == (_, m) : V
+            }
+            {==}
+          ),
+          (
+            %b : {
+              (sign.Hash.chain(255n, x), t)
+              == (laws.Laws.hashed(255n, x), _)
+              : V
+            }
+            %Hash.chain_hashed(255n, x) : {
+              (sign.Hash.chain(255n, x), t) == (_, t) : V
+            }
+            {==}
+          )
+        ),
+        ({==}, {==})
+      )
+
 # Tx
 # --
 #

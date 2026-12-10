@@ -167,6 +167,71 @@ law sign_steps:
   -opens: Type = {sign.Sign.open(sign.Sign{s}, digest) == key : H}
   steps & opens
 
+# The part of a secret at the place i: the hash of the secret's 32 bytes
+# and the byte i.
+def Laws.part(secret: hash.Hash, i: U32) -> hash.Hash:
+  seed = hash.Bytes.push_hash(bytes.BNil{}, secret)
+  last = word.Byte.from_u32(i)
+  hash.Hash.of(bytes.Bytes.push(seed, bytes.BCon{last, bytes.BNil{}}))
+
+# The links that a secret makes of n bytes, from the place i: each part
+# hashed as many times as its byte.
+def Laws.links(
+  n: Nat, +secret: hash.Hash, +i: U32, row: word.Vec(word.Byte, n)
+) -> word.Vec(hash.Hash, n):
+  match n:
+    case 0n:
+      Unit{}
+    case 1n+p:
+      (d, row) = row
+      link = Laws.hashed(word.Byte.to_nat(d), Laws.part(secret, i))
+      (link, Laws.links(p, secret, (i + 1 : U32), row))
+
+# The n tops of a secret, from the place i: each part hashed 255 times.
+def Laws.keys(n: Nat, +secret: hash.Hash, +i: U32) ->
+  word.Vec(hash.Hash, n):
+  match n:
+    case 0n:
+      Unit{}
+    case 1n+p:
+      top = Laws.hashed(255n, Laws.part(secret, i))
+      (top, Laws.keys(p, secret, (i + 1 : U32)))
+
+# What a secret makes. Its part at each of the 32 places is the hash of
+# its 32 bytes and the place's byte (Laws.part); its key is the hash of
+# the 32 parts, each hashed 255 times (Laws.keys), in their order; and
+# its signature of a digest is the 32 parts, each hashed as many times as
+# the digest's byte at its place (Laws.links). With sign_steps: opening
+# hashes each link the rest of the way to 255. Else Sign.part could be
+# blind to the secret: every secret would have one key and one signature
+# of a digest, and a Tx signed by a stranger's secret would open to the
+# account's key and land. Not said here: that a part, a link or a key
+# cannot be undone (Hash.of, Hash.again: under no law), nor who holds a
+# secret.
+law sign_makes:
+  for +n: Nat
+  for +secret: hash.Hash
+  for +i: U32
+  for +row: word.Vec(word.Byte, n)
+  for +digest: hash.Hash
+  -H: Data = hash.Hash
+  -V: Type = word.Vec(H, n)
+  -W: Type = word.Vec(H, 32n)
+  -links: Type = {
+    sign.Sign.make.go(n, secret, i, row) == Laws.links(n, secret, i, row) : V
+  }
+  -tops: Type = {
+    sign.Sign.key.go(n, secret, i) == Laws.keys(n, secret, i) : V
+  }
+  -made: W = sign.Sign.make.go(32n, secret, 0, hash.Hash.bytes(digest))
+  -signs: Type = {
+    sign.Sign.make(secret, digest) == sign.Sign{made} : sign.Sign
+  }
+  -all: W = sign.Sign.key.go(32n, secret, 0)
+  -key: H = hash.Hash.of(sign.Bytes.push_hashes(32n, bytes.BNil{}, all))
+  -keys: Type = {sign.Sign.key(secret) == key : H}
+  (links & tops) & (signs & keys)
+
 # Tx
 # --
 
