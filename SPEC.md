@@ -316,8 +316,10 @@ pays 3,072 and the mark rises 4,096, until they do not; while under the mark, it
 An entry, arm or return is far where the weight before it, its call's
 with it, is 2^17 or more: files weigh as a run reaches them, a file's
 definitions as first named, a `λ{}`'s `+` arm first if it is a `λ!` or a
-`λ{}`. Signs put at once past their row's 20 count 31 more, as does a
-`λ{}` whose arm takes a sum found in a cell.
+`λ{}`. Signs put at once past their row's 20 count 31 more, and 1 for
+each box of 20 they put in a cell (section 5: not the first over `$`);
+a `λ{}` whose arm takes a sum found in a cell counts 33 more: 31, and 2
+for the cell's read, as a `λ!`'s.
 
 A term's parts run in the order written, each whole before the next,
 then its own cell is born; a function's λs run in theirs [M]. Of a
