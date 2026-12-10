@@ -1085,7 +1085,7 @@ def Node.run.port(opts: List<&2, Opt>, name: String) -> IO(U32):
   Node.run.port.of(net.Port.read(Opt.word(opts, name)))
 
 # The start reads --http before all else, as the C's.
-def Node.run(+a: Args) -> IO(U32):
+def Node.run.go(turns: Nat, +a: Args) -> IO(U32):
   do IO<U32>:
     +zero : word.U64 <- bytes.Time.zero()
     +opts : List<&2, Opt> = Args.opts(a)
@@ -1100,8 +1100,11 @@ def Node.run(+a: Args) -> IO(U32):
     c : chain.Chain <- Node.run.chain(home, path, secs)
     port : U32 <- Node.run.port(opts, "--port")
     opened : Socket & net.Net <- net.Net.open(port)
-    turns : Nat = Nat.mul(Nat.mul(65536n, 65536n), 65535n)
     Node.run.open(turns, a, zero, path, home, now, http, c, opened)
+
+# The loop's turns, 2^48 less 2^32: no node lives through them.
+def Node.run(a: Args) -> IO(U32):
+  Node.run.go(Nat.mul(Nat.mul(65536n, 65536n), 65535n), a)
 
 # Wallet
 # ------

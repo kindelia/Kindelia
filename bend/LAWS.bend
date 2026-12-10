@@ -2266,9 +2266,9 @@ def Laws.trusted(+net: tx.Net, +book: vm.Vm, steps: List<&2, Grow>) -> Data:
 # 1. The chain is made by those steps from Chain.init. A node that holds
 #    such a chain holds one after every move (node_grows, node_stays),
 #    and the chain that kindelia.bend reads from a file at a start is
-#    one: a Load for each record, then the lead, Led (load_steps). What
-#    is still READ, not proved: that Node.run gives Node.init the chain
-#    that it read.
+#    one: a Load for each record, then the lead, Led (load_steps). That
+#    Node.run gives Node.init the chain that it read is run_steps'
+#    (`run`, `open`).
 # 2. Every block taken, and every record loaded, was laid under 2^32
 #    (Laws.under): it is said on the low 32 bits of the file's end, by
 #    which the map is keyed; past it a record is laid over older ones.
@@ -2970,9 +2970,31 @@ def Laws.run.opened(
     open : kindelia.Node.Web() <- http.Http.serve.end(door, now, conns)
     return (open, n)
 
+# the start: the clock's zero, the folder made, the network, the chain
+# read from the folder's file (load_steps), the socket opened, the turns
+# of the loop, and Node.run.open given that chain.
+def Laws.run(turns: Nat, +a: kindelia.Args) -> IO(U32):
+  do IO<U32>:
+    +zero : word.U64 <- bytes.Time.zero()
+    +opts : List<&2, kindelia.Opt> = kindelia.Args.opts(a)
+    +dir : String = kindelia.Opt.word(opts, "--dir")
+    http : U32 <- kindelia.Node.run.port(opts, "--http")
+    made : Result<&1, &1, U32 & String, U32 & (String & String)> <-
+      Process.run("mkdir", [dir], "", 64, 1000)
+    +home : tx.Net <- kindelia.Node.network(a, zero)
+    +now : word.U64 <- bytes.Time.ms(zero)
+    +path : String = String.append(dir, "/blocks")
+    secs : word.U64 = word.U64.div(now, word.U64{1000, 0})
+    c : chain.Chain <- kindelia.Node.run.chain(home, path, secs)
+    port : U32 <- kindelia.Node.run.port(opts, "--port")
+    opened : Socket & net.Net <- net.Net.open(port)
+    kindelia.Node.run.open(turns, a, zero, path, home, now, http, c, opened)
+
 # What kindelia.bend's start and loop do to the node: every arm of
 # Node.run.* that holds the node, said. Where an arm changes the node, it
-# is by a move of node_stays (Laws.does), named in its equation: the node
+# is by a move of node_stays (Laws.does), named in its equation: Node.run
+# (Node.run.go, which Node.run calls with the turns) gives Node.run.open
+# the chain that it read from the file (`run`: its own lines); the node
 # is Node.init's, with the chain, the home and the net given, then its
 # clock set (`open`: Clock); a hello to each peer given, in the net that
 # the peer was put in (`put`: Nets, Hello); the miner set (Laws.run.open:
@@ -2992,8 +3014,7 @@ def Laws.run.opened(
 # node is then handed on, `opened`): answers_stay says what they do to
 # it; http.bend's IO holds no node. Not said
 # here: what the machine answers (the clock, the socket,
-# the file); that Node.run gives Node.run.open the chain that it read
-# and the turns (it holds no node: read); the wallet's verbs.
+# the file); the wallet's verbs.
 law run_steps:
   for +n: node.Node
   for +a: kindelia.Args
@@ -3027,6 +3048,9 @@ law run_steps:
   for web: kindelia.Node.Web()
   for rest: Socket -> kindelia.Node.Web() -> node.Node -> word.U64 -> IO(Unit)
   for more: Socket -> node.Node -> IO(Socket & node.Node)
+  -run: Type = {
+    kindelia.Node.run.go(turns, a) == Laws.run(turns, a) : IO(U32)
+  }
   -open: Type = {
     kindelia.Node.run.open(
       turns, a, zero, path, home, now, port, c, (sock, nets)
@@ -3194,7 +3218,8 @@ law run_steps:
     kindelia.Node.run.turn.end(web, secs, rest, (sock, n))
     == rest(sock)(web)(n)(secs) : IO(Unit)
   }
-  open & lone & each & bad & none & peer & full & put & start & ends & loop &
+  run & open & lone & each & bad & none & peer & full & put & start & ends &
+  loop &
   turn & mine & idle & mined & dry & pump & quiet & came & part & whole &
   heard & served & serve & opened & tick & flush & done & end
 

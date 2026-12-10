@@ -88613,11 +88613,11 @@ def laws.run_steps(
   c, nets, from, kind, data, found, text, peers, acts, dead, p, why, sock, door,
   conns, web, rest, more
 ):
-  ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==},
+  ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==},
     (Run.loop_is(turns, zero, path, depth, sock, web, n, nonc, last), ({==},
     ({==}, ({==}, ({==}, ({==}, (Run.pump_is(left, sock, n, ms), ({==}, ({==},
     ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, {==}
-  ))))))))))))))))))))))))))))
+  )))))))))))))))))))))))))))))
 
 # What the file's reading hands on after a record whole, and what it
 # stands on once read (load_steps: `whole_`, `took`, `ends`, `laid`), are
