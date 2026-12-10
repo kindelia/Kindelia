@@ -82016,6 +82016,682 @@ def laws.made_refuses(
       Chain.grown_reads(net, book, steps, most)(under)(place)(has)
     )
 
+# A node's chain stays one that steps made
+# ----------------------------------------
+#
+# A chain that some steps made, from the chain of no block of the book
+# (laws.Laws.made says it of a node's chain, under the node's own net).
+def Chain.Grown(c: chain.Chain, +net: tx.Net, +book: vm.Vm) -> Data:
+  -C: Type = chain.Chain
+  -S: Data = List<&2, laws.Grow>
+  +Sigma<S, steps => {c == laws.Chain.grown(net, book, steps) : C}>
+
+# One step more: a Chain.built of such a chain is such a chain.
+def Chain.built_grown(
+  -c: chain.Chain,
+  -net: tx.Net,
+  +b: vm.Vm,
+  +r: state.Tree,
+  -book: vm.Vm,
+  was: Chain.Grown(c, net, book)
+) -> Chain.Grown(chain.Chain.built(c, b, r), net, book):
+  match was:
+    case (+steps, e):
+      -C = chain.Chain
+      -made = laws.Chain.grown(net, book, steps)
+      (
+        laws.Build{b, r} <> steps,
+        Equal.cong(C, C, x => chain.Chain.built(x, b, r), c, made, e)
+      )
+
+# A node given a chain that the steps made holds one.
+def Node.chain_grown(
+  n: node.Node, -c: chain.Chain, -book: vm.Vm, +steps: List<&2, laws.Grow>
+) -> (
+  {
+    c == laws.Chain.grown(node.Node.get.home(n), book, steps) : chain.Chain
+  } ->
+  laws.Laws.made(node.Node.set.chain(n, c), book)
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      e => (steps, e)
+
+def Node.net_grown(n: node.Node, -net: net.Net, -book: vm.Vm) -> (
+  laws.Laws.made(n, book) ->
+  laws.Laws.made(node.Node.set.net(n, net), book)
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+def Node.todo_grown(n: node.Node, -todo: node.Todo, -book: vm.Vm) -> (
+  laws.Laws.made(n, book) ->
+  laws.Laws.made(node.Node.set.todo(n, todo), book)
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+def Node.pool_grown(
+  n: node.Node, -pool: Pool(), -book: vm.Vm
+) -> (
+  laws.Laws.made(n, book) ->
+  laws.Laws.made(node.Node.set.pool(n, pool), book)
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+def Node.draft_grown(
+  n: node.Node, -d: node.Draft, -book: vm.Vm
+) -> (
+  laws.Laws.made(n, book) ->
+  laws.Laws.made(node.Node.set.draft(n, d), book)
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+def Node.why_grown(
+  n: node.Node, -why: String, -book: vm.Vm
+) -> (
+  laws.Laws.made(n, book) ->
+  laws.Laws.made(node.Node.set.why(n, why), book)
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+# A unit that landed: the state and the book that it left are kept by
+# Chain.built, one step more.
+def Node.landed_grown(
+  n: node.Node,
+  -from: hash.Hash,
+  -last: hash.Hash,
+  +b: vm.Vm,
+  +r: state.Tree,
+  -txs: List<&2, node.Pend>,
+  -why: String,
+  -book: vm.Vm
+) -> (
+  laws.Laws.made(n, book) ->
+  laws.Laws.made(Node.landed(n, from, last, b, r, txs, why), book)
+):
+  match n:
+    case node.Node{c, _, _, _, _, _, _, _, _, home, _, _}:
+      was => Chain.built_grown(c, home, b, r, book, was)
+
+def Node.took_grown(
+  +n: node.Node,
+  u: node.Bid,
+  +lost: word.U128,
+  -rest: node.Node -> word.U128 -> node.Node,
+  +txs: List<&2, node.Pend>,
+  land: Result<&2, &2, hash.Hash, exec.Land>,
+  -book: vm.Vm,
+  h:
+    @m: node.Node ->
+    @l: word.U128 ->
+    laws.Laws.made(m, book) ->
+    laws.Laws.made(rest(m)(l), book)
+) -> (
+  laws.Laws.made(n, book) ->
+  laws.Laws.made(node.Node.pack.took(n, u, lost, rest, txs, land), book)
+):
+  match u land:
+    case node.Bid{from, last, fees, work, room, +many, out, late} Fail{+name}:
+      +bit = Bool.pick(U32, many, 1, 2)
+      +pool = node.Pool.late(node.Node.get.pool(n), name, bit)
+      more = word.U128.add(lost, node.Pool.share(work, room))
+      was => h(node.Node.set.pool(n, pool))(
+        Bool.pick(word.U128, many, more, lost)
+      )(Node.pool_grown(n, pool, book)(was))
+    case node.Bid{+from, +last, _, _, _, _, _, _} Done{
+      exec.Land{+b, +r, y, _}
+    }:
+      was => h(Node.landed(n, from, last, b, r, txs, y))(lost)(
+        Node.landed_grown(n, from, last, b, r, txs, y, book)(was)
+      )
+
+def Node.best_grown(
+  +n: node.Node,
+  +lost: word.U128,
+  -rest: node.Node -> word.U128 -> node.Node,
+  best: Maybe<&2, node.Bid>,
+  -book: vm.Vm,
+  h:
+    @m: node.Node ->
+    @l: word.U128 ->
+    laws.Laws.made(m, book) ->
+    laws.Laws.made(rest(m)(l), book)
+) -> (
+  laws.Laws.made(n, book) ->
+  laws.Laws.made(node.Node.pack.put(n, lost, rest, best), book)
+):
+  match best:
+    case None{}:
+      was => was
+    case Some{+u}:
+      +c = node.Node.get.chain(n)
+      +txs = node.Node.pack.txs(node.Node.get.pool(n), u)
+      +home = node.Node.get.home(n)
+      +high = node.Node.height(n)
+      +first = {
+        exec.Land{chain.Chain.book(c), chain.Chain.state(c), "", 0n} : exec.Land
+      }
+      land = node.Bid.land(txs, home, high, first)
+      was => Node.took_grown(n, u, lost, rest, txs, land, book, h)(was)
+
+# The pool's build (Node.pack.go), with all the units that it takes.
+def Node.pack_grown(
+  turns: Nat,
+  +n: node.Node,
+  +lost: word.U128,
+  -book: vm.Vm
+) -> (
+  laws.Laws.made(n, book) ->
+  laws.Laws.made(node.Node.pack.go(turns, n, lost), book)
+):
+  match turns:
+    case 0n:
+      was => was
+    case 1n+turns:
+      +d = node.Node.get.draft(n)
+      best = node.Node.pack.best(
+        node.Node.get.pool(n),
+        Nil{},
+        node.Draft.work(d),
+        node.Draft.size(d),
+        lost,
+        None{}
+      )
+      -rest = {
+        m => l => node.Node.pack.go(turns, m, l)
+        : node.Node -> word.U128 -> node.Node
+      }
+      was => Node.best_grown(
+        n, lost, rest, best, book,
+        m => l => q => Node.pack_grown(turns, m, l, book)(q)
+      )(was)
+
+def Node.mine_grown(
+  +n: node.Node,
+  mine: Maybe<&2, hash.Hash>,
+  -book: vm.Vm
+) -> (
+  laws.Laws.made(n, book) ->
+  laws.Laws.made(node.Node.fill.pack(n, mine), book)
+):
+  match mine:
+    case None{}:
+      was => was
+    case Some{addr}:
+      turns = List.length(&2, node.Pend, node.Node.get.pool(n))
+      was => Node.pack_grown(
+        1n+Nat.mul(3n, turns), n, word.U128.wide(word.U64.zero(), 0n), book
+      )(was)
+
+# The job: the block handed to the miners.
+def Node.job_go_grown(
+  n: node.Node,
+  mine: Maybe<&2, hash.Hash>,
+  stale: Bool,
+  -book: vm.Vm
+) -> (
+  laws.Laws.made(n, book) ->
+  laws.Laws.made(node.Node.job.go(n, mine, stale), book)
+):
+  match n mine stale:
+    case node.Node{_, _, _, _, _, _, node.Draft{b, w, z, x, o}, _, _, _, _,
+      _} Some{mine} False{}:
+      was => was
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _} Some{mine} True{}:
+      was => was
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _} None{} False{}:
+      was => was
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _} None{} True{}:
+      was => was
+
+def Node.job_grown(+n: node.Node, -book: vm.Vm) -> (
+  laws.Laws.made(n, book) ->
+  laws.Laws.made(node.Node.job(n), book)
+):
+  Node.job_go_grown(
+    n, node.Node.get.mine(n), node.Draft.stale(node.Node.get.draft(n)), book
+  )
+
+# The block built again, and the job.
+def Node.end_grown(+n: node.Node, -book: vm.Vm) -> (
+  laws.Laws.made(n, book) ->
+  laws.Laws.made(node.Node.fill.end(n), book)
+):
+  +d = node.Draft.none(node.Node.get.draft(n))
+  +m = node.Node.set.draft(n, d)
+  +p = node.Node.fill.pack(m, node.Node.get.mine(m))
+  was => Node.job_grown(node.Node.set.why(p, ""), book)(
+    Node.why_grown(p, "", book)(
+      Node.mine_grown(m, node.Node.get.mine(m), book)(
+        Node.draft_grown(n, d, book)(was)
+      )
+    )
+  )
+
+# The Txs of the blocks that left the line, put back in the pool.
+def Node.one_grown(
+  +n: node.Node,
+  +at: Nat,
+  -next: node.Node -> Nat -> node.Node,
+  w: node.Pend,
+  room: Bool,
+  -book: vm.Vm,
+  h:
+    @m: node.Node ->
+    @a: Nat ->
+    laws.Laws.made(m, book) ->
+    laws.Laws.made(next(m)(a), book)
+) -> (
+  laws.Laws.made(n, book) ->
+  laws.Laws.made(node.Node.fill.one(n, at, next, w, room), book)
+):
+  match room:
+    case True{}:
+      +pool = node.Pool.put.go(node.Node.get.pool(n), w, at)
+      was => h(node.Node.set.pool(n, pool))(1n+at)(
+        Node.pool_grown(n, pool, book)(was)
+      )
+    case False{}:
+      was => h(n)(at)(was)
+
+def Node.txns_grown(
+  txns: List<&2, tx.Tx>,
+  +place: U32,
+  +i: Nat,
+  +n: node.Node,
+  +at: Nat,
+  -rest: node.Node -> Nat -> node.Node,
+  -book: vm.Vm,
+  h:
+    @m: node.Node ->
+    @a: Nat ->
+    laws.Laws.made(m, book) ->
+    laws.Laws.made(rest(m)(a), book)
+) -> (
+  laws.Laws.made(n, book) ->
+  laws.Laws.made(node.Node.fill.txns(txns, place, i, n, at, rest), book)
+):
+  match txns:
+    case Nil{}:
+      was => h(n)(at)(was)
+    case t <> +txns:
+      -N = node.Node
+      size = List.length(&2, node.Pend, node.Node.get.pool(n))
+      key = chain.Chain.key(node.Node.get.chain(n), place, i)
+      -next = {
+        m => a => node.Node.fill.txns(txns, place, 1n+i, m, a, rest)
+        : N -> Nat -> N
+      }
+      was => Node.one_grown(
+        n,
+        at,
+        next,
+        node.Pend{t, key, 0, 0, word.U64.zero()},
+        Nat.is_lt(size, node.POOL_SIZE()),
+        book,
+        m => a => q => Node.txns_grown(
+          txns, place, 1n+i, m, a, rest, book, h
+        )(q)
+      )(was)
+
+def Node.back_grown(
+  left: List<&2, U32>,
+  +n: node.Node,
+  +at: Nat,
+  -book: vm.Vm
+) -> (
+  laws.Laws.made(n, book) ->
+  laws.Laws.made(node.Node.fill.back(left, n, at), book)
+):
+  match left:
+    case Nil{}:
+      was => was
+    case +place <> +left:
+      -N = node.Node
+      b = chain.Chain.block(node.Node.get.chain(n), place)
+      -rest = {m => a => node.Node.fill.back(left, m, a) : N -> Nat -> N}
+      was => Node.txns_grown(
+        chain.Block.txns(b),
+        place,
+        0n,
+        n,
+        at,
+        rest,
+        book,
+        m => a => q => Node.back_grown(left, m, a, book)(q)
+      )(was)
+
+# The pool asked again.
+def Node.kept_grown(
+  +n: node.Node,
+  +w: node.Pend,
+  why: Maybe<&2, String>,
+  -book: vm.Vm
+) -> (
+  laws.Laws.made(n, book) ->
+  laws.Laws.made(node.Node.fill.kept(n, w, why), book)
+):
+  match why:
+    case None{}:
+      +pool = List.append(&2, node.Pend, node.Node.get.pool(n), [w])
+      was => Node.pool_grown(n, pool, book)(was)
+    case Some{why}:
+      was => was
+
+def Node.keep_grown(
+  pool: Pool(), +n: node.Node, -book: vm.Vm
+) -> (
+  laws.Laws.made(n, book) ->
+  laws.Laws.made(node.Node.fill.keep(pool, n), book)
+):
+  match pool:
+    case Nil{}:
+      was => was
+    case +w <> pool:
+      +x = node.Pend.mark(node.Pend.use(w, 0), (node.Pend.late(w) .&. 1 : U32))
+      +why = node.Pool.takes(n, x, node.POOL_SIZE())
+      +m = node.Node.fill.kept(n, x, why)
+      was => Node.keep_grown(pool, m, book)(
+        Node.kept_grown(n, x, why, book)(was)
+      )
+
+# Node.fill.go, given a chain that the steps made.
+def Node.go_grown(
+  +n: node.Node,
+  +was: U32,
+  stood: chain.Chain & Bool,
+  -book: vm.Vm,
+  +steps: List<&2, laws.Grow>
+) -> (
+  {
+    Pair.fst(chain.Chain, Bool, stood)
+    == laws.Chain.grown(node.Node.get.home(n), book, steps)
+    : chain.Chain
+  } ->
+  laws.Laws.made(node.Node.fill.go(n, was, stood), book)
+):
+  match stood:
+    case (+c, ok):
+      +turns = U32.to_nat(chain.Chain.size(c))
+      +left = node.Node.fill.left(turns, c, was, Nil{})
+      +held = node.Node.set.chain(n, c)
+      +m = node.Node.fill.back(left, held, 0n)
+      +pool = node.Node.get.pool(m)
+      +none = node.Node.set.pool(m, Nil{})
+      hc => Node.end_grown(node.Node.fill.keep(pool, none), book)(
+        Node.keep_grown(pool, none, book)(
+          Node.pool_grown(m, Nil{}, book)(
+            Node.back_grown(left, held, 0n, book)(
+              Node.chain_grown(n, c, book, steps)(hc)
+            )
+          )
+        )
+      )
+
+# Node.fill: the stand is one step more (Stood), and all that follows it
+# keeps the chain or builds (Build).
+def Node.fill_grown(
+  +n: node.Node, +was: U32, -book: vm.Vm, made: laws.Laws.made(n, book)
+) -> laws.Laws.made(node.Node.fill(n, was), book):
+  match made:
+    case (+steps, e):
+      -C = chain.Chain
+      +c = node.Node.get.chain(n)
+      +home = node.Node.get.home(n)
+      +to = chain.Chain.tip(c)
+      -old = laws.Chain.grown(home, book, steps)
+      Node.go_grown(
+        n, was, chain.Chain.stand(home, c, to), book, laws.Stood{to} <> steps
+      )(
+        Equal.cong(
+          C,
+          C,
+          x => Pair.fst(C, Bool, chain.Chain.stand(home, x, to)),
+          c,
+          old,
+          e
+        )
+      )
+
+# Node.pack: every unit that lands is one step more (Build).
+def Node.pack_grows(+n: node.Node, -book: vm.Vm) -> (
+  laws.Laws.made(n, book) ->
+  laws.Laws.made(node.Node.pack(n), book)
+):
+  turns = List.length(&2, node.Pend, node.Node.get.pool(n))
+  was => Node.pack_grown(
+    1n+Nat.mul(3n, turns), n, word.U128.wide(word.U64.zero(), 0n), book
+  )(was)
+
+# Node.add. What it leaves to the loop (Node.keep) changes no chain.
+def Node.drain_put_grown(
+  n: node.Node, -sent: List<&2, net.Sent>, t: node.Todo, -book: vm.Vm
+) -> (
+  laws.Laws.made(n, book) ->
+  laws.Laws.made(node.Node.drain.put(n, sent, t), book)
+):
+  match t:
+    case node.Todo{acts, dead}:
+      was => Node.todo_grown(
+        n, node.Todo{node.Acts.sent(sent, acts), dead}, book
+      )(was)
+
+def Node.drain_go_grown(
+  +n: node.Node, r: net.Net & List<&2, net.Sent>, -book: vm.Vm
+) -> (
+  laws.Laws.made(n, book) ->
+  laws.Laws.made(node.Node.drain.go(n, r), book)
+):
+  match r:
+    case (nets, sent):
+      +m = node.Node.set.net(n, nets)
+      was => Node.drain_put_grown(m, sent, node.Node.get.todo(n), book)(
+        Node.net_grown(n, nets, book)(was)
+      )
+
+def Node.act_go_grown(
+  n: node.Node, -a: node.Act, t: node.Todo, -book: vm.Vm
+) -> (
+  laws.Laws.made(n, book) ->
+  laws.Laws.made(node.Node.act.go(n, a, t), book)
+):
+  match t:
+    case node.Todo{acts, dead}:
+      was => Node.todo_grown(n, node.Todo{a <> acts, dead}, book)(was)
+
+def Node.act_grown(+n: node.Node, -a: node.Act, -book: vm.Vm) -> (
+  laws.Laws.made(n, book) ->
+  laws.Laws.made(node.Node.act(n, a), book)
+):
+  +m = node.Node.drain(n)
+  was => Node.act_go_grown(m, a, node.Node.get.todo(m), book)(
+    Node.drain_go_grown(n, net.Net.flush(node.Node.get.net(n)), book)(was)
+  )
+
+# A block taken is kept for the loop: the node's chain is as it was set.
+def Node.add_kept_grown(
+  +n: node.Node,
+  -c: chain.Chain,
+  -data: bytes.Bytes,
+  took: Bool,
+  -book: vm.Vm
+) -> (
+  laws.Laws.made(n, book) ->
+  laws.Laws.made(
+    word.Bool.if(
+      node.Node, took, u => node.Node.add.keep(n, c, data), u => n
+    ),
+    book
+  )
+):
+  match took:
+    case True{}:
+      -last = (chain.Chain.size(c) - 1 : U32)
+      was => Node.act_grown(
+        n, node.Keep{data, chain.Chain.keys(c, last)}, book
+      )(was)
+    case False{}:
+      was => was
+
+# Node.add.took, given what an add of a chain that the steps made gave.
+def Node.add_took_grown(
+  +n: node.Node,
+  -data: bytes.Bytes,
+  r: chain.Chain & chain.Took,
+  -book: vm.Vm,
+  +steps: List<&2, laws.Grow>
+) -> (
+  {
+    Pair.fst(chain.Chain, chain.Took, r)
+    == laws.Chain.grown(node.Node.get.home(n), book, steps)
+    : chain.Chain
+  } ->
+  laws.Laws.made(
+    Pair.fst(node.Node, chain.Took, node.Node.add.took(n, data, r)), book
+  )
+):
+  match r:
+    case (c, +t):
+      +m = node.Node.set.chain(n, c)
+      e => Node.add_kept_grown(m, c, data, node.Took.took(t), book)(
+        Node.chain_grown(n, c, book, steps)(e)
+      )
+
+# One Chain.add by the node, wanted or not: one step more (Add).
+def Node.add_one_grown(
+  +n: node.Node,
+  +data: bytes.Bytes,
+  +want: Bool,
+  -book: vm.Vm,
+  made: laws.Laws.made(n, book)
+) -> laws.Laws.made(
+  Pair.fst(
+    node.Node,
+    chain.Took,
+    node.Node.add.took(
+      n,
+      data,
+      chain.Chain.add(
+        node.Node.get.home(n),
+        node.Node.get.chain(n),
+        data,
+        want,
+        node.Node.clock(n)
+      )
+    )
+  ),
+  book
+):
+  match made:
+    case (+steps, e):
+      -C = chain.Chain
+      -T = chain.Took
+      +c = node.Node.get.chain(n)
+      +home = node.Node.get.home(n)
+      +now = node.Node.clock(n)
+      -old = laws.Chain.grown(home, book, steps)
+      Node.add_took_grown(
+        n,
+        data,
+        chain.Chain.add(home, c, data, want, now),
+        book,
+        laws.Add{data, want, now} <> steps
+      )(
+        Equal.cong(
+          C,
+          C,
+          x => Pair.fst(C, T, chain.Chain.add(home, x, data, want, now)),
+          c,
+          old,
+          e
+        )
+      )
+
+# The peers asked whether one wants the block: the node's net changes.
+def Node.wants_end_grown(
+  +n: node.Node, r: List<&2, net.Peer> & Bool, -book: vm.Vm
+) -> (
+  laws.Laws.made(n, book) ->
+  laws.Laws.made(Pair.fst(node.Node, Bool, node.Node.wants.end(n, r)), book)
+):
+  match r:
+    case (peers, found):
+      was => Node.net_grown(
+        n, node.Net.set.peers(node.Node.get.net(n), peers), book
+      )(was)
+
+def Node.add_want_grown(
+  +data: bytes.Bytes, r: node.Node & Bool, -book: vm.Vm
+) -> (
+  laws.Laws.made(Pair.fst(node.Node, Bool, r), book) ->
+  laws.Laws.made(
+    Pair.fst(node.Node, chain.Took, node.Node.add.want(data, r)), book
+  )
+):
+  match r:
+    case (n, False{}):
+      was => was
+    case (+n, True{}):
+      was => Node.add_one_grown(n, data, True{}, book, was)
+
+# A block not taken (Pass) is given again, wanted, if a peer wants it.
+def Node.add_go_grown(
+  +data: bytes.Bytes, r: node.Node & chain.Took, -book: vm.Vm
+) -> (
+  laws.Laws.made(Pair.fst(node.Node, chain.Took, r), book) ->
+  laws.Laws.made(
+    Pair.fst(node.Node, chain.Took, node.Node.add.go(data, r)), book
+  )
+):
+  match r:
+    case (+n, chain.Pass{}):
+      +hash = block.Head.hash(block.Block.head(data))
+      +peers = node.Net.peers(node.Node.get.net(n))
+      +home = node.Node.get.home(n)
+      asked = node.Node.wants.go(peers, home, node.Node.get.chain(n), hash)
+      was => Node.add_want_grown(data, node.Node.wants(n, hash), book)(
+        Node.wants_end_grown(n, asked, book)(was)
+      )
+    case (n, chain.Took{}):
+      was => was
+    case (n, chain.Have{}):
+      was => was
+    case (n, chain.Lone{}):
+      was => was
+    case (n, chain.Soon{}):
+      was => was
+    case (n, chain.Void{}):
+      was => was
+
+def Node.add_grown(+n: node.Node, +data: bytes.Bytes, -book: vm.Vm) -> (
+  laws.Laws.made(n, book) ->
+  laws.Laws.made(
+    Pair.fst(node.Node, chain.Took, node.Node.add(n, data)), book
+  )
+):
+  +home = node.Node.get.home(n)
+  first = chain.Chain.add(
+    home, node.Node.get.chain(n), data, False{}, node.Node.clock(n)
+  )
+  was => Node.add_go_grown(data, node.Node.add.took(n, data, first), book)(
+    Node.add_one_grown(n, data, False{}, book, was)
+  )
+
+def laws.node_grows(n, book, data, was):
+  +made => (
+    Node.add_grown(n, data, book)(made),
+    (Node.pack_grows(n, book)(made), Node.fill_grown(n, was, book, made))
+  )
+
 # The chain that a node holds after its pool's build (Node.pack), the
 # node given a chain whose marks are right: its marks are right.
 def Chain.pack_right(n: node.Node, c: chain.Chain) -> (

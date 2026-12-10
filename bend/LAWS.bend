@@ -1988,6 +1988,52 @@ law made_refuses:
   (under -> has -> whole -> lands -> stranger ->
     {does == (left, False{}) : C & Bool})
 
+# A node whose chain steps made (node_grows): there are steps by which
+# its chain is the one made from the chain of no block of the book
+# (Chain.grown), under the node's own net (its `home`).
+def Laws.made(+n: node.Node, +book: vm.Vm) -> Data:
+  -C: Type = chain.Chain
+  -net: tx.Net = node.Node.get.home(n)
+  -c: C = node.Node.get.chain(n)
+  +Sigma<List<&2, Grow>, steps => {c == Chain.grown(net, book, steps) : C}>
+
+# Premise 1 of made_signed, of the three node functions that give their
+# node a chain. A node whose chain steps made (Laws.made), given a block
+# (Node.add), after its pool's build (Node.pack), or after its best
+# block changed (Node.fill), holds a chain that steps made, from the
+# same book and under its own net: the steps before and, of Node.add,
+# one Chain.add or two (the block given again, wanted, if a peer wants
+# it); of Node.pack, one Chain.built for each unit that landed; of
+# Node.fill, one Chain.stand and the Chain.built of the build that
+# follows. So what Node.set.chain sets in its three places
+# (Node.add.took, Node.pack.took, Node.fill.go) is no longer read: a
+# node that sets there a chain that it cannot show to be so made is
+# refused.
+# Not said: which steps they are, only that there are some; that every
+# block they took was laid under 2^32 (premise 2 of made_signed, still
+# asked of them); that the node's other functions (Node.tx, Node.tick,
+# Node.hear, Node.mined, Node.job and the rest) change the chain only by
+# these three: that is READ in node.bend, not proved (the chain field is
+# written only by Node.set.chain, called in those three places, and by
+# the Node constructor, in Node.init and in the setters; no other file
+# builds a Node), and a fourth writer passes this law; that those other
+# functions keep the node's `home` (read: it has no setter); and that a
+# node starts with such a chain: Node.init takes any chain, and one read
+# from a file at a start (kindelia.bend) is so made only by this law's
+# premise, which no law shows.
+law node_grows:
+  for +n: node.Node
+  for +book: vm.Vm
+  for +data: bytes.Bytes
+  for +was: U32
+  -N: Type = node.Node
+  -made: Data = Laws.made(n, book)
+  -added: N = Pair.fst(N, chain.Took, node.Node.add(n, data))
+  -a: Type = Laws.made(added, book)
+  -b: Type = Laws.made(node.Node.pack(n), book)
+  -c: Type = Laws.made(node.Node.fill(n, was), book)
+  (made -> (a & b & c))
+
 # Net
 # ---
 #
