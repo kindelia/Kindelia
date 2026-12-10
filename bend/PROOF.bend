@@ -79733,6 +79733,371 @@ def laws.add_keeps(net, c, data, want, now, j):
         k => n => (ne => {==}, Chain.added_same(k, c0)(n))
       )
 
+# A block laid under 2^32 leaves the records under the end
+# -------------------------------------------------------
+#
+# The file's map is keyed by the low 32 bits of a place in the file (its
+# slot). A block is laid at the file's end: its bytes at the end's slot,
+# its keys 8 and the bytes' size further, and the end moves 8, the
+# bytes' size and the keys' size further. If the number of the end's
+# slot plus those is no more than a number that 32 bits hold (the block
+# is laid under 2^32), the three slots are in order as numbers: the
+# bytes' under the keys', and the keys' not over the new end's, and
+# under it if the block has a Tx (a Tx's key is 32 bytes). Then the two
+# slots written differ, and each differs from every slot under the old
+# end's, so the map laid reads there what it read.
+
+def U32.lt.flip(+a: U32, +b: U32, lt: {True{} == U32.is_lt(a, b) : Bool}) ->
+  {False{} == U32.is_lt(b, a) : Bool}:
+  +x = U32.to_nat(a)
+  +y = U32.to_nat(b)
+  U32.le.flip(
+    a, b, Nat.le_less(x, y)(Nat.lt_le(x, y)(U32.lt.to(a, b, True{}, lt)))
+  )
+
+def U32.lt.trans(
+  +s: U32,
+  +e: U32,
+  +t: U32,
+  a: {True{} == U32.is_lt(s, e) : Bool},
+  b: {True{} == U32.is_lt(e, t) : Bool}
+) -> {True{} == U32.is_lt(s, t) : Bool}:
+  U32.lt.past(s, e, t, a, U32.lt.flip(e, t, b))
+
+def U32.lt.apart(-s: U32, +e: U32, lt: {True{} == U32.is_lt(s, e) : Bool}) ->
+  ({e == s : U32} -> Empty):
+  U32.lt.clash(e, s, e, U32.lt.self(e), lt)
+
+# The map with a block's bytes set at the slot e and its keys at the
+# slot t, e under t, reads at a slot s under e what the map read.
+def File.laid_keeps(
+  +m: word.Tab<bytes.Bytes>,
+  +s: U32,
+  +e: U32,
+  +t: U32,
+  +data: bytes.Bytes,
+  -keys: bytes.Bytes,
+  +low: {True{} == U32.is_lt(s, e) : Bool},
+  apart: {True{} == U32.is_lt(e, t) : Bool}
+) -> {
+  word.Tab.get(
+    bytes.Bytes,
+    bytes.BNil{},
+    word.Tab.set(
+      bytes.Bytes, word.Tab.set(bytes.Bytes, m, e, data), t, keys
+    ),
+    s
+  )
+  == word.Tab.get(bytes.Bytes, bytes.BNil{}, m, s)
+  : bytes.Bytes
+}:
+  -B = bytes.Bytes
+  -none = {bytes.BNil{} : B}
+  +held = word.Tab.set(B, m, e, data)
+  -laid = word.Tab.set(B, held, t, keys)
+  a = Tab.set.other(
+    B, held, t, s, keys, none,
+    U32.lt.apart(s, t, U32.lt.trans(s, e, t, low, apart))
+  )
+  b = Tab.set.other(B, m, e, s, data, none, U32.lt.apart(s, e, low))
+  Equal.trans(
+    B,
+    word.Tab.get(B, none, laid, s),
+    word.Tab.get(B, none, held, s),
+    word.Tab.get(B, none, m, s),
+    a,
+    b
+  )
+
+# The number of the slot j bytes past the end's, where the two make a
+# number that 32 bits hold.
+def File.slot_nat(end: word.U64, +j: Nat, +most: U32) -> (
+  {
+    Nat.is_le(Nat.add(U32.to_nat(word.U64.lo(end)), j), U32.to_nat(most))
+    == True{}
+    : Bool
+  } ->
+  {
+    U32.to_nat(word.U64.lo(word.U64.add(end, word.U64.from_nat(j))))
+    == Nat.add(U32.to_nat(word.U64.lo(end)), j)
+    : Nat
+  }
+):
+  match end:
+    case word.U64{+a, b}:
+      +x = U32.to_nat(a)
+      +m = U32.to_nat(most)
+      +c = U32.from_nat(j)
+      -P = {z => {Nat.is_le(Nat.add(x, z), m) == True{} : Bool} : Nat -> Type}
+      -Q = {
+        z => {U32.to_nat((a + c : U32)) == Nat.add(x, z) : Nat} : Nat -> Type
+      }
+      +le =>
+        +back = U32.back(j, most, Nat.le_right(x, j, m)(le))
+        small = Equal.move(
+          Nat, P, j, U32.to_nat(c), Equal.sym(Nat, U32.to_nat(c), j, back), le
+        )
+        Equal.move(
+          Nat, Q, U32.to_nat(c), j, back, U32.add.small(a, c, most, small)
+        )
+
+# A block of n bytes with k bytes of keys laid under 2^32: the slot of
+# its bytes is under the slot of its keys, and that is not over the slot
+# of the new end.
+def File.laid_order(
+  +end: word.U64,
+  +n: Nat,
+  +k: Nat,
+  +most: U32,
+  +fits: {
+    Nat.is_le(
+      Nat.add(
+        U32.to_nat(word.U64.lo(end)), Nat.add(8n, Nat.add(n, k))
+      ),
+      U32.to_nat(most)
+    )
+    == True{}
+    : Bool
+  }
+) -> (
+  {
+    True{}
+    == U32.is_lt(
+      word.U64.lo(end),
+      word.U64.lo(word.U64.add(end, word.U64.from_nat(Nat.add(8n, n))))
+    )
+    : Bool
+  } &
+  {
+    False{}
+    == U32.is_lt(
+      word.U64.lo(
+        word.U64.add(end, word.U64.from_nat(Nat.add(8n, Nat.add(n, k))))
+      ),
+      word.U64.lo(word.U64.add(end, word.U64.from_nat(Nat.add(8n, n))))
+    )
+    : Bool
+  }
+):
+  -B = Bool
+  +e = word.U64.lo(end)
+  +x = U32.to_nat(e)
+  +p = Nat.add(8n, n)
+  +q = Nat.add(8n, Nat.add(n, k))
+  +m = U32.to_nat(most)
+  +t = word.U64.lo(word.U64.add(end, word.U64.from_nat(p)))
+  +f = word.U64.lo(word.U64.add(end, word.U64.from_nat(q)))
+  +sum = Nat.le_sum(x, x, p, q)(Nat.le_refl(x))(Nat.le_grow(n, k))
+  +low = Nat.le_trans(Nat.add(x, p), Nat.add(x, q), m)(sum)(fits)
+  +tn = File.slot_nat(end, p, most)(low)
+  fn = File.slot_nat(end, q, most)(fits)
+  -L = {z => {True{} == Nat.is_lt(x, z) : B} : Nat -> Type}
+  -G = {z => {Nat.is_le(z, Nat.add(x, q)) == True{} : B} : Nat -> Type}
+  -H = {z => {Nat.is_le(U32.to_nat(t), z) == True{} : B} : Nat -> Type}
+  lt = Equal.move(
+    Nat,
+    L,
+    Nat.add(x, p),
+    U32.to_nat(t),
+    Equal.sym(Nat, U32.to_nat(t), Nat.add(x, p), tn),
+    Nat.lt.add(x, Nat.add(7n, n))
+  )
+  le = Equal.move(
+    Nat,
+    G,
+    Nat.add(x, p),
+    U32.to_nat(t),
+    Equal.sym(Nat, U32.to_nat(t), Nat.add(x, p), tn),
+    sum
+  )
+  le = Equal.move(
+    Nat,
+    H,
+    Nat.add(x, q),
+    U32.to_nat(f),
+    Equal.sym(Nat, U32.to_nat(f), Nat.add(x, q), fn),
+    le
+  )
+  (U32.lt.from(e, t, True{}, lt), U32.le.flip(t, f, le))
+
+# With a byte of keys or more, the slot of the keys is under the slot of
+# the new end.
+def File.laid_past(
+  +end: word.U64,
+  +n: Nat,
+  +k: Nat,
+  +most: U32,
+  +fits: {
+    Nat.is_le(
+      Nat.add(
+        U32.to_nat(word.U64.lo(end)), Nat.add(8n, Nat.add(n, 1n+k))
+      ),
+      U32.to_nat(most)
+    )
+    == True{}
+    : Bool
+  }
+) -> {
+  True{}
+  == U32.is_lt(
+    word.U64.lo(word.U64.add(end, word.U64.from_nat(Nat.add(8n, n)))),
+    word.U64.lo(
+      word.U64.add(end, word.U64.from_nat(Nat.add(8n, Nat.add(n, 1n+k))))
+    )
+  )
+  : Bool
+}:
+  -B = Bool
+  +x = U32.to_nat(word.U64.lo(end))
+  +p = Nat.add(8n, n)
+  +q = Nat.add(8n, Nat.add(n, 1n+k))
+  +m = U32.to_nat(most)
+  +t = word.U64.lo(word.U64.add(end, word.U64.from_nat(p)))
+  +f = word.U64.lo(word.U64.add(end, word.U64.from_nat(q)))
+  more = Nat.lt_le(n, Nat.add(n, 1n+k))(Nat.lt.add(n, k))
+  +sum = Nat.le_sum(x, x, 1n+p, q)(Nat.le_refl(x))(more)
+  -S = {z => {Nat.is_le(z, Nat.add(x, q)) == True{} : B} : Nat -> Type}
+  +past = {
+    Equal.move(
+      Nat, S, Nat.add(x, 1n+p), 1n+Nat.add(x, p), Nat.add_succ(x, p), sum
+    ) : {Nat.is_le(1n+Nat.add(x, p), Nat.add(x, q)) == True{} : B}
+  }
+  low = Nat.le_trans(Nat.add(x, p), Nat.add(x, q), m)(
+    Nat.le_less(Nat.add(x, p), Nat.add(x, q))(past)
+  )(fits)
+  tn = File.slot_nat(end, p, most)(low)
+  fn = File.slot_nat(end, q, most)(fits)
+  -L = {z => {True{} == Nat.is_lt(z, Nat.add(x, q)) : B} : Nat -> Type}
+  -H = {z => {True{} == Nat.is_lt(U32.to_nat(t), z) : B} : Nat -> Type}
+  lt = Equal.move(
+    Nat,
+    L,
+    Nat.add(x, p),
+    U32.to_nat(t),
+    Equal.sym(Nat, U32.to_nat(t), Nat.add(x, p), tn),
+    Nat.le_lt(Nat.add(x, p), Nat.add(x, q))(past)
+  )
+  lt = Equal.move(
+    Nat,
+    H,
+    Nat.add(x, q),
+    U32.to_nat(f),
+    Equal.sym(Nat, U32.to_nat(f), Nat.add(x, q), fn),
+    lt
+  )
+  U32.lt.from(t, f, True{}, lt)
+
+# The keys of a Tx and more are 32 bytes and the keys of the more.
+def Txns.keys_size(+t: tx.Tx, +txns: List<&2, tx.Tx>, +net: tx.Net) -> {
+  bytes.Bytes.size(chain.Txns.keys(t <> txns, net, bytes.BNil{}))
+  == Nat.add(
+    32n, bytes.Bytes.size(chain.Txns.keys(txns, net, bytes.BNil{}))
+  )
+  : Nat
+}:
+  -B = bytes.Bytes
+  +h = sign.Sign.open(chain.Tx.sign(t), tx.Tx.digest(net, t))
+  +x = hash.Bytes.push_hash(bytes.BNil{}, h)
+  -y = chain.Txns.keys(txns, net, bytes.BNil{})
+  -n = bytes.Bytes.size(y)
+  -P = {z => {bytes.Bytes.size(z) == Nat.add(32n, n) : Nat} : B -> Type}
+  Equal.move(
+    B,
+    P,
+    bytes.Bytes.push(x, y),
+    chain.Txns.keys(txns, net, x),
+    Txns.keys_after(txns, net, x),
+    Bytes.size_after(x, 32n, y, n)(Bytes.size_hash(h))({==})
+  )
+
+# The keys of a block that has a Tx lie under e (no keys are no record).
+def File.past(txns: List<&2, tx.Tx>, t: U32, e: U32) -> Data:
+  match txns:
+    case Nil{}:
+      Unit
+    case x <> txns:
+      {True{} == U32.is_lt(t, e) : Bool}
+
+# The keys of a block's Txs, laid under 2^32 after n bytes, lie under
+# the new end.
+def File.keys_past(
+  txns: List<&2, tx.Tx>, +net: tx.Net, +end: word.U64, +n: Nat, +most: U32
+) -> (
+  {
+    Nat.is_le(
+      Nat.add(
+        U32.to_nat(word.U64.lo(end)),
+        Nat.add(
+          8n,
+          Nat.add(
+            n, bytes.Bytes.size(chain.Txns.keys(txns, net, bytes.BNil{}))
+          )
+        )
+      ),
+      U32.to_nat(most)
+    )
+    == True{}
+    : Bool
+  } ->
+  File.past(
+    txns,
+    word.U64.lo(word.U64.add(end, word.U64.from_nat(Nat.add(8n, n)))),
+    word.U64.lo(
+      word.U64.add(
+        end,
+        word.U64.from_nat(
+          Nat.add(
+            8n,
+            Nat.add(
+              n, bytes.Bytes.size(chain.Txns.keys(txns, net, bytes.BNil{}))
+            )
+          )
+        )
+      )
+    )
+  )
+):
+  match txns:
+    case Nil{}:
+      fits => Unit{}
+    case +x <> +txns:
+      -B = Bool
+      +a = U32.to_nat(word.U64.lo(end))
+      +m = U32.to_nat(most)
+      +t = word.U64.lo(word.U64.add(end, word.U64.from_nat(Nat.add(8n, n))))
+      +k = Nat.add(
+        31n, bytes.Bytes.size(chain.Txns.keys(txns, net, bytes.BNil{}))
+      )
+      +size = bytes.Bytes.size(chain.Txns.keys(x <> txns, net, bytes.BNil{}))
+      +same = Txns.keys_size(x, txns, net)
+      -F = {
+        z => {
+          Nat.is_le(Nat.add(a, Nat.add(8n, Nat.add(n, z))), m) == True{} : B
+        } : Nat -> Type
+      }
+      -G = {
+        z => {
+          True{}
+          == U32.is_lt(
+            t,
+            word.U64.lo(
+              word.U64.add(end, word.U64.from_nat(Nat.add(8n, Nat.add(n, z))))
+            )
+          )
+          : B
+        } : Nat -> Type
+      }
+      fits => Equal.move(
+        Nat,
+        G,
+        1n+k,
+        size,
+        Equal.sym(Nat, size, 1n+k, same),
+        File.laid_past(
+          end, n, k, most, Equal.move(Nat, F, size, 1n+k, same, fits)
+        )
+      )
+
 def Chain.add.file_right(
   p: chain.Chain & U32,
   +net: tx.Net,
