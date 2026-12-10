@@ -81263,6 +81263,9 @@ def Node.fill_files(+n: node.Node, +was: U32) -> Node.files(
 def laws.node_files(n, was, c, book, root):
   (Chain.built_files(c, book, root), Node.fill_files(n, was))
 
+def laws.file_starts(book):
+  {==}
+
 # Every place of a chain that a node's steps made reads its records
 # -----------------------------------------------------------------
 #

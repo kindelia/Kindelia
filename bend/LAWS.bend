@@ -1937,6 +1937,20 @@ law node_files:
   {Laws.file(built) == Laws.file(c) : F} &
   {Laws.file(filled) == Laws.file(held) : F}
 
+# Where the file starts: the chain of no block (Chain.init, of any Book)
+# has its file's end at zero. Every chain that steps made starts from it
+# (Chain.grown), and a block taken or a record loaded is laid at the end
+# and moves it on (add_files, load_steps). Else a client could start the
+# end at 2^32 - 1 (the judge's z4): no block could then be laid under
+# 2^32, the premise `under` of made_signed would hold of no chain that
+# took one, and laws 59 and 60 would say nothing of that node. Not said
+# here: the map of that chain (a record is read only where a block's
+# link says that it lies); that the end stays under 2^32 (`under`, still
+# asked).
+law file_starts:
+  for +book: vm.Vm
+  {chain.Chain.end(chain.Chain.init(book)) == word.U64.zero() : word.U64}
+
 # A step that a node's chain takes (made_signed): a block's bytes given
 # to Chain.add (with whether the block is wanted, and the clock); the
 # Txs of a unit that a block being built takes: applied in their order
