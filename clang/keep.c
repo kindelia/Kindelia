@@ -22,8 +22,9 @@
 //
 // A read of a kept cell pays FIRST_WORK, the disk's read, the first time
 // that a cell of its page (PAGE_CELLS cells) is read in a Tx, and
-// KEPT_WORK after (SPEC 6). The runs pay theirs; the reads by hand are
-// owed (OWED), and the Tx pays them. The file's first HEAD_CELLS cells are
+// KEPT_WORK after (SPEC 5). The runs pay theirs; a read by hand is paid
+// from PAY before the page is touched, and one that PAY does not cover ends
+// the Tx at UNPAID, unread. The file's first HEAD_CELLS cells are
 // the two heads of a start (state.c): its cells start after them.
 
 // Constants
@@ -38,20 +39,24 @@
 // Globals
 // -------
 
-// The state's file, its bytes, and the word of the next cell; the texts'
-// file, mapped, and its bytes.
+// The state's file, its bytes, those it had when found (all a start
+// trusts), and the word of the next cell; the texts' file, mapped, and its
+// bytes.
 static int KEEP_FILE;
 static u64 KEEP_SIZE;
+static u64 KEEP_FOUND;
 static u64 END = 2 * HEAD_CELLS;
 static int TEXT_FILE;
 static u8* TEXTS;
 static u64 TEXT_END;
 
-// The pages read in the Tx, each plus 1, how many, and the work that the
-// reads by hand owe.
-static u64 PAGES[PAGES_ROOM];
-static u64 PAGES_LEN;
-static u64 OWED;
+// The pages read in the Tx, each plus 1, and how many; the work that pays
+// the reads by hand (none: they are free), and where one it does not pay
+// goes.
+static u64     PAGES[PAGES_ROOM];
+static u64     PAGES_LEN;
+static u64*    PAY;
+static jmp_buf UNPAID;
 
 // The cells that a keep has yet to see: each a word to write, under its
 // type.
@@ -62,23 +67,17 @@ static u64  WALK_ROOM;
 // Page
 // ----
 
-// A Tx starts: no page is read, nothing is owed.
+// A Tx starts: no page is read.
 static void page_clear(void) {
   memset(PAGES, 0, sizeof PAGES);
   PAGES_LEN = 0;
-  OWED     = 0;
 }
 
-// The work of a read of the kept cell `loc`. A Tx's work pays fewer first
-// reads than half of PAGES's places; reads by hand outside a Tx (HTTP, the
-// pool) may reach it, and then PAGES forgets them.
+// The work of a read of the kept cell `loc`. A Tx pays each first read, so
+// it reads fewer pages than half of PAGES's places.
 static u64 page_read(u64 loc) {
   u64 page = loc / PAGE_CELLS + 1;
   u64 i    = page * 0x9e3779b97f4a7c15ull >> 52;
-  if (PAGES_LEN == PAGES_ROOM / 2) {
-    memset(PAGES, 0, sizeof PAGES);
-    PAGES_LEN = 0;
-  }
   while (PAGES[i] && PAGES[i] != page) {
     i = (i + 1) % PAGES_ROOM;
   }
@@ -91,11 +90,23 @@ static u64 page_read(u64 loc) {
 // Val, by hand
 // ------------
 
+// PAY pays work, or the Tx ends at UNPAID.
+static void keep_pay(u64 work) {
+  if (PAY && *PAY < work) {
+    longjmp(UNPAID, 1);
+  }
+  if (PAY) {
+    *PAY -= work;
+  }
+}
+
 // A value is made and read by its type. A number is its 64 bits, and needs
-// no call. A kept cell read by hand is owed.
+// no call. A kept cell read by hand is paid first.
 static Val* val_read(Val v) {
   u64 loc = val_loc(v);
-  OWED += loc < HEAP_RUN / 2 ? page_read(loc) : 0;
+  if (PAY && loc < HEAP_RUN / 2) {
+    keep_pay(page_read(loc));
+  }
   return HEAP + 2 * loc;
 }
 
@@ -183,7 +194,8 @@ static void keep_room(void) {
 static void keep_open(const char* dir) {
   KEEP_FILE = keep_file(dir, "state");
   TEXT_FILE = keep_file(dir, "book");
-  KEEP_SIZE = (u64)lseek(KEEP_FILE, 0, SEEK_END);
+  KEEP_SIZE  = (u64)lseek(KEEP_FILE, 0, SEEK_END);
+  KEEP_FOUND = KEEP_SIZE;
   void* map = mmap(HEAP, 8 * HEAP_RUN, PROT_READ | PROT_WRITE,
                    MAP_SHARED | MAP_FIXED, KEEP_FILE, 0);
   TEXTS     = mmap(NULL, (u64)1 << 40, PROT_READ, MAP_SHARED, TEXT_FILE, 0);

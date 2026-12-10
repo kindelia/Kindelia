@@ -494,7 +494,7 @@ static void chain_start(Chain* c) {
     Hash seal  = hash_of((u8*)&h, offsetof(Head, seal));
     u64  at    = TEXT_END;
     if (!hash_same(seal, h.seal) || place == NOWHERE
-        || h.mark.end > KEEP_SIZE / 8
+        || h.mark.end > KEEP_FOUND / 8
         || h.mark.text > (u64)lseek(TEXT_FILE, 0, SEEK_END)) {
       continue;
     }

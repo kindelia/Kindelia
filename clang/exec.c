@@ -73,7 +73,6 @@ enum { FAIL, ANSWER, CALLED };
 #define LEAST_ROOM 64
 #define WORK_INST ((u64)1 << 13)
 #define WORK_SEND ((u64)7936)
-#define WORK_HASH ((u64)325)
 
 // Exec
 // ----
@@ -118,12 +117,10 @@ static u32 exec_run(Exec* e, u32* code, Val arg, Val* out) {
 }
 
 // Calls the main of c on (stat, from, coin, height, argm): its IO in *io.
-// With it is paid what the node read of the state since the last call.
 static u32 exec_call(Exec* e, Call* c, Val stat, u64 coin, Val argm, Val* io) {
-  if (!exec_pay(e, WORK_CALL + OWED)) {
+  if (!exec_pay(e, WORK_CALL)) {
     return 0;
   }
-  OWED = 0;
   u32* code = c == e->calls ? e->entry : exec_code(e, c->main);
   Val  arg  = hash_val(c->from);
   arg = val_pair(arg, val_pair(coin, val_pair(e->height, argm)));
@@ -335,8 +332,16 @@ static u32 exec_loop(Exec* e, Val io) {
 // did.
 static u32 tx_apply(Val* root, const Tx* tx, Hash key, u64 height,
                     char* why) {
+  u64 work = tx->work;
   page_clear();
+  PAY = &work;
+  if (setjmp(UNPAID)) {
+    PAY = NULL;
+    snprintf(why, 160, "the work does not pay its account's walk");
+    return 0;
+  }
   Entry from  = state_get(*root, tx->from);
+  PAY = NULL;
   Mark  mark  = book_mark();
   u64   room  = tx->size < tx_bytes(tx) ? 0 : (tx->size - tx_bytes(tx)) / 16;
   u32*  entry = NULL;
@@ -360,10 +365,8 @@ static u32 tx_apply(Val* root, const Tx* tx, Hash key, u64 height,
   from.key   = tx->next;
   Val   next = *root;
   char* body = malloc(tx->body_size + 1);
-  Exec  e    = {&next, height, tx->work > OWED ? tx->work - OWED : 0, 0,
+  Exec  e    = {&next, height, work, 0,
                 malloc(4 * sizeof(Call)), 1, 4, NULL, {0}};
-  OWED = 0;
-  state_put(&next, tx->from, from);
   memcpy(body, tx->body, tx->body_size);
   body[tx->body_size] = 0;
   FUEL = e.work;
@@ -377,17 +380,24 @@ static u32 tx_apply(Val* root, const Tx* tx, Hash key, u64 height,
     exec_fail(&e, "body: its last definition is not a main");
   }
   if (ok) {
-    e.entry    = entry;
-    e.calls[0] = (Call){tx->from, tx->from, last.ret, 0, 0, 0};
-    ok = exec_call(&e, e.calls, val_sign(UNIT, TYPES[stat].a, 0), 0,
-                   data_val(NULL, 0), &io)
-      && exec_loop(&e, io);
+    PAY = &e.work;
+    if (setjmp(UNPAID)) {
+      ok = exec_fail(&e, "out of work");
+    } else {
+      state_put(&next, tx->from, from);
+      e.entry    = entry;
+      e.calls[0] = (Call){tx->from, tx->from, last.ret, 0, 0, 0};
+      ok = exec_call(&e, e.calls, val_sign(UNIT, TYPES[stat].a, 0), 0,
+                     data_val(NULL, 0), &io)
+        && exec_loop(&e, io);
+    }
   }
   if (ok && (e.code > room || val_keep(&next, TYPE_MAP, room - e.code)
                               > room - e.code)) {
     ok = 0;
     exec_fail(&e, "out of size");
   }
+  PAY = NULL;
   if (!ok) {
     heap_back();
     vm_undo(mark);

@@ -113,53 +113,62 @@ static u32 node_open(Val* v) {
   return bit;
 }
 
-// The leaf that addr's bits lead to, as its pair (address, body), borrowed
-// (0: the map is empty). If addr is in the map, that is its leaf; if not,
-// no address of the map shares more first bits with addr.
-static Val map_near(Val map, Hash addr) {
+// What Hash counts a number that it hashes (exec.c).
+#define WORK_HASH ((u64)325)
+
+// The key that places addr in the map, H(addr) (SPEC 5): a deep path costs
+// its maker hashes. A walk pays it as 4 numbers hashed.
+static Hash map_key(Hash addr) {
+  keep_pay(4 * WORK_HASH);
+  return hash_of(addr.byte, 32);
+}
+
+// The leaf that the key's bits lead to, as its pair (address, body),
+// borrowed (0: the map is empty). If the key's address is in the map, that
+// is its leaf; if not, no key of the map shares more first bits with it.
+static Val map_near(Val map, Hash key) {
   if (!val_side(&map, TYPE_MAP)) {
     return 0;
   }
   while (val_side(&map, TYPES[TYPE_MAP].b)) {
     u32 bit = node_open(&map);
-    OWED   += NODE_WORK;
-    map = hash_bit(addr, bit) ? val_snd(map) : val_fst(map);
+    keep_pay(NODE_WORK);
+    map = hash_bit(key, bit) ? val_snd(map) : val_fst(map);
     val_side(&map, TYPE_MAP);
   }
   return map;
 }
 
-// The map with `body` at addr, and in *old the body that was there (0:
-// none). Takes the map. `split` is the first bit at which addr is not the
-// address of its nearest leaf (256: it is that address). A leaf is made
-// anew, its address too, where one was or not; a new one goes, under a new
-// node, above the first node of its path whose bit comes after the split.
-static Val map_set(Val map, u32 split, Hash addr, Val body, Val* old) {
+// The map with `leaf`, made anew, at the key `key`, and in *old the body
+// that was there (0: none). Takes the map. `split` is the first bit at
+// which the key is not its nearest leaf's (256: it is that leaf's). A new
+// leaf goes, under a new node, above the first node of its path whose bit
+// comes after the split.
+static Val map_set(Val map, u32 split, Hash key, Val leaf, Val* old) {
   Val whole = map;
   Val zero;
   Val one;
   *old = 0;
   if (!val_side(&map, TYPE_MAP)) {
-    return map_leaf(hash_val(addr), body);
+    return leaf;
   }
   u32 bit = val_side(&map, TYPES[TYPE_MAP].b) ? node_open(&map) : 256;
   if (bit < split) {
-    OWED += NODE_WORK;
+    keep_pay(NODE_WORK);
     val_open(map, &zero, &one);
-    if (hash_bit(addr, bit)) {
-      one = map_set(one, split, addr, body, old);
+    if (hash_bit(key, bit)) {
+      one = map_set(one, split, key, leaf, old);
     } else {
-      zero = map_set(zero, split, addr, body, old);
+      zero = map_set(zero, split, key, leaf, old);
     }
     return map_node(bit, zero, one);
   }
   if (split == 256) {
     val_open(map, &one, old);
-    return map_leaf(hash_val(addr), body);
+    return leaf;
   }
-  one = map_leaf(hash_val(addr), body);
-  return hash_bit(addr, split) ? map_node(split, whole, one)
-                               : map_node(split, one, whole);
+  return hash_bit(key, split) ? map_node(split, whole, leaf)
+                              : map_node(split, leaf, whole);
 }
 
 // State
@@ -167,23 +176,26 @@ static Val map_set(Val map, u32 split, Hash addr, Val body, Val* old) {
 
 // The entry at addr, read: a NONE if there is none.
 static Entry state_get(Val root, Hash addr) {
-  Val leaf = map_near(root, addr);
+  Val leaf = map_near(root, map_key(addr));
   return leaf && hash_same(val_see_hash(val_fst(leaf)), addr)
        ? val_see_entry(val_snd(leaf)) : (Entry){0};
 }
 
 // Puts e at addr: in *old, the body that was there (0: none).
 static void state_set(Val* root, Hash addr, Entry e, Val* old) {
-  Val  near  = map_near(*root, addr);
+  Hash key   = map_key(addr);
+  Val  near  = map_near(*root, key);
   u32  split = 256;
   if (near) {
     Hash at = val_see_hash(val_fst(near));
+    at    = hash_same(at, addr) ? key : map_key(at);
     split = 0;
-    while (split < 256 && hash_bit(at, split) == hash_bit(addr, split)) {
+    while (split < 256 && hash_bit(at, split) == hash_bit(key, split)) {
       split++;
     }
   }
-  *root = map_set(*root, split, addr, entry_val(e), old);
+  Val leaf = map_leaf(hash_val(addr), entry_val(e));
+  *root = map_set(*root, split, key, leaf, old);
 }
 
 // Puts e at addr; the entry that was there is erased.

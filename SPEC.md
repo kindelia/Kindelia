@@ -139,10 +139,15 @@ down.) A Hash is 3 cells; `Data` of `n` numbers is `n` cells.
     Node = Bits(Map & Map)       Bits(X): 8 sums of X: the node's bit
     Body = Hash & U64 | U64 & U64 & S | ⊤
 
-A node parts the addresses under it at the first bit (section 3) where
-they are not all the same, its first side those where it is 0; its 8
-signs spell that bit, the highest outermost. So a set of addresses has
-one map. A set of an entry writes anew its leaf (the pair and the
+An address lies at its key, H of its 32 bytes, so a deep path costs its
+maker hashes: about 2^d for d nodes. A node parts the keys under it at
+the first bit (section 3) where they are not all the same, its first
+side those where it is 0; its 8 signs spell that bit, the highest
+outermost. So a set of addresses has one map. A leaf holds its address,
+not its key: a walk to an address goes by its key's bits to a leaf, the
+address's only if the leaf's address is the same; a set at another
+address puts its leaf beside it, at the first bit where their keys
+differ. A walk pays its key as Hash pays 4 numbers. A set of an entry writes anew its leaf (the pair and the
 address, 4 cells), its body (an account's 4; a contract's 2 and what is
 new of its state) and each node above it (1).
 
@@ -154,6 +159,14 @@ state it leaves, each a cell then its first part's then its second's,
 one held twice written twice. A block's reward is written after its Txs.
 A page is 256 cells (n >> 8). A state of the line, taken back, takes its
 number back: the cells after it are written again.
+
+A read of a kept cell costs 2^18 if it is its Tx's first of a cell of that
+page, else 260: a run's (section 6), and the node's own (the map's walks,
+an entry), each paid before its page is read: one that the work left does
+not pay is not read, and the Tx ends out of work there. The Tx's account's
+walk is paid from its work first: a Tx whose work does not pay it is not
+valid (section 7). So the pages a valid block reads first are at most its
+work over 2^18, and its reward's walk.
 
 ## 6. NanoBend
 
@@ -310,10 +323,11 @@ numbers, so a Tx signed for one network is no Tx on another [M].
 
 A Tx is **valid** after a state when [T, A3]:
 
-1. `from` is an account there, with `coin >= fees`;
+1. its work pays its account's walk (section 5, Storage), and `from` is an
+   account there, with `coin >= fees`;
 2. `work >= 2^23` and `size >=` the Tx's bytes + 1,024: what its
-   account's walk (32 first pages) and set (8 + 56 nodes) may cost,
-   whatever the map is, so no Tx's validity hangs on the map's shape;
+   account's walk (32 first pages) and set (8 + 56 nodes) cost where
+   the map is as deep as hashes made it;
 3. the digest's bytes sum to 4,080, and `sign` opens to the account's key.
 
 Then, always: `coin -= fees`, `key := next`. There is no nonce [T]: a Tx
