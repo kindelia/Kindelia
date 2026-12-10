@@ -24,6 +24,7 @@ import ./exec.bend as exec
 import ./chain.bend as chain
 import ./net.bend as net
 import ./node.bend as node
+import ./kindelia.bend as kindelia
 
 # Bytes
 # -----
@@ -2343,6 +2344,196 @@ law node_stays:
   -none: N = node.Node.init(home, chain.Chain.init(book), nets, mine)
   -first: Type = Laws.made(none, book)
   (Laws.made(n, book) -> (grown & kept)) & (holds & (homed & first))
+
+# The start
+# ---------
+
+# The reading of the chain's file at a start (kindelia.bend's
+# Node.run.chain.*), in the laws' words. The steps of an arm that asks the
+# file something, each written here as the arm does them: a record's
+# length is asked;
+def Laws.load.next(
+  turns: Nat, +home: tx.Net, +now: word.U64, c: chain.Chain, whole: Nat,
+  file: File
+) -> IO(kindelia.Laid()):
+  do IO<kindelia.Laid()>:
+    size : File & Maybe<&2, bytes.Bytes> <-
+      kindelia.Node.run.chain.read(file, 8)
+    kindelia.Node.run.chain.size(
+      home, now, c, whole, size,
+      c => whole => file =>
+        kindelia.Node.run.chain.next(turns, home, now, c, whole, file)
+    )
+
+# its block's bytes are asked;
+def Laws.load.size(
+  +home: tx.Net, +now: word.U64, c: chain.Chain, whole: Nat, file: File,
+  size: word.U64, rest: chain.Chain -> Nat -> File -> IO(kindelia.Laid())
+) -> IO(kindelia.Laid()):
+  do IO<kindelia.Laid()>:
+    data : File & Maybe<&2, bytes.Bytes> <-
+      kindelia.Node.run.chain.many(file, size)
+    kindelia.Node.run.chain.data(home, now, c, whole, data, rest)
+
+# its Txs' keys are asked, as many bytes as the block says;
+def Laws.load.data(
+  +home: tx.Net, +now: word.U64, c: chain.Chain, whole: Nat, file: File,
+  +data: bytes.Bytes, rest: chain.Chain -> Nat -> File -> IO(kindelia.Laid())
+) -> IO(kindelia.Laid()):
+  do IO<kindelia.Laid()>:
+    keys : File & Maybe<&2, bytes.Bytes> <-
+      kindelia.Node.run.chain.many(file, chain.Block.keys(data))
+    kindelia.Node.run.chain.keys(home, now, c, whole, data, keys, rest)
+
+# the file read from its first byte, with a turn for each 8 bytes and one,
+# onto the chain of no block of the first Book;
+def Laws.load.start(
+  +home: tx.Net, +path: String, now: word.U64, +full: Nat, file: File
+) -> IO(chain.Chain):
+  turns = Nat.add(1n, Nat.div(full, 8n))
+  c = chain.Chain.init(vm.Vm.init())
+  do IO<chain.Chain>:
+    l : kindelia.Laid() <-
+      kindelia.Node.run.chain.next(turns, home, now, c, 0n, file)
+    kindelia.Node.run.chain.laid(home, path, full, l)
+
+# the file closed, once read;
+def Laws.load.laid(
+  +path: String, +full: Nat, file: File, r: chain.Chain & Nat
+) -> IO(chain.Chain):
+  do IO<chain.Chain>:
+    File.close(file)
+    kindelia.Node.run.chain.done(path, full, r)
+
+# and the file cut where the reading ended, with a word.
+def Laws.load.done(+path: String, +full: Nat, c: chain.Chain, +whole: Nat) ->
+  IO(chain.Chain):
+  do IO<chain.Chain>:
+    said : Bool <- kindelia.Node.run.chain.cut(path, Nat.sub(full, whole))
+    ok : Bool <-
+      kindelia.Node.run.chain.short(path, whole, Nat.is_lt(whole, full))
+    kindelia.Node.run.chain.end(c, path, ok)
+
+# What the reading of the chain's file does to the chain: every arm of
+# kindelia.bend's reading that holds the chain, said. The chain starts as
+# the chain of no block (`start`, `none`: Chain.init). A record whose
+# length, block or keys the file cuts short, or the turns' end, ends the
+# reading with the chain as it is (`out`, `cut`, `short`, `lost`); else
+# the chain goes on unchanged to the next question (`next`, `sized`,
+# `some`). A record whole is laid at the file's end and its block taken,
+# as the file's own and wanted (`whole`: Chain.lay, then Chain.take); if
+# the chain took it, the end goes past the record and the reading goes on
+# (`took`: Chain.past); any other answer ends the reading with the chain
+# that the take left (`ends`). Once read, the state stands after the best
+# valid block (`laid`: Chain.load.lead), and that chain is the one given
+# back (`done`, `kept`). These are the steps Lay, Take, Past and Lead of
+# Chain.made, on the chain of no block. Else the reading could change the
+# chain between them: move the file's end back before the lead, and the
+# next block taken would be laid over an older one's keys. Not said here:
+# what the file answers (File.*, read, many: the machine's); that the
+# chain read is the one given to Node.init (Node.run.start, read); that a
+# record's keys are the ones its Txs' signatures open to (the take with
+# `file` reads them from the file: trusted).
+law load_steps:
+  for +home: tx.Net
+  for +now: word.U64
+  for +path: String
+  for +c: chain.Chain
+  for +whole: Nat
+  for +full: Nat
+  for +turns: Nat
+  for +size: Nat
+  for +data: bytes.Bytes
+  for +keys: bytes.Bytes
+  for +long: bytes.Bytes
+  for +bytes: U32
+  for why: U32 & String
+  for file: File
+  for rest: chain.Chain -> Nat -> File -> IO(kindelia.Laid())
+  -L: Type = kindelia.Laid()
+  -C: Type = chain.Chain
+  -B: Type = Maybe<&2, bytes.Bytes>
+  -stop: IO(L) = IO.pure(L, (file, c, whole))
+  -none: C = chain.Chain.init(vm.Vm.init())
+  -n: word.U64 = word.U64.from_bytes(bytes.Bytes.vec(8n, long))
+  -both: Nat = Nat.add(bytes.Bytes.size(data), bytes.Bytes.size(keys))
+  -taken: C & chain.Took = chain.Chain.take(
+    home, chain.Chain.lay(c, data, keys), data, True{}, now, False{}
+  )
+  -past: Nat = Nat.add(whole, Nat.add(8n, size))
+  -led: C & Nat = chain.Chain.load.lead(home, (c, whole))
+  -ends: chain.Took -> Type = t => {
+    kindelia.Node.run.chain.took(whole, size, file, (c, t), rest) == stop
+    : IO(L)
+  }
+  -out: Type = {
+    kindelia.Node.run.chain.next(0n, home, now, c, whole, file) == stop
+    : IO(L)
+  }
+  -next: Type = {
+    kindelia.Node.run.chain.next(1n+turns, home, now, c, whole, file)
+    == Laws.load.next(turns, home, now, c, whole, file) : IO(L)
+  }
+  -cut: Type = {
+    kindelia.Node.run.chain.size(
+      home, now, c, whole, (file, {None{} : B}), rest
+    ) == stop : IO(L)
+  }
+  -sized: Type = {
+    kindelia.Node.run.chain.size(
+      home, now, c, whole, (file, {Some{long} : B}), rest
+    ) == Laws.load.size(home, now, c, whole, file, n, rest) : IO(L)
+  }
+  -short: Type = {
+    kindelia.Node.run.chain.data(
+      home, now, c, whole, (file, {None{} : B}), rest
+    ) == stop : IO(L)
+  }
+  -some: Type = {
+    kindelia.Node.run.chain.data(
+      home, now, c, whole, (file, {Some{data} : B}), rest
+    ) == Laws.load.data(home, now, c, whole, file, data, rest) : IO(L)
+  }
+  -lost: Type = {
+    kindelia.Node.run.chain.keys(
+      home, now, c, whole, data, (file, {None{} : B}), rest
+    ) == stop : IO(L)
+  }
+  -whole_: Type = {
+    kindelia.Node.run.chain.keys(
+      home, now, c, whole, data, (file, {Some{keys} : B}), rest
+    ) == kindelia.Node.run.chain.took(whole, both, file, taken, rest)
+    : IO(L)
+  }
+  -took: Type = {
+    kindelia.Node.run.chain.took(whole, size, file, (c, chain.Took{}), rest)
+    == rest(chain.Chain.past(c, size))(past)(file) : IO(L)
+  }
+  -start: Type = {
+    kindelia.Node.run.chain.sized(home, path, now, (file, Done{bytes}))
+    == Laws.load.start(home, path, now, U32.to_nat(bytes), file) : IO(C)
+  }
+  -first: Type = {
+    kindelia.Node.run.chain.open(home, path, now, Fail{why})
+    == kindelia.Node.run.chain.done(
+      path, 0n, chain.Chain.load.lead(home, (none, 0n))
+    ) : IO(C)
+  }
+  -laid: Type = {
+    kindelia.Node.run.chain.laid(home, path, full, (file, c, whole))
+    == Laws.load.laid(path, full, file, led) : IO(C)
+  }
+  -done: Type = {
+    kindelia.Node.run.chain.done(path, full, (c, whole))
+    == Laws.load.done(path, full, c, whole) : IO(C)
+  }
+  -kept: Type = {
+    kindelia.Node.run.chain.end(c, path, True{}) == IO.pure(C, c) : IO(C)
+  }
+  out & next & cut & sized & short & some & lost & whole_ & took &
+  ends(chain.Have{}) & ends(chain.Lone{}) & ends(chain.Pass{}) &
+  ends(chain.Soon{}) & ends(chain.Void{}) &
+  start & first & laid & done & kept
 
 # Net
 # ---

@@ -18,6 +18,7 @@ import ./exec.bend as exec
 import ./chain.bend as chain
 import ./net.bend as net
 import ./node.bend as node
+import ./kindelia.bend as kindelia
 import ./LAWS.bend as laws
 
 # Equal
@@ -86679,6 +86680,32 @@ def Tx.shown.pays() -> Tx.shown.Pays(
     ),
     Tx.shown.root()
   )(Tx.shown.reached())(Tx.shown.is_done())
+
+# A turn of the file's reading is the law's own. By the two shapes of the
+# turns left: the kernel runs the turn after it only on a shape.
+def Load.next_is(
+  turns: Nat, -home: tx.Net, -now: word.U64, -c: chain.Chain, -whole: Nat,
+  -file: File
+) -> {
+  kindelia.Node.run.chain.next(1n+turns, home, now, c, whole, file)
+  == laws.Laws.load.next(turns, home, now, c, whole, file)
+  : IO(kindelia.Laid())
+}:
+  match turns:
+    case 0n:
+      {==}
+    case 1n+left:
+      {==}
+
+# load_steps: each arm of the file's reading, run, is the law's own.
+def laws.load_steps(
+  home, now, path, c, whole, full, turns, size, data, keys, long, bytes, why,
+  file, rest
+):
+  ({==}, (Load.next_is(turns, home, now, c, whole, file), ({==}, ({==}, ({==},
+    ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==},
+    ({==}, ({==}, ({==}, {==}
+  ))))))))))))))))))
 
 # walk_grows: a head put on a walk. With the peer opened, each of the five
 # is read off the peer that the put builds.
