@@ -30524,6 +30524,73 @@ def Node.fill_places(
         )
       )
 
+# Nothing added to a U64 is the U64.
+def U64.zero_add(+x: word.U64) -> {
+  word.U64.add(word.U64.zero(), x) == x : word.U64
+}:
+  -W = word.U64
+  +zero = word.U64.zero()
+  Equal.trans(
+    W,
+    word.U64.add(zero, x),
+    word.U64.add(x, zero),
+    x,
+    U64.add_comm(zero, x),
+    U64.add_zero(x)
+  )
+
+# The unit of one Tx that may bid and fits is picked for a block with
+# nothing in it: the unit of a Tx after none is of one Tx (`many` is
+# False: what failed units left is not read), its `out` is the mark's
+# second bit, and nothing more than the Tx's work and size is weighed
+# against a block's; with no unit picked before, any unit that fits
+# pays more.
+def laws.pack_picks(w, lost):
+  match w:
+    case node.Pend{+t, key, used, +late, told}:
+      -B = Maybe<&2, node.Bid>
+      -W = word.U64
+      +zero = word.U64.zero()
+      +load = tx.Tx.work(t)
+      +room = node.Tx.size(t)
+      -unit = {
+        o => node.Bid{
+          node.Tx.from(t), tx.Tx.hash(t), tx.Tx.fees(t), load, room, False{},
+          o, late
+        } : Bool -> node.Bid
+      }
+      -G = {
+        o => a => b => {
+          node.Node.pack.pick(unit(o), a, b, lost, None{}) == Some{unit(o)}
+          : B
+        } : Bool -> W -> W -> Type
+      }
+      -one = unit(False{})
+      -top = block.BLOCK_WORK()
+      -cap = block.BLOCK_SIZE()
+      -H = {
+        p => q => {
+          Bool.pick(B, (p && q && True{}) && True{}, Some{one}, None{})
+          == Some{one}
+          : B
+        } : Bool -> Bool -> Type
+      }
+      bids => light => short =>
+        -out = U32.is_eq((late .&. 2 : U32), 2)
+        -much = word.U64.add(zero, load)
+        -over = word.U64.add(zero, room)
+        -l = word.U64.is_le(load, top)
+        -s = word.U64.is_le(room, cap)
+        back = U64.zero_add(room)
+        %Equal.sym(Bool, out, False{}, bids) : G(_, zero, zero)
+        %Equal.sym(W, much, load, U64.zero_add(load)) : H(
+          word.U64.is_le(_, top), word.U64.is_le(over, cap)
+        )
+        %Equal.sym(W, over, room, back) : H(l, word.U64.is_le(_, cap))
+        %Equal.sym(Bool, l, True{}, light) : H(_, s)
+        %Equal.sym(Bool, s, True{}, short) : H(True{}, _)
+        {==}
+
 # So of the tick of a node that finds the block marked: the tick is that
 # fill, on the chain stood at the best block.
 def laws.tick_places(n, w, mine, land):

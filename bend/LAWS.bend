@@ -3474,6 +3474,45 @@ def Laws.places(pool: List<&2, node.Pend>) -> List<&2, node.Pend>:
     case +w <> pool:
       Laws.place(w, node.Pend.used(w)) <> Laws.places(pool)
 
+# A Tx that waits alone, may bid and fits is picked for a block with
+# nothing in it. The unit of a Tx that bids after no other of its
+# account (Bid.next of it and of no unit before: a unit of one Tx): if
+# its late mark does not put it out (`bids`: the mark's second bit is
+# clear: it did not fail alone in a block), its work is no more than a
+# block's (`light`) and its size no more than a block's (`short`), then
+# Node.pack.pick, for a block with no work and no size in it yet and no
+# unit picked before, picks that unit, whatever failed units left of a
+# block's share (`lost`). Else a miner whose picker never picks would
+# pass every law before this one and build blocks of no Tx for ever: no
+# Tx given to it would be in a block. Not said here: a unit of more than
+# one Tx (it is picked only if its share fits what failed units of many
+# left, `spare` in Node.pack.pick: under no law); which of two units is
+# picked (Node.pack.more: the one that pays more for its share); a block
+# with a Tx in it already; that the pool's walk gives the picker this
+# unit (Node.pack.best, Bids.of), and that the unit picked is built and
+# lands. Nor that the Tx of tick_places may bid: its mark is the low bit
+# of the mark it had (`late .&. 1`), and that such a mark has its second
+# bit clear is a fact of `.&.` on a U32 not known, which is not proved:
+# so `picks` stays a premise of tick_places, and this law gives it from
+# `bids`, `light` and `short`.
+law pack_picks:
+  for +w: node.Pend
+  for +lost: word.U128
+  -t: tx.Tx = node.Pend.tx(w)
+  -late: U32 = node.Pend.late(w)
+  -u: node.Bid = node.Bid.next(w, None{})
+  -zero: word.U64 = word.U64.zero()
+  -work: word.U64 = block.BLOCK_WORK()
+  -size: word.U64 = block.BLOCK_SIZE()
+  -bids: Type = {U32.is_eq((late .&. 2 : U32), 2) == False{} : Bool}
+  -light: Type = {word.U64.is_le(tx.Tx.work(t), work) == True{} : Bool}
+  -short: Type = {word.U64.is_le(node.Tx.size(t), size) == True{} : Bool}
+  -picked: Type = {
+    node.Node.pack.pick(u, zero, zero, lost, None{}) == Some{u}
+    : Maybe<&2, node.Bid>
+  }
+  (bids -> light -> short -> picked)
+
 # A Tx that waits alone is in the block that a tick builds again, at the
 # first place. Of a node that mines, after the tick's first three lines
 # (it says its best block, says hello, tries the blocks held), whose
