@@ -29950,6 +29950,419 @@ def laws.tick_fills(n):
     e => Node.job_unmarked(m)(Equal.sym(Bool, False{}, stale, e))
   )
 
+# A Tx that waits alone has the first place after a tick
+# --------------------------------------------------------
+
+# A node whose block counts one Tx and whose pool is that Tx, placed
+# first.
+def Node.Placed(+n: node.Node, +w: node.Pend) -> Type:
+  -pool: Pool() = node.Node.get.pool(n)
+  -count: Type = {node.Draft.txns(node.Node.get.draft(n)) == 1 : U32}
+  -place: Type = {laws.Laws.places(pool) == [laws.Laws.place(w, 1)] : Pool()}
+  (count & place)
+
+# The unit of one Tx with no place, of a pool that is that Tx alone, is
+# that Tx.
+def Bid.txs.own(+t: tx.Tx, -key: hash.Hash, -l: U32, -told: word.U64) -> {
+  node.Bid.txs([node.Pend{t, key, 0, l, told}], node.Tx.from(t), tx.Tx.hash(t))
+  == [node.Pend{t, key, 0, l, told}]
+  : Pool()
+}:
+  -w = {node.Pend{t, key, 0, l, told} : node.Pend}
+  +from = node.Tx.from(t)
+  +last = tx.Tx.hash(t)
+  -rest = {
+    s => word.Bool.if(
+      Pool(), s, x => Nil{}, x => node.Bid.txs(Nil{}, from, last)
+    )
+    : Bool -> Pool()
+  }
+  -ends = hash.Hash.same(last, last)
+  Equal.move(
+    Bool,
+    s => {Bool.pick(Pool(), s, w <> rest(ends), rest(ends)) == [w] : Pool()},
+    True{},
+    hash.Hash.same(from, from),
+    Hash.same.self(from),
+    Equal.move(
+      Bool,
+      s => {w <> rest(s) == [w] : Pool()},
+      True{},
+      ends,
+      Hash.same.self(last),
+      {==}
+    )
+  )
+
+# And when that unit lands in a block with no Tx, the pool is that Tx
+# with the place 1.
+def Pool.land.own(+t: tx.Tx, -key: hash.Hash, -l: U32, -told: word.U64) -> {
+  node.Pool.land(
+    [node.Pend{t, key, 0, l, told}],
+    node.Tx.from(t),
+    tx.Tx.hash(t),
+    0,
+    True{}
+  ) == [node.Pend{t, key, 1, l, told}]
+  : Pool()
+}:
+  -w = {node.Pend{t, key, 0, l, told} : node.Pend}
+  -v = {node.Pend{t, key, 1, l, told} : node.Pend}
+  +from = node.Tx.from(t)
+  Equal.move(
+    Bool,
+    s => {[Bool.pick(node.Pend, s, v, w)] == [v] : Pool()},
+    True{},
+    hash.Hash.same(from, from),
+    Hash.same.self(from),
+    {==}
+  )
+
+# A Tx with the place 1 has it whether its late mark falls or not.
+def Pend.fell_placed(
+  f: Bool, -t: tx.Tx, -key: hash.Hash, -l: U32, -told: word.U64
+) -> {
+  laws.Laws.places(
+    [
+      Bool.pick(
+        node.Pend,
+        f,
+        node.Pend{t, key, 1, (l .&. 1 : U32), told},
+        node.Pend{t, key, 1, l, told}
+      )
+    ]
+  ) == [node.Pend{t, key, 1, 0, word.U64.zero()}]
+  : Pool()
+}:
+  match f:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+# The node that a fill gives when its pool was one Tx that is kept,
+# picked and landed on the chain c: the block starts again and counts
+# that Tx, which has the place 1; the chain is built on the state that
+# the Tx gave; and the block is handed to the miners.
+def Node.placing(
+  +m: node.Node, +c: chain.Chain, +w: node.Pend, land: exec.Land
+) -> node.Node:
+  match land:
+    case exec.Land{book, root, why, left}:
+      +w = node.Pend.mark(
+        node.Pend.use(w, 0), (node.Pend.late(w) .&. 1 : U32)
+      )
+      +d = node.Draft.adds([w], node.Draft.none(node.Node.get.draft(m)))
+      pool = node.Pool.fall([node.Pend.use(w, 1)])
+      +m = node.Node.set.chain(m, chain.Chain.built(c, book, root))
+      +m = node.Node.set.pool(node.Node.set.draft(m, d), pool)
+      node.Node.job(node.Node.set.why(m, ""))
+
+# That node counts one Tx and has it placed first, mining or not.
+def Node.placing_placed(
+  m: node.Node, -c: chain.Chain, w: node.Pend, land: exec.Land
+) -> Node.Placed(Node.placing(m, c, w, land), w):
+  match m w land:
+    case node.Node{_, _, _, _, _, Some{a}, node.Draft{b, wk, sz, x, st}, _, _,
+      _, _, _} node.Pend{t, key, used, late, told} exec.Land{bk, rt, y, lf}:
+      +l = {(late .&. 1 : U32) : U32}
+      ({==}, Pend.fell_placed(U32.is_eq((l .&. 2 : U32), 2), t, key, l, told))
+    case node.Node{_, _, _, _, _, None{}, node.Draft{b, wk, sz, x, st}, _, _,
+      _, _, _} node.Pend{t, key, used, late, told} exec.Land{bk, rt, y, lf}:
+      +l = {(late .&. 1 : U32) : U32}
+      ({==}, Pend.fell_placed(U32.is_eq((l .&. 2 : U32), 2), t, key, l, told))
+
+# What tick_places asks of a node m that stands on the chain `stood`,
+# before R.
+def Node.Places(
+  +m: node.Node,
+  +w: node.Pend,
+  +mine: hash.Hash,
+  +land: exec.Land,
+  +was: U32,
+  +stood: chain.Chain,
+  R: Type
+) -> Type:
+  -N: Type = node.Node
+  -home: tx.Net = node.Node.get.home(m)
+  -turns: Nat = U32.to_nat(chain.Chain.size(stood))
+  -late: U32 = (node.Pend.late(w) .&. 1 : U32)
+  -x: node.Pend = node.Pend.mark(node.Pend.use(w, 0), late)
+  -kept: N = node.Node.set.pool(node.Node.set.chain(m, stood), Nil{})
+  -u: node.Bid = node.Bid.next(x, None{})
+  -zero: word.U64 = word.U64.zero()
+  -none: word.U128 = word.U128.wide(zero, 0n)
+  -high: word.U64 = node.Node.height(kept)
+  -book: vm.Vm = chain.Chain.book(stood)
+  -first: exec.Land = exec.Land{book, chain.Chain.state(stood), "", 0n}
+  -L: Type = Result<&2, &2, hash.Hash, exec.Land>
+  -mines: Type = {node.Node.get.mine(m) == Some{mine} : Maybe<&2, hash.Hash>}
+  -one: Type = {node.Node.get.pool(m) == [w] : Pool()}
+  -stays: Type = {
+    node.Node.fill.left(turns, stood, was, Nil{}) == Nil{} : List<&2, U32>
+  }
+  -takes: Type = {node.Pool.takes(kept, x, node.POOL_SIZE()) == None{} : Why()}
+  -picks: Type = {
+    node.Node.pack.pick(u, zero, zero, none, None{}) == Some{u}
+    : Maybe<&2, node.Bid>
+  }
+  -lands: Type = {node.Bid.land([x], home, high, first) == Done{land} : L}
+  (mines -> one -> stays -> takes -> picks -> lands -> R)
+
+# Under them, the fill of m on that chain is Node.placing: no block goes
+# back to the pool; the one Tx is kept; the pack's first turn finds its
+# unit (Node.pack.best is Node.pack.pick of it), which is the Tx
+# (Bid.txs.own), lands it, gives it the place 1 (Pool.land.own) and
+# counts it; the next turn finds no unit, whether the late mark fell or
+# not, and the pack ends.
+def Node.fill_places(
+  p: chain.Chain & Bool,
+  m: node.Node,
+  w: node.Pend,
+  land: exec.Land,
+  -mine: hash.Hash,
+  -was: U32
+) -> Node.Places(
+  m,
+  w,
+  mine,
+  land,
+  was,
+  Pair.fst(chain.Chain, Bool, p),
+  {
+    node.Node.fill.go(m, was, p)
+    == Node.placing(m, Pair.fst(chain.Chain, Bool, p), w, land)
+    : node.Node
+  }
+):
+  match p m w land:
+    case (c, ok) node.Node{c0, net, pool, held, next, mn, node.Draft{b, wk, sz,
+      x, st}, job, why, home, now, todo} node.Pend{+t, key, used, late,
+      told} exec.Land{bk, rt, y, lf}:
+      -N = node.Node
+      -H = Maybe<&2, hash.Hash>
+      -B = Maybe<&2, node.Bid>
+      -L = Result<&2, &2, hash.Hash, exec.Land>
+      +l = {(late .&. 1 : U32) : U32}
+      -d = {node.Draft{b, wk, sz, x, st} : node.Draft}
+      -w0 = {node.Pend{t, key, 0, l, told} : node.Pend}
+      -w1 = {node.Pend{t, key, 1, l, told} : node.Pend}
+      -w2 = {node.Pend{t, key, 1, (l .&. 1 : U32), told} : node.Pend}
+      -d0 = node.Draft.none(d)
+      -d1 = node.Draft.adds([w0], d0)
+      -some = {Some{mine} : H}
+      -old = {
+        q => s =>
+          node.Node{c0, net, q, held, next, s, d, job, why, home, now, todo}
+        : Pool() -> H -> N
+      }
+      -on = {
+        q =>
+          node.Node{c, net, q, held, next, some, d, job, why, home, now, todo}
+        : Pool() -> N
+      }
+      -n4 = {
+        node.Node{c, net, [w0], held, next, some, d0, job, why, home, now, todo}
+        : N
+      }
+      -cb = chain.Chain.built(c, bk, rt)
+      -nb = {
+        q =>
+          node.Node{cb, net, q, held, next, some, d1, job, y, home, now, todo}
+        : Pool() -> N
+      }
+      -from = node.Tx.from(t)
+      -last = tx.Tx.hash(t)
+      -u = node.Bid.next(w0, None{})
+      -zero = word.U64.zero()
+      -none = word.U128.wide(zero, 0n)
+      -rest = {a => o => node.Node.pack.go(3n, a, o) : N -> word.U128 -> N}
+      -first = {
+        exec.Land{chain.Chain.book(c), chain.Chain.state(c), "", 0n}
+        : exec.Land
+      }
+      -high = node.Node.height(n4)
+      -wv = {node.Pend{t, key, used, late, told} : node.Pend}
+      -lv = {exec.Land{bk, rt, y, lf} : exec.Land}
+      -to = {a => Node.placing(a, c, wv, lv) : N -> N}
+      -end = {a => node.Node.job(node.Node.set.why(a, "")) : N -> N}
+      -res = to(old([wv])(some))
+      -go = {a => node.Node.fill.go(a, was, (c, ok)) : N -> N}
+      -left = node.Node.fill.left(
+        U32.to_nat(chain.Chain.size(c)), c, was, Nil{}
+      )
+      -back = {
+        q => node.Node.fill.back(q, on([wv]), 0n) : List<&2, U32> -> N
+      }
+      -fall = {
+        f => {[Bool.pick(node.Pend, f, w2, w1)] : Pool()} : Bool -> Pool()
+      }
+      mines => one => stays => takes => picks => lands => Equal.move(
+        H,
+        s => {go(old(pool)(s)) == to(old(pool)(s)) : N},
+        some,
+        mn,
+        Equal.sym(H, mn, some, mines),
+        Equal.move(
+          Pool(),
+          q => {go(old(q)(some)) == to(old(q)(some)) : N},
+          [wv],
+          pool,
+          Equal.sym(Pool(), pool, [wv], one),
+          Equal.move(
+            List<&2, U32>,
+            q => {
+              node.Node.fill.end(
+                node.Node.fill.keep(
+                  node.Node.get.pool(back(q)),
+                  node.Node.set.pool(back(q), Nil{})
+                )
+              ) == res
+              : N
+            },
+            Nil{},
+            left,
+            Equal.sym(List<&2, U32>, left, Nil{}, stays),
+            Equal.move(
+              Why(),
+              q => {
+                node.Node.fill.end(
+                  node.Node.fill.keep(
+                    Nil{}, node.Node.fill.kept(on(Nil{}), w0, q)
+                  )
+                ) == res
+                : N
+              },
+              None{},
+              node.Pool.takes(on(Nil{}), w0, node.POOL_SIZE()),
+              Equal.sym(
+                Why(),
+                node.Pool.takes(on(Nil{}), w0, node.POOL_SIZE()),
+                None{},
+                takes
+              ),
+              Equal.move(
+                B,
+                q => {end(node.Node.pack.put(n4, none, rest, q)) == res : N},
+                Some{u},
+                node.Node.pack.pick(u, zero, zero, none, None{}),
+                Equal.sym(
+                  B,
+                  node.Node.pack.pick(u, zero, zero, none, None{}),
+                  Some{u},
+                  picks
+                ),
+                Equal.move(
+                  Pool(),
+                  q => {
+                    end(
+                      node.Node.pack.took(
+                        n4,
+                        u,
+                        none,
+                        rest,
+                        q,
+                        node.Bid.land(q, home, high, first)
+                      )
+                    ) == res
+                    : N
+                  },
+                  [w0],
+                  node.Bid.txs([w0], from, last),
+                  Equal.sym(
+                    Pool(),
+                    node.Bid.txs([w0], from, last),
+                    [w0],
+                    Bid.txs.own(t, key, l, told)
+                  ),
+                  Equal.move(
+                    L,
+                    q => {
+                      end(node.Node.pack.took(n4, u, none, rest, [w0], q))
+                      == res
+                      : N
+                    },
+                    Done{lv},
+                    node.Bid.land([w0], home, high, first),
+                    Equal.sym(
+                      L,
+                      node.Bid.land([w0], home, high, first),
+                      Done{lv},
+                      lands
+                    ),
+                    Equal.move(
+                      Pool(),
+                      q => {
+                        end(node.Node.pack.go(3n, nb(node.Pool.fall(q)), none))
+                        == res
+                        : N
+                      },
+                      [w1],
+                      node.Pool.land([w0], from, last, 0, True{}),
+                      Equal.sym(
+                        Pool(),
+                        node.Pool.land([w0], from, last, 0, True{}),
+                        [w1],
+                        Pool.land.own(t, key, l, told)
+                      ),
+                      Bool.case(
+                        U32.is_eq((l .&. 2 : U32), 2),
+                        f => {
+                          end(node.Node.pack.go(3n, nb(fall(f)), none))
+                          == end(nb(fall(f)))
+                          : N
+                        },
+                        e => {==},
+                        e => {==}
+                      )
+                    )
+                  )
+                )
+              )
+            )
+          )
+        )
+      )
+
+# So of the tick of a node that finds the block marked: the tick is that
+# fill, on the chain stood at the best block.
+def laws.tick_places(n, w, mine, land):
+  +a = node.Node.tick.tell(n, chain.Chain.tip(node.Node.get.chain(n)))
+  +b = node.Node.tick.hello(node.Net.peers(node.Node.get.net(a)), a)
+  +m = node.Node.held(node.Node.tick.seek(b))
+  +c = node.Node.get.chain(m)
+  +home = node.Node.get.home(m)
+  +best = chain.Chain.tip(c)
+  -N = node.Node
+  -stood = Pair.fst(chain.Chain, Bool, chain.Chain.stand(home, c, best))
+  -stale = node.Draft.stale(node.Node.get.draft(m))
+  -to = Node.placing(m, stood, w, land)
+  mines => marked => one => stays => takes => picks => lands => Equal.move(
+    Bool,
+    s => Node.Placed(
+      word.Bool.if(N, s, u => node.Node.fill(m, best), u => node.Node.job(m)),
+      w
+    ),
+    True{},
+    stale,
+    Equal.sym(Bool, stale, True{}, marked),
+    Equal.move(
+      N,
+      x => Node.Placed(x, w),
+      to,
+      node.Node.fill(m, best),
+      Equal.sym(
+        N,
+        node.Node.fill(m, best),
+        to,
+        Node.fill_places(
+          chain.Chain.stand(home, c, best), m, w, land, mine, best
+        )(mines)(one)(stays)(takes)(picks)(lands)
+      ),
+      Node.placing_placed(m, stood, w, land)
+    )
+  )
+
 # The name of a Tx read
 # ---------------------
 

@@ -1959,6 +1959,83 @@ law tick_fills:
   -d: node.Draft = node.Node.get.draft(node.Node.tick(n))
   {node.Draft.stale(d) == False{} : Bool}
 
+# A Tx that waits, with its key and a place in the block being built:
+# less its late mark and the time it was last told.
+def Laws.place(+w: node.Pend, place: U32) -> node.Pend:
+  +zero = word.U64.zero()
+  node.Pend{node.Pend.tx(w), node.Pend.key(w), place, 0, zero}
+
+# The Txs of a pool, each with its key and its place.
+def Laws.places(pool: List<&2, node.Pend>) -> List<&2, node.Pend>:
+  match pool:
+    case Nil{}:
+      Nil{}
+    case +w <> pool:
+      Laws.place(w, node.Pend.used(w)) <> Laws.places(pool)
+
+# A Tx that waits alone is in the block that a tick builds again, at the
+# first place. Of a node that mines, after the tick's first three lines
+# (it says its best block, says hello, tries the blocks held), whose
+# block being built is marked as old and whose pool is one Tx: if no
+# block left the best line (`stays`), the pool still takes the Tx on the
+# chain that the tick stands on (`takes`), the Tx's unit, alone, is
+# picked for a block with nothing in it (`picks`), and the Tx lands on
+# that chain's state (`lands`), then after Node.tick the block being
+# built counts one Tx, and the pool is that Tx alone, with the place 1.
+# The four are premises, under no law: that the stand keeps the best
+# block and that it leads (then Node.fill.left has no block), when the
+# picker picks a unit (its room, its pay, its marks), and that a Tx
+# lands are not said here. Nor are: a pool of more than one Tx; the Tx's
+# late mark after; a node that does not mine; the chain and the state
+# after; the bytes handed to the miners (Node.job's block).
+law tick_places:
+  for +n: node.Node
+  for +w: node.Pend
+  for +mine: hash.Hash
+  for +land: exec.Land
+  -N: Type = node.Node
+  -C: Type = chain.Chain
+  -a: N = node.Node.tick.tell(n, chain.Chain.tip(node.Node.get.chain(n)))
+  -b: N = node.Node.tick.hello(node.Net.peers(node.Node.get.net(a)), a)
+  -m: N = node.Node.held(node.Node.tick.seek(b))
+  -c: C = node.Node.get.chain(m)
+  -home: tx.Net = node.Node.get.home(m)
+  -best: U32 = chain.Chain.tip(c)
+  -stood: C = Pair.fst(C, Bool, chain.Chain.stand(home, c, best))
+  -turns: Nat = U32.to_nat(chain.Chain.size(stood))
+  -late: U32 = (node.Pend.late(w) .&. 1 : U32)
+  -x: node.Pend = node.Pend.mark(node.Pend.use(w, 0), late)
+  -kept: N = node.Node.set.pool(node.Node.set.chain(m, stood), Nil{})
+  -u: node.Bid = node.Bid.next(x, None{})
+  -zero: word.U64 = word.U64.zero()
+  -none: word.U128 = word.U128.wide(zero, 0n)
+  -high: word.U64 = node.Node.height(kept)
+  -book: vm.Vm = chain.Chain.book(stood)
+  -first: exec.Land = exec.Land{book, chain.Chain.state(stood), "", 0n}
+  -L: Type = Result<&2, &2, hash.Hash, exec.Land>
+  -after: N = node.Node.tick(n)
+  -T: Type = List<&2, node.Pend>
+  -mines: Type = {node.Node.get.mine(m) == Some{mine} : Maybe<&2, hash.Hash>}
+  -marked: Type = {node.Draft.stale(node.Node.get.draft(m)) == True{} : Bool}
+  -one: Type = {node.Node.get.pool(m) == [w] : T}
+  -stays: Type = {
+    node.Node.fill.left(turns, stood, best, Nil{}) == Nil{} : List<&2, U32>
+  }
+  -takes: Type = {
+    node.Pool.takes(kept, x, node.POOL_SIZE()) == None{} : Maybe<&2, String>
+  }
+  -picks: Type = {
+    node.Node.pack.pick(u, zero, zero, none, None{}) == Some{u}
+    : Maybe<&2, node.Bid>
+  }
+  -lands: Type = {node.Bid.land([x], home, high, first) == Done{land} : L}
+  -count: Type = {node.Draft.txns(node.Node.get.draft(after)) == 1 : U32}
+  -place: Type = {
+    Laws.places(node.Node.get.pool(after)) == [Laws.place(w, 1)] : T
+  }
+  (mines -> marked -> one -> stays -> takes -> picks -> lands ->
+    (count & place))
+
 # A head put on a peer's walk leaves the walk with that head's hash at its
 # end, a head more, a block more, the head's time, and the head's work
 # more. The next head is checked against the walk's height and last time:
