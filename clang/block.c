@@ -69,7 +69,7 @@ typedef unsigned __int128 u128;
 // ---------
 
 // A block's Txs may ask for this much work and this many bytes, in all.
-#define BLOCK_WORK ((u64)1 << 28)
+#define BLOCK_WORK ((u64)1 << 26)
 #define BLOCK_SIZE ((u64)1 << 14)
 
 // The bytes of a block with no Tx, and of a head.

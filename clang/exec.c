@@ -69,7 +69,7 @@ typedef struct {
   Call* calls;
   u32   depth;
   u32   room;
-  u8*   entry;
+  u32*  entry;
   char  why[160];
 } Exec;
 
@@ -121,16 +121,16 @@ static u32 exec_pay(Exec* e, u64 work) {
 
 // Where the code of the Book's entry n starts, its file reached with the
 // work left: NULL if that ends (WHY).
-static u8* exec_code(Exec* e, u64 n) {
+static u32* exec_code(Exec* e, u64 n) {
   FUEL = e->work;
-  u8* code = def_code(n);
+  u32* code = def_code(n);
   e->work = FUEL;
   return code;
 }
 
 // Runs the code at `code` (NULL: not reached) on arg, with the work left:
 // its value in *out.
-static u32 exec_run(Exec* e, u8* code, Val arg, Val* out) {
+static u32 exec_run(Exec* e, u32* code, Val arg, Val* out) {
   FUEL = e->work;
   u32 ok = code && fun_call(code, arg, out);
   e->work = FUEL;
@@ -144,7 +144,7 @@ static u32 exec_call(Exec* e, Call* c, Val stat, u64 coin, Val argm, Val* io) {
     return 0;
   }
   OWED = 0;
-  u8*  code = c == e->calls ? e->entry : exec_code(e, c->main);
+  u32* code = c == e->calls ? e->entry : exec_code(e, c->main);
   Val  arg  = hash_val(c->from);
   arg = val_pair(arg, val_pair(coin, val_pair(e->height, argm)));
   if (!exec_run(e, code, val_pair(stat, arg), io)) {
@@ -359,7 +359,7 @@ static u32 tx_apply(Val* root, const Tx* tx, Hash kept, u64 height,
   Entry from  = state_get(*root, tx->from);
   Mark  mark  = book_mark();
   u64   room  = tx->size < tx_bytes(tx) ? 0 : (tx->size - tx_bytes(tx)) / 16;
-  u8*   entry = NULL;
+  u32*  entry = NULL;
   Def   last  = {0};
   u32   stat  = 0;
   Val   io;

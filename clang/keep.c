@@ -109,7 +109,7 @@ static Val val_pair(Val a, Val b) {
 // v, of type t, under one more sign: side 0 is "-", 1 is "+". A number
 // goes in a cell, and a full chain is boxed.
 static Val val_sign(Val v, u32 t, u32 side) {
-  v = TYPES[t].tag == U64 ? val_pair(v, 0) : v & FULL ? hand_box(v) : v;
+  v = TYPES[t].tag == U64 ? val_pair(v, 0) : val_room(v, 1) ? v : hand_box(v);
   return val_wrap(v, 1, side);
 }
 
@@ -121,8 +121,8 @@ static u32 val_side(Val* v, u32 t) {
   Val w    = val_peel(*v);
   u32 tag  = TYPES[side ? TYPES[t].b : TYPES[t].a].tag;
   *v = tag == U64 ? val_read(w)[0]
-       : tag != SUM || (w & ~HIGH) != UNIT ? w
-       : w & ROW2 ? val_rest(w) : val_read(w)[0];
+       : tag != SUM || !val_boxed(w) ? w
+       : val_read(w)[0];
   return side;
 }
 
@@ -174,10 +174,10 @@ static void keep_write(int file, const void* data, u64 size, u64 at) {
 
 // Makes room for the cell at END: the file grows by GROW bytes of zeros
 // ahead of it, so that a full disk is a line here, never a fault in a
-// store. The kept cells end WINDOW cells under the runs' first.
+// store. The kept cells end under the runs' first.
 static void keep_room(void) {
   static u8 zeros[GROW];
-  if (END + 2 * WINDOW + 2 >= HEAP_RUN) {
+  if (END + 2 >= HEAP_RUN) {
     machine_die("out of memory");
   }
   while (8 * END + 16 > KEEP_SIZE) {

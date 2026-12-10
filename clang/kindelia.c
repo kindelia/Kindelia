@@ -657,7 +657,7 @@ static char* wallet_body(Bytes* actn) {
 // Main
 // ----
 
-int main(int argc, char** argv) {
+static int kindelia_run(int argc, char** argv) {
   Args  a    = args_read(argc, argv);
   char* verb = argc > 1 ? argv[1] : "";
   Bytes actn = {0};
@@ -723,4 +723,23 @@ int main(int argc, char** argv) {
   }
   fprintf(stderr, "%s", USAGE);
   return 1;
+}
+
+// The process runs on the stack of NanoBend's loads (stack_main).
+typedef struct {
+  int    argc;
+  char** argv;
+  int    rc;
+} Main;
+
+static void* main_work(void* arg) {
+  Main* m = arg;
+  m->rc   = kindelia_run(m->argc, m->argv);
+  return NULL;
+}
+
+int main(int argc, char** argv) {
+  Main m = {argc, argv, 1};
+  stack_main(main_work, &m);
+  return m.rc;
 }
