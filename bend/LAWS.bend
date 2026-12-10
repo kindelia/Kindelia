@@ -3690,3 +3690,46 @@ law stand_drops:
     chain.Chain.stand(net, chain.Chain.built(c, b1, r1), to)
     == chain.Chain.stand(net, chain.Chain.built(c, b2, r2), to) : T
   }
+
+# One state kept is another, or none: `same` says which.
+def Laws.dims(
+  -new: Maybe<&2, chain.Kept>, -old: Maybe<&2, chain.Kept>
+) -> Data:
+  -K: Data = Maybe<&2, chain.Kept>
+  +Sigma<Bool, same => {new == Bool.pick(K, same, old, None{}) : K}>
+
+# What a link keeps is what another kept, or nothing.
+def Laws.fades(-l: chain.Link, -x: chain.Link) -> Data:
+  Laws.dims(chain.Link.kept(l), chain.Link.kept(x))
+
+# The state that a block keeps is the one that its Txs left. When a block
+# is applied (Chain.apply.end, with what its Txs left), the link at each
+# place keeps, after, the state that it kept before, or none; and the
+# block's own link keeps the Book and the state that the chain then
+# stands on, or none. So a stand, which goes back to a state kept
+# (Chain.back) and applies the blocks after it, never starts from a
+# state that no block's Txs left. Else a client whose block applied kept
+# the state of no block in its link passed every law before this one,
+# with seven lines of its proof changed alike (k1r): after a stand back
+# to that block the node stood on that state. Not said: that the state
+# kept at the block's own place is not dropped at once (it is kept until
+# the chain grows past it: read); the links of Chain.back, Chain.bad and
+# Chain.add's other steps (they keep or drop, by their lemmas: under no
+# law's statement); what the Txs left (tx_signed, apply_signed).
+law apply_keeps:
+  for +c: chain.Chain
+  for +place: U32
+  for +l: chain.Link
+  for +b: block.Block
+  for +d: chain.After
+  for +j: U32
+  -K: Data = Maybe<&2, chain.Kept>
+  -after: chain.Chain = chain.Chain.apply.end(c, place, l, b, d)
+  -own: K = {
+    Some{chain.Kept{chain.Chain.state(after), chain.Chain.book(after)}} : K
+  }
+  -was: K = chain.Link.kept(chain.Chain.link(c, j))
+  Laws.dims(
+    chain.Link.kept(chain.Chain.link(after, j)),
+    Bool.pick(K, U32.is_eq(place, j), own, was)
+  )

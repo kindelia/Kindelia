@@ -89060,3 +89060,435 @@ def laws.stand_drops(net, c, to, b1, r1, b2, r2):
         net, x1, x2, p1, p2, e12, Stand.path_heads(turns, x1, to, Nil{}),
         h => t => Stand.drops_go(net, c, h, t, b1, r1, b2, r2)
       )
+
+# apply_keeps: the `_kin` lemmas of a block applied, said again of the
+# state that a link keeps (Laws.fades: it is the state kept before, or
+# none).
+def Link.fades_is(-a: chain.Link, -b: chain.Link, e: {a == b : chain.Link}) ->
+  laws.Laws.fades(a, b):
+  %e : laws.Laws.fades(a, _)
+  (True{}, {==})
+
+def Dims.trans.go(
+  -a: Maybe<&2, chain.Kept>,
+  -b: Maybe<&2, chain.Kept>,
+  -c: Maybe<&2, chain.Kept>,
+  y: Bool,
+  e: {a == b : Maybe<&2, chain.Kept>},
+  g: {
+    b == Bool.pick(Maybe<&2, chain.Kept>, y, c, None{})
+    : Maybe<&2, chain.Kept>
+  }
+) -> laws.Laws.dims(a, c):
+  -K = Maybe<&2, chain.Kept>
+  (y, Equal.trans(K, a, b, Bool.pick(K, y, c, None{}), e, g))
+
+def Dims.trans.at(
+  -a: Maybe<&2, chain.Kept>,
+  -b: Maybe<&2, chain.Kept>,
+  -c: Maybe<&2, chain.Kept>,
+  x: Bool,
+  e: {
+    a == Bool.pick(Maybe<&2, chain.Kept>, x, b, None{})
+    : Maybe<&2, chain.Kept>
+  },
+  bc: laws.Laws.dims(b, c)
+) -> laws.Laws.dims(a, c):
+  match x:
+    case True{}:
+      (y, g) = bc
+      Dims.trans.go(a, b, c, y, e, g)
+    case False{}:
+      (False{}, e)
+
+def Dims.trans(
+  -a: Maybe<&2, chain.Kept>,
+  -b: Maybe<&2, chain.Kept>,
+  -c: Maybe<&2, chain.Kept>,
+  ab: laws.Laws.dims(a, b),
+  bc: laws.Laws.dims(b, c)
+) -> laws.Laws.dims(a, c):
+  (x, e) = ab
+  Dims.trans.at(a, b, c, x, e, bc)
+
+def Link.fades_trans(
+  -a: chain.Link,
+  -b: chain.Link,
+  -c: chain.Link,
+  ab: laws.Laws.fades(a, b),
+  bc: laws.Laws.fades(b, c)
+) -> laws.Laws.fades(a, c):
+  Dims.trans(
+    chain.Link.kept(a), chain.Link.kept(b), chain.Link.kept(c), ab, bc
+  )
+
+# A block that keeps no state any more, or is held from a height: its
+# link fades from what it was.
+def Link.keep_fades(l: chain.Link, -k: Maybe<&2, chain.Kept>) ->
+  laws.Laws.fades(chain.Link.keep(l, None{}), l):
+  match l:
+    case chain.Link{
+      lies, time, pack, hash, height, spent, since, work, prev, bad, kept
+    }:
+      (False{}, {==})
+
+def Link.hold_fades(l: chain.Link, -from: U32) ->
+  laws.Laws.fades(chain.Link.hold(l, from), l):
+  match l:
+    case chain.Link{
+      lies, time, pack, hash, height, spent, since, work, prev, bad, kept
+    }:
+      (True{}, {==})
+
+# A link set at a place, faded from the one there: each place fades from what
+# it was.
+def Links.fades_same(
+  t: word.Tab<chain.Link>,
+  +i: U32,
+  -l: chain.Link,
+  same: laws.Laws.fades(l, Links.at(t, i))
+) -> laws.Laws.fades(
+  Links.at(word.Tab.set(chain.Link, t, i, l), i), Links.at(t, i)
+):
+  -L = chain.Link
+  -none = chain.Link.none()
+  -set = word.Tab.set(L, t, i, l)
+  a = Tab.set.same(L, t, i, l, none)
+  Link.fades_trans(
+    Links.at(set, i),
+    l,
+    Links.at(t, i),
+    Link.fades_is(Links.at(set, i), l, a),
+    same
+  )
+
+def Links.fades_put(
+  +t: word.Tab<chain.Link>,
+  +i: U32,
+  -l: chain.Link,
+  +j: U32,
+  same: laws.Laws.fades(l, Links.at(t, i))
+) -> laws.Laws.fades(
+  Links.at(word.Tab.set(chain.Link, t, i, l), j), Links.at(t, j)
+):
+  -L = chain.Link
+  -none = chain.Link.none()
+  -set = word.Tab.set(L, t, i, l)
+  -M = {
+    k => laws.Laws.fades(Links.at(set, k), Links.at(t, k)) : U32 -> Type
+  }
+  Bool.case(
+    U32.is_eq(i, j),
+    z => laws.Laws.fades(Links.at(set, j), Links.at(t, j)),
+    e => Equal.move(
+      U32,
+      M,
+      i,
+      j,
+      U32.eq_same(i, j)(Equal.sym(Bool, True{}, U32.is_eq(i, j), e)),
+      Links.fades_same(t, i, l, same)
+    ),
+    e => Link.fades_is(
+      Links.at(set, j),
+      Links.at(t, j),
+      Tab.set.other(L, t, i, j, l, none, U32.ne.of(i, j, e))
+    )
+  )
+
+# The one of two that a Bool picks. Of two not made yet (Links.if_fades),
+# what holds of each is not made either: Chain.hold's 65,537 turns are
+# not walked when its lemma is named with that number.
+def Links.pick_fades(
+  c: Bool,
+  -a: word.Tab<chain.Link>,
+  -b: word.Tab<chain.Link>,
+  -j: U32,
+  -x: chain.Link,
+  ha: laws.Laws.fades(Links.at(a, j), x),
+  hb: laws.Laws.fades(Links.at(b, j), x)
+) -> laws.Laws.fades(
+  Links.at(Bool.pick(word.Tab<chain.Link>, c, a, b), j), x
+):
+  match c:
+    case True{}:
+      ha
+    case False{}:
+      hb
+
+def Links.if_fades(
+  c: Bool,
+  -a: Unit -> word.Tab<chain.Link>,
+  -b: Unit -> word.Tab<chain.Link>,
+  -j: U32,
+  -x: chain.Link,
+  ha: Unit -> laws.Laws.fades(Links.at(a(Unit{}), j), x),
+  hb: Unit -> laws.Laws.fades(Links.at(b(Unit{}), j), x)
+) -> laws.Laws.fades(
+  Links.at(word.Bool.if(word.Tab<chain.Link>, c, a, b), j), x
+):
+  match c:
+    case True{}:
+      ha(Unit{})
+    case False{}:
+      hb(Unit{})
+
+# The blocks of a line that keep their states no more fade from what
+# they were.
+def Chain.back.go_fades(
+  k: Nat,
+  +links: word.Tab<chain.Link>,
+  +line: word.Tab<U32>,
+  +h: U32,
+  +j: U32
+) -> laws.Laws.fades(
+  Links.at(chain.Chain.back.go(k, links, line, h), j),
+  Links.at(links, j)
+):
+  match k:
+    case 0n:
+      (True{}, {==})
+    case 1n+k:
+      -L = chain.Link
+      +place = word.Tab.get(U32, chain.NOWHERE(), line, h)
+      +was = word.Tab.get(L, chain.Link.none(), links, place)
+      +l = chain.Link.keep(was, None{})
+      +next = word.Tab.set(L, links, place, l)
+      Link.fades_trans(
+        Links.at(chain.Chain.back.go(k, next, line, (h + 1 : U32)), j),
+        Links.at(next, j),
+        Links.at(links, j),
+        Chain.back.go_fades(k, next, line, (h + 1 : U32), j),
+        Links.fades_put(links, place, l, j, Link.keep_fades(was, None{}))
+      )
+
+def Chain.thin_fades(
+  left: Nat,
+  more: Bool,
+  +links: word.Tab<chain.Link>,
+  +line: word.Tab<U32>,
+  +h: U32,
+  +span: U32,
+  +j: U32
+) -> laws.Laws.fades(
+  Links.at(chain.Chain.thin(left, more, links, line, h, span), j),
+  Links.at(links, j)
+):
+  match left more:
+    case 0n more:
+      (True{}, {==})
+    case 1n+left False{}:
+      (True{}, {==})
+    case 1n+left True{}:
+      +old = (h - span : U32)
+      +stay = chain.Chain.thin.stay(old, span)
+      +drop = U32.to_nat(Bool.to_u32(Bool.not(stay)))
+      +next = (span * 2 : U32)
+      +back = chain.Chain.back.go(drop, links, line, old)
+      +on = U32.is_ge(h, next)
+      Link.fades_trans(
+        Links.at(chain.Chain.thin(left, on, back, line, h, next), j),
+        Links.at(back, j),
+        Links.at(links, j),
+        Chain.thin_fades(left, on, back, line, h, next, j),
+        Chain.back.go_fades(drop, links, line, old, j)
+      )
+
+def Chain.hold_fades(
+  turns: Nat,
+  +links: word.Tab<chain.Link>,
+  +line: word.Tab<U32>,
+  +spent: word.U64,
+  +top: U32,
+  +old: U32,
+  +j: U32
+) -> laws.Laws.fades(
+  Links.at(chain.Chain.hold(turns, links, line, spent, top, old), j),
+  Links.at(links, j)
+):
+  match turns:
+    case 0n:
+      (True{}, {==})
+    case 1n+turns:
+      -L = chain.Link
+      -T = word.Tab<L>
+      +none = chain.Link.none()
+      +place = word.Tab.get(U32, chain.NOWHERE(), line, old)
+      +l = word.Tab.get(L, none, links, place)
+      +work = word.U64.from_nat(nanobend.KEEP_WORK())
+      +most = word.U64.mul(chain.HOLD(), work)
+      +over = word.U64.is_lt(most, word.U64.sub(spent, chain.Link.spent(l)))
+      +goes = U32.is_ne((old % 32768 : U32), 0)
+      +none_kept = chain.Link.keep(l, None{})
+      +lost = word.Tab.set(L, links, place, none_kept)
+      +held = Bool.pick(T, goes, lost, links)
+      +tip = word.Tab.get(L, none, links, top)
+      +since = chain.Link.hold(tip, old)
+      +next = (old + 1 : U32)
+      -x = Links.at(links, j)
+      -on = chain.Chain.hold(turns, held, line, spent, top, next)
+      Links.if_fades(
+        over,
+        u => chain.Chain.hold(turns, held, line, spent, top, next),
+        u => word.Tab.set(L, links, top, since),
+        j,
+        x,
+        u => Link.fades_trans(
+          Links.at(on, j),
+          Links.at(held, j),
+          x,
+          Chain.hold_fades(turns, held, line, spent, top, next, j),
+          Links.pick_fades(
+            goes,
+            lost,
+            links,
+            j,
+            x,
+            Links.fades_put(
+              links, place, none_kept, j, Link.keep_fades(l, None{})
+            ),
+            (True{}, {==})
+          )
+        ),
+        u => Links.fades_put(links, top, since, j, Link.hold_fades(tip, old))
+      )
+
+# What the link at a place keeps once a link is set at another, or there.
+def Links.set_kept(
+  +t: word.Tab<chain.Link>, +i: U32, -l: chain.Link, +j: U32
+) -> {
+  chain.Link.kept(Links.at(word.Tab.set(chain.Link, t, i, l), j))
+  == Bool.pick(
+    Maybe<&2, chain.Kept>,
+    U32.is_eq(i, j),
+    chain.Link.kept(l),
+    chain.Link.kept(Links.at(t, j))
+  ) : Maybe<&2, chain.Kept>
+}:
+  -L = chain.Link
+  -K = Maybe<&2, chain.Kept>
+  -none = chain.Link.none()
+  -set = word.Tab.set(L, t, i, l)
+  -M = {
+    k => {chain.Link.kept(Links.at(set, k)) == chain.Link.kept(l) : K}
+    : U32 -> Type
+  }
+  Bool.case(
+    U32.is_eq(i, j),
+    z => {
+      chain.Link.kept(Links.at(set, j))
+      == Bool.pick(K, z, chain.Link.kept(l), chain.Link.kept(Links.at(t, j)))
+      : K
+    },
+    e => Equal.move(
+      U32,
+      M,
+      i,
+      j,
+      U32.eq_same(i, j)(Equal.sym(Bool, True{}, U32.is_eq(i, j), e)),
+      Equal.cong(
+        L, K, z => chain.Link.kept(z), Links.at(set, i), l,
+        Tab.set.same(L, t, i, l, none)
+      )
+    ),
+    e => Equal.cong(
+      L, K, z => chain.Link.kept(z), Links.at(set, j), Links.at(t, j),
+      Tab.set.other(L, t, i, j, l, none, U32.ne.of(i, j, e))
+    )
+  )
+
+# A block applied: each place keeps what it kept, or none; the block's
+# own, what its link was given, or none.
+def Chain.apply.put_fades(
+  c: chain.Chain,
+  +place: U32,
+  +h: U32,
+  +l: chain.Link,
+  k: chain.Kept,
+  -n: chain.Near,
+  +j: U32
+) -> laws.Laws.dims(
+  chain.Link.kept(
+    chain.Chain.link(chain.Chain.apply.put(c, place, h, l, k, n), j)
+  ),
+  Bool.pick(
+    Maybe<&2, chain.Kept>,
+    U32.is_eq(place, j),
+    chain.Link.kept(l),
+    chain.Link.kept(chain.Chain.link(c, j))
+  )
+):
+  match c k:
+    case chain.Chain{
+      +links, size, index, +line, best, at, ahead, root, book, origin, near,
+      map, end
+    } chain.Kept{kroot, kbook}:
+      -L = chain.Link
+      -K = Maybe<&2, chain.Kept>
+      +links1 = word.Tab.set(L, links, place, l)
+      +line1 = word.Tab.set(U32, line, h, place)
+      +more = U32.is_ge(h, chain.KEEP())
+      +links2 = chain.Chain.thin(9n, more, links1, line1, h, chain.KEEP())
+      +old = chain.Link.since(l)
+      +spent = chain.Link.spent(l)
+      +left = (h - old : U32)
+      most = Bool.pick(U32, U32.is_lt(left, 65536), left, 65536)
+      +turns = Nat.add(1n, U32.to_nat(most))
+      -links3 = chain.Chain.hold(turns, links2, line1, spent, place, old)
+      -x3 = Links.at(links3, j)
+      -x2 = Links.at(links2, j)
+      -x1 = Links.at(links1, j)
+      b = Chain.thin_fades(9n, more, links1, line1, h, chain.KEEP(), j)
+      d = Chain.hold_fades(turns, links2, line1, spent, place, old, j)
+      e = Link.fades_trans(x3, x2, x1, d, b)
+      -Z = {z => laws.Laws.dims(chain.Link.kept(x3), z) : K -> Type}
+      Equal.move(
+        K,
+        Z,
+        chain.Link.kept(x1),
+        Bool.pick(
+          K,
+          U32.is_eq(place, j),
+          chain.Link.kept(l),
+          chain.Link.kept(Links.at(links, j))
+        ),
+        Links.set_kept(links, place, l, j),
+        e
+      )
+
+def laws.apply_keeps(c, place, l, b, d, j):
+  match c l d:
+    case chain.Chain{
+      links, size, index, line, best, at, ahead, croot, cbook, origin, near,
+      map, end
+    } chain.Link{
+      lies, time, pack, hash, height, lspent, since, work, prev, bad, lkept
+    } chain.After{+book, +root, +fees, +spent, +whys}:
+      +c = {
+        chain.Chain{
+          links, size, index, line, best, at, ahead, croot, cbook, origin,
+          near, map, end
+        } : chain.Chain
+      }
+      +l = {
+        chain.Link{
+          lies, time, pack, hash, height, lspent, since, work, prev, bad,
+          lkept
+        } : chain.Link
+      }
+      +mine = chain.Block.mine(b)
+      +high = chain.Link.high(l)
+      +more = word.U64.add(block.Block.reward(high), fees)
+      +to = chain.Entry.gain(state.State.get(root, mine), mine, more)
+      +kept = state.Tree.kept(state.State.set(root, mine, to))
+      +k = {chain.Kept{kept, book} : chain.Kept}
+      +many = Nat.add(1n, List.length(&2, tx.Tx, chain.Block.txns(b)))
+      +each = word.U64.mul(
+        word.U64.from_nat(520n), word.U64.from_nat(nanobend.KEEP_WORK())
+      )
+      +path = word.U64.mul(word.U64.from_nat(many), each)
+      +all = word.U64.add(spent, path)
+      -n = {
+        chain.Near{place, b, List.reverse(&2, String, whys)} : chain.Near
+      }
+      +done = chain.Link.done(l, k, all)
+      Chain.apply.put_fades(c, place, word.U64.lo(high), done, k, n, j)
