@@ -1431,6 +1431,60 @@ law go_refuses:
   }
   {chain.Chain.apply.go(c, place, l, b, None{}) == (left, False{}) : C & Bool}
 
+# A block taken goes to the file's end, its keys after it, and the file's
+# end moves past both: Chain.add.file, of a chain and a block to be kept,
+# leaves the chain that it was given, field by field, but for the file:
+# the map holds the block's bytes at the end and, 8 bytes and the block's
+# bytes further, the keys that the client writes for the block's Txs
+# (Txns.keys: chain_keeps); the end is 8 bytes, the block's bytes and the
+# keys' bytes further. Else the next block taken would be laid over the
+# keys of this one, and the chain would read, as the key of a Tx of this
+# block, bytes that the next block's maker chose. The law is of the
+# chain's fields. Not said here: that the rest of Chain.add (the best
+# block named, the stand, the lead) leaves the file's end (read: none of
+# them writes it; under no law); that a block laid at the end leaves
+# every record that starts before the end (the map is keyed by the low
+# 32 bits of a place in the file); that the keys of a block with no Tx,
+# a record of no bytes, start where the next block is laid; that
+# Chain.add hands this the block that it read.
+law file_grows:
+  for +links: word.Tab<chain.Link>
+  for +size: U32
+  for +index: chain.Index
+  for +line: word.Tab<U32>
+  for +best: U32
+  for +at: U32
+  for +ahead: Bool
+  for +root: state.Tree
+  for +book: vm.Vm
+  for +origin: vm.Vm
+  for +near: word.Tab<chain.Near>
+  for +map: word.Tab<bytes.Bytes>
+  for +end: word.U64
+  for +place: U32
+  for +net: tx.Net
+  for +data: bytes.Bytes
+  for +b: block.Block
+  -C: Type = chain.Chain
+  -B: Data = bytes.Bytes
+  -c: C = chain.Chain{
+    links, size, index, line, best, at, ahead, root, book, origin, near, map,
+    end
+  }
+  -keys: B = chain.Txns.keys(chain.Block.txns(b), net, bytes.BNil{})
+  -many: Nat = bytes.Bytes.size(data)
+  -both: Nat = Nat.add(many, bytes.Bytes.size(keys))
+  -there: word.U64 = word.U64.add(end, word.U64.from_nat(Nat.add(8n, many)))
+  -past: word.U64 = word.U64.add(end, word.U64.from_nat(Nat.add(8n, both)))
+  -held: word.Tab<B> = word.Tab.set(B, map, word.U64.lo(end), data)
+  -laid: word.Tab<B> = word.Tab.set(B, held, word.U64.lo(there), keys)
+  -left: C = chain.Chain{
+    links, size, index, line, best, at, ahead, root, book, origin, near, laid,
+    past
+  }
+  -does: C & U32 = chain.Chain.add.file((c, place), net, data, b, True{})
+  {does == (left, place) : C & U32}
+
 # The lead's steps keep the file: the best block named (Chain.best), then
 # a stand back or none (Chain.back), then a walk of any path (Chain.walk:
 # each block applied, the first not valid marked) leave every record of

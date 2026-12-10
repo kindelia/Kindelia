@@ -77650,6 +77650,15 @@ def laws.go_refuses(
 ):
   {==}
 
+# A block taken moves the file's end past its keys
+# ------------------------------------------------
+
+def laws.file_grows(
+  links, size, index, line, best, at, ahead, root, book, origin, near, map, end,
+  place, net, data, b
+):
+  {==}
+
 # The lead's steps keep the file
 # ------------------------------
 
