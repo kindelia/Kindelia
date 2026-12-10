@@ -1269,14 +1269,14 @@ law apply_opens:
 # the key that the signature of t opens to, whatever Txs come after t and
 # whatever state comes before. Not said here: that the chain on which the
 # lead of Chain.add applies a block is such a chain (the best block
-# named, the stand and the walk keep the two records: lemmas and reading,
-# not a law), nor that Chain.apply starts at the index 0, at the block's
+# named, the stand and the walk keep the two records: walk_keeps; that
+# the lead is those steps on the chain laid: lemmas and reading, not a
+# law), nor that Chain.apply starts at the index 0, at the block's
 # own place, with that block's Txs (apply_signed); that a later
 # block leaves the keys record (the file's end moved past the block alone
 # lets the next block's bytes go over it); the keys record of a chain
 # read from a file; that the two records are two (chain_lays' `apart`);
-# that the best block named keeps the file's map; that add.file lays the
-# block's bytes.
+# that add.file lays the block's bytes.
 law apply_reads:
   for +net: tx.Net
   for +c: chain.Chain
@@ -1342,8 +1342,9 @@ def Laws.signed(
 # on, with no fees yet and the work spent up to the block before; a block
 # that this refuses is refused. Not said here: that the chain on which
 # the lead of Chain.add applies a block is such a chain (the best block
-# named, the stand and the walk keep the two records: lemmas and reading,
-# not a law); that the state the chain stands on is the one that the
+# named, the stand and the walk keep the two records: walk_keeps; that
+# the lead is those steps on the chain laid: lemmas and reading, not a
+# law); that the state the chain stands on is the one that the
 # block before left (the walk stands back at a kept block and applies in
 # order: under no law); that the walk applies each place of its path;
 # what Chain.apply.go does with what the Txs leave (the reward and the
@@ -1381,6 +1382,39 @@ law apply_signed:
   -does: R = chain.Chain.apply(net, c, place)
   -goes: R = chain.Chain.apply.go(c, place, l, b, signed)
   (held -> kept -> read -> {does == goes : R})
+
+# The lead's steps keep the file: the best block named (Chain.best), then
+# a stand back or none (Chain.back), then a walk of any path (Chain.walk:
+# each block applied, the first not valid marked) leave every record of
+# the file's map as it was, and every block lying where it lay. These are
+# the steps of Chain.stand (Chain.stand.go is that expression: read, four
+# lines of chain.bend); with no stand back and no path it is Chain.best
+# alone. So a chain that reads a block's two records (apply_reads,
+# apply_signed) still reads them after these steps, and at each of them.
+# Not said here: that the lead of Chain.add is these steps on the chain
+# that add.file laid (Chain.lead's turns: lemmas and reading); that a
+# later block keeps the records (the map is keyed by the low 32 bits of
+# the place in the file); the other fields of a block's link; the state.
+law walk_keeps:
+  for +net: tx.Net
+  for +c: chain.Chain
+  for +place: U32
+  for +moved: Bool
+  for +to: U32
+  for +mid: List<&2, U32>
+  for +j: U32
+  for +y: word.U64
+  -C: Type = chain.Chain
+  -named: C = chain.Chain.best(c, place)
+  -back: Unit -> C = u => chain.Chain.back(named, to)
+  -stay: Unit -> C = u => named
+  -stood: C = word.Bool.if(C, moved, back, stay)
+  -walked: C = Pair.fst(C, Bool, chain.Chain.walk(mid, net, stood))
+  -lay: word.U64 = chain.Link.lies(chain.Chain.link(c, j))
+  -lies: word.U64 = chain.Link.lies(chain.Chain.link(walked, j))
+  -was: bytes.Bytes = chain.Chain.bytes(c, y)
+  {chain.Chain.bytes(walked, y) == was : bytes.Bytes} &
+  {lies == lay : word.U64}
 
 # Net
 # ---

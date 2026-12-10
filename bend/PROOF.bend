@@ -77641,6 +77641,93 @@ def laws.apply_signed(net, c, place, data, b):
     )
   )
 
+# The lead's steps keep the file
+# ------------------------------
+
+def Chain.filed_fst(
+  -B: Data,
+  p: chain.Chain & B,
+  -j: U32,
+  -x: word.U64,
+  -m: word.Tab<bytes.Bytes>
+) -> (
+  Chain.fst_filed(B, p, j, x, m) ->
+  Chain.filed(Pair.fst(chain.Chain, B, p), j, x, m)
+):
+  match p:
+    case (c, b):
+      h => h
+
+# What a chain whose place j lies at x, with the map m, reads: the
+# records of m, and x.
+def Chain.filed_reads(
+  c: chain.Chain,
+  -j: U32,
+  -x: word.U64,
+  -m: word.Tab<bytes.Bytes>,
+  -y: word.U64,
+  hc: Chain.filed(c, j, x, m)
+) -> (
+  {
+    chain.Chain.bytes(c, y)
+    == word.Tab.get(bytes.Bytes, bytes.BNil{}, m, word.U64.lo(y))
+    : bytes.Bytes
+  } &
+  {chain.Link.lies(chain.Chain.link(c, j)) == x : word.U64}
+):
+  match c:
+    case chain.Chain{
+      links, size, index, line, best, at, ahead, root, book, origin, near,
+      map, end
+    }:
+      (hl, hm) = hc
+      -B = bytes.Bytes
+      -T = word.Tab<B>
+      -f = {n => word.Tab.get(B, bytes.BNil{}, n, word.U64.lo(y)) : T -> B}
+      (Equal.cong(T, B, f, map, m, hm), hl)
+
+# The best block named, a stand back or none, a walk: each keeps where
+# every place lies and the file's map (best_file, back.if_file,
+# walk_file).
+def laws.walk_keeps(net, c, place, moved, to, mid, j, y):
+  match c:
+    case chain.Chain{
+      +links, +size, +index, +line, +best, +at, +ahead, +root, +book, +origin,
+      +near, +map, +end
+    }:
+      -C = chain.Chain
+      +c0 = {
+        chain.Chain{
+          links, size, index, line, best, at, ahead, root, book, origin, near,
+          map, end
+        } : C
+      }
+      -x = Links.lie(links, j)
+      +named = chain.Chain.best(c0, place)
+      +stood = word.Bool.if(
+        C, moved, u => chain.Chain.back(named, to), u => named
+      )
+      Chain.filed_reads(
+        Pair.fst(C, Bool, chain.Chain.walk(mid, net, stood)),
+        j,
+        x,
+        map,
+        y,
+        Chain.filed_fst(Bool, chain.Chain.walk(mid, net, stood), j, x, map)(
+          Chain.walk_file(mid, net, stood, j, x, map)(
+            Chain.back.if_file(
+              moved,
+              named,
+              to,
+              j,
+              x,
+              map,
+              Chain.best_file(c0, place, j, x, map, ({==}, {==}))
+            )
+          )
+        )
+      )
+
 def Chain.add.file_right(
   p: chain.Chain & U32,
   +net: tx.Net,
