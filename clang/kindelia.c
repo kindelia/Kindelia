@@ -274,9 +274,6 @@ static int node_run(Args* a) {
     die("cannot listen on TCP port %llu", http);
   }
   pthread_mutex_init(&n.job.lock, NULL);
-  if (pipe(n.job.wake)) {
-    die("no pipe");
-  }
   if (mine) {
     if (!hash_read(mine, &n.mine)) {
       die("--mine takes an address: 64 hex digits");
@@ -292,22 +289,22 @@ static int node_run(Args* a) {
          START, LEVEL, node_height(&n), port, "127.0.0.1", http);
   fflush(stdout);
   node_fill(&n, n.chain.best);
-  for (u64 last = 0, left = 0;;) {
+  // The loop never waits: a core that slept runs the next block slower (an
+  // M4 that waited took 0.22 s for a block that it runs in 0.17 s), so a node
+  // keeps one core busy, and a miner leaves it that core (--threads).
+  for (u64 last = 0;;) {
     fd_set fds;
     fd_set out;
-    struct timeval wait = {0, left ? 0 : 100000};
-    int top = n.net.sock > n.job.wake[0] ? n.net.sock : n.job.wake[0];
+    struct timeval wait = {0, 0};
+    int top = n.net.sock;
     FD_ZERO(&fds);
     FD_ZERO(&out);
     FD_SET(n.net.sock, &fds);
-    FD_SET(n.job.wake[0], &fds);
     http_wait(&n, &fds, &out, &top);
     int woke = select(top + 1, &fds, &out, NULL, &wait);
     u32 read = 0;
+    node_mined(&n);
     if (woke > 0) {
-      if (FD_ISSET(n.job.wake[0], &fds)) {
-        node_mined(&n);
-      }
       for (; FD_ISSET(n.net.sock, &fds) && read < 256; read++) {
         u8     kind;
         Addr   from;
@@ -318,7 +315,10 @@ static int node_run(Args* a) {
         node_hear(&n, kind, from, r);
       }
     }
-    left = node_turn(&n, 0) | (read < 256 && node_turn(&n, 1));
+    node_turn(&n, 0);
+    if (read < 256) {
+      node_turn(&n, 1);
+    }
     if (woke >= 0) {
       http_serve(&n, &fds, &out);
     }
