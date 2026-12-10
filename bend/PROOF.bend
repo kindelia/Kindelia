@@ -82764,6 +82764,2992 @@ def laws.node_grows(n, book, data, was):
     (Node.pack_grows(n, book)(made), Node.fill_grown(n, was, book, made))
   )
 
+# The home of a node, kept by the same functions
+# ---------------------------------------------
+#
+# Law 61's lemmas (`_grown`, above) said again for the sentence "the
+# node's home is nh" (`_homed`): the same proofs, less the chain's steps
+# (a function that sets the chain sets no home).
+
+def Node.homed(n: node.Node, nh: tx.Net) -> Data:
+  {node.Node.get.home(n) == nh : tx.Net}
+
+def Node.chain_homed(n: node.Node, -c: chain.Chain, -nh: tx.Net) -> (
+  Node.homed(n, nh) ->
+  Node.homed(node.Node.set.chain(n, c), nh)
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+def Node.net_homed(n: node.Node, -net: net.Net, -nh: tx.Net) -> (
+  Node.homed(n, nh) ->
+  Node.homed(node.Node.set.net(n, net), nh)
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+def Node.todo_homed(n: node.Node, -todo: node.Todo, -nh: tx.Net) -> (
+  Node.homed(n, nh) ->
+  Node.homed(node.Node.set.todo(n, todo), nh)
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+def Node.pool_homed(
+  n: node.Node, -pool: Pool(), -nh: tx.Net
+) -> (
+  Node.homed(n, nh) ->
+  Node.homed(node.Node.set.pool(n, pool), nh)
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+def Node.draft_homed(
+  n: node.Node, -d: node.Draft, -nh: tx.Net
+) -> (
+  Node.homed(n, nh) ->
+  Node.homed(node.Node.set.draft(n, d), nh)
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+def Node.why_homed(
+  n: node.Node, -why: String, -nh: tx.Net
+) -> (
+  Node.homed(n, nh) ->
+  Node.homed(node.Node.set.why(n, why), nh)
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+def Node.landed_homed(
+  n: node.Node,
+  -from: hash.Hash,
+  -last: hash.Hash,
+  -b: vm.Vm,
+  -r: state.Tree,
+  -txs: List<&2, node.Pend>,
+  -why: String,
+  -nh: tx.Net
+) -> (
+  Node.homed(n, nh) ->
+  Node.homed(Node.landed(n, from, last, b, r, txs, why), nh)
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+def Node.took_homed(
+  +n: node.Node,
+  u: node.Bid,
+  +lost: word.U128,
+  -rest: node.Node -> word.U128 -> node.Node,
+  +txs: List<&2, node.Pend>,
+  land: Result<&2, &2, hash.Hash, exec.Land>,
+  -nh: tx.Net,
+  h:
+    @m: node.Node ->
+    @l: word.U128 ->
+    Node.homed(m, nh) ->
+    Node.homed(rest(m)(l), nh)
+) -> (
+  Node.homed(n, nh) ->
+  Node.homed(node.Node.pack.took(n, u, lost, rest, txs, land), nh)
+):
+  match u land:
+    case node.Bid{from, last, fees, work, room, +many, out, late} Fail{+name}:
+      +bit = Bool.pick(U32, many, 1, 2)
+      +pool = node.Pool.late(node.Node.get.pool(n), name, bit)
+      more = word.U128.add(lost, node.Pool.share(work, room))
+      was => h(node.Node.set.pool(n, pool))(
+        Bool.pick(word.U128, many, more, lost)
+      )(Node.pool_homed(n, pool, nh)(was))
+    case node.Bid{+from, +last, _, _, _, _, _, _} Done{
+      exec.Land{+b, +r, y, _}
+    }:
+      was => h(Node.landed(n, from, last, b, r, txs, y))(lost)(
+        Node.landed_homed(n, from, last, b, r, txs, y, nh)(was)
+      )
+
+def Node.best_homed(
+  +n: node.Node,
+  +lost: word.U128,
+  -rest: node.Node -> word.U128 -> node.Node,
+  best: Maybe<&2, node.Bid>,
+  -nh: tx.Net,
+  h:
+    @m: node.Node ->
+    @l: word.U128 ->
+    Node.homed(m, nh) ->
+    Node.homed(rest(m)(l), nh)
+) -> (
+  Node.homed(n, nh) ->
+  Node.homed(node.Node.pack.put(n, lost, rest, best), nh)
+):
+  match best:
+    case None{}:
+      was => was
+    case Some{+u}:
+      +c = node.Node.get.chain(n)
+      +txs = node.Node.pack.txs(node.Node.get.pool(n), u)
+      +home = node.Node.get.home(n)
+      +high = node.Node.height(n)
+      +first = {
+        exec.Land{chain.Chain.book(c), chain.Chain.state(c), "", 0n} : exec.Land
+      }
+      land = node.Bid.land(txs, home, high, first)
+      was => Node.took_homed(n, u, lost, rest, txs, land, nh, h)(was)
+
+def Node.pack_homed(
+  turns: Nat,
+  +n: node.Node,
+  +lost: word.U128,
+  -nh: tx.Net
+) -> (
+  Node.homed(n, nh) ->
+  Node.homed(node.Node.pack.go(turns, n, lost), nh)
+):
+  match turns:
+    case 0n:
+      was => was
+    case 1n+turns:
+      +d = node.Node.get.draft(n)
+      best = node.Node.pack.best(
+        node.Node.get.pool(n),
+        Nil{},
+        node.Draft.work(d),
+        node.Draft.size(d),
+        lost,
+        None{}
+      )
+      -rest = {
+        m => l => node.Node.pack.go(turns, m, l)
+        : node.Node -> word.U128 -> node.Node
+      }
+      was => Node.best_homed(
+        n, lost, rest, best, nh,
+        m => l => q => Node.pack_homed(turns, m, l, nh)(q)
+      )(was)
+
+def Node.mine_homed(
+  +n: node.Node,
+  mine: Maybe<&2, hash.Hash>,
+  -nh: tx.Net
+) -> (
+  Node.homed(n, nh) ->
+  Node.homed(node.Node.fill.pack(n, mine), nh)
+):
+  match mine:
+    case None{}:
+      was => was
+    case Some{addr}:
+      turns = List.length(&2, node.Pend, node.Node.get.pool(n))
+      was => Node.pack_homed(
+        1n+Nat.mul(3n, turns), n, word.U128.wide(word.U64.zero(), 0n), nh
+      )(was)
+
+def Node.job_go_homed(
+  n: node.Node,
+  mine: Maybe<&2, hash.Hash>,
+  stale: Bool,
+  -nh: tx.Net
+) -> (
+  Node.homed(n, nh) ->
+  Node.homed(node.Node.job.go(n, mine, stale), nh)
+):
+  match n mine stale:
+    case node.Node{_, _, _, _, _, _, node.Draft{b, w, z, x, o}, _, _, _, _,
+      _} Some{mine} False{}:
+      was => was
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _} Some{mine} True{}:
+      was => was
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _} None{} False{}:
+      was => was
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _} None{} True{}:
+      was => was
+
+def Node.job_homed(+n: node.Node, -nh: tx.Net) -> (
+  Node.homed(n, nh) ->
+  Node.homed(node.Node.job(n), nh)
+):
+  Node.job_go_homed(
+    n, node.Node.get.mine(n), node.Draft.stale(node.Node.get.draft(n)), nh
+  )
+
+def Node.end_homed(+n: node.Node, -nh: tx.Net) -> (
+  Node.homed(n, nh) ->
+  Node.homed(node.Node.fill.end(n), nh)
+):
+  +d = node.Draft.none(node.Node.get.draft(n))
+  +m = node.Node.set.draft(n, d)
+  +p = node.Node.fill.pack(m, node.Node.get.mine(m))
+  was => Node.job_homed(node.Node.set.why(p, ""), nh)(
+    Node.why_homed(p, "", nh)(
+      Node.mine_homed(m, node.Node.get.mine(m), nh)(
+        Node.draft_homed(n, d, nh)(was)
+      )
+    )
+  )
+
+def Node.one_homed(
+  +n: node.Node,
+  +at: Nat,
+  -next: node.Node -> Nat -> node.Node,
+  w: node.Pend,
+  room: Bool,
+  -nh: tx.Net,
+  h:
+    @m: node.Node ->
+    @a: Nat ->
+    Node.homed(m, nh) ->
+    Node.homed(next(m)(a), nh)
+) -> (
+  Node.homed(n, nh) ->
+  Node.homed(node.Node.fill.one(n, at, next, w, room), nh)
+):
+  match room:
+    case True{}:
+      +pool = node.Pool.put.go(node.Node.get.pool(n), w, at)
+      was => h(node.Node.set.pool(n, pool))(1n+at)(
+        Node.pool_homed(n, pool, nh)(was)
+      )
+    case False{}:
+      was => h(n)(at)(was)
+
+def Node.txns_homed(
+  txns: List<&2, tx.Tx>,
+  +place: U32,
+  +i: Nat,
+  +n: node.Node,
+  +at: Nat,
+  -rest: node.Node -> Nat -> node.Node,
+  -nh: tx.Net,
+  h:
+    @m: node.Node ->
+    @a: Nat ->
+    Node.homed(m, nh) ->
+    Node.homed(rest(m)(a), nh)
+) -> (
+  Node.homed(n, nh) ->
+  Node.homed(node.Node.fill.txns(txns, place, i, n, at, rest), nh)
+):
+  match txns:
+    case Nil{}:
+      was => h(n)(at)(was)
+    case t <> +txns:
+      -N = node.Node
+      size = List.length(&2, node.Pend, node.Node.get.pool(n))
+      key = chain.Chain.key(node.Node.get.chain(n), place, i)
+      -next = {
+        m => a => node.Node.fill.txns(txns, place, 1n+i, m, a, rest)
+        : N -> Nat -> N
+      }
+      was => Node.one_homed(
+        n,
+        at,
+        next,
+        node.Pend{t, key, 0, 0, word.U64.zero()},
+        Nat.is_lt(size, node.POOL_SIZE()),
+        nh,
+        m => a => q => Node.txns_homed(
+          txns, place, 1n+i, m, a, rest, nh, h
+        )(q)
+      )(was)
+
+def Node.back_homed(
+  left: List<&2, U32>,
+  +n: node.Node,
+  +at: Nat,
+  -nh: tx.Net
+) -> (
+  Node.homed(n, nh) ->
+  Node.homed(node.Node.fill.back(left, n, at), nh)
+):
+  match left:
+    case Nil{}:
+      was => was
+    case +place <> +left:
+      -N = node.Node
+      b = chain.Chain.block(node.Node.get.chain(n), place)
+      -rest = {m => a => node.Node.fill.back(left, m, a) : N -> Nat -> N}
+      was => Node.txns_homed(
+        chain.Block.txns(b),
+        place,
+        0n,
+        n,
+        at,
+        rest,
+        nh,
+        m => a => q => Node.back_homed(left, m, a, nh)(q)
+      )(was)
+
+def Node.kept_homed(
+  +n: node.Node,
+  +w: node.Pend,
+  why: Maybe<&2, String>,
+  -nh: tx.Net
+) -> (
+  Node.homed(n, nh) ->
+  Node.homed(node.Node.fill.kept(n, w, why), nh)
+):
+  match why:
+    case None{}:
+      +pool = List.append(&2, node.Pend, node.Node.get.pool(n), [w])
+      was => Node.pool_homed(n, pool, nh)(was)
+    case Some{why}:
+      was => was
+
+def Node.keep_homed(
+  pool: Pool(), +n: node.Node, -nh: tx.Net
+) -> (
+  Node.homed(n, nh) ->
+  Node.homed(node.Node.fill.keep(pool, n), nh)
+):
+  match pool:
+    case Nil{}:
+      was => was
+    case +w <> pool:
+      +x = node.Pend.mark(node.Pend.use(w, 0), (node.Pend.late(w) .&. 1 : U32))
+      +why = node.Pool.takes(n, x, node.POOL_SIZE())
+      +m = node.Node.fill.kept(n, x, why)
+      was => Node.keep_homed(pool, m, nh)(
+        Node.kept_homed(n, x, why, nh)(was)
+      )
+
+def Node.go_homed(
+  +n: node.Node,
+  +was: U32,
+  stood: chain.Chain & Bool,
+  -nh: tx.Net
+) -> (
+  Node.homed(n, nh) ->
+  Node.homed(node.Node.fill.go(n, was, stood), nh)
+):
+  match stood:
+    case (+c, ok):
+      +turns = U32.to_nat(chain.Chain.size(c))
+      +left = node.Node.fill.left(turns, c, was, Nil{})
+      +held = node.Node.set.chain(n, c)
+      +m = node.Node.fill.back(left, held, 0n)
+      +pool = node.Node.get.pool(m)
+      +none = node.Node.set.pool(m, Nil{})
+      hc => Node.end_homed(node.Node.fill.keep(pool, none), nh)(
+        Node.keep_homed(pool, none, nh)(
+          Node.pool_homed(m, Nil{}, nh)(
+            Node.back_homed(left, held, 0n, nh)(
+              Node.chain_homed(n, c, nh)(hc)
+            )
+          )
+        )
+      )
+
+def Node.fill_homed(+n: node.Node, +was: U32, -nh: tx.Net) -> (
+  Node.homed(n, nh) ->
+  Node.homed(node.Node.fill(n, was), nh)
+):
+  +c = node.Node.get.chain(n)
+  +home = node.Node.get.home(n)
+  +to = chain.Chain.tip(c)
+  Node.go_homed(n, was, chain.Chain.stand(home, c, to), nh)
+
+def Node.pack_homes(+n: node.Node, -nh: tx.Net) -> (
+  Node.homed(n, nh) ->
+  Node.homed(node.Node.pack(n), nh)
+):
+  turns = List.length(&2, node.Pend, node.Node.get.pool(n))
+  was => Node.pack_homed(
+    1n+Nat.mul(3n, turns), n, word.U128.wide(word.U64.zero(), 0n), nh
+  )(was)
+
+def Node.drain_put_homed(
+  n: node.Node, -sent: List<&2, net.Sent>, t: node.Todo, -nh: tx.Net
+) -> (
+  Node.homed(n, nh) ->
+  Node.homed(node.Node.drain.put(n, sent, t), nh)
+):
+  match t:
+    case node.Todo{acts, dead}:
+      was => Node.todo_homed(
+        n, node.Todo{node.Acts.sent(sent, acts), dead}, nh
+      )(was)
+
+def Node.drain_go_homed(
+  +n: node.Node, r: net.Net & List<&2, net.Sent>, -nh: tx.Net
+) -> (
+  Node.homed(n, nh) ->
+  Node.homed(node.Node.drain.go(n, r), nh)
+):
+  match r:
+    case (nets, sent):
+      +m = node.Node.set.net(n, nets)
+      was => Node.drain_put_homed(m, sent, node.Node.get.todo(n), nh)(
+        Node.net_homed(n, nets, nh)(was)
+      )
+
+def Node.act_go_homed(
+  n: node.Node, -a: node.Act, t: node.Todo, -nh: tx.Net
+) -> (
+  Node.homed(n, nh) ->
+  Node.homed(node.Node.act.go(n, a, t), nh)
+):
+  match t:
+    case node.Todo{acts, dead}:
+      was => Node.todo_homed(n, node.Todo{a <> acts, dead}, nh)(was)
+
+def Node.act_homed(+n: node.Node, -a: node.Act, -nh: tx.Net) -> (
+  Node.homed(n, nh) ->
+  Node.homed(node.Node.act(n, a), nh)
+):
+  +m = node.Node.drain(n)
+  was => Node.act_go_homed(m, a, node.Node.get.todo(m), nh)(
+    Node.drain_go_homed(n, net.Net.flush(node.Node.get.net(n)), nh)(was)
+  )
+
+def Node.add_kept_homed(
+  +n: node.Node,
+  -c: chain.Chain,
+  -data: bytes.Bytes,
+  took: Bool,
+  -nh: tx.Net
+) -> (
+  Node.homed(n, nh) ->
+  Node.homed(
+    word.Bool.if(
+      node.Node, took, u => node.Node.add.keep(n, c, data), u => n
+    ),
+    nh
+  )
+):
+  match took:
+    case True{}:
+      -last = (chain.Chain.size(c) - 1 : U32)
+      was => Node.act_homed(
+        n, node.Keep{data, chain.Chain.keys(c, last)}, nh
+      )(was)
+    case False{}:
+      was => was
+
+def Node.add_took_homed(
+  +n: node.Node, -data: bytes.Bytes, r: chain.Chain & chain.Took, -nh: tx.Net
+) -> (
+  Node.homed(n, nh) ->
+  Node.homed(
+    Pair.fst(node.Node, chain.Took, node.Node.add.took(n, data, r)), nh
+  )
+):
+  match r:
+    case (c, +t):
+      +m = node.Node.set.chain(n, c)
+      e => Node.add_kept_homed(m, c, data, node.Took.took(t), nh)(
+        Node.chain_homed(n, c, nh)(e)
+      )
+
+def Node.add_one_homed(
+  +n: node.Node,
+  +data: bytes.Bytes,
+  +want: Bool,
+  -nh: tx.Net,
+  made: Node.homed(n, nh)
+) -> Node.homed(
+  Pair.fst(
+    node.Node,
+    chain.Took,
+    node.Node.add.took(
+      n,
+      data,
+      chain.Chain.add(
+        node.Node.get.home(n),
+        node.Node.get.chain(n),
+        data,
+        want,
+        node.Node.clock(n)
+      )
+    )
+  ),
+  nh
+):
+  Node.add_took_homed(
+    n,
+    data,
+    chain.Chain.add(
+      node.Node.get.home(n),
+      node.Node.get.chain(n),
+      data,
+      want,
+      node.Node.clock(n)
+    ),
+    nh
+  )(made)
+
+def Node.wants_end_homed(
+  +n: node.Node, r: List<&2, net.Peer> & Bool, -nh: tx.Net
+) -> (
+  Node.homed(n, nh) ->
+  Node.homed(Pair.fst(node.Node, Bool, node.Node.wants.end(n, r)), nh)
+):
+  match r:
+    case (peers, found):
+      was => Node.net_homed(
+        n, node.Net.set.peers(node.Node.get.net(n), peers), nh
+      )(was)
+
+def Node.add_want_homed(
+  +data: bytes.Bytes, r: node.Node & Bool, -nh: tx.Net
+) -> (
+  Node.homed(Pair.fst(node.Node, Bool, r), nh) ->
+  Node.homed(
+    Pair.fst(node.Node, chain.Took, node.Node.add.want(data, r)), nh
+  )
+):
+  match r:
+    case (n, False{}):
+      was => was
+    case (+n, True{}):
+      was => Node.add_one_homed(n, data, True{}, nh, was)
+
+def Node.add_go_homed(
+  +data: bytes.Bytes, r: node.Node & chain.Took, -nh: tx.Net
+) -> (
+  Node.homed(Pair.fst(node.Node, chain.Took, r), nh) ->
+  Node.homed(
+    Pair.fst(node.Node, chain.Took, node.Node.add.go(data, r)), nh
+  )
+):
+  match r:
+    case (+n, chain.Pass{}):
+      +hash = block.Head.hash(block.Block.head(data))
+      +peers = node.Net.peers(node.Node.get.net(n))
+      +home = node.Node.get.home(n)
+      asked = node.Node.wants.go(peers, home, node.Node.get.chain(n), hash)
+      was => Node.add_want_homed(data, node.Node.wants(n, hash), nh)(
+        Node.wants_end_homed(n, asked, nh)(was)
+      )
+    case (n, chain.Took{}):
+      was => was
+    case (n, chain.Have{}):
+      was => was
+    case (n, chain.Lone{}):
+      was => was
+    case (n, chain.Soon{}):
+      was => was
+    case (n, chain.Void{}):
+      was => was
+
+def Node.add_homed(+n: node.Node, +data: bytes.Bytes, -nh: tx.Net) -> (
+  Node.homed(n, nh) ->
+  Node.homed(
+    Pair.fst(node.Node, chain.Took, node.Node.add(n, data)), nh
+  )
+):
+  +home = node.Node.get.home(n)
+  first = chain.Chain.add(
+    home, node.Node.get.chain(n), data, False{}, node.Node.clock(n)
+  )
+  was => Node.add_go_homed(data, node.Node.add.took(n, data, first), nh)(
+    Node.add_one_homed(n, data, False{}, nh, was)
+  )
+
+# Every move of a node keeps its home and its chain one that steps made
+# ----------------------------------------------------------------------
+#
+# The family `Stays.`: Stays.x_y is of node.bend's Node.x.y: the node
+# that it gives is of the home nh and holds a chain that steps made
+# under nh (Node.stays), if the node given did. Most steps write no
+# chain and no home: they set the net, the pool, the blocks held, the
+# lines to say. The three that write the chain are law 61's (Node.add,
+# Node.pack, Node.fill: the lemmas `_grown`), joined here to their
+# `_homed` twins.
+
+# A node of the home nh whose chain steps made under nh.
+def Node.stays(+n: node.Node, +book: vm.Vm, +nh: tx.Net) -> Data:
+  -C: Type = chain.Chain
+  -G: Data = List<&2, laws.Grow>
+  -c: C = node.Node.get.chain(n)
+  -home: Data = {node.Node.get.home(n) == nh : tx.Net}
+  -made: Data = +Sigma<G, s => {c == laws.Chain.grown(nh, book, s) : C}>
+  +Sigma<home, _ => made>
+
+# Node.stays is the home and Laws.made together.
+def Stays.of(
+  -n: node.Node,
+  -book: vm.Vm,
+  -nh: tx.Net,
+  +eh: {node.Node.get.home(n) == nh : tx.Net},
+  m: laws.Laws.made(n, book)
+) -> Node.stays(n, book, nh):
+  match m:
+    case (+steps, e):
+      -C = chain.Chain
+      -P = {
+        x => {node.Node.get.chain(n) == laws.Chain.grown(x, book, steps) : C}
+        : tx.Net -> Type
+      }
+      (eh, (steps, Equal.move(tx.Net, P, node.Node.get.home(n), nh, eh, e)))
+
+def Stays.made(
+  -n: node.Node, -book: vm.Vm, -nh: tx.Net, s: Node.stays(n, book, nh)
+) -> laws.Laws.made(n, book):
+  match s:
+    case (eh, (+steps, e)):
+      -C = chain.Chain
+      -P = {
+        x => {node.Node.get.chain(n) == laws.Chain.grown(x, book, steps) : C}
+        : tx.Net -> Type
+      }
+      -home = node.Node.get.home(n)
+      (
+        steps,
+        Equal.move(tx.Net, P, nh, home, Equal.sym(tx.Net, home, nh, eh), e)
+      )
+
+def Stays.home(
+  -n: node.Node, -book: vm.Vm, -nh: tx.Net, s: Node.stays(n, book, nh)
+) -> {node.Node.get.home(n) == nh : tx.Net}:
+  match s:
+    case (eh, made):
+      eh
+
+# What keeps Laws.made and the home keeps Node.stays.
+def Stays.by(
+  -n: node.Node,
+  -k: node.Node,
+  -book: vm.Vm,
+  -nh: tx.Net,
+  hm: laws.Laws.made(n, book) -> laws.Laws.made(k, book),
+  hh: Node.homed(n, nh) -> Node.homed(k, nh),
+  +s: Node.stays(n, book, nh)
+) -> Node.stays(k, book, nh):
+  Stays.of(
+    k,
+    book,
+    nh,
+    hh(Stays.home(n, book, nh, s)),
+    hm(Stays.made(n, book, nh, s))
+  )
+
+def Stays.act(+n: node.Node, +a: node.Act, -book: vm.Vm, -nh: tx.Net) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.act(n, a), book, nh)
+):
+  +s => Stays.by(
+    n,
+    node.Node.act(n, a),
+    book,
+    nh,
+    Node.act_grown(n, a, book),
+    Node.act_homed(n, a, nh),
+    s
+  )
+
+def Stays.add(+n: node.Node, +data: bytes.Bytes, -book: vm.Vm, -nh: tx.Net) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(Pair.fst(node.Node, chain.Took, node.Node.add(n, data)), book, nh)
+):
+  +s => Stays.by(
+    n,
+    Pair.fst(node.Node, chain.Took, node.Node.add(n, data)),
+    book,
+    nh,
+    Node.add_grown(n, data, book),
+    Node.add_homed(n, data, nh),
+    s
+  )
+
+def Stays.job(+n: node.Node, -book: vm.Vm, -nh: tx.Net) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.job(n), book, nh)
+):
+  +s => Stays.by(
+    n,
+    node.Node.job(n),
+    book,
+    nh,
+    Node.job_grown(n, book),
+    Node.job_homed(n, nh),
+    s
+  )
+
+def Stays.fill(+n: node.Node, +was: U32, -book: vm.Vm, -nh: tx.Net) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.fill(n, was), book, nh)
+):
+  +s => Stays.of(
+    node.Node.fill(n, was),
+    book,
+    nh,
+    Node.fill_homed(n, was, nh)(Stays.home(n, book, nh, s)),
+    Node.fill_grown(n, was, book, Stays.made(n, book, nh, s))
+  )
+
+# What holds of each of two nodes holds of the one that a Bool picks:
+# of two not made yet (word.Bool.if), alone or with something else, or
+# of two made (Bool.pick).
+def Stays.if(
+  c: Bool,
+  -a: Unit -> node.Node,
+  -b: Unit -> node.Node,
+  -book: vm.Vm,
+  -nh: tx.Net,
+  ha: Unit -> Node.stays(a(Unit{}), book, nh),
+  hb: Unit -> Node.stays(b(Unit{}), book, nh)
+) -> Node.stays(word.Bool.if(node.Node, c, a, b), book, nh):
+  match c:
+    case True{}:
+      ha(Unit{})
+    case False{}:
+      hb(Unit{})
+
+def Stays.if_fst(
+  -T: Data,
+  c: Bool,
+  -a: Unit -> node.Node & T,
+  -b: Unit -> node.Node & T,
+  -book: vm.Vm,
+  -nh: tx.Net,
+  ha: Unit -> Node.stays(Pair.fst(node.Node, T, a(Unit{})), book, nh),
+  hb: Unit -> Node.stays(Pair.fst(node.Node, T, b(Unit{})), book, nh)
+) -> Node.stays(
+  Pair.fst(node.Node, T, word.Bool.if(node.Node & T, c, a, b)), book, nh
+):
+  match c:
+    case True{}:
+      ha(Unit{})
+    case False{}:
+      hb(Unit{})
+
+def Stays.pick(
+  c: Bool,
+  -a: node.Node,
+  -b: node.Node,
+  -book: vm.Vm,
+  -nh: tx.Net,
+  ha: Node.stays(a, book, nh),
+  hb: Node.stays(b, book, nh)
+) -> Node.stays(Bool.pick(node.Node, c, a, b), book, nh):
+  match c:
+    case True{}:
+      ha
+    case False{}:
+      hb
+
+# A step of a node with one of its peers, if it knows it.
+def Stays.with_go(
+  +n: node.Node,
+  -f: node.Node -> net.Peer -> node.Node,
+  p: Maybe<&2, net.Peer>,
+  -book: vm.Vm,
+  -nh: tx.Net,
+  h: @m: node.Node -> @q: net.Peer -> Node.stays(
+    m,
+    book,
+    nh
+  ) -> Node.stays(
+    f(m)(q),
+    book,
+    nh
+  )
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.with.go(n, f, p), book, nh)
+):
+  match p:
+    case None{}:
+      was => was
+    case Some{p}:
+      was => h(n)(p)(was)
+
+def Stays.with(
+  +n: node.Node,
+  +addr: net.Addr,
+  -f: node.Node -> net.Peer -> node.Node,
+  -book: vm.Vm,
+  -nh: tx.Net,
+  h: @m: node.Node -> @q: net.Peer -> Node.stays(
+    m,
+    book,
+    nh
+  ) -> Node.stays(
+    f(m)(q),
+    book,
+    nh
+  )
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.with(n, addr, f), book, nh)
+):
+  Stays.with_go(n, f, net.Net.find(node.Node.get.net(n), addr), book, nh, h)
+
+# The fields that are not the chain: set, they leave it.
+
+def Stays.net_set(n: node.Node, -x: net.Net, -book: vm.Vm, -nh: tx.Net) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.set.net(n, x), book, nh)
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+def Stays.pool_set(
+  n: node.Node,
+  -x: List<&2, node.Pend>,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.set.pool(n, x), book, nh)
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+def Stays.why_set(n: node.Node, -x: String, -book: vm.Vm, -nh: tx.Net) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.set.why(n, x), book, nh)
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+def Stays.todo_set(n: node.Node, -x: node.Todo, -book: vm.Vm, -nh: tx.Net) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.set.todo(n, x), book, nh)
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+def Stays.held_set(
+  n: node.Node,
+  -x: List<&2, Maybe<&2, node.Held>>,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.set.held(n, x), book, nh)
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+def Stays.next_set(n: node.Node, -x: U32, -book: vm.Vm, -nh: tx.Net) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.set.held_next(n, x), book, nh)
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+def Stays.now_set(n: node.Node, -x: word.U64, -book: vm.Vm, -nh: tx.Net) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.set.now(n, x), book, nh)
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+def Stays.mine_set(
+  n: node.Node,
+  -x: Maybe<&2, hash.Hash>,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.set.mine(n, x), book, nh)
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+# A peer put in the net; a line to say; the messages drained.
+def Stays.put(+n: node.Node, +p: net.Peer, -book: vm.Vm, -nh: tx.Net) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.put(n, p), book, nh)
+):
+  Stays.net_set(n, net.Net.put(node.Node.get.net(n), p), book, nh)
+
+def Stays.say(+n: node.Node, +line: String, -book: vm.Vm, -nh: tx.Net) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.say(n, line), book, nh)
+):
+  Stays.act(n, node.Say{line}, book, nh)
+
+def Stays.drain(+n: node.Node, -book: vm.Vm, -nh: tx.Net) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.drain(n), book, nh)
+):
+  +s => Stays.by(
+    n,
+    node.Node.drain(n),
+    book,
+    nh,
+    Node.drain_go_grown(n, net.Net.flush(node.Node.get.net(n)), book),
+    Node.drain_go_homed(n, net.Net.flush(node.Node.get.net(n)), nh),
+    s
+  )
+
+# A hello sent, a block held, a question sent: the net or the blocks
+# held are set.
+def Stays.hello(
+  n: node.Node,
+  -addr: net.Addr,
+  -yours: word.U64,
+  -ask: Bool,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.hello(n, addr, yours, ask), book, nh)
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+def Stays.hold(
+  n: node.Node,
+  -data: bytes.Bytes,
+  -hash: hash.Hash,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.hold(n, data, hash), book, nh)
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+def Stays.ask_send(
+  n: node.Node,
+  -p: net.Peer,
+  -want: Bool,
+  -more: Bool,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.ask.send(n, p, want, more), book, nh)
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+def Stays.ask_go(
+  +n: node.Node,
+  +must: Bool,
+  r: net.Peer & Bool,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.ask.go(n, must, r), book, nh)
+):
+  match r:
+    case (+p, +want):
+      +more = Bool.not(want) && (node.Peer.aims(p) || node.Peer.get.open(p))
+      +since = word.U64.sub(node.Node.get.now(n), node.Peer.get.asked(p))
+      +early = Bool.not(must) && word.U64.is_lt(since, node.ASK_WAIT())
+      +was => Stays.if(
+        early,
+        u => node.Node.put(n, p),
+        u => node.Node.ask.send(n, p, want, more),
+        book,
+        nh,
+        u => Stays.put(n, p, book, nh)(was),
+        u => Stays.ask_send(n, p, want, more, book, nh)(was)
+      )
+
+def Stays.ask(
+  +n: node.Node,
+  +p: net.Peer,
+  +must: Bool,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.ask(n, p, must), book, nh)
+):
+  Stays.ask_go(n, must, node.Node.peer.wants(n, p), book, nh)
+
+# An answer to who asked for heads or blocks: the net is set.
+
+def Stays.serve_sent(
+  n: node.Node,
+  -to: net.Addr,
+  -i: U32,
+  -heads: Bool,
+  -owed: word.U64,
+  -pieces: List<&2, bytes.Bytes>,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.serve.send(n, to, i, heads, (owed, pieces)), book, nh)
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+def Stays.serve_send(
+  +n: node.Node,
+  +to: net.Addr,
+  +i: U32,
+  +heads: Bool,
+  r: word.U64 & List<&2, bytes.Bytes>,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.serve.send(n, to, i, heads, r), book, nh)
+):
+  match r:
+    case (+owed, +pieces):
+      Stays.serve_sent(n, to, i, heads, owed, pieces, book, nh)
+
+def Stays.serve_owed(
+  +n: node.Node,
+  +to: net.Addr,
+  +heads: Bool,
+  +from: word.U64,
+  +top: word.U64,
+  r: net.Net & U32,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.serve.owed(n, to, heads, from, top, r), book, nh)
+):
+  match r:
+    case (+nets, +i):
+      +last = word.U64.add(from, word.U64.from_u32(node.SERVE_HEADS()))
+      +c = node.Node.get.chain(n)
+      +owed = node.Net.get.owed(nets, i)
+      +left = word.U64.sub(top, from)
+      +few = word.U64.is_lt(left, word.U64.from_u32(4095))
+      +most = Bool.pick(U32, few, word.U64.lo(left), 4095)
+      +turns = Nat.add(1n, U32.to_nat(most))
+      was => Stays.serve_send(
+        node.Node.set.net(n, nets),
+        to,
+        i,
+        heads,
+        node.Node.serve.go(turns, c, owed, heads, from, top, last, 0n, Nil{}),
+        book,
+        nh
+      )(
+        Stays.net_set(n, nets, book, nh)(was)
+      )
+
+def Stays.serve_end(
+  +n: node.Node,
+  +to: net.Addr,
+  +kind: Char,
+  +top: word.U64,
+  r: word.U64 & U32,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.serve.end(n, to, kind, top, r), book, nh)
+):
+  match r:
+    case (+from, +named):
+      +heads = Char.is_eq(kind, 'n') || U32.is_gt(named, 1)
+      Stays.serve_owed(
+        n,
+        to,
+        heads,
+        from,
+        top,
+        node.Node.owes(node.Node.get.net(n), to, node.Node.get.now(n)),
+        book,
+        nh
+      )
+
+def Stays.serve(
+  +n: node.Node,
+  +to: net.Addr,
+  +kind: Char,
+  +r: bytes.Bytes,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.serve(n, to, kind, r), book, nh)
+):
+  +top = node.Node.height(n)
+  +turns = Nat.add(1n, Nat.div(bytes.Bytes.size(r), 32n))
+  Stays.serve_end(
+    n,
+    to,
+    kind,
+    top,
+    node.Node.serve.from(turns, node.Node.get.chain(n), r, top, 0),
+    book,
+    nh
+  )
+
+# A Tx given: the pool, the net and the `why` are set.
+
+def Stays.tx_tell(
+  n: node.Node,
+  -data: bytes.Bytes,
+  -from: Maybe<&2, net.Addr>,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(
+    Pair.fst(node.Node, Bool, node.Node.tx.tell(n, data, from)),
+    book,
+    nh
+  )
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+def Stays.tx_put(
+  n: node.Node,
+  -data: bytes.Bytes,
+  -from: Maybe<&2, net.Addr>,
+  -w: node.Pend,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(
+    Pair.fst(node.Node, Bool, node.Node.tx.put(n, data, from, w)),
+    book,
+    nh
+  )
+):
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      was => was
+
+def Stays.tx_same(
+  +n: node.Node,
+  +data: bytes.Bytes,
+  from: Maybe<&2, net.Addr>,
+  same: Maybe<&2, Nat>,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(
+    Pair.fst(node.Node, Bool, node.Node.tx.same(n, data, from, same)),
+    book,
+    nh
+  )
+):
+  match from same:
+    case None{} Some{+place}:
+      +pool = node.Node.get.pool(n)
+      +time = node.Node.clock(n)
+      +told = node.Pool.tell(pool, place, time)
+      +was => Stays.if_fst(
+        Bool,
+        word.U64.is_eq(node.Pool.told(pool, place), time),
+        u => (n, False{}),
+        u => node.Node.tx.tell(node.Node.set.pool(n, told), data, None{}),
+        book,
+        nh,
+        u => was,
+        u => Stays.tx_tell(
+          node.Node.set.pool(n, told),
+          data,
+          None{},
+          book,
+          nh
+        )(
+          Stays.pool_set(n, told, book, nh)(was)
+        )
+      )
+    case None{} None{}:
+      was => was
+    case Some{from} None{}:
+      was => was
+    case Some{from} Some{place}:
+      was => was
+
+def Stays.pool_drop(+n: node.Node, +place: Nat, -book: vm.Vm, -nh: tx.Net) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Pool.drop(n, place), book, nh)
+):
+  Stays.pool_set(n, node.Pool.drop.go(node.Node.get.pool(n), place), book, nh)
+
+def Stays.tx_full(
+  +n: node.Node,
+  +data: bytes.Bytes,
+  +from: Maybe<&2, net.Addr>,
+  +w: node.Pend,
+  +least: Nat,
+  full: Bool,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(
+    Pair.fst(node.Node, Bool, node.Node.tx.full(n, data, from, w, least, full)),
+    book,
+    nh
+  )
+):
+  match full:
+    case False{}:
+      Stays.tx_put(n, data, from, w, book, nh)
+    case True{}:
+      +size = List.length(&2, node.Pend, node.Node.get.pool(n))
+      +m = node.Node.set.why(n, "the pool is full, and pays more")
+      +was => Stays.if_fst(
+        Bool,
+        Nat.is_lt(least, size),
+        u => node.Node.tx.put(node.Pool.drop(m, least), data, from, w),
+        u => (m, False{}),
+        book,
+        nh,
+        u => Stays.tx_put(
+          node.Pool.drop(m, least),
+          data,
+          from,
+          w,
+          book,
+          nh
+        )(
+          Stays.pool_drop(
+            m,
+            least,
+            book,
+            nh
+          )(
+            Stays.why_set(n, "the pool is full, and pays more", book, nh)(was)
+          )
+        ),
+        u => Stays.why_set(n, "the pool is full, and pays more", book, nh)(was)
+      )
+
+def Stays.tx_takes(
+  +n: node.Node,
+  +data: bytes.Bytes,
+  +from: Maybe<&2, net.Addr>,
+  +w: node.Pend,
+  why: Maybe<&2, String>,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(
+    Pair.fst(node.Node, Bool, node.Node.tx.takes(n, data, from, w, why)),
+    book,
+    nh
+  )
+):
+  match why:
+    case Some{why}:
+      was => Stays.why_set(n, why, book, nh)(was)
+    case None{}:
+      +size = List.length(&2, node.Pend, node.Node.get.pool(n))
+      Stays.tx_full(
+        n,
+        data,
+        from,
+        w,
+        node.Pool.least(n, w),
+        Nat.is_eq(size, node.POOL_SIZE()),
+        book,
+        nh
+      )
+
+def Stays.tx_read(
+  +n: node.Node,
+  +data: bytes.Bytes,
+  +from: Maybe<&2, net.Addr>,
+  w: Result<&2, &2, String, node.Pend> & Maybe<&2, Nat>,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(
+    Pair.fst(node.Node, Bool, node.Node.tx.read(n, data, from, w)),
+    book,
+    nh
+  )
+):
+  match w:
+    case (Fail{+why}, same):
+      was => Stays.tx_same(
+        node.Node.set.why(n, why),
+        data,
+        from,
+        same,
+        book,
+        nh
+      )(
+        Stays.why_set(n, why, book, nh)(was)
+      )
+    case (Done{+w}, same):
+      +size = List.length(&2, node.Pend, node.Node.get.pool(n))
+      Stays.tx_takes(n, data, from, w, node.Pool.takes(n, w, size), book, nh)
+
+def Stays.tx(
+  +n: node.Node,
+  +data: bytes.Bytes,
+  +from: Maybe<&2, net.Addr>,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(Pair.fst(node.Node, Bool, node.Node.tx(n, data, from)), book, nh)
+):
+  Stays.tx_read(n, data, from, node.Pend.read(n, data), book, nh)
+
+# A turn: a Tx that a peer told is taken as a Tx given.
+
+def Stays.turn_take(+n: node.Node, +p: net.Peer, -book: vm.Vm, -nh: tx.Net) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.turn.take(n, p), book, nh)
+):
+  +waits = node.Peer.get.waits(p)
+  +size = word.U64.to_nat(word.U64.from_bytes(bytes.Bytes.vec(8n, waits)))
+  +body = bytes.Bytes.drop(8n, waits)
+  +q = node.Peer.set.waits(p, bytes.Bytes.drop(size, body))
+  was => Stays.tx(
+    node.Node.put(n, q),
+    bytes.Bytes.take(size, body),
+    Some{net.Peer.addr(p)},
+    book,
+    nh
+  )(
+    Stays.put(n, q, book, nh)(was)
+  )
+
+def Stays.turn_one(+n: node.Node, +p: net.Peer, -book: vm.Vm, -nh: tx.Net) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.turn.one(n, p), book, nh)
+):
+  +was => Stays.if(
+    node.Peer.left(p),
+    u => node.Node.turn.take(n, p),
+    u => n,
+    book,
+    nh,
+    u => Stays.turn_take(n, p, book, nh)(was),
+    u => was
+  )
+
+def Stays.turn_go(
+  peers: List<&2, net.Peer>,
+  +n: node.Node,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.turn.go(peers, n), book, nh)
+):
+  match peers:
+    case Nil{}:
+      was => was
+    case +p <> peers:
+      +at = net.Peer.addr(p)
+      was => Stays.turn_go(
+        peers,
+        node.Node.with(n, at, n => p => node.Node.turn.one(n, p)),
+        book,
+        nh
+      )(
+        Stays.with(
+          n,
+          at,
+          m => q => node.Node.turn.one(m, q),
+          book,
+          nh,
+          +m => +q => w => Stays.turn_one(m, q, book, nh)(w)
+        )(
+          was
+        )
+      )
+
+def Stays.turn(+n: node.Node, -book: vm.Vm, -nh: tx.Net) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.turn(n), book, nh)
+):
+  Stays.turn_go(node.Net.peers(node.Node.get.net(n)), n, book, nh)
+
+# The best block changed: it is said and told, and the pool follows
+# (Node.fill: law 61's).
+
+def Stays.best_go(
+  +n: node.Node,
+  +was0: U32,
+  +data: bytes.Bytes,
+  +not: Maybe<&2, net.Addr>,
+  same: Bool,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.best.go(n, was0, data, not, same), book, nh)
+):
+  match same:
+    case True{}:
+      was => was
+    case False{}:
+      +c = node.Node.get.chain(n)
+      +l = chain.Chain.link(c, chain.Chain.tip(c))
+      +b = chain.Near.block(chain.Chain.near(c, chain.Link.height(l)))
+      +txns = List.length(&2, tx.Tx, chain.Block.txns(b))
+      +line = String.concat(
+        [
+          "block ",
+          word.U64.show(chain.Link.high(l)),
+          " ",
+          hash.Hash.text(chain.Link.hash(l)),
+          ", ",
+          Nat.show(txns),
+          " txs"
+        ]
+      )
+      +m = node.Node.say(n, line)
+      +nets = net.Net.tell(
+        node.Node.get.net(m),
+        node.Node.get.now(m),
+        not,
+        'b',
+        data
+      )
+      was => Stays.fill(
+        node.Node.set.net(m, nets),
+        was0,
+        book,
+        nh
+      )(
+        Stays.net_set(m, nets, book, nh)(Stays.say(n, line, book, nh)(was))
+      )
+
+def Stays.best(
+  +n: node.Node,
+  +was0: U32,
+  +data: bytes.Bytes,
+  +not: Maybe<&2, net.Addr>,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.best(n, was0, data, not), book, nh)
+):
+  Stays.best_go(
+    n,
+    was0,
+    data,
+    not,
+    U32.is_eq(chain.Chain.tip(node.Node.get.chain(n)), was0),
+    book,
+    nh
+  )
+
+# The blocks held are tried again: each is given as a block is
+# (Node.add: law 61's).
+
+def Stays.held_took(
+  r: node.Node & chain.Took,
+  +i: Nat,
+  +data: bytes.Bytes,
+  +hash: hash.Hash,
+  +best: U32,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(Pair.fst(node.Node, chain.Took, r), book, nh) ->
+  Node.stays(
+    Pair.fst(node.Node, Bool, node.Node.held.took(r, i, data, hash, best)),
+    book,
+    nh
+  )
+):
+  match r:
+    case (+n, t):
+      +rank = node.Took.rank(t)
+      +held = List.set(
+        &2,
+        Maybe<&2,
+        node.Held>,
+        node.Node.get.held(n),
+        i,
+        Some{node.Held{data, hash}}
+      )
+      +was => Stays.if_fst(
+        Bool,
+        U32.is_ge(rank, 2) && U32.is_le(rank, 4),
+        u => (node.Node.set.held(n, held), False{}),
+        u => (node.Node.best(n, best, data, None{}), U32.is_eq(rank, 0)),
+        book,
+        nh,
+        u => Stays.held_set(n, held, book, nh)(was),
+        u => Stays.best(n, best, data, None{}, book, nh)(was)
+      )
+
+def Stays.held_one(
+  +n: node.Node,
+  +i: Nat,
+  h: Maybe<&2, node.Held>,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(Pair.fst(node.Node, Bool, node.Node.held.one(n, i, h)), book, nh)
+):
+  match h:
+    case None{}:
+      was => was
+    case Some{node.Held{+data, +hash}}:
+      +best = chain.Chain.tip(node.Node.get.chain(n))
+      +held = List.set(
+        &2,
+        Maybe<&2,
+        node.Held>,
+        node.Node.get.held(n),
+        i,
+        None{}
+      )
+      +m = node.Node.set.held(n, held)
+      was => Stays.held_took(
+        node.Node.add(m, data),
+        i,
+        data,
+        hash,
+        best,
+        book,
+        nh
+      )(
+        Stays.add(m, data, book, nh)(Stays.held_set(n, held, book, nh)(was))
+      )
+
+def Stays.held_next(
+  r: node.Node & Bool,
+  +again: Bool,
+  -rest: node.Node -> Bool -> node.Node & Bool,
+  -book: vm.Vm,
+  -nh: tx.Net,
+  h: @m: node.Node -> @x: Bool -> Node.stays(
+    m,
+    book,
+    nh
+  ) -> Node.stays(
+    Pair.fst(node.Node, Bool, rest(m)(x)),
+    book,
+    nh
+  )
+) -> (
+  Node.stays(Pair.fst(node.Node, Bool, r), book, nh) ->
+  Node.stays(
+    Pair.fst(node.Node, Bool, node.Node.held.next(r, again, rest)),
+    book,
+    nh
+  )
+):
+  match r:
+    case (+n, +joined):
+      was => h(n)(again || joined)(was)
+
+def Stays.held_pass(
+  left: Nat,
+  +n: node.Node,
+  +i: Nat,
+  +again: Bool,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(
+    Pair.fst(node.Node, Bool, node.Node.held.pass(left, n, i, again)),
+    book,
+    nh
+  )
+):
+  match left:
+    case 0n:
+      was => was
+    case 1n+left:
+      +got = List.get(&2, Maybe<&2, node.Held>, node.Node.get.held(n), i)
+      +h = Maybe.default(&2, Maybe<&2, node.Held>, got, None{})
+      was => Stays.held_next(
+        node.Node.held.one(n, i, h),
+        again,
+        m => a => node.Node.held.pass(left, m, 1n+i, a),
+        book,
+        nh,
+        +m => +a => w => Stays.held_pass(left, m, 1n+i, a, book, nh)(w)
+      )(
+        Stays.held_one(n, i, h, book, nh)(was)
+      )
+
+def Stays.held_end(
+  r: node.Node & Bool,
+  -rest: node.Node -> Bool -> node.Node,
+  -book: vm.Vm,
+  -nh: tx.Net,
+  h: @m: node.Node -> @x: Bool -> Node.stays(
+    m,
+    book,
+    nh
+  ) -> Node.stays(
+    rest(m)(x),
+    book,
+    nh
+  )
+) -> (
+  Node.stays(Pair.fst(node.Node, Bool, r), book, nh) ->
+  Node.stays(node.Node.held.end(r, rest), book, nh)
+):
+  match r:
+    case (+n, +joined):
+      was => h(n)(joined)(was)
+
+def Stays.held_go(
+  turns: Nat,
+  +n: node.Node,
+  again: Bool,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.held.go(turns, n, again), book, nh)
+):
+  match turns again:
+    case 0n False{}:
+      was => was
+    case 0n True{}:
+      was => was
+    case 1n+turns False{}:
+      was => was
+    case 1n+turns True{}:
+      was => Stays.held_end(
+        node.Node.held.pass(64n, n, 0n, False{}),
+        m => a => node.Node.held.go(turns, m, a),
+        book,
+        nh,
+        +m => a => w => Stays.held_go(turns, m, a, book, nh)(w)
+      )(
+        Stays.held_pass(64n, n, 0n, False{}, book, nh)(was)
+      )
+
+def Stays.held(+n: node.Node, -book: vm.Vm, -nh: tx.Net) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.held(n), book, nh)
+):
+  Stays.held_go(66n, n, True{}, book, nh)
+
+# A block given by a peer or by a miner: Node.add, then what was not
+# taken is held, the best block is said, the blocks held are tried.
+
+def Stays.block_head(
+  +n: node.Node,
+  +head: bytes.Bytes,
+  r: net.Peer & chain.Took,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.block.head(n, head, r), book, nh)
+):
+  match r:
+    case (+p, +t):
+      +m = node.Node.put(n, p)
+      +held = node.Node.holds(m, chain.Head.at(head, 0n))
+      +was => Stays.if(
+        U32.is_gt(node.Took.rank(t), 1) && Bool.not(held),
+        u => node.Node.ask(m, p, False{}),
+        u => m,
+        book,
+        nh,
+        u => Stays.ask(m, p, False{}, book, nh)(Stays.put(n, p, book, nh)(was)),
+        u => Stays.put(n, p, book, nh)(was)
+      )
+
+def Stays.block_peer(
+  +n: node.Node,
+  +head: bytes.Bytes,
+  +p: net.Peer,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.block.peer(n, head, p), book, nh)
+):
+  Stays.block_head(
+    n,
+    head,
+    node.Peer.head(
+      node.Node.get.home(n),
+      node.Node.get.chain(n),
+      p,
+      head,
+      node.Node.clock(n)
+    ),
+    book,
+    nh
+  )
+
+def Stays.block_from(
+  +n: node.Node,
+  +head: bytes.Bytes,
+  joins: Bool,
+  from: Maybe<&2, net.Addr>,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.block.from(n, head, joins, from), book, nh)
+):
+  match joins from:
+    case True{} Some{+from}:
+      Stays.with(
+        n,
+        from,
+        n => p => node.Node.block.peer(n, head, p),
+        book,
+        nh,
+        +m => +q => w => Stays.block_peer(m, head, q, book, nh)(w)
+      )
+    case True{} None{}:
+      was => was
+    case False{} Some{from}:
+      was => was
+    case False{} None{}:
+      was => was
+
+def Stays.block_left(
+  +n: node.Node,
+  +data: bytes.Bytes,
+  +from: Maybe<&2, net.Addr>,
+  +rank: U32,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.block.left(n, data, from, rank), book, nh)
+):
+  +head = block.Block.head(data)
+  +held = node.Node.hold(n, data, block.Head.hash(head))
+  +some = U32.is_ge(rank, 2)
+  +was => Stays.block_from(
+    Bool.pick(node.Node, some, held, n),
+    head,
+    U32.is_le(rank, 3),
+    from,
+    book,
+    nh
+  )(
+    Stays.pick(
+      some,
+      held,
+      n,
+      book,
+      nh,
+      Stays.hold(n, data, block.Head.hash(head), book, nh)(was),
+      was
+    )
+  )
+
+def Stays.block_wants(
+  +n: node.Node,
+  r: net.Peer & Bool,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.block.wants(n, r), book, nh)
+):
+  match r:
+    case (+p, +wants):
+      +m = node.Node.put(n, p)
+      +was => Stays.if(
+        wants,
+        u => node.Node.held(m),
+        u => m,
+        book,
+        nh,
+        u => Stays.held(m, book, nh)(Stays.put(n, p, book, nh)(was)),
+        u => Stays.put(n, p, book, nh)(was)
+      )
+
+def Stays.block_asks(
+  +n: node.Node,
+  +p: net.Peer,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.block.asks(n, p), book, nh)
+):
+  Stays.block_wants(n, node.Node.peer.wants(n, p), book, nh)
+
+def Stays.block_held(
+  +n: node.Node,
+  took: Bool,
+  from: Maybe<&2, net.Addr>,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.block.held(n, took, from), book, nh)
+):
+  match took from:
+    case True{} None{}:
+      Stays.held(n, book, nh)
+    case True{} Some{from}:
+      Stays.held(n, book, nh)
+    case False{} None{}:
+      was => was
+    case False{} Some{+from}:
+      Stays.with(
+        n,
+        from,
+        n => p => node.Node.block.asks(n, p),
+        book,
+        nh,
+        +m => +q => w => Stays.block_asks(m, q, book, nh)(w)
+      )
+
+def Stays.block_go(
+  +data: bytes.Bytes,
+  +from: Maybe<&2, net.Addr>,
+  +best: U32,
+  r: node.Node & chain.Took,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(Pair.fst(node.Node, chain.Took, r), book, nh) ->
+  Node.stays(
+    Pair.fst(node.Node, chain.Took, node.Node.block.go(data, from, best, r)),
+    book,
+    nh
+  )
+):
+  match r:
+    case (+n, +t):
+      +rank = node.Took.rank(t)
+      +mid = U32.is_ge(rank, 1) && U32.is_le(rank, 4)
+      +a = word.Bool.if(
+        node.Node,
+        mid,
+        u => node.Node.block.left(n, data, from, rank),
+        u => n
+      )
+      +b = node.Node.best(a, best, data, from)
+      +was => Stays.block_held(
+        b,
+        U32.is_eq(rank, 0),
+        from,
+        book,
+        nh
+      )(
+        Stays.best(
+          a,
+          best,
+          data,
+          from,
+          book,
+          nh
+        )(
+          Stays.if(
+            mid,
+            u => node.Node.block.left(n, data, from, rank),
+            u => n,
+            book,
+            nh,
+            u => Stays.block_left(n, data, from, rank, book, nh)(was),
+            u => was
+          )
+        )
+      )
+
+def Stays.block(
+  +n: node.Node,
+  +data: bytes.Bytes,
+  +from: Maybe<&2, net.Addr>,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(
+    Pair.fst(node.Node, chain.Took, node.Node.block(n, data, from)),
+    book,
+    nh
+  )
+):
+  was => Stays.block_go(
+    data,
+    from,
+    chain.Chain.tip(node.Node.get.chain(n)),
+    node.Node.add(n, data),
+    book,
+    nh
+  )(
+    Stays.add(n, data, book, nh)(was)
+  )
+
+# A hello heard: the peer is met, greeted back, asked, and another is
+# sought: the net is set.
+
+def Stays.greet_seek(
+  +n: node.Node,
+  +sought: Bool,
+  +who: word.U64,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.greet.seek(n, sought, who), book, nh)
+):
+  +named = node.Addr.named(who)
+  +free = Maybe.is_none(&2, net.Peer, net.Net.find(node.Node.get.net(n), named))
+  +was => Stays.if(
+    sought && Bool.not(word.U64.is_zero(who)) && free,
+    u => node.Node.hello(n, named, word.U64.zero(), True{}),
+    u => n,
+    book,
+    nh,
+    u => Stays.hello(n, named, word.U64.zero(), True{}, book, nh)(was),
+    u => was
+  )
+
+def Stays.greet_done(
+  +n: node.Node,
+  +p: net.Peer,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.greet.done(n, p), book, nh)
+):
+  Stays.put(n, node.Peer.set.sought(p, False{}), book, nh)
+
+def Stays.greet_peer(
+  +n: node.Node,
+  +from: net.Addr,
+  +mine: word.U64,
+  +ask: Bool,
+  +who: word.U64,
+  p: net.Net & Maybe<&2, net.Peer>,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.greet.peer(n, from, mine, ask, who, p), book, nh)
+):
+  match p:
+    case (+nets, None{}):
+      +m = node.Node.set.net(n, nets)
+      +was => Stays.if(
+        ask,
+        u => node.Node.hello(m, from, mine, False{}),
+        u => m,
+        book,
+        nh,
+        u => Stays.hello(
+          m,
+          from,
+          mine,
+          False{},
+          book,
+          nh
+        )(
+          Stays.net_set(n, nets, book, nh)(was)
+        ),
+        u => Stays.net_set(n, nets, book, nh)(was)
+      )
+    case (+nets, Some{+p}):
+      +sought = node.Peer.get.sought(p)
+      +q = node.Peer.met(p, mine)
+      +m = node.Node.set.net(n, net.Net.put(nets, q))
+      +k = word.Bool.if(
+        node.Node,
+        ask,
+        u => node.Node.hello(m, from, mine, False{}),
+        u => m
+      )
+      +j = node.Node.greet.seek(node.Node.ask(k, q, False{}), sought, who)
+      +was =>
+        +hm = Stays.net_set(n, net.Net.put(nets, q), book, nh)(was)
+        +hk = Stays.if(
+          ask,
+          u => node.Node.hello(m, from, mine, False{}),
+          u => m,
+          book,
+          nh,
+          u => Stays.hello(m, from, mine, False{}, book, nh)(hm),
+          u => hm
+        )
+        Stays.with(
+          j,
+          from,
+          n => p => node.Node.greet.done(n, p),
+          book,
+          nh,
+          +a => +b => w => Stays.greet_done(a, b, book, nh)(w)
+        )(
+          Stays.greet_seek(
+            node.Node.ask(k, q, False{}),
+            sought,
+            who,
+            book,
+            nh
+          )(
+            Stays.ask(k, q, False{}, book, nh)(hk)
+          )
+        )
+
+def Stays.greet_go(
+  +n: node.Node,
+  +from: net.Addr,
+  +mine: word.U64,
+  +yours: word.U64,
+  +ask: Bool,
+  +who: word.U64,
+  +token: word.U64,
+  ours: Bool,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(
+    node.Node.greet.go(n, from, mine, yours, ask, who, token, ours),
+    book,
+    nh
+  )
+):
+  match ours:
+    case False{}:
+      was => was
+    case True{}:
+      +nets = node.Node.get.net(n)
+      met = net.Net.peer(nets, node.Node.get.now(n), from, False{})
+      +was => Stays.if(
+        word.U64.is_eq(yours, token),
+        u => node.Node.greet.peer(n, from, mine, ask, who, met),
+        u => node.Node.hello(n, from, mine, True{}),
+        book,
+        nh,
+        u => Stays.greet_peer(n, from, mine, ask, who, met, book, nh)(was),
+        u => Stays.hello(n, from, mine, True{}, book, nh)(was)
+      )
+
+def Stays.greet_said(
+  +n: node.Node,
+  +from: net.Addr,
+  said: List<&2, word.U64> & Bool,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.greet.said(n, from, said), book, nh)
+):
+  match said:
+    case (+a <> +b <> +mine <> +yours <> +ask <> +who <> Nil{}, +whole):
+      +home = node.Node.get.home(n)
+      +o1 = word.U64.is_eq(a, node.Net.start(home))
+      +o2 = o1 && word.U64.is_eq(b, node.Net.level(home))
+      +asks = Bool.not(word.U64.is_zero(ask))
+      +token = net.Net.token(node.Node.get.net(n), from)
+      +own = word.U64.is_eq(mine, token)
+      +o3 = whole && o2 && Bool.not(own)
+      Stays.greet_go(n, from, mine, yours, asks, who, token, o3, book, nh)
+    case (Nil{}, whole):
+      was => was
+    case (a <> Nil{}, whole):
+      was => was
+    case (a <> b <> Nil{}, whole):
+      was => was
+    case (a <> b <> c <> Nil{}, whole):
+      was => was
+    case (a <> b <> c <> d <> Nil{}, whole):
+      was => was
+    case (a <> b <> c <> d <> e <> Nil{}, whole):
+      was => was
+    case (a <> b <> c <> d <> e <> f <> g <> rest, whole):
+      was => was
+
+def Stays.greet(
+  +n: node.Node,
+  +from: net.Addr,
+  +r: bytes.Bytes,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.greet(n, from, r), book, nh)
+):
+  Stays.greet_said(
+    n,
+    from,
+    Pair.fst(
+      List<&2,
+      word.U64> & Bool,
+      bytes.Reader,
+      node.Node.greet.read()(bytes.Left{r})
+    ),
+    book,
+    nh
+  )
+
+# A message heard: a peer's best block, its heads, its blocks, the Txs
+# that wait at it; a question answered (Node.serve).
+
+def Stays.hear_tip_wants(
+  +n: node.Node,
+  r: net.Peer & Bool,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.hear.tip.wants(n, r), book, nh)
+):
+  match r:
+    case (+p, +wants):
+      +m = node.Node.put(n, p)
+      +was => Stays.if(
+        wants,
+        u => node.Node.ask(m, p, False{}),
+        u => m,
+        book,
+        nh,
+        u => Stays.ask(m, p, False{}, book, nh)(Stays.put(n, p, book, nh)(was)),
+        u => Stays.put(n, p, book, nh)(was)
+      )
+
+def Stays.hear_tip(
+  +n: node.Node,
+  +p: net.Peer,
+  +r: bytes.Bytes,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.hear.tip(n, p, r), book, nh)
+):
+  +c = node.Node.get.chain(n)
+  +place = chain.Chain.find(c, chain.Head.at(r, 0n))
+  +none = U32.is_eq(place, chain.NOWHERE())
+  -ask = {u => node.Node.ask(n, p, False{}) : Unit -> node.Node}
+  -tip = {
+    u => node.Node.hear.tip.wants(
+      n,
+      node.Peer.wants(node.Node.get.home(n), c, p)
+    ) : Unit -> node.Node
+  }
+  +was => Stays.if(
+    bytes.Bytes.has(32n, r),
+    u => word.Bool.if(node.Node, none, ask, tip),
+    u => n,
+    book,
+    nh,
+    u => Stays.if(
+      none,
+      ask,
+      tip,
+      book,
+      nh,
+      u => Stays.ask(n, p, False{}, book, nh)(was),
+      u => Stays.hear_tip_wants(
+        n,
+        node.Peer.wants(node.Node.get.home(n), c, p),
+        book,
+        nh
+      )(
+        was
+      )
+    ),
+    u => was
+  )
+
+def Stays.hear_heads_ask(
+  +n: node.Node,
+  r: net.Peer & Bool,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.hear.heads.ask(n, r), book, nh)
+):
+  match r:
+    case (+p, +wants):
+      +m = node.Node.put(n, p)
+      +was => Stays.if(
+        wants || node.Peer.get.open(p),
+        u => node.Node.ask(m, p, True{}),
+        u => m,
+        book,
+        nh,
+        u => Stays.ask(m, p, True{}, book, nh)(Stays.put(n, p, book, nh)(was)),
+        u => Stays.put(n, p, book, nh)(was)
+      )
+
+def Stays.hear_heads_again(
+  +n: node.Node,
+  +p: net.Peer,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.hear.heads.again(n, p), book, nh)
+):
+  Stays.hear_heads_ask(n, node.Node.peer.wants(n, p), book, nh)
+
+def Stays.hear_heads_held(
+  +n: node.Node,
+  +addr: net.Addr,
+  r: net.Peer & Bool,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.hear.heads.held(n, addr, r), book, nh)
+):
+  match r:
+    case (+p, +wants):
+      +m = node.Node.put(n, p)
+      +k = word.Bool.if(node.Node, wants, u => node.Node.held(m), u => m)
+      +was =>
+        +hm = Stays.put(n, p, book, nh)(was)
+        Stays.with(
+          k,
+          addr,
+          n => p => node.Node.hear.heads.again(n, p),
+          book,
+          nh,
+          +a => +b => w => Stays.hear_heads_again(a, b, book, nh)(w)
+        )(
+          Stays.if(
+            wants,
+            u => node.Node.held(m),
+            u => m,
+            book,
+            nh,
+            u => Stays.held(m, book, nh)(hm),
+            u => hm
+          )
+        )
+
+def Stays.hear_heads_end(
+  +n: node.Node,
+  +full: Bool,
+  r: net.Peer & chain.Took,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.hear.heads.end(n, full, r), book, nh)
+):
+  match r:
+    case (+p, +took):
+      +open = full && U32.is_le(node.Took.rank(took), 1)
+      +q = node.Peer.set.open(p, open)
+      Stays.hear_heads_held(
+        n,
+        net.Peer.addr(q),
+        node.Node.peer.wants(n, q),
+        book,
+        nh
+      )
+
+def Stays.hear_heads(
+  +n: node.Node,
+  +p: net.Peer,
+  +r: bytes.Bytes,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.hear.heads(n, p, r), book, nh)
+):
+  +size = bytes.Bytes.size(r)
+  +each = word.U64.from_nat(block.HEAD_BYTES())
+  +whole = word.U64.mul(word.U64.from_u32(node.SERVE_HEADS()), each)
+  +full = word.U64.is_eq(word.U64.from_nat(size), whole)
+  +turns = Nat.add(1n, Nat.div(size, block.HEAD_BYTES()))
+  Stays.hear_heads_end(
+    n,
+    full,
+    node.Node.hear.heads.go(
+      turns,
+      node.Node.get.home(n),
+      node.Node.get.chain(n),
+      node.Node.clock(n),
+      p,
+      r,
+      chain.Took{}
+    ),
+    book,
+    nh
+  )
+
+def Stays.hear_blocks_one(
+  +n: node.Node,
+  +from: net.Addr,
+  r: bytes.Bytes & bytes.Reader,
+  -rest: node.Node -> bytes.Reader -> node.Node,
+  -book: vm.Vm,
+  -nh: tx.Net,
+  h: @m: node.Node -> @x: bytes.Reader -> Node.stays(
+    m,
+    book,
+    nh
+  ) -> Node.stays(
+    rest(m)(x),
+    book,
+    nh
+  )
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.hear.blocks.one(n, from, r, rest), book, nh)
+):
+  match r:
+    case (data, bytes.Over{}):
+      was => was
+    case (+data, bytes.Left{+left}):
+      was => h(
+        Pair.fst(node.Node, chain.Took, node.Node.block(n, data, Some{from}))
+      )(
+        bytes.Left{left}
+      )(
+        Stays.block(n, data, Some{from}, book, nh)(was)
+      )
+
+def Stays.hear_blocks_size(
+  +n: node.Node,
+  +from: net.Addr,
+  r: word.U64 & bytes.Reader,
+  -rest: node.Node -> bytes.Reader -> node.Node,
+  -book: vm.Vm,
+  -nh: tx.Net,
+  h: @m: node.Node -> @x: bytes.Reader -> Node.stays(
+    m,
+    book,
+    nh
+  ) -> Node.stays(
+    rest(m)(x),
+    book,
+    nh
+  )
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.hear.blocks.size(n, from, r, rest), book, nh)
+):
+  match r:
+    case (+size, +rd):
+      Stays.hear_blocks_one(
+        n,
+        from,
+        bytes.Reader.take_many(rd, size),
+        rest,
+        book,
+        nh,
+        h
+      )
+
+def Stays.hear_blocks_go(
+  turns: Nat,
+  +n: node.Node,
+  +from: net.Addr,
+  r: bytes.Reader,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.hear.blocks.go(turns, n, from, r), book, nh)
+):
+  match turns r:
+    case 0n bytes.Over{}:
+      was => was
+    case 0n bytes.Left{data}:
+      was => was
+    case 1n+turns bytes.Over{}:
+      was => was
+    case 1n+turns bytes.Left{bytes.BNil{}}:
+      was => was
+    case 1n+turns bytes.Left{bytes.BCon{+x, +xs}}:
+      Stays.hear_blocks_size(
+        n,
+        from,
+        bytes.Reader.u64(bytes.Left{bytes.BCon{x, xs}}),
+        n => r => node.Node.hear.blocks.go(turns, n, from, r),
+        book,
+        nh,
+        +m => +rd => w => Stays.hear_blocks_go(turns, m, from, rd, book, nh)(w)
+      )
+
+def Stays.hear_blocks(
+  +n: node.Node,
+  +from: net.Addr,
+  +r: bytes.Bytes,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.hear.blocks(n, from, r), book, nh)
+):
+  +tree = chain.Chain.size(node.Node.get.chain(n))
+  +turns = Nat.add(1n, Nat.div(bytes.Bytes.size(r), 8n))
+  +m = node.Node.hear.blocks.go(turns, n, from, bytes.Left{r})
+  +was =>
+    +hm = Stays.hear_blocks_go(turns, n, from, bytes.Left{r}, book, nh)(was)
+    Stays.if(
+      U32.is_gt(chain.Chain.size(node.Node.get.chain(m)), tree),
+      u => node.Node.with(m, from, n => p => node.Node.ask(n, p, True{})),
+      u => m,
+      book,
+      nh,
+      u => Stays.with(
+        m,
+        from,
+        n => p => node.Node.ask(n, p, True{}),
+        book,
+        nh,
+        +a => +b => w => Stays.ask(a, b, True{}, book, nh)(w)
+      )(
+        hm
+      ),
+      u => hm
+    )
+
+def Stays.hear_waits(
+  +n: node.Node,
+  +p: net.Peer,
+  +r: bytes.Bytes,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.hear.waits(n, p, r), book, nh)
+):
+  +waits = node.Peer.get.waits(p)
+  +size = word.U64.from_nat(bytes.Bytes.size(r))
+  +held = word.U64.from_nat(bytes.Bytes.size(waits))
+  +most = word.U64.add(word.U64.add(held, word.U64{8, 0}), size)
+  +q = node.Peer.set.waits(
+    p,
+    bytes.Bytes.push(bytes.Bytes.push_u64(waits, size), r)
+  )
+  +was => Stays.if(
+    word.U64.is_le(most, node.WAITS_SIZE()),
+    u => node.Node.put(n, q),
+    u => n,
+    book,
+    nh,
+    u => Stays.put(n, q, book, nh)(was),
+    u => was
+  )
+
+def Stays.hear_kind(
+  +n: node.Node,
+  +kind: Char,
+  +from: net.Addr,
+  +r: bytes.Bytes,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.hear.kind(n, kind, from, r), book, nh)
+):
+  +k = Char.to_u32(kind)
+  -U = Unit -> node.Node
+  -t5 = {
+    u => word.Bool.if(
+      node.Node,
+      U32.is_eq(k, 98),
+      u => Pair.fst(node.Node, chain.Took, node.Node.block(n, r, Some{from})),
+      u => n
+    ) : U
+  }
+  -t4 = {
+    u => word.Bool.if(
+      node.Node,
+      U32.is_eq(k, 97),
+      u => node.Node.hear.blocks(n, from, r),
+      t5
+    ) : U
+  }
+  -t3 = {
+    u => word.Bool.if(
+      node.Node,
+      U32.is_eq(k, 100),
+      u => node.Node.with(n, from, n => p => node.Node.hear.heads(n, p, r)),
+      t4
+    ) : U
+  }
+  -t2 = {
+    u => word.Bool.if(
+      node.Node,
+      U32.is_eq(k, 112),
+      u => node.Node.with(n, from, n => p => node.Node.hear.tip(n, p, r)),
+      t3
+    ) : U
+  }
+  +was => Stays.if(
+    U32.is_eq(k, 116),
+    u => node.Node.with(n, from, n => p => node.Node.hear.waits(n, p, r)),
+    t2,
+    book,
+    nh,
+    u => Stays.with(
+      n,
+      from,
+      n => p => node.Node.hear.waits(n, p, r),
+      book,
+      nh,
+      +a => +b => w => Stays.hear_waits(a, b, r, book, nh)(w)
+    )(
+      was
+    ),
+    u => Stays.if(
+      U32.is_eq(k, 112),
+      u => node.Node.with(n, from, n => p => node.Node.hear.tip(n, p, r)),
+      t3,
+      book,
+      nh,
+      u => Stays.with(
+        n,
+        from,
+        n => p => node.Node.hear.tip(n, p, r),
+        book,
+        nh,
+        +a => +b => w => Stays.hear_tip(a, b, r, book, nh)(w)
+      )(
+        was
+      ),
+      u => Stays.if(
+        U32.is_eq(k, 100),
+        u => node.Node.with(n, from, n => p => node.Node.hear.heads(n, p, r)),
+        t4,
+        book,
+        nh,
+        u => Stays.with(
+          n,
+          from,
+          n => p => node.Node.hear.heads(n, p, r),
+          book,
+          nh,
+          +a => +b => w => Stays.hear_heads(a, b, r, book, nh)(w)
+        )(
+          was
+        ),
+        u => Stays.if(
+          U32.is_eq(k, 97),
+          u => node.Node.hear.blocks(n, from, r),
+          t5,
+          book,
+          nh,
+          u => Stays.hear_blocks(n, from, r, book, nh)(was),
+          u => Stays.if(
+            U32.is_eq(k, 98),
+            u => Pair.fst(
+              node.Node,
+              chain.Took,
+              node.Node.block(n, r, Some{from})
+            ),
+            u => n,
+            book,
+            nh,
+            u => Stays.block(n, r, Some{from}, book, nh)(was),
+            u => was
+          )
+        )
+      )
+    )
+  )
+
+def Stays.hear_peer(
+  +n: node.Node,
+  +kind: Char,
+  +from: net.Addr,
+  +r: bytes.Bytes,
+  p: Maybe<&2, net.Peer>,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.hear.peer(n, kind, from, r, p), book, nh)
+):
+  match p:
+    case None{}:
+      was => was
+    case Some{+p}:
+      +spoke = net.Peer.spoke(p, node.Node.get.now(n), False{})
+      +was => Stays.if(
+        net.Peer.known(p),
+        u => node.Node.hear.kind(node.Node.put(n, spoke), kind, from, r),
+        u => n,
+        book,
+        nh,
+        u => Stays.hear_kind(
+          node.Node.put(n, spoke),
+          kind,
+          from,
+          r,
+          book,
+          nh
+        )(
+          Stays.put(n, spoke, book, nh)(was)
+        ),
+        u => was
+      )
+
+def Stays.hear_said(
+  +n: node.Node,
+  +kind: Char,
+  +from: net.Addr,
+  +r: bytes.Bytes,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.hear.said(n, kind, from, r), book, nh)
+):
+  +yours = Pair.fst(word.U64, bytes.Reader, bytes.Reader.u64(bytes.Left{r}))
+  +mine = net.Net.token(node.Node.get.net(n), from)
+  +was => Stays.if(
+    word.U64.is_eq(yours, mine),
+    u => node.Node.serve(n, from, kind, bytes.Bytes.drop(8n, r)),
+    u => n,
+    book,
+    nh,
+    u => Stays.serve(n, from, kind, bytes.Bytes.drop(8n, r), book, nh)(was),
+    u => was
+  )
+
+def Stays.hear_asks(
+  +n: node.Node,
+  +kind: Char,
+  +from: net.Addr,
+  +r: bytes.Bytes,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.hear.asks(n, kind, from, r), book, nh)
+):
+  +k = Char.to_u32(kind)
+  +was => Stays.if(
+    U32.is_eq(k, 110) || U32.is_eq(k, 103),
+    u => node.Node.hear.said(n, kind, from, r),
+    u => n,
+    book,
+    nh,
+    u => Stays.hear_said(n, kind, from, r, book, nh)(was),
+    u => was
+  )
+
+def Stays.hear_rest(
+  +n: node.Node,
+  +kind: Char,
+  +from: net.Addr,
+  +r: bytes.Bytes,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.hear.rest(n, kind, from, r), book, nh)
+):
+  Stays.hear_peer(
+    n,
+    kind,
+    from,
+    r,
+    net.Net.find(node.Node.get.net(n), from),
+    book,
+    nh
+  )
+
+def Stays.hear(
+  +n: node.Node,
+  +kind: Char,
+  +from: net.Addr,
+  +r: bytes.Bytes,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.hear(n, kind, from, r), book, nh)
+):
+  +was => Stays.if(
+    Char.is_eq(kind, 'h'),
+    u => node.Node.greet(n, from, r),
+    u => node.Node.hear.rest(
+      node.Node.hear.asks(n, kind, from, r),
+      kind,
+      from,
+      r
+    ),
+    book,
+    nh,
+    u => Stays.greet(n, from, r, book, nh)(was),
+    u => Stays.hear_rest(
+      node.Node.hear.asks(n, kind, from, r),
+      kind,
+      from,
+      r,
+      book,
+      nh
+    )(
+      Stays.hear_asks(n, kind, from, r, book, nh)(was)
+    )
+  )
+
+# A tick: the best block told, hellos, a peer sought, the blocks held
+# tried, then the pool filled or the job given (law 61's).
+
+def Stays.tick_hello(
+  peers: List<&2, net.Peer>,
+  +n: node.Node,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.tick.hello(peers, n), book, nh)
+):
+  match peers:
+    case Nil{}:
+      was => was
+    case +p <> peers:
+      +calls = net.Peer.calls(p, node.Node.get.now(n))
+      +hello = node.Node.hello(n, net.Peer.addr(p), net.Peer.token(p), True{})
+      +was => Stays.tick_hello(
+        peers,
+        Bool.pick(node.Node, calls, hello, n),
+        book,
+        nh
+      )(
+        Stays.pick(
+          calls,
+          hello,
+          n,
+          book,
+          nh,
+          Stays.hello(n, net.Peer.addr(p), net.Peer.token(p), True{}, book, nh)(
+            was
+          ),
+          was
+        )
+      )
+
+def Stays.tick_tell(+n: node.Node, +best: U32, -book: vm.Vm, -nh: tx.Net) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.tick.tell(n, best), book, nh)
+):
+  +tip = hash.Bytes.push_hash(
+    bytes.BNil{},
+    chain.Link.hash(chain.Chain.link(node.Node.get.chain(n), best))
+  )
+  +nets = net.Net.tell(
+    node.Node.get.net(n),
+    node.Node.get.now(n),
+    None{},
+    'p',
+    tip
+  )
+  +was => Stays.pick(
+    U32.is_eq(best, chain.NOWHERE()),
+    n,
+    node.Node.set.net(n, nets),
+    book,
+    nh,
+    was,
+    Stays.net_set(n, nets, book, nh)(was)
+  )
+
+def Stays.tick_sought(
+  +n: node.Node,
+  +p: net.Peer,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.tick.sought(n, p), book, nh)
+):
+  +q = node.Peer.set.sought(p, True{})
+  was => Stays.hello(
+    node.Node.put(n, q),
+    net.Peer.addr(q),
+    net.Peer.token(q),
+    True{},
+    book,
+    nh
+  )(
+    Stays.put(n, q, book, nh)(was)
+  )
+
+def Stays.tick_seek_go(
+  peers: List<&2, net.Peer>,
+  +n: node.Node,
+  +turn: Nat,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.tick.seek.go(peers, n, turn), book, nh)
+):
+  match peers:
+    case Nil{}:
+      was => was
+    case +p <> +peers:
+      +one = Nat.is_le(turn, 1n)
+      -a = {u => node.Node.tick.sought(n, p) : Unit -> node.Node}
+      -b = {
+        u => node.Node.tick.seek.go(
+          peers,
+          n,
+          Nat.sub(turn, 1n)
+        ) : Unit -> node.Node
+      }
+      +was => Stays.if(
+        net.Peer.live(p, node.Node.get.now(n)),
+        u => word.Bool.if(node.Node, one, a, b),
+        u => node.Node.tick.seek.go(peers, n, turn),
+        book,
+        nh,
+        u => Stays.if(
+          one,
+          a,
+          b,
+          book,
+          nh,
+          u => Stays.tick_sought(n, p, book, nh)(was),
+          u => Stays.tick_seek_go(peers, n, Nat.sub(turn, 1n), book, nh)(was)
+        ),
+        u => Stays.tick_seek_go(peers, n, turn, book, nh)(was)
+      )
+
+def Stays.tick_seek_turn(
+  +n: node.Node,
+  +peers: List<&2, net.Peer>,
+  +live: Nat,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.tick.seek.turn(n, peers, live), book, nh)
+):
+  +turn = word.U64.mod(node.Node.clock(n), word.U64.from_nat(live))
+  Stays.tick_seek_go(peers, n, Nat.add(1n, word.U64.to_nat(turn)), book, nh)
+
+def Stays.tick_seek(+n: node.Node, -book: vm.Vm, -nh: tx.Net) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.tick.seek(n), book, nh)
+):
+  +peers = node.Net.peers(node.Node.get.net(n))
+  +live = node.Peers.speak(peers, node.Node.get.now(n))
+  +some = Bool.not(Nat.is_eq(live, 0n)) && Nat.is_lt(live, node.SEEK())
+  +was => Stays.if(
+    some,
+    u => node.Node.tick.seek.turn(n, peers, live),
+    u => n,
+    book,
+    nh,
+    u => Stays.tick_seek_turn(n, peers, live, book, nh)(was),
+    u => was
+  )
+
+def Stays.tick(+n: node.Node, -book: vm.Vm, -nh: tx.Net) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.tick(n), book, nh)
+):
+  +a = node.Node.tick.tell(n, chain.Chain.tip(node.Node.get.chain(n)))
+  +b = node.Node.tick.hello(node.Net.peers(node.Node.get.net(a)), a)
+  +m = node.Node.held(node.Node.tick.seek(b))
+  +best = chain.Chain.tip(node.Node.get.chain(m))
+  +was =>
+    +ha = Stays.tick_tell(n, chain.Chain.tip(node.Node.get.chain(n)), book, nh)(
+      was
+    )
+    +hb = Stays.tick_hello(node.Net.peers(node.Node.get.net(a)), a, book, nh)(
+      ha
+    )
+    +hm = Stays.held(
+      node.Node.tick.seek(b),
+      book,
+      nh
+    )(
+      Stays.tick_seek(b, book, nh)(hb)
+    )
+    Stays.if(
+      node.Draft.stale(node.Node.get.draft(m)),
+      u => node.Node.fill(m, best),
+      u => node.Node.job(m),
+      book,
+      nh,
+      u => Stays.fill(m, best, book, nh)(hm),
+      u => Stays.job(m, book, nh)(hm)
+    )
+
+# A nonce found: the block is given as any block, and the job follows.
+def Stays.mined(+n: node.Node, +nonc: word.U64, -book: vm.Vm, -nh: tx.Net) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(node.Node.mined(n, nonc), book, nh)
+):
+  +blk = node.Draft.block(node.Node.get.draft(n))
+  +head = bytes.Bytes.push_u64(bytes.Bytes.take(40n, blk), nonc)
+  +data = bytes.Bytes.push(head, bytes.Bytes.drop(48n, blk))
+  was => Stays.job(
+    Pair.fst(node.Node, chain.Took, node.Node.block(n, data, None{})),
+    book,
+    nh
+  )(
+    Stays.block(n, data, None{}, book, nh)(was)
+  )
+
+# Each move is one of the family's.
+def Stays.moved(+n: node.Node, -book: vm.Vm, m: laws.Does, -nh: tx.Net) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(laws.Laws.does(n, m), book, nh)
+):
+  match m:
+    case laws.Hello{addr, yours, ask}:
+      Stays.hello(n, addr, yours, ask, book, nh)
+    case laws.Hear{+kind, +from, +data}:
+      Stays.hear(n, kind, from, data, book, nh)
+    case laws.Mined{+nonc}:
+      Stays.mined(n, nonc, book, nh)
+    case laws.Drain{}:
+      Stays.drain(n, book, nh)
+    case laws.Tick{}:
+      Stays.tick(n, book, nh)
+    case laws.Turn{}:
+      Stays.turn(n, book, nh)
+    case laws.Fill{+was}:
+      Stays.fill(n, was, book, nh)
+    case laws.Given{+data, +from}:
+      Stays.tx(n, data, from, book, nh)
+    case laws.Nets{nets}:
+      Stays.net_set(n, nets, book, nh)
+    case laws.Clock{now}:
+      Stays.now_set(n, now, book, nh)
+    case laws.Acts{todo}:
+      Stays.todo_set(n, todo, book, nh)
+    case laws.Miner{mine}:
+      Stays.mine_set(n, mine, book, nh)
+    case laws.Said{why}:
+      Stays.why_set(n, why, book, nh)
+
+# A node whose chain steps made stays of its home, with a chain that
+# steps made under it, after any move; and the node that Node.init
+# gives holds the chain and the home that it is given.
+def laws.node_stays(n, book, m, home, c, nets, mine):
+  +nh = node.Node.get.home(n)
+  -after = laws.Laws.does(n, m)
+  (
+    made =>
+      +s = Stays.moved(n, book, m, nh)(Stays.of(n, book, nh, {==}, made))
+      (Stays.made(after, book, nh, s), Stays.home(after, book, nh, s)),
+    ({==}, ({==}, (Nil{}, {==})))
+  )
+
 # The chain that a node holds after its pool's build (Node.pack), the
 # node given a chain whose marks are right: its marks are right.
 def Chain.pack_right(n: node.Node, c: chain.Chain) -> (

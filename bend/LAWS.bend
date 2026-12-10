@@ -2093,6 +2093,104 @@ law node_grows:
   -c: Type = Laws.made(node.Node.fill(n, was), book)
   (made -> (a & b & c))
 
+# A move of a node: one of the steps of node.bend that kindelia.bend's
+# loop and http.bend take with the node that they hold (node_stays): a
+# hello sent to an address; a message heard, of a kind, from an address;
+# a nonce that a miner found; the messages drained; a tick; a turn; the
+# pool filled again after the best block changed; a Tx given; and the
+# five fields that they set (the net, the clock, the acts to do, who
+# mines, the `why`).
+type Does is Data:
+  Hello{addr: net.Addr, yours: word.U64, ask: Bool}
+  Hear{kind: Char, from: net.Addr, data: bytes.Bytes}
+  Mined{nonc: word.U64}
+  Drain{}
+  Tick{}
+  Turn{}
+  Fill{was: U32}
+  Given{data: bytes.Bytes, from: Maybe<&2, net.Addr>}
+  Nets{nets: net.Net}
+  Clock{now: word.U64}
+  Acts{todo: node.Todo}
+  Miner{mine: Maybe<&2, hash.Hash>}
+  Said{why: String}
+
+# The node after a move.
+def Laws.does(+n: node.Node, m: Does) -> node.Node:
+  match m:
+    case Hello{addr, yours, ask}:
+      node.Node.hello(n, addr, yours, ask)
+    case Hear{kind, from, data}:
+      node.Node.hear(n, kind, from, data)
+    case Mined{nonc}:
+      node.Node.mined(n, nonc)
+    case Drain{}:
+      node.Node.drain(n)
+    case Tick{}:
+      node.Node.tick(n)
+    case Turn{}:
+      node.Node.turn(n)
+    case Fill{was}:
+      node.Node.fill(n, was)
+    case Given{data, from}:
+      Pair.fst(node.Node, Bool, node.Node.tx(n, data, from))
+    case Nets{nets}:
+      node.Node.set.net(n, nets)
+    case Clock{now}:
+      node.Node.set.now(n, now)
+    case Acts{todo}:
+      node.Node.set.todo(n, todo)
+    case Miner{mine}:
+      node.Node.set.mine(n, mine)
+    case Said{why}:
+      node.Node.set.why(n, why)
+
+# Every move of a node keeps its home, and its chain one that steps made
+# under it; and a node starts with the chain and the home that it is
+# given. A node whose chain steps made under its own net (Laws.made: law
+# 61's), after any move (Laws.does: a hello, a message heard, a nonce
+# found, the drain, a tick, a turn, a fill, a Tx given, or one of the
+# five fields set), holds a chain that steps made under its own net
+# (`grown`), and its home is the home it had (`kept`). And the node
+# that Node.init makes holds the chain given, whatever chain (`holds`),
+# and the home given (`homed`); made with the chain of no block, its
+# chain is one that steps made (`first`). Law 61 said the first of
+# these of Node.add, Node.pack and Node.fill, the three functions that
+# write the node's chain; that node.bend has no fourth writer was read.
+# Here it is said of every function of node.bend that kindelia.bend and
+# http.bend call with the node they hold. Else a step that no law names
+# (a block mined, a message heard, the clock set) could keep the node's
+# chain with the file's end moved back, and the next block taken would
+# be laid over an older one's keys; or a start could keep another net
+# as the node's home, and Txs signed for that net would land: a node
+# that passes every law before this one. Not said here: the state that
+# the chain stands on (a step may build on any state: Laws.made's
+# Build); a start from a file (the chain that kindelia.bend reads is
+# given to Node.init: that it is one that steps made is under no law,
+# nor that its records' keys are the ones their Txs' signatures open
+# to); that kindelia.bend and http.bend change the node by these moves
+# alone (they hold the node: read; the checker reads neither file);
+# which steps made the chain; what a move does to the node's other
+# fields; the home of a node whose chain no steps made.
+law node_stays:
+  for +n: node.Node
+  for +book: vm.Vm
+  for +m: Does
+  for +home: tx.Net
+  for +c: chain.Chain
+  for +nets: net.Net
+  for +mine: Maybe<&2, hash.Hash>
+  -N: Type = node.Node
+  -after: N = Laws.does(n, m)
+  -grown: Type = Laws.made(after, book)
+  -kept: Type = {node.Node.get.home(after) == node.Node.get.home(n) : tx.Net}
+  -new: N = node.Node.init(home, c, nets, mine)
+  -holds: Type = {node.Node.get.chain(new) == c : chain.Chain}
+  -homed: Type = {node.Node.get.home(new) == home : tx.Net}
+  -none: N = node.Node.init(home, chain.Chain.init(book), nets, mine)
+  -first: Type = Laws.made(none, book)
+  (Laws.made(n, book) -> (grown & kept)) & (holds & (homed & first))
+
 # Net
 # ---
 #
