@@ -203,19 +203,23 @@ def Laws.tops(
 # forward as many times as the digest's byte at that place lacks to 255
 # (Laws.tops, of n links and n bytes, by Laws.hashed: Hash.again that
 # many times), and the key that a signature opens to is the hash of the
-# 32 tops that this gives, in their order. With sign_guard it is why a
-# signature is of its digest alone: who holds a signature can only hash
-# a link further, which opens to the same key only against a digest
-# whose byte there is more by as much, and two digests of one sum, one
-# nowhere under the other, are one. Else Sign.open could hash each link
+# 32 tops that this gives, in their order. Who holds a signature can
+# hash each link further: by this law the tops then come out the same
+# against a digest whose byte there is more by as much; and by
+# sign_guard two rows of bytes of one sum, one nowhere under the other,
+# are one row. That a signature is of its digest alone needs more,
+# which no law says: that a link cannot be hashed backward and that two
+# rows of tops have not one key (Hash.again, Hash.of: trust in
+# SHA3-256). That two digests have not the same 32 bytes is bytes_read.
+# Else Sign.open could hash each link
 # 255 times whatever the digest (and Sign.make give the secret's parts):
 # sign_opens would hold, and a Tx carrying the signature of another Tx
 # of its account would open to the account's key and land. Not said
-# here: what Sign.make gives (sign_opens: only that it opens to the
-# secret's key); that the digest is the Tx's, and that only a digest
-# whose bytes sum to 4,080 is taken (tx_signed); Sign.key; that a hash
-# cannot be undone, nor that Hash.again is SHA3-256 of the hash's 32
-# bytes (hash.bend: under no law).
+# here: what Sign.make and Sign.key give (sign_makes); that the digest
+# is the Tx's, and that only a digest whose bytes sum to 4,080 is taken
+# (tx_signed, sum_reads); that a hash cannot be undone, nor that
+# Hash.again and Hash.of are SHA3-256 (again_hashes, hash_soaks and
+# hash_empty: the loop and one vector; the 24 rounds are trusted).
 law sign_steps:
   for +n: Nat
   for +link: word.Vec(hash.Hash, n)
@@ -2281,6 +2285,10 @@ def Laws.trusted(+net: tx.Net, +book: vm.Vm, steps: List<&2, Grow>) -> Data:
 # under no law); that a block with a Tx whose key is not its account's
 # is refused (made_refuses says it of this chain, of a Tx that no user
 # of its account signed);
+# the work that a kept path costs (`each`, 520 x KEEP_WORK in
+# `Chain.apply.end`) and a link's `spent`: under no law; by reading they
+# choose only which states `Chain.hold` keeps (memory, and the time of a
+# reorg), never a block's verdict nor the tip;
 # the fields of a link but where it lies; a size past 2^32 - 1.
 law made_signed:
   for +net: tx.Net
