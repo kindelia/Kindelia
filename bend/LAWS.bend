@@ -24,6 +24,7 @@ import ./exec.bend as exec
 import ./chain.bend as chain
 import ./net.bend as net
 import ./node.bend as node
+import ./http.bend as http
 import ./kindelia.bend as kindelia
 
 # Bytes
@@ -2534,6 +2535,366 @@ law load_steps:
   ends(chain.Have{}) & ends(chain.Lone{}) & ends(chain.Pass{}) &
   ends(chain.Soon{}) & ends(chain.Void{}) &
   start & first & laid & done & kept
+
+# The loop
+# --------
+
+# The node's start and loop (kindelia.bend's Node.run.*), in the laws'
+# words. The steps of an arm that asks the machine something, each written
+# here as the arm does them. The start: a hello to each peer given, the
+# door of the explorer opened, the miner's address read and set (Miner);
+def Laws.run.open(
+  turns: Nat, +a: kindelia.Args, zero: word.U64, path: String, sock: Socket,
+  +port: U32, n: node.Node
+) -> IO(U32):
+  +opts = kindelia.Args.opts(a)
+  open = String.eq(kindelia.Opt.word(opts, "--open"), kindelia.ON())
+  host = Bool.pick(String, open, "0.0.0.0", "127.0.0.1")
+  do IO<U32>:
+    n : node.Node <- kindelia.Node.run.peers(kindelia.Args.peer(a), n)
+    door : Result<&1, &1, U32 & String, Listener> <- TCP.listen(host, port)
+    door : Listener <- kindelia.Node.run.http(port, door)
+    mine : Maybe<&2, hash.Hash> <-
+      kindelia.Node.run.mine(kindelia.Opt.text(opts, "--mine"))
+    kindelia.Node.run.start(
+      turns, a, zero, path, sock, door, Laws.does(n, Miner{mine})
+    )
+
+# a peer given, then the peers after it;
+def Laws.run.peers(+text: String, peers: List<&2, String>, n: node.Node) ->
+  IO(node.Node):
+  do IO<node.Node>:
+    n : node.Node <- kindelia.Node.run.peer(n, text, net.Addr.read(text))
+    kindelia.Node.run.peers(peers, n)
+
+# the node's word of itself said, then the loop of the turns given, with
+# the node `filled`;
+def Laws.run.start(
+  turns: Nat, +a: kindelia.Args, zero: word.U64, path: String, sock: Socket,
+  door: Listener, +n: node.Node, filled: node.Node
+) -> IO(U32):
+  +opts = kindelia.Args.opts(a)
+  +home = node.Node.get.home(n)
+  threads = word.U64.lo(kindelia.Opt.numb(opts, "--threads"))
+  level = U32.show(word.U64.lo(node.Net.level(home)))
+  line = String.concat([
+    "network ",
+    word.U64.show(node.Net.start(home)),
+    ":",
+    level,
+    ", ",
+    word.U64.show(node.Node.height(n)),
+    " blocks, UDP ",
+    word.U64.show(kindelia.Opt.numb(opts, "--port")),
+    ", explorer http://127.0.0.1:",
+    word.U64.show(kindelia.Opt.numb(opts, "--http")),
+    "/"
+  ])
+  nonc = {word.U64{0, word.U64.lo(node.Node.get.now(n))} : word.U64}
+  depth = U32.log2(threads)
+  web = {(door, Nil{}) : kindelia.Node.Web()}
+  last = word.U64.zero()
+  do IO<U32>:
+    bytes.say(line)
+    kindelia.Node.run.loop(
+      turns, zero, path, depth, sock, web, filled, nonc, last
+    )
+    return 0
+
+# a turn of the loop: the clock read, the turn, then the turns left, with
+# the nonces tried counted on;
+def Laws.run.loop(
+  turns: Nat, +zero: word.U64, +path: String, +depth: Nat, sock: Socket,
+  web: kindelia.Node.Web(), n: node.Node, +nonc: word.U64, last: word.U64
+) -> IO(Unit):
+  tried = Nat.mul(kindelia.Node.run.slice(), Nat.pow(2n, depth))
+  next = word.U64.add(nonc, word.Nat.u64(tried))
+  do IO<Unit>:
+    now : word.U64 <- bytes.Time.ms(zero)
+    kindelia.Node.run.turn(
+      path, depth, sock, web, n, nonc, last, now,
+      s => w => n => l =>
+        kindelia.Node.run.loop(turns, zero, path, depth, s, w, n, next, l)
+    )
+
+# the packets that came taken, 256 at most, waiting for the first only if
+# the node neither mines nor has a Tx left to ask for;
+def Laws.run.turn(
+  path: String, sock: Socket, web: kindelia.Node.Web(), last: word.U64,
+  rest: Socket -> kindelia.Node.Web() -> node.Node -> word.U64 -> IO(Unit),
+  +n: node.Node
+) -> IO(Unit):
+  busy = kindelia.Node.run.mines(n) || node.Node.left(n)
+  wait = Bool.pick(U32, busy, 0, 20)
+  do IO<Unit>:
+    pumped : Socket & node.Node <-
+      kindelia.Node.run.pump(256n, sock, n, wait)
+    kindelia.Node.run.turn.web(path, web, last, rest, pumped)
+
+# a packet asked of the socket;
+def Laws.run.pump(left: Nat, sock: Socket, +n: node.Node, ms: U32) ->
+  IO(Socket & node.Node):
+  do IO<Socket & node.Node>:
+    took : Socket & Maybe<&1, net.Addr & bytes.Bytes> <-
+      net.Net.take(sock, ms)
+    kindelia.Node.run.pump.one(
+      n, took, s => n => kindelia.Node.run.pump(left, s, n, 0)
+    )
+
+# the explorer's connections served;
+def Laws.run.web(
+  path: String, sock: Socket, web: kindelia.Node.Web(), last: word.U64,
+  rest: Socket -> kindelia.Node.Web() -> node.Node -> word.U64 -> IO(Unit),
+  n: node.Node
+) -> IO(Unit):
+  do IO<Unit>:
+    served : kindelia.Node.Web() & node.Node <-
+      kindelia.Node.run.serve(web, n)
+    kindelia.Node.run.turn.tick(path, sock, last, rest, served)
+
+# what the node left to do, done;
+def Laws.run.tick(
+  path: String, sock: Socket, web: kindelia.Node.Web(), secs: word.U64,
+  rest: Socket -> kindelia.Node.Web() -> node.Node -> word.U64 -> IO(Unit),
+  n: node.Node
+) -> IO(Unit):
+  do IO<Unit>:
+    flushed : Socket & node.Node <- kindelia.Node.run.flush(path, sock, n)
+    kindelia.Node.run.turn.end(web, secs, rest, flushed)
+
+# and its acts, the first first: a block to the file, a line said, a
+# message sent; then the node ended if it said it is dead.
+def Laws.run.flush(
+  path: String, sock: Socket, acts: List<&2, node.Act>, +dead: String,
+  n: node.Node
+) -> IO(Socket & node.Node):
+  do IO<Socket & node.Node>:
+    sock : Socket <- kindelia.Node.run.acts(
+      List.reverse(&2, node.Act, acts), path, sock
+    )
+    kindelia.Node.run.dead(dead, String.is_empty(dead))
+    return (sock, n)
+
+# What kindelia.bend's start and loop do to the node: every arm of
+# Node.run.* that holds the node, said. Where an arm changes the node, it
+# is by a move of node_stays (Laws.does), named in its equation: the node
+# is Node.init's, with the chain, the home and the net given, then its
+# clock set (`open`: Clock); a hello to each peer given, in the net that
+# the peer was put in (`put`: Nets, Hello); the miner set (Laws.run.open:
+# Miner); the pool filled after the tip (`start`: Fill); each turn the
+# clock set (`turn`: Clock), a nonce found (`mined`: Mined), each packet
+# heard in the net that received it (`part`, `whole`, `heard`: Nets,
+# Hear), the node's own turn (`served`: Turn), a tick when the second
+# changed (`tick`: Tick), the messages drained (`flush`: Drain) and the
+# acts taken (`done`: Acts). Every other equation says only that its arm
+# hands the node on unchanged (`lone`, `each`, `peer`, `ends`, `loop`,
+# `mine`, `idle`, `dry`, `pump`, `quiet`, `came`, `serve`, `end`), or
+# ends the run and hands on none (`bad`, `none`, `full`). Else the loop
+# could change the node between two moves: move the file's end back
+# after a tick, and the next block taken would be laid over an older
+# one's keys: a node that passes every law before this one. Not said
+# here: what http.bend does with the node (Http.serve takes the node and
+# gives one back: read); what the machine answers (the clock, the socket,
+# the file); that Node.run gives Node.run.open the chain that it read
+# and the turns (it holds no node: read); the wallet's verbs.
+law run_steps:
+  for +n: node.Node
+  for +a: kindelia.Args
+  for +zero: word.U64
+  for +path: String
+  for +depth: Nat
+  for +nonc: word.U64
+  for +last: word.U64
+  for +now: word.U64
+  for +secs: word.U64
+  for +turns: Nat
+  for +left: Nat
+  for +ms: U32
+  for +port: U32
+  for +home: tx.Net
+  for +c: chain.Chain
+  for +nets: net.Net
+  for +from: net.Addr
+  for +kind: Char
+  for +data: bytes.Bytes
+  for +found: word.U64
+  for +text: String
+  for +peers: List<&2, String>
+  for +acts: List<&2, node.Act>
+  for +dead: String
+  for +p: net.Peer
+  for +why: String
+  for sock: Socket
+  for door: Listener
+  for conns: List<&1, http.Conn>
+  for web: kindelia.Node.Web()
+  for rest: Socket -> kindelia.Node.Web() -> node.Node -> word.U64 -> IO(Unit)
+  for more: Socket -> node.Node -> IO(Socket & node.Node)
+  -open: Type = {
+    kindelia.Node.run.open(
+      turns, a, zero, path, home, now, port, c, (sock, nets)
+    )
+    == Laws.run.open(
+      turns, a, zero, path, sock, port,
+      Laws.does(node.Node.init(home, c, nets, None{}), Clock{now})
+    ) : IO(U32)
+  }
+  -lone: Type = {
+    kindelia.Node.run.peers(Nil{}, n)
+    == IO.pure(node.Node, n) : IO(node.Node)
+  }
+  -each: Type = {
+    kindelia.Node.run.peers(text <> peers, n)
+    == Laws.run.peers(text, peers, n) : IO(node.Node)
+  }
+  -bad: Type = {
+    kindelia.Node.run.peer(n, text, Fail{why})
+    == bytes.die(node.Node, why) : IO(node.Node)
+  }
+  -none: Type = {
+    kindelia.Node.run.peer(n, text, Done{None{}})
+    == bytes.die(node.Node, String.append("no such peer: ", text))
+    : IO(node.Node)
+  }
+  -peer: Type = {
+    kindelia.Node.run.peer(n, text, Done{Some{from}})
+    == kindelia.Node.run.peer.put(
+      n, text, from,
+      net.Net.peer(node.Node.get.net(n), node.Node.get.now(n), from, True{})
+    ) : IO(node.Node)
+  }
+  -full: Type = {
+    kindelia.Node.run.peer.put(n, text, from, (nets, None{}))
+    == bytes.die(node.Node, String.append("no place for the peer ", text))
+    : IO(node.Node)
+  }
+  -put: Type = {
+    kindelia.Node.run.peer.put(n, text, from, (nets, Some{p}))
+    == IO.pure(
+      node.Node,
+      Laws.does(
+        Laws.does(n, Nets{nets}), Hello{from, word.U64.zero(), True{}}
+      )
+    ) : IO(node.Node)
+  }
+  -start: Type = {
+    kindelia.Node.run.start(turns, a, zero, path, sock, door, n)
+    == Laws.run.start(
+      turns, a, zero, path, sock, door, n,
+      Laws.does(n, Fill{chain.Chain.tip(node.Node.get.chain(n))})
+    ) : IO(U32)
+  }
+  -ends: Type = {
+    kindelia.Node.run.loop(0n, zero, path, depth, sock, web, n, nonc, last)
+    == Socket.close(sock) : IO(Unit)
+  }
+  -loop: Type = {
+    kindelia.Node.run.loop(
+      1n+turns, zero, path, depth, sock, web, n, nonc, last
+    )
+    == Laws.run.loop(turns, zero, path, depth, sock, web, n, nonc, last)
+    : IO(Unit)
+  }
+  -turn: Type = {
+    kindelia.Node.run.turn(path, depth, sock, web, n, nonc, last, now, rest)
+    == Laws.run.turn(
+      path, sock, web, last, rest,
+      kindelia.Node.run.mine.go(depth, Laws.does(n, Clock{now}), nonc)
+    ) : IO(Unit)
+  }
+  -mine: Type = {
+    kindelia.Node.run.mine.go(depth, n, nonc)
+    == word.Bool.if(
+      node.Node, kindelia.Node.run.mines(n),
+      u => kindelia.Node.run.mined(
+        n,
+        node.Job.mine.fork(
+          depth, kindelia.Node.run.slice(), node.Node.get.job(n), nonc
+        )
+      ),
+      u => n
+    ) : node.Node
+  }
+  -idle: Type = {
+    kindelia.Node.run.mined(n, None{})
+    == n : node.Node
+  }
+  -mined: Type = {
+    kindelia.Node.run.mined(n, Some{found})
+    == Laws.does(n, Mined{found}) : node.Node
+  }
+  -dry: Type = {
+    kindelia.Node.run.pump(0n, sock, n, ms)
+    == IO.pure(Socket & node.Node, (sock, n)) : IO(Socket & node.Node)
+  }
+  -pump: Type = {
+    kindelia.Node.run.pump(1n+left, sock, n, ms)
+    == Laws.run.pump(left, sock, n, ms) : IO(Socket & node.Node)
+  }
+  -quiet: Type = {
+    kindelia.Node.run.pump.one(n, (sock, None{}), more)
+    == IO.pure(Socket & node.Node, (sock, n)) : IO(Socket & node.Node)
+  }
+  -came: Type = {
+    kindelia.Node.run.pump.one(n, (sock, Some{(from, data)}), more)
+    == more(sock)(
+      kindelia.Node.run.hear(
+        n, from, net.Net.recv(node.Node.get.net(n), from, data)
+      )
+    ) : IO(Socket & node.Node)
+  }
+  -part: Type = {
+    kindelia.Node.run.hear(n, from, (nets, None{}))
+    == Laws.does(n, Nets{nets}) : node.Node
+  }
+  -whole: Type = {
+    kindelia.Node.run.hear(n, from, (nets, Some{(kind, data)}))
+    == kindelia.Node.run.hear.go(Laws.does(n, Nets{nets}), from, (kind, data))
+    : node.Node
+  }
+  -heard: Type = {
+    kindelia.Node.run.hear.go(n, from, (kind, data))
+    == Laws.does(n, Hear{kind, from, data}) : node.Node
+  }
+  -served: Type = {
+    kindelia.Node.run.turn.web(path, web, last, rest, (sock, n))
+    == Laws.run.web(path, sock, web, last, rest, Laws.does(n, Turn{}))
+    : IO(Unit)
+  }
+  -serve: Type = {
+    kindelia.Node.run.serve((door, conns), n)
+    == http.Http.serve(door, conns, n) : IO(kindelia.Node.Web() & node.Node)
+  }
+  -tick: Type = {
+    kindelia.Node.run.turn.tick(path, sock, last, rest, (web, n))
+    == Laws.run.tick(
+      path, sock, web, node.Node.clock(n), rest,
+      word.Bool.if(
+        node.Node, word.U64.is_eq(node.Node.clock(n), last), u => n,
+        u => Laws.does(n, Tick{})
+      )
+    ) : IO(Unit)
+  }
+  -flush: Type = {
+    kindelia.Node.run.flush(path, sock, n)
+    == kindelia.Node.run.flush.go(
+      path, sock, Laws.does(n, Drain{}),
+      node.Node.get.todo(Laws.does(n, Drain{}))
+    ) : IO(Socket & node.Node)
+  }
+  -done: Type = {
+    kindelia.Node.run.flush.go(path, sock, n, node.Todo{acts, dead})
+    == Laws.run.flush(
+      path, sock, acts, dead, Laws.does(n, Acts{node.Todo{Nil{}, ""}})
+    ) : IO(Socket & node.Node)
+  }
+  -end: Type = {
+    kindelia.Node.run.turn.end(web, secs, rest, (sock, n))
+    == rest(sock)(web)(n)(secs) : IO(Unit)
+  }
+  open & lone & each & bad & none & peer & full & put & start & ends & loop &
+  turn & mine & idle & mined & dry & pump & quiet & came & part & whole &
+  heard & served & serve & tick & flush & done & end
 
 # Net
 # ---

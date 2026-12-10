@@ -18,6 +18,7 @@ import ./exec.bend as exec
 import ./chain.bend as chain
 import ./net.bend as net
 import ./node.bend as node
+import ./http.bend as http
 import ./kindelia.bend as kindelia
 import ./LAWS.bend as laws
 
@@ -86706,6 +86707,47 @@ def laws.load_steps(
     ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==},
     ({==}, ({==}, ({==}, {==}
   ))))))))))))))))))
+
+# A turn of the loop, and a packet asked, are the law's own. By the two
+# shapes of the turns left: the kernel runs the turn after it only on a
+# shape (as Load.next_is).
+def Run.loop_is(
+  turns: Nat, -zero: word.U64, -path: String, -depth: Nat, -sock: Socket,
+  -web: kindelia.Node.Web(), -n: node.Node, -nonc: word.U64, -last: word.U64
+) -> {
+  kindelia.Node.run.loop(
+    1n+turns, zero, path, depth, sock, web, n, nonc, last
+  )
+  == laws.Laws.run.loop(turns, zero, path, depth, sock, web, n, nonc, last)
+  : IO(Unit)
+}:
+  match turns:
+    case 0n:
+      {==}
+    case 1n+left:
+      {==}
+
+def Run.pump_is(left: Nat, -sock: Socket, -n: node.Node, -ms: U32) -> {
+  kindelia.Node.run.pump(1n+left, sock, n, ms)
+  == laws.Laws.run.pump(left, sock, n, ms) : IO(Socket & node.Node)
+}:
+  match left:
+    case 0n:
+      {==}
+    case 1n+less:
+      {==}
+
+# run_steps: each arm of the start and of the loop, run, is the law's own.
+def laws.run_steps(
+  n, a, zero, path, depth, nonc, last, now, secs, turns, left, ms, port, home,
+  c, nets, from, kind, data, found, text, peers, acts, dead, p, why, sock, door,
+  conns, web, rest, more
+):
+  ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==},
+    (Run.loop_is(turns, zero, path, depth, sock, web, n, nonc, last), ({==},
+    ({==}, ({==}, ({==}, ({==}, (Run.pump_is(left, sock, n, ms), ({==}, ({==},
+    ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, {==}
+  )))))))))))))))))))))))))))
 
 # walk_grows: a head put on a walk. With the peer opened, each of the five
 # is read off the peer that the put builds.
