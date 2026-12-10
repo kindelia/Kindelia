@@ -77641,6 +77641,15 @@ def laws.apply_signed(net, c, place, data, b):
     )
   )
 
+# A block refused leaves the chain
+# --------------------------------
+
+def laws.go_refuses(
+  links, size, index, line, best, at, ahead, root, book, origin, near, map, end,
+  place, l, b
+):
+  {==}
+
 # The lead's steps keep the file
 # ------------------------------
 

@@ -1339,16 +1339,18 @@ def Laws.signed(
 # place is Chain.apply.go, at that place, of b and of what b's Txs leave
 # when applied in order from the first, each with the key that its
 # signature opens to (Laws.signed), from the state that the chain stands
-# on, with no fees yet and the work spent up to the block before; a block
-# that this refuses is refused. Not said here: that the chain on which
-# the lead of Chain.add applies a block is such a chain (the best block
-# named, the stand and the walk keep the two records: walk_keeps; that
-# the lead is those steps on the chain laid: lemmas and reading, not a
-# law); that the state the chain stands on is the one that the
-# block before left (the walk stands back at a kept block and applies in
-# order: under no law); that the walk applies each place of its path;
-# what Chain.apply.go does with what the Txs leave (the reward and the
-# fees: chain_right, chain_pays); that a later block leaves the keys
+# on, with no fees yet and the work spent up to the block before. What
+# Chain.apply.go does with a block that this refuses is go_refuses, not
+# this law. Not said here: that the chain on which the lead of Chain.add
+# applies a block is such a chain (the best block named, the stand and
+# the walk keep the two records: walk_keeps; that the lead is those
+# steps on the chain laid: lemmas and reading, not a law); that the
+# state the chain stands on is the one that the block before left (the
+# walk stands back at a kept block and applies in order: under no law);
+# that the walk applies each place of its path; what Chain.apply.go does
+# with what the Txs of a block that lands leave (Chain.apply.end, the
+# reward and the fees: no equation; chain_right and chain_pays bound the
+# marks and the weight of the state); that a later block leaves the keys
 # record; the keys record of a chain read from a file; that the two
 # records are two (chain_lays' `apart`); that a Tx landed or was refused
 # (tx_signed is of one Tx.apply).
@@ -1382,6 +1384,52 @@ law apply_signed:
   -does: R = chain.Chain.apply(net, c, place)
   -goes: R = chain.Chain.apply.go(c, place, l, b, signed)
   (held -> kept -> read -> {does == goes : R})
+
+# A block that its Txs refuse leaves the chain as it was: Chain.apply.go,
+# given that the Txs left nothing, says False, and the chain that it
+# leaves is the chain that it was given, field by field (the links, the
+# best block, the block that the state stands after, the state, the Book,
+# the file's map and its end), but for the note of the last block tried
+# at that height (`near`: the place, the block, no reason). The law is
+# of the chain's fields: it names no function of the client that writes
+# them. With apply_signed: on a chain that reads a block's two records,
+# Chain.apply of a block that Laws.signed refuses says False and leaves
+# the state and the Book. Not said here: what Chain.apply.go does with a
+# block whose Txs all land (Chain.apply.end); that Laws.signed refuses a
+# block (a Tx whose signature does not open to its account's key:
+# tx_signed is of one Tx.apply); that the walk stops at a block refused
+# and marks it (Chain.walk, Chain.bad); that a later block leaves the
+# keys record.
+law go_refuses:
+  for +links: word.Tab<chain.Link>
+  for +size: U32
+  for +index: chain.Index
+  for +line: word.Tab<U32>
+  for +best: U32
+  for +at: U32
+  for +ahead: Bool
+  for +root: state.Tree
+  for +book: vm.Vm
+  for +origin: vm.Vm
+  for +near: word.Tab<chain.Near>
+  for +map: word.Tab<bytes.Bytes>
+  for +end: word.U64
+  for +place: U32
+  for +l: chain.Link
+  for +b: block.Block
+  -C: Type = chain.Chain
+  -c: C = chain.Chain{
+    links, size, index, line, best, at, ahead, root, book, origin, near, map,
+    end
+  }
+  -slot: U32 = (chain.Link.height(l) % chain.KEEP() : U32)
+  -note: chain.Near = chain.Near{place, b, Nil{}}
+  -noted: word.Tab<chain.Near> = word.Tab.set(chain.Near, near, slot, note)
+  -left: C = chain.Chain{
+    links, size, index, line, best, at, ahead, root, book, origin, noted, map,
+    end
+  }
+  {chain.Chain.apply.go(c, place, l, b, None{}) == (left, False{}) : C & Bool}
 
 # The lead's steps keep the file: the best block named (Chain.best), then
 # a stand back or none (Chain.back), then a walk of any path (Chain.walk:
