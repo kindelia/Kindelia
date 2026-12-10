@@ -398,16 +398,25 @@ static char* wallet_field(const char* said, const char* name, u32 nth) {
       }
     } else if (*at == '"') {
       for (at++; *at && *at != '"'; at++) {
-        if (sscanf(at, "\\u%4x", &code) == 1) {
-          at  += 5;
+        if (*at == '\\') {
+          if (!at[1]) {
+            break;
+          }
+          if (at[1] == 'u' && isxdigit((u8)at[2]) && isxdigit((u8)at[3])
+              && isxdigit((u8)at[4]) && isxdigit((u8)at[5])) {
+            sscanf(at + 2, "%4x", &code);
+            at += 5;
+          } else {
+            code = (u8)*++at;
+          }
         } else {
-          at  += *at == '\\';
           code = (u8)*at;
         }
         text[size++] = (char)code;
       }
       at += *at == '"';
     } else {
+      free(text);
       return NULL;
     }
     text[size] = 0;
