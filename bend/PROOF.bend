@@ -2584,6 +2584,28 @@ def laws.hash_read(h, rest):
                 u
               )
 
+# The bytes of a hash are the bytes that it is pushed as (each of its
+# eight numbers' bytes, by running), and are read as the hash pushed is,
+# with none after.
+def laws.bytes_read(h):
+  match h:
+    case hash.Hash{i, j, k, l}:
+      match i j:
+        case word.U64{U32{+a}, U32{+b}} word.U64{U32{+c}, U32{+d}}:
+          match k l:
+            case word.U64{U32{+e}, U32{+f}} word.U64{U32{+g}, U32{+v}}:
+              -R = hash.Hash & bytes.Reader
+              +i = {word.U64{U32{a}, U32{b}} : word.U64}
+              +j = {word.U64{U32{c}, U32{d}} : word.U64}
+              +k = {word.U64{U32{e}, U32{f}} : word.U64}
+              +l = {word.U64{U32{g}, U32{v}} : word.U64}
+              +h = {hash.Hash{i, j, k, l} : hash.Hash}
+              +p = hash.Bytes.push_hash(bytes.BNil{}, h)
+              -f = hash.Reader.hash()
+              -r = {(h, bytes.Left{bytes.BNil{}}) : R}
+              %Bytes.push_nil(p) : {f(bytes.Left{_}) == r : R}
+              laws.hash_read(h, bytes.BNil{})
+
 # A hash pushed is read by the step that reads one, and what reads after
 # it reads on with that hash.
 def Read.hash_bind(

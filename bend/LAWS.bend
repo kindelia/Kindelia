@@ -50,6 +50,18 @@ law hash_read:
   -result: hash.Hash & bytes.Reader = (h, bytes.Left{rest})
   {hash.Reader.hash()(reader) == result : hash.Hash & bytes.Reader}
 
+# The 32 bytes of a hash, read, are the hash, and none is left: Hash.bytes
+# gives the bytes that the hash is pushed as, and two hashes have not the
+# same 32 bytes. Else Hash.bytes could give the same bytes for every hash:
+# every digest would be signed as one, and a Tx carrying the signature of
+# another Tx of its account would land.
+law bytes_read:
+  for +h: hash.Hash
+  -row: bytes.Bytes = bytes.Bytes.from_vec(32n, hash.Hash.bytes(h))
+  -Result: Type = hash.Hash & bytes.Reader
+  -result: Result = (h, bytes.Left{bytes.BNil{}})
+  {hash.Reader.hash()(bytes.Left{row}) == result : Result}
+
 # A hash hashed again is the hash of its 32 bytes: Hash.again, which takes
 # the state straight from the hash's four numbers, is Hash.of of the bytes
 # that the hash is pushed as. Else Hash.again could give the hash back:
