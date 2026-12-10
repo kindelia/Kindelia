@@ -78174,6 +78174,438 @@ def laws.go_refuses(
 ):
   {==}
 
+# A block with a Tx not signed by its account's key is refused
+# ------------------------------------------------------------
+
+# A Tx does not land where the entry at its account is no user's with a
+# key that its signature is of: a Tx that landed read a user's entry
+# (Tx.lands_payer), and was signed by its key (tx_signed).
+def Tx.stranger_fails(
+  +net: tx.Net,
+  +book: vm.Vm,
+  +root: state.Tree,
+  +from: hash.Hash,
+  +next: hash.Hash,
+  +fees: word.U64,
+  +work: word.U64,
+  +size: word.U64,
+  +salt: word.U64,
+  +body: bytes.Bytes,
+  +link: word.Vec(hash.Hash, 32n),
+  +name: hash.Hash,
+  +high: word.U64,
+  got: Maybe<&2, state.Entry>,
+  +left: vm.Vm,
+  +after: state.Tree,
+  +why: String,
+  +rest: Nat
+) -> (
+  {state.State.get(root, from) == got : Maybe<&2, state.Entry>} ->
+  (
+    @key: hash.Hash ->
+    @coin: word.U64 ->
+    {got == Some{state.User{key, coin}} : Maybe<&2, state.Entry>} ->
+    {
+      (
+        Nat.is_eq(
+          sign.Hash.sum(
+            tx.Tx.digest(
+              net,
+              tx.Tx{
+                from, next, fees, work, size, salt, body, sign.Sign{link}, name
+              }
+            )
+          ),
+          sign.SIGN_SUM()
+        ),
+        sign.Sign.open(
+          sign.Sign{link},
+          tx.Tx.digest(
+            net,
+            tx.Tx{
+              from, next, fees, work, size, salt, body, sign.Sign{link}, name
+            }
+          )
+        )
+      )
+      == (True{}, key)
+      : Bool & hash.Hash
+    } ->
+    Empty
+  ) ->
+  {
+    exec.Tx.apply(
+      net,
+      book,
+      root,
+      tx.Tx{from, next, fees, work, size, salt, body, sign.Sign{link}, name},
+      sign.Sign.open(
+        sign.Sign{link},
+        tx.Tx.digest(
+          net,
+          tx.Tx{from, next, fees, work, size, salt, body, sign.Sign{link}, name}
+        )
+      ),
+      high
+    )
+    == Done{exec.Land{left, after, why, rest}}
+    : Result<&2, &2, String, exec.Land>
+  } ->
+  Empty
+):
+  -L = exec.Land
+  -R = Result<&2, &2, String, L>
+  -E = Maybe<&2, state.Entry>
+  +s = {sign.Sign{link} : sign.Sign}
+  +t = {tx.Tx{from, next, fees, work, size, salt, body, s, name} : tx.Tx}
+  +kept = sign.Sign.open(s, tx.Tx.digest(net, t))
+  -land = {exec.Land{left, after, why, rest} : L}
+  -go = exec.Tx.apply.go(net, book, root, t, kept, high, fees, size)
+  -G = {
+    g => (
+      (
+        @key: hash.Hash ->
+        @coin: word.U64 ->
+        {g == Some{state.User{key, coin}} : E} ->
+        Empty
+      ) ->
+      Empty
+    )
+    : E -> Type
+  }
+  +e => no => +lands =>
+    none = Tx.lands_payer(
+      net, book, root, t, kept, high, fees, size, got, land, G
+    )((
+      %e : {go(_) == Done{land} : R}
+      lands
+    ))(key => coin => k => k(key)(coin)({==}))
+    none(
+      +key => +coin => +user =>
+        signed = laws.tx_signed(
+          net, book, root, from, next, fees, work, size, salt, body, link, name,
+          high, kept, key, coin, left, after, why, rest
+        )
+        payer = Equal.trans(
+          E, state.State.get(root, from), got, Some{state.User{key, coin}}, e,
+          user
+        )
+        no(key)(coin)(user)(signed(payer)({==})(lands))
+    )
+
+# A Tx that did not land leaves nothing of its block's Txs.
+def Txns.apply.go_none(
+  d: chain.After,
+  -fees: word.U64,
+  -work: word.U64,
+  r: Result<&2, &2, String, exec.Land>
+) -> (
+  (
+    @left: vm.Vm ->
+    @after: state.Tree ->
+    @why: String ->
+    @rest: Nat ->
+    {
+      r == Done{exec.Land{left, after, why, rest}}
+      : Result<&2, &2, String, exec.Land>
+    } ->
+    Empty
+  ) ->
+  {chain.Txns.apply.go(d, fees, work, r) == None{} : Maybe<&2, chain.After>}
+):
+  match d r:
+    case chain.After{book, root, sum, spent, whys} Fail{w}:
+      no => {==}
+    case chain.After{book, root, sum, spent, whys} Done{
+      exec.Land{left, after, why, rest}
+    }:
+      -M = Maybe<&2, chain.After>
+      -d = {chain.After{book, root, sum, spent, whys} : chain.After}
+      -r = {
+        Done{exec.Land{left, after, why, rest}}
+        : Result<&2, &2, String, exec.Land>
+      }
+      -G = {chain.Txns.apply.go(d, fees, work, r) == None{} : M}
+      no => Empty.absurd(G, no(left)(after)(why)(rest)({==}))
+
+# What follows of each thing that a first step can leave, if the second
+# step then leaves y, follows of the two steps that leave y.
+def Maybe.bind.cut(
+  -A: Data,
+  m: Maybe<&2, A>,
+  -f: A -> Maybe<&2, A>,
+  -g: A -> Maybe<&2, A>,
+  -y: A,
+  -r: Maybe<&2, A>,
+  h: @x: A -> {f(x) == Some{y} : Maybe<&2, A>} -> {g(x) == r : Maybe<&2, A>}
+) -> (
+  {Maybe.bind(&2, A, A, m, f) == Some{y} : Maybe<&2, A>} ->
+  {Maybe.bind(&2, A, A, m, g) == r : Maybe<&2, A>}
+):
+  match m:
+    case None{}:
+      -G = {Maybe.bind(&2, A, A, None{}, g) == r : Maybe<&2, A>}
+      e => Empty.absurd(G, Maybe.clash(A, y, e))
+    case Some{x}:
+      e => h(x)(e)
+
+# Laws.signed over some Txs and then more, where the first leave y, is
+# Laws.signed over the more from y.
+def Laws.signed_after(
+  txns: List<&2, tx.Tx>,
+  -more: List<&2, tx.Tx>,
+  +net: tx.Net,
+  +high: word.U64,
+  d: chain.After,
+  -y: chain.After
+) -> (
+  {
+    laws.Laws.signed(txns, net, high, d) == Some{y} : Maybe<&2, chain.After>
+  } ->
+  {
+    laws.Laws.signed(List.append(&2, tx.Tx, txns, more), net, high, d)
+    == laws.Laws.signed(more, net, high, y)
+    : Maybe<&2, chain.After>
+  }
+):
+  match txns d:
+    case Nil{} chain.After{book, root, sum, spent, whys}:
+      -A = chain.After
+      -M = Maybe<&2, chain.After>
+      -d = {chain.After{book, root, sum, spent, whys} : A}
+      -of = {
+        m => Maybe.bind(&2, A, A, m, x => laws.Laws.signed(more, net, high, x))
+        : M -> M
+      }
+      e => Equal.cong(M, M, of, Some{d}, Some{y}, e)
+    case +t <> txns chain.After{+book, +root, +sum, +spent, +whys}:
+      -A = chain.After
+      -M = Maybe<&2, chain.After>
+      +opens = sign.Sign.open(chain.Tx.sign(t), tx.Tx.digest(net, t))
+      +d = {chain.After{book, root, sum, spent, whys} : A}
+      +went = chain.Txns.apply.go(
+        d, tx.Tx.fees(t), tx.Tx.work(t),
+        exec.Tx.apply(net, book, root, t, opens, high)
+      )
+      -all = List.append(&2, tx.Tx, txns, more)
+      -f = {x => laws.Laws.signed(txns, net, high, x) : A -> M}
+      -g = {x => laws.Laws.signed(all, net, high, x) : A -> M}
+      e => Maybe.bind.cut(
+        A, went, f, g, y, laws.Laws.signed(more, net, high, y),
+        x => Laws.signed_after(txns, more, net, high, x, y)
+      )(e)
+
+# What Chain.apply_refuses says. On a chain that reads a block's two
+# records at a place (apply_signed's chain: the block's bytes, and the
+# key of each of its Txs, Laws.kept), if the block's Txs are some Txs,
+# then a Tx t, then the rest; the Txs before t, applied in order from
+# the state that the chain stands on, each with the key that its
+# signature opens to, all land (Laws.signed leaves a state); and, in the
+# state that they leave, the entry at t's account is no user's with a
+# key that t's signature is of (the digest's sum fits and the signature
+# opens to the key: tx_signed's words): then Chain.apply at that place
+# says False, and leaves the chain field by field as it was, but for the
+# note of the last block tried at that height. It is a lemma and no law:
+# no wrong node known is refused at it and at no law (apply_signed,
+# tx_signed and go_refuses refuse them first). Not said here: that the
+# chain on which Chain.add applies a block reads its two records; that
+# the state the chain stands on when a block is applied is the one that
+# its parent left, and that the walk applies each place of its path once
+# and in order; that the walk stops at a block refused and marks it;
+# that a block is refused for a Tx that fails otherwise (a fee that its
+# account cannot pay, a size below its bytes); a Tx after one that
+# refuses the block.
+def Chain.apply.Refuses(
+  +net: tx.Net,
+  +links: word.Tab<chain.Link>,
+  +size: U32,
+  +index: chain.Index,
+  +line: word.Tab<U32>,
+  +best: U32,
+  +at: U32,
+  +ahead: Bool,
+  +root: state.Tree,
+  +book: vm.Vm,
+  +origin: vm.Vm,
+  +near: word.Tab<chain.Near>,
+  +map: word.Tab<bytes.Bytes>,
+  +end: word.U64,
+  +place: U32,
+  +data: bytes.Bytes,
+  +b: block.Block,
+  +before: List<&2, tx.Tx>,
+  +from: hash.Hash,
+  +next: hash.Hash,
+  +fees: word.U64,
+  +work: word.U64,
+  +room: word.U64,
+  +salt: word.U64,
+  +body: bytes.Bytes,
+  +link: word.Vec(hash.Hash, 32n),
+  +name: hash.Hash,
+  +rest: List<&2, tx.Tx>,
+  +book1: vm.Vm,
+  +root1: state.Tree,
+  +sum: word.U64,
+  +spent: word.U64,
+  +whys: List<&2, String>
+) -> Type:
+  -C = chain.Chain
+  -B = bytes.Bytes
+  -A = chain.After
+  -c = {
+    chain.Chain{
+      links, size, index, line, best, at, ahead, root, book, origin, near, map,
+      end
+    } : C
+  }
+  -lies = chain.Link.lies(chain.Chain.link(c, place))
+  -past = word.U64.from_nat(Nat.add(8n, bytes.Bytes.size(data)))
+  -laid = chain.Txns.keys(chain.Block.txns(b), net, bytes.BNil{})
+  -after = chain.Chain.bytes(c, word.U64.add(lies, past))
+  -held = {chain.Chain.bytes(c, lies) == data : B}
+  -kept = laws.Laws.kept(chain.Block.txns(b), after, laid, 0n)
+  -read = {block.Block.read(data) == Some{b} : Maybe<&2, block.Block>}
+  -own = chain.Chain.link(c, place)
+  -parent = chain.Chain.link(c, chain.Link.prev(own))
+  -l = chain.Link.hold(own, chain.Link.since(parent))
+  -high = chain.Link.high(l)
+  -first = {
+    chain.After{
+      book, root, word.U64.zero(), chain.Link.spent(parent), Nil{}
+    } : A
+  }
+  -s = {sign.Sign{link} : sign.Sign}
+  -t = {tx.Tx{from, next, fees, work, room, salt, body, s, name} : tx.Tx}
+  -T = List<&2, tx.Tx>
+  -all = List.append(&2, tx.Tx, before, t <> rest)
+  -whole = {chain.Block.txns(b) == all : T}
+  -M = Maybe<&2, A>
+  -d = {chain.After{book1, root1, sum, spent, whys} : A}
+  -lands = {laws.Laws.signed(before, net, high, first) == Some{d} : M}
+  -Got = Maybe<&2, state.Entry>
+  -digest = tx.Tx.digest(net, t)
+  -fits = Nat.is_eq(sign.Hash.sum(digest), sign.SIGN_SUM())
+  -Signed = Bool & hash.Hash
+  -stranger = (
+    @key: hash.Hash ->
+    @coin: word.U64 ->
+    {state.State.get(root1, from) == Some{state.User{key, coin}} : Got} ->
+    {(fits, sign.Sign.open(s, digest)) == (True{}, key) : Signed} ->
+    Empty
+  )
+  -slot = (chain.Link.height(l) % chain.KEEP() : U32)
+  -note = {chain.Near{place, b, Nil{}} : chain.Near}
+  -noted = word.Tab.set(chain.Near, near, slot, note)
+  -left = {
+    chain.Chain{
+      links, size, index, line, best, at, ahead, root, book, origin, noted,
+      map, end
+    } : C
+  }
+  -does = chain.Chain.apply(net, c, place)
+  (held -> kept -> read -> whole -> lands -> stranger ->
+    {does == (left, False{}) : C & Bool})
+
+# Chain.apply is Chain.apply.go of what Laws.signed leaves of the block's
+# Txs (apply_signed); of the Txs before t and then t and the rest that is
+# what Laws.signed leaves of t and the rest from where the Txs before
+# left (Laws.signed_after): nothing, for t does not land
+# (Tx.stranger_fails, Txns.apply.go_none); and Chain.apply.go of nothing
+# is the chain with its note (go_refuses, by running).
+def Chain.apply_refuses(
+  +net: tx.Net,
+  +links: word.Tab<chain.Link>,
+  +size: U32,
+  +index: chain.Index,
+  +line: word.Tab<U32>,
+  +best: U32,
+  +at: U32,
+  +ahead: Bool,
+  +root: state.Tree,
+  +book: vm.Vm,
+  +origin: vm.Vm,
+  +near: word.Tab<chain.Near>,
+  +map: word.Tab<bytes.Bytes>,
+  +end: word.U64,
+  +place: U32,
+  +data: bytes.Bytes,
+  +b: block.Block,
+  +before: List<&2, tx.Tx>,
+  +from: hash.Hash,
+  +next: hash.Hash,
+  +fees: word.U64,
+  +work: word.U64,
+  +room: word.U64,
+  +salt: word.U64,
+  +body: bytes.Bytes,
+  +link: word.Vec(hash.Hash, 32n),
+  +name: hash.Hash,
+  +rest: List<&2, tx.Tx>,
+  +book1: vm.Vm,
+  +root1: state.Tree,
+  +sum: word.U64,
+  +spent: word.U64,
+  +whys: List<&2, String>
+) -> Chain.apply.Refuses(
+  net, links, size, index, line, best, at, ahead, root, book, origin, near, map,
+  end, place, data, b, before, from, next, fees, work, room, salt, body, link,
+  name, rest, book1, root1, sum, spent, whys
+):
+  -C = chain.Chain
+  -P = chain.Chain & Bool
+  -A = chain.After
+  -M = Maybe<&2, chain.After>
+  -L = List<&2, tx.Tx>
+  +c = {
+    chain.Chain{
+      links, size, index, line, best, at, ahead, root, book, origin, near, map,
+      end
+    } : C
+  }
+  +own = chain.Chain.link(c, place)
+  +parent = chain.Chain.link(c, chain.Link.prev(own))
+  +l = chain.Link.hold(own, chain.Link.since(parent))
+  +high = chain.Link.high(l)
+  +first = {
+    chain.After{
+      book, root, word.U64.zero(), chain.Link.spent(parent), Nil{}
+    } : A
+  }
+  +s = {sign.Sign{link} : sign.Sign}
+  +t = {tx.Tx{from, next, fees, work, room, salt, body, s, name} : tx.Tx}
+  +opens = sign.Sign.open(s, tx.Tx.digest(net, t))
+  +d = {chain.After{book1, root1, sum, spent, whys} : A}
+  +txns = chain.Block.txns(b)
+  -all = List.append(&2, tx.Tx, before, t <> rest)
+  +ran = exec.Tx.apply(net, book1, root1, t, opens, high)
+  +went = chain.Txns.apply.go(d, tx.Tx.fees(t), tx.Tx.work(t), ran)
+  -g = {x => laws.Laws.signed(rest, net, high, x) : A -> M}
+  -on = {m => Maybe.bind(&2, A, A, m, g) : M -> M}
+  -of = {v => laws.Laws.signed(v, net, high, first) : L -> M}
+  -by = {m => chain.Chain.apply.go(c, place, l, b, m) : M -> P}
+  -does = chain.Chain.apply(net, c, place)
+  held => kept => read => whole => lands => stranger =>
+    none = Txns.apply.go_none(d, tx.Tx.fees(t), tx.Tx.work(t), ran)(
+      left => after => why => more => landed => Tx.stranger_fails(
+        net, book1, root1, from, next, fees, work, room, salt, body, link, name,
+        high, state.State.get(root1, from), left, after, why, more
+      )({==})(stranger)(landed)
+    )
+    fails = Equal.cong(M, M, on, went, None{}, none)
+    cut = Laws.signed_after(before, t <> rest, net, high, first, d)(lands)
+    out = Equal.trans(
+      M, of(all), laws.Laws.signed(t <> rest, net, high, d), None{}, cut, fails
+    )
+    out = Equal.trans(
+      M, of(txns), of(all), None{}, Equal.cong(L, M, of, txns, all, whole), out
+    )
+    runs = laws.apply_signed(net, c, place, data, b)
+    Equal.trans(
+      P, does, by(of(txns)), by(None{}), runs(held)(kept)(read),
+      Equal.cong(M, P, by, of(txns), None{}, out)
+    )
+
 # A block taken moves the file's end past its keys
 # ------------------------------------------------
 
