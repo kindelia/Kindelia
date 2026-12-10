@@ -2292,6 +2292,20 @@ def Read.bind_four(
       )
   )
 
+# Four bytes' bits by one match (Bytes.word) are the number that
+# Bytes.u32 joins bit by bit.
+def Bytes.word_is(a: word.Byte, b: word.Byte, c: word.Byte, d: word.Byte) -> {
+  bytes.Bytes.word(a, b, c, d) == bytes.Bytes.u32(a, b, c, d) : U32
+}:
+  match a b c d:
+    case word.Byte{WCon{a0, WCon{a1, WCon{a2, WCon{a3, WCon{a4, WCon{a5,
+    WCon{a6, WCon{a7, WNil{}}}}}}}}}} word.Byte{WCon{b0, WCon{b1, WCon{b2,
+    WCon{b3, WCon{b4, WCon{b5, WCon{b6, WCon{b7, WNil{}}}}}}}}}}
+    word.Byte{WCon{c0, WCon{c1, WCon{c2, WCon{c3, WCon{c4, WCon{c5, WCon{c6,
+    WCon{c7, WNil{}}}}}}}}}} word.Byte{WCon{d0, WCon{d1, WCon{d2, WCon{d3,
+    WCon{d4, WCon{d5, WCon{d6, WCon{d7, WNil{}}}}}}}}}}:
+      {==}
+
 # The reading of a number as it was first written: the next 8 bytes are
 # taken, and the number is theirs, or of zeros where there are none.
 def Reader.u64.go(p: bytes.Bytes & bytes.Reader) -> word.U64 & bytes.Reader:
@@ -2330,7 +2344,30 @@ def Reader.u64_same(r: bytes.Reader) -> {
       {==}
     case bytes.Left{bytes.BCon{a, bytes.BCon{b, bytes.BCon{c, bytes.BCon{d,
       bytes.BCon{e, bytes.BCon{f, bytes.BCon{g, bytes.BCon{h, t}}}}}}}}}:
-      {==}
+      -T = word.U64 & bytes.Reader
+      -y1 = bytes.Bytes.u32(a, b, c, d)
+      -y2 = bytes.Bytes.u32(e, f, g, h)
+      -x1 = bytes.Bytes.word(a, b, c, d)
+      -x2 = bytes.Bytes.word(e, f, g, h)
+      -P1 = {
+        z => {
+          (word.U64{y1, y2}, bytes.Left{t})
+          == (word.U64{z, y2}, bytes.Left{t}) : T
+        } : U32 -> Type
+      }
+      -P2 = {
+        z => {
+          (word.U64{y1, y2}, bytes.Left{t})
+          == (word.U64{x1, z}, bytes.Left{t}) : T
+        } : U32 -> Type
+      }
+      q = Equal.move(
+        U32, P1, y1, x1, Equal.sym(U32, x1, y1, Bytes.word_is(a, b, c, d)),
+        {==}
+      )
+      Equal.move(
+        U32, P2, y2, x2, Equal.sym(U32, x2, y2, Bytes.word_is(e, f, g, h)), q
+      )
 
 def laws.u64_read(n, rest):
   -T = word.U64 & bytes.Reader
@@ -2533,6 +2570,73 @@ def Read.u64_bind(
     laws.u64_read(n, rest)
   )
 
+# Two numbers that Bytes.u32 makes of eight bytes are the two that
+# Bytes.word makes of them.
+def U64.words_is(
+  a: word.Byte, b: word.Byte, c: word.Byte, d: word.Byte,
+  e: word.Byte, f: word.Byte, g: word.Byte, h: word.Byte
+) -> {
+  word.U64{bytes.Bytes.u32(a, b, c, d), bytes.Bytes.u32(e, f, g, h)}
+  == word.U64{bytes.Bytes.word(a, b, c, d), bytes.Bytes.word(e, f, g, h)}
+  : word.U64
+}:
+  -y1 = bytes.Bytes.u32(a, b, c, d)
+  -y2 = bytes.Bytes.u32(e, f, g, h)
+  -x1 = bytes.Bytes.word(a, b, c, d)
+  -x2 = bytes.Bytes.word(e, f, g, h)
+  -P1 = {
+    z => {word.U64{y1, y2} == word.U64{z, y2} : word.U64} : U32 -> Type
+  }
+  -P2 = {
+    z => {word.U64{y1, y2} == word.U64{x1, z} : word.U64} : U32 -> Type
+  }
+  q = Equal.move(
+    U32, P1, y1, x1, Equal.sym(U32, x1, y1, Bytes.word_is(a, b, c, d)), {==}
+  )
+  Equal.move(
+    U32, P2, y2, x2, Equal.sym(U32, x2, y2, Bytes.word_is(e, f, g, h)), q
+  )
+
+# The number that Reader.u64 makes of a number's own eight bytes (two
+# numbers by Bytes.word) is that number (as word.U64.from_bytes:
+# U64.bytes_back).
+def U64.word.of(v: word.Vec(word.Byte, 8n)) -> word.U64:
+  match v:
+    case (a, (b, (c, (d, (e, (f, (g, (h, Unit{})))))))):
+      word.U64{bytes.Bytes.word(a, b, c, d), bytes.Bytes.word(e, f, g, h)}
+
+def U64.word.of_is(v: word.Vec(word.Byte, 8n)) -> {
+  U64.word.of(v) == word.U64.from_bytes(v) : word.U64
+}:
+  match v:
+    case (a, (b, (c, (d, (e, (f, (g, (h, Unit{})))))))):
+      -y1 = bytes.Bytes.u32(a, b, c, d)
+      -y2 = bytes.Bytes.u32(e, f, g, h)
+      -x1 = bytes.Bytes.word(a, b, c, d)
+      -x2 = bytes.Bytes.word(e, f, g, h)
+      -P1 = {
+        z => {word.U64{z, y2} == word.U64{y1, y2} : word.U64} : U32 -> Type
+      }
+      -P2 = {
+        z => {word.U64{x1, z} == word.U64{y1, y2} : word.U64} : U32 -> Type
+      }
+      q = Equal.move(
+        U32, P1, y1, x1, Equal.sym(U32, x1, y1, Bytes.word_is(a, b, c, d)),
+        {==}
+      )
+      Equal.move(
+        U32, P2, y2, x2, Equal.sym(U32, x2, y2, Bytes.word_is(e, f, g, h)), q
+      )
+
+def U64.word.back(+x: word.U64) -> {
+  U64.word.of(word.U64.bytes(x)) == x : word.U64
+}:
+  -v = word.U64.bytes(x)
+  Equal.trans(
+    word.U64, U64.word.of(v), word.U64.from_bytes(v), x,
+    U64.word.of_is(word.U64.bytes(x)), U64.bytes_back(x)
+  )
+
 # Hash
 # ----
 
@@ -2567,15 +2671,15 @@ def laws.hash_read(h, rest):
               +j = {word.U64{U32{c}, U32{d}} : word.U64}
               +k = {word.U64{U32{e}, U32{f}} : word.U64}
               +l = {word.U64{U32{g}, U32{v}} : word.U64}
-              -m = word.U64.from_bytes(word.U64.bytes(i))
-              -n = word.U64.from_bytes(word.U64.bytes(j))
-              -o = word.U64.from_bytes(word.U64.bytes(k))
-              -p = word.U64.from_bytes(word.U64.bytes(l))
+              -m = U64.word.of(word.U64.bytes(i))
+              -n = U64.word.of(word.U64.bytes(j))
+              -o = U64.word.of(word.U64.bytes(k))
+              -p = U64.word.of(word.U64.bytes(l))
               -T = hash.Hash & bytes.Reader
-              q = U64.bytes_back(i)
-              r = U64.bytes_back(j)
-              s = U64.bytes_back(k)
-              t = U64.bytes_back(l)
+              q = U64.word.back(i)
+              r = U64.word.back(j)
+              s = U64.word.back(k)
+              t = U64.word.back(l)
               u = Hash.same(m, n, o, p, i, j, k, l, q, r, s, t)
               Equal.cong(
                 hash.Hash,
@@ -2882,7 +2986,54 @@ def Reader.hash_same(r: bytes.Reader) -> {
       bytes.BCon{a24, bytes.BCon{a25, bytes.BCon{a26, bytes.BCon{a27,
       bytes.BCon{a28, bytes.BCon{a29, bytes.BCon{a30, bytes.BCon{a31,
       t}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}:
-      {==}
+      -T = hash.Hash & bytes.Reader
+      -u0 = {
+        word.U64{bytes.Bytes.u32(a0, a1, a2, a3), bytes.Bytes.u32(a4, a5, a6, a7)}
+        : word.U64
+      }
+      -w0 = {
+        word.U64{bytes.Bytes.word(a0, a1, a2, a3), bytes.Bytes.word(a4, a5, a6, a7)}
+        : word.U64
+      }
+      -u1 = {
+        word.U64{bytes.Bytes.u32(a8, a9, a10, a11), bytes.Bytes.u32(a12, a13, a14, a15)}
+        : word.U64
+      }
+      -w1 = {
+        word.U64{bytes.Bytes.word(a8, a9, a10, a11), bytes.Bytes.word(a12, a13, a14, a15)}
+        : word.U64
+      }
+      -u2 = {
+        word.U64{bytes.Bytes.u32(a16, a17, a18, a19), bytes.Bytes.u32(a20, a21, a22, a23)}
+        : word.U64
+      }
+      -w2 = {
+        word.U64{bytes.Bytes.word(a16, a17, a18, a19), bytes.Bytes.word(a20, a21, a22, a23)}
+        : word.U64
+      }
+      -u3 = {
+        word.U64{bytes.Bytes.u32(a24, a25, a26, a27), bytes.Bytes.u32(a28, a29, a30, a31)}
+        : word.U64
+      }
+      -w3 = {
+        word.U64{bytes.Bytes.word(a24, a25, a26, a27), bytes.Bytes.word(a28, a29, a30, a31)}
+        : word.U64
+      }
+      u = Hash.same(
+        u0, u1, u2, u3, w0, w1, w2, w3,
+        U64.words_is(a0, a1, a2, a3, a4, a5, a6, a7),
+        U64.words_is(a8, a9, a10, a11, a12, a13, a14, a15),
+        U64.words_is(a16, a17, a18, a19, a20, a21, a22, a23),
+        U64.words_is(a24, a25, a26, a27, a28, a29, a30, a31)
+      )
+      Equal.cong(
+        hash.Hash,
+        T,
+        y => (y, bytes.Left{t}),
+        hash.Hash{u0, u1, u2, u3},
+        hash.Hash{w0, w1, w2, w3},
+        u
+      )
 
 # The bytes of the hash of 32 bytes are those bytes.
 def Hash.from_back(v: word.Vec(word.Byte, 32n)) -> {
@@ -3105,20 +3256,6 @@ def Hash.soak.end_is(data: bytes.Bytes, -i: U32, -a: Array<U32>) -> {
     case bytes.BCon{h, t}:
       -s = hash.Keccak.byte(a, i, word.Byte.to_u32(h))
       Hash.soak.end_is(t, (i + 1 : U32), s)
-
-# Four bytes' bits by one match (Bytes.word) are the number that
-# Bytes.u32 joins bit by bit.
-def Bytes.word_is(a: word.Byte, b: word.Byte, c: word.Byte, d: word.Byte) -> {
-  bytes.Bytes.word(a, b, c, d) == bytes.Bytes.u32(a, b, c, d) : U32
-}:
-  match a b c d:
-    case word.Byte{WCon{a0, WCon{a1, WCon{a2, WCon{a3, WCon{a4, WCon{a5,
-    WCon{a6, WCon{a7, WNil{}}}}}}}}}} word.Byte{WCon{b0, WCon{b1, WCon{b2,
-    WCon{b3, WCon{b4, WCon{b5, WCon{b6, WCon{b7, WNil{}}}}}}}}}}
-    word.Byte{WCon{c0, WCon{c1, WCon{c2, WCon{c3, WCon{c4, WCon{c5, WCon{c6,
-    WCon{c7, WNil{}}}}}}}}}} word.Byte{WCon{d0, WCon{d1, WCon{d2, WCon{d3,
-    WCon{d4, WCon{d5, WCon{d6, WCon{d7, WNil{}}}}}}}}}}:
-      {==}
 
 # The client soaks the bytes as the law does: number by number, block by
 # block.

@@ -378,7 +378,7 @@ def Reader.u64(r: Reader) -> word.U64 & Reader:
   match r:
     case Left{BCon{a, BCon{b, BCon{c, BCon{d,
       BCon{e, BCon{f, BCon{g, BCon{h, t}}}}}}}}}:
-      (word.U64{Bytes.u32(a, b, c, d), Bytes.u32(e, f, g, h)}, Left{t})
+      (word.U64{Bytes.word(a, b, c, d), Bytes.word(e, f, g, h)}, Left{t})
     case _:
       (word.U64.zero(), Over{})
 
