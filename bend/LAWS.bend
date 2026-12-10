@@ -1939,20 +1939,45 @@ law node_files:
 
 # A step that a node's chain takes (made_signed): a block's bytes given
 # to Chain.add (with whether the block is wanted, and the clock); the
-# state and the book that a block being built left (Chain.built); the
-# state stood after a block (Chain.stand).
+# Txs of a unit that a block being built takes: applied in their order
+# to the Book and the state that the chain stands on, at the height of
+# the block being built, what they left is kept (Chain.built), and if
+# one of them is not valid the chain is as it was; the state stood after
+# a block (Chain.stand).
 type Grow is Data:
   Add{data: bytes.Bytes, want: Bool, now: word.U64}
-  Build{book: vm.Vm, root: state.Tree}
+  Build{txs: List<&2, node.Pend>}
   Stood{to: U32}
 
-def Chain.grow(+net: tx.Net, c: chain.Chain, g: Grow) -> chain.Chain:
+# The height of the block that a chain's node builds: one over its best
+# block's, 0 with no block (Node.height's own lines, of a chain).
+def Laws.high(+c: chain.Chain) -> word.U64:
+  +best = chain.Chain.tip(c)
+  high = chain.Link.high(chain.Chain.link(c, best))
+  high = word.U64.add(high, word.U64{1, 0})
+  Bool.pick(word.U64, U32.is_eq(best, chain.NOWHERE()), word.U64.zero(), high)
+
+# The chain given what a unit's Txs left, or as it was.
+def Laws.built(
+  c: chain.Chain, land: Result<&2, &2, hash.Hash, exec.Land>
+) -> chain.Chain:
+  match land:
+    case Fail{name}:
+      c
+    case Done{exec.Land{book, root, why, left}}:
+      chain.Chain.built(c, book, root)
+
+def Chain.grow(+net: tx.Net, +c: chain.Chain, g: Grow) -> chain.Chain:
   match g:
     case Add{data, want, now}:
       -T: Type = chain.Took
       Pair.fst(chain.Chain, T, chain.Chain.add(net, c, data, want, now))
-    case Build{book, root}:
-      chain.Chain.built(c, book, root)
+    case Build{txs}:
+      -L: Type = exec.Land
+      first = {
+        exec.Land{chain.Chain.book(c), chain.Chain.state(c), "", 0n} : L
+      }
+      Laws.built(c, node.Bid.land(txs, net, Laws.high(c), first))
     case Stood{to}:
       Pair.fst(chain.Chain, Bool, chain.Chain.stand(net, c, to))
 
@@ -2006,7 +2031,7 @@ def Laws.fit(+net: tx.Net, +c: chain.Chain, g: Grow, +most: U32) -> Data:
       -T: Type = chain.Took
       said = Pair.snd(C, T, chain.Chain.add(net, c, data, want, now))
       Laws.fits(said, net, chain.Chain.end(c), data, most)
-    case Build{book, root}:
+    case Build{txs}:
       Unit
     case Stood{to}:
       Unit
@@ -2318,15 +2343,14 @@ def Laws.does(+n: node.Node, m: Does) -> node.Node:
 # chain with the file's end moved back, and the next block taken would
 # be laid over an older one's keys; or a start could keep another net
 # as the node's home, and Txs signed for that net would land: a node
-# that passes every law before this one. Not said here: the state that
-# the chain stands on (a step may build on any state: Laws.made's
-# Build); a start from a file (the chain that kindelia.bend reads is
-# given to Node.init: that it is one that steps made is under no law,
-# nor that its records' keys are the ones their Txs' signatures open
-# to); that kindelia.bend and http.bend change the node by these moves
-# alone (they hold the node: read; the checker reads neither file);
-# which steps made the chain; what a move does to the node's other
-# fields; the home of a node whose chain no steps made.
+# that passes every law before this one. Not said here: a start from a
+# file (the chain that kindelia.bend reads is given to Node.init: that
+# it is one that steps made is under no law, nor that its records' keys
+# are the ones their Txs' signatures open to); that http.bend changes
+# the node by these moves alone (it holds the node: read; of
+# kindelia.bend's start and loop, run_steps says it); which steps made
+# the chain; what a move does to the node's other fields; the home of a
+# node whose chain no steps made.
 law node_stays:
   for +n: node.Node
   for +book: vm.Vm

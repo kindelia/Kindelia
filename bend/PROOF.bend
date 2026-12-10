@@ -81996,6 +81996,39 @@ def Chain.add_reads(
         k => n => inv => fits => inv
       )
 
+# What a unit's Txs left, kept, or the chain as it was: the chain reads
+# at each place what it read.
+def Chain.landed_reads(
+  +net: tx.Net, c: chain.Chain, land: Result<&2, &2, hash.Hash, exec.Land>
+) -> (
+  (
+    @j: U32 ->
+    {True{} == U32.is_lt(j, chain.Chain.size(c)) : Bool} ->
+    File.reads(
+      net,
+      chain.Link.lies(chain.Chain.link(c, j)),
+      Chain.map(c),
+      word.U64.lo(chain.Chain.end(c))
+    )
+  ) ->
+  @j: U32 ->
+  {
+    True{} == U32.is_lt(j, chain.Chain.size(laws.Laws.built(c, land)))
+    : Bool
+  } ->
+  File.reads(
+    net,
+    chain.Link.lies(chain.Chain.link(laws.Laws.built(c, land), j)),
+    Chain.map(laws.Laws.built(c, land)),
+    word.U64.lo(chain.Chain.end(laws.Laws.built(c, land)))
+  )
+):
+  match land:
+    case Fail{name}:
+      inv => inv
+    case Done{exec.Land{book, root, why, left}}:
+      inv => Chain.built_reads(net, c, book, root)(inv)
+
 # One step of a node's chain keeps what every place reads.
 def Chain.grow_reads(
   +net: tx.Net, +c: chain.Chain, g: laws.Grow, +top: U32
@@ -82026,8 +82059,14 @@ def Chain.grow_reads(
   match g:
     case laws.Add{+data, +want, +now}:
       inv => fit => Chain.add_reads(net, c, data, want, now, top)(inv)(fit)
-    case laws.Build{book, root}:
-      inv => fit => Chain.built_reads(net, c, book, root)(inv)
+    case laws.Build{txs}:
+      -L = exec.Land
+      first = {
+        exec.Land{chain.Chain.book(c), chain.Chain.state(c), "", 0n} : L
+      }
+      inv => fit => Chain.landed_reads(
+        net, c, node.Bid.land(txs, net, laws.Laws.high(c), first)
+      )(inv)
     case laws.Stood{+to}:
       inv => fit => Chain.stood_reads(net, c, to)(inv)
 
@@ -82304,23 +82343,31 @@ def Chain.Grown(c: chain.Chain, +net: tx.Net, +book: vm.Vm) -> Data:
   -S: Data = List<&2, laws.Grow>
   +Sigma<S, steps => {c == laws.Chain.grown(net, book, steps) : C}>
 
-# One step more: a Chain.built of such a chain is such a chain.
-def Chain.built_grown(
+# One step more: such a chain given what a unit's Txs left on it (a
+# Build) is such a chain.
+def Chain.landed_grown(
   -c: chain.Chain,
   -net: tx.Net,
-  +b: vm.Vm,
-  +r: state.Tree,
+  +txs: List<&2, node.Pend>,
   -book: vm.Vm,
   was: Chain.Grown(c, net, book)
-) -> Chain.Grown(chain.Chain.built(c, b, r), net, book):
+) -> Chain.Grown(laws.Chain.grow(net, c, laws.Build{txs}), net, book):
   match was:
     case (+steps, e):
       -C = chain.Chain
       -made = laws.Chain.grown(net, book, steps)
-      (
-        laws.Build{b, r} <> steps,
-        Equal.cong(C, C, x => chain.Chain.built(x, b, r), c, made, e)
-      )
+      -f = {x => laws.Chain.grow(net, x, laws.Build{txs}) : C -> C}
+      (laws.Build{txs} <> steps, Equal.cong(C, C, f, c, made, e))
+
+# What a unit's Txs leave on the state that a node's chain stands on, at
+# the height of the block that the node builds (Node.pack.put's lines).
+def Node.lands(+n: node.Node, txs: List<&2, node.Pend>) ->
+  Result<&2, &2, hash.Hash, exec.Land>:
+  +c = node.Node.get.chain(n)
+  first = {
+    exec.Land{chain.Chain.book(c), chain.Chain.state(c), "", 0n} : exec.Land
+  }
+  node.Bid.land(txs, node.Node.get.home(n), node.Node.height(n), first)
 
 # A node given a chain that the steps made holds one.
 def Node.chain_grown(
@@ -82381,24 +82428,46 @@ def Node.why_grown(
     case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
       was => was
 
-# A unit that landed: the state and the book that it left are kept by
-# Chain.built, one step more.
+# A unit that landed: the state and the book kept by Chain.built are
+# what its Txs left on the state that the chain stood on: a Build, one
+# step more.
 def Node.landed_grown(
   n: node.Node,
   -from: hash.Hash,
   -last: hash.Hash,
-  +b: vm.Vm,
-  +r: state.Tree,
-  -txs: List<&2, node.Pend>,
+  -b: vm.Vm,
+  -r: state.Tree,
+  +txs: List<&2, node.Pend>,
   -why: String,
+  -left: Nat,
   -book: vm.Vm
 ) -> (
+  {
+    Node.lands(n, txs) == Done{exec.Land{b, r, why, left}}
+    : Result<&2, &2, hash.Hash, exec.Land>
+  } ->
   laws.Laws.made(n, book) ->
   laws.Laws.made(Node.landed(n, from, last, b, r, txs, why), book)
 ):
   match n:
-    case node.Node{c, _, _, _, _, _, _, _, _, home, _, _}:
-      was => Chain.built_grown(c, home, b, r, book, was)
+    case node.Node{
+      c, net, pool, held, next, mine, draft, job, said, home, now, todo
+    }:
+      -R = Result<&2, &2, hash.Hash, exec.Land>
+      -G = {x => Chain.Grown(laws.Laws.built(c, x), home, book) : R -> Type}
+      -n = {
+        node.Node{
+          c, net, pool, held, next, mine, draft, job, said, home, now, todo
+        } : node.Node
+      }
+      el => was => Equal.move(
+        R,
+        G,
+        Node.lands(n, txs),
+        Done{exec.Land{b, r, why, left}},
+        el,
+        Chain.landed_grown(c, home, txs, book, was)
+      )
 
 def Node.took_grown(
   +n: node.Node,
@@ -82414,6 +82483,7 @@ def Node.took_grown(
     laws.Laws.made(m, book) ->
     laws.Laws.made(rest(m)(l), book)
 ) -> (
+  {Node.lands(n, txs) == land : Result<&2, &2, hash.Hash, exec.Land>} ->
   laws.Laws.made(n, book) ->
   laws.Laws.made(node.Node.pack.took(n, u, lost, rest, txs, land), book)
 ):
@@ -82422,14 +82492,14 @@ def Node.took_grown(
       +bit = Bool.pick(U32, many, 1, 2)
       +pool = node.Pool.late(node.Node.get.pool(n), name, bit)
       more = word.U128.add(lost, node.Pool.share(work, room))
-      was => h(node.Node.set.pool(n, pool))(
+      el => was => h(node.Node.set.pool(n, pool))(
         Bool.pick(word.U128, many, more, lost)
       )(Node.pool_grown(n, pool, book)(was))
     case node.Bid{+from, +last, _, _, _, _, _, _} Done{
-      exec.Land{+b, +r, y, _}
+      exec.Land{+b, +r, y, l}
     }:
-      was => h(Node.landed(n, from, last, b, r, txs, y))(lost)(
-        Node.landed_grown(n, from, last, b, r, txs, y, book)(was)
+      el => was => h(Node.landed(n, from, last, b, r, txs, y))(lost)(
+        Node.landed_grown(n, from, last, b, r, txs, y, l, book)(el)(was)
       )
 
 def Node.best_grown(
@@ -82459,7 +82529,7 @@ def Node.best_grown(
         exec.Land{chain.Chain.book(c), chain.Chain.state(c), "", 0n} : exec.Land
       }
       land = node.Bid.land(txs, home, high, first)
-      was => Node.took_grown(n, u, lost, rest, txs, land, book, h)(was)
+      was => Node.took_grown(n, u, lost, rest, txs, land, book, h)({==})(was)
 
 # The pool's build (Node.pack.go), with all the units that it takes.
 def Node.pack_grown(
