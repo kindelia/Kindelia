@@ -87,9 +87,9 @@ typedef unsigned __int128 u128;
 
 // The difficulty of the block at `height`, whose parent's time is `time`.
 static Diff diff_at(u64 height, u64 time) {
-  int64_t x = (int64_t)height - ((int64_t)time - (int64_t)START);
-  int64_t q = x >= 0 ? x / 1024 : -((1023 - x) / 1024);
-  Diff d = {(u64)(1024 + (x - q * 1024)), (int64_t)LEVEL + q - 10};
+  u64     ux = height - (time - START);
+  int64_t q  = (int64_t)(ux >> 10) - ((ux >> 63) ? ((int64_t)1 << 54) : 0);
+  Diff    d  = {1024 + (ux & 1023), (int64_t)LEVEL + q - 10};
   return d;
 }
 

@@ -1361,8 +1361,11 @@ static u32 type_own(u32 t) {
 // The type that stands for t and for those found equal to it: a type of
 // another file is alone.
 static u32 type_root(u32 t) {
+  if (!type_own(t)) {
+    return t;
+  }
   u32* same = &SAME[t - L.types_from];
-  return type_own(t) && *same ? *same = type_root(*same) : t;
+  return *same ? *same = type_root(*same) : t;
 }
 
 // Whether types a and b are equal. Two of the file at hand are, each fixed
