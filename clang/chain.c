@@ -1,48 +1,6 @@
-// Chain
-// =====
-//
-// The tree of the blocks known, and the state after the best of them: the
-// valid block with the most summed difficulty, the first seen if two tie.
-// Which block is the best: SPEC.md, section 9 (fork choice). Which
-// blocks join the tree, the states held and the blocks' file: section 10
-// (Sync, Storage) and section 13 (Deep reorgs).
-//
-// A node spends memory and disk on a block only when work pays for it. So
-// the tree holds whole blocks alone, each after its parent, and a block
-// that comes from the network joins it in two cases: it would be the best
-// block; or it is wanted, the next block of a line that a peer's heads
-// proved to be worth more than the best (Node). No other block is taken:
-// a line of little work costs a node nothing. Bytes that do not read as a
-// block within its limits, or are more than an applied block can have (a
-// Tx's size is its bytes at the least), are no block; a block whose time
-// is over LEAD seconds ahead of the clock is not taken yet.
-//
-// The state stands after one block (`at`), on one line of the tree. Each
-// of the last blocks of that line holds the state's root as it was after
-// it (a state shares all but what changed since), and the mark of the
-// Book: as far back as the blocks since kept at most HOLD cells anew
-// (KEEPS), BACK blocks at most, and no other. So what the states held
-// take beside the largest of them is at most HOLD cells and one block's
-// new, whatever the blocks wrote. To stand elsewhere, the state goes back
-// to the last block of the new line whose state is held (none: before the
-// first block), and the blocks from there are applied again. A block is
-// applied whole or not at all: if one of its Txs is not valid, the state
-// is the one before the block again, and the block is bad, with all that
-// follow it. The last KEEP blocks applied are held read, with why each of
-// their Txs' bodies failed.
-//
-// The blocks are kept in one file, in the order they were taken, each
-// after its length and before its Txs' keys (what each signature opened
-// to, so that it is opened once), and nothing else. The file is mapped,
-// and a block is read where it lies. A start reads the blocks back, which
-// builds the tree and the state again, and cuts the file, saying so, at
-// the first record that the chain does not take again (a node that died
-// while it wrote left one cut short), so that the next one is written
-// where it can be read. It asks no clock: a block of the file passed it
-// when written. The tree lies in three tables (its links, their index by
-// hash, and the state's line by height): files with no name, mapped, that
-// grow as blocks are taken and that each start makes anew, so the tree is
-// no memory of the process's.
+// Chain: block tree, settled state, mapped `blocks`, unlinked `stage` file for
+// one sticky active tail past `save` (2 s lease unless out-worked), lazy Tx
+// key opening with backfill on apply, and a 4,096-slot bad-hash cache `bads`.
 
 // Types
 // -----
@@ -58,10 +16,7 @@
 #define HOLD ((u64)1 << 26)
 #define BACK (KEEP << 8)
 
-// A block of the tree: where it lies in the file, its time, the hash of
-// its Txs (so that its head is said without hashing them again), its hash,
-// its height, the summed difficulty up to it, its parent's place, and
-// whether it or one before it is not valid: written once, as it is taken.
+// Tree entry metadata; written when staged or replayed.
 typedef struct {
   u64  lies;
   u64  time;
@@ -73,9 +28,7 @@ typedef struct {
   u32  bad;
 } Link;
 
-// A block applied: its place, whether the state and the Book after it are
-// kept, the cells that its line kept anew up to it, the height from which
-// its line's states are held, and those.
+// Retained state checkpoint in the BACK ring.
 typedef struct {
   u32  place;
   u32  kept;
@@ -85,25 +38,30 @@ typedef struct {
   Mark mark;
 } Step;
 
-// A block applied: its place, the block, and why each of its Txs' bodies
-// failed ("" if it ran).
+// Decoded block cache entry in the KEEP ring.
 typedef struct {
   u32   place;
   Block block;
   char  why[BLOCK_SIZE / TX_BYTES][160];
 } Near;
 
-// The tree, its index by hash (the first block's place, and the 16 under
-// each) and the line that the state stands on by height (each a table,
-// with its file), the best block, the block the state stands after,
-// whether Txs were applied past it (a block being built), the state, the
-// Book's mark before any block, the last block applied at each height of
-// KEEP and its step at each of BACK, and the blocks' file: mapped,
-// its size at start, where it ends, and to write.
+// Block tree, index, active line, checkpoints, `blocks` file, and staging state.
 typedef struct {
   Link* links;
   FILE* links_file;
   u32   size;
+  u32   room;
+  u32   save;
+  u32   cut;
+  u32   shift;
+  u32   fail;
+  u8*   stage;
+  FILE* stage_file;
+  u64   stage_end;
+  u64   stage_time;
+  u128  stage_work;
+  Hash  bads[1024][4];
+  u8    bad_at[1024];
   u32   index;
   u32   (*kids)[16];
   FILE* kids_file;
@@ -122,10 +80,6 @@ typedef struct {
   FILE* file;
 } Chain;
 
-// What became of a block given to the chain: it took it; it has it
-// already; its parent is not known; it is not taken (it would not be the
-// best block, and is not wanted); its time is ahead of the clock; or it is
-// no block. A head is each of the last three, or else TOOK.
 enum { TOOK, HAVE, LONE, WAIT, SOON, VOID };
 
 // Constants
@@ -145,10 +99,6 @@ enum { TOOK, HAVE, LONE, WAIT, SOON, VOID };
 // Chain
 // -----
 
-// The path of the file NAME ("net", "table", "blocks") of the node's
-// directory DIR, the one way to make one. A DIR that leaves no room for
-// the longest is refused at its first path, before a byte is written, and
-// no message says its bytes.
 static char* dir_path(char path[1024], const char* dir, const char* name) {
   if (strlen(dir) + sizeof "/blocks" > 1024) {
     die("--dir is too long");
@@ -157,9 +107,6 @@ static char* dir_path(char path[1024], const char* dir, const char* name) {
   return path;
 }
 
-// A table: a file of the directory, with no name there (with no directory,
-// as the blocks' file), that grows under its map: no memory of the
-// process's, and never moved. No start reads one: each makes it anew.
 static void* table_make(const char* dir, FILE** file) {
   char path[1024];
   *file = dir ? fopen(dir_path(path, dir, "table"), "w+b") : tmpfile();
@@ -197,9 +144,6 @@ static u32 hash_zero(Hash h) {
   return hash_same(h, zero);
 }
 
-// Where the index holds the place, plus 1, of the block of this hash, or
-// 0 where it would: a tree of the blocks, walked from the first to the kid
-// that the hash's next four bits name. No block of it ever moves.
 static u32* chain_slot(Chain* c, Hash hash) {
   u32* slot = &c->index;
   for (u32 i = 0; *slot && !hash_same(c->links[*slot - 1].hash, hash); i++) {
@@ -215,7 +159,8 @@ static u32 chain_find(Chain* c, Hash hash) {
 
 // Adds a link to the tree, and to its index at the slot of its hash.
 static u32 chain_push(Chain* c, Link link, u32* slot) {
-  if (c->size % 1024 == 0) {
+  if (c->size == c->room) {
+    c->room += 1024;
     table_grow(c->links_file, sizeof link);
     table_grow(c->kids_file, sizeof *c->kids);
     table_grow(c->line_file, sizeof *c->line);
@@ -267,54 +212,198 @@ static void chain_back(Chain* c, u32 to) {
   vm_undo(to == NOWHERE ? c->origin : chain_step(c, to)->mark);
 }
 
-// The bytes of the block that lies at `at` in the file, after its length.
-static Reader chain_bytes(Chain* c, u64 at) {
-  Reader r = {c->map + at, 8, 0};
+static u32 chain_bad_hash(Chain* c, Hash h, u32 add) {
+  if (hash_zero(h)) {
+    return 0;
+  }
+  u32 s = hash_numb(h, 0) & 1023;
+  for (u32 i = 0; i < 4; i++) {
+    if (hash_same(c->bads[s][i], h)) {
+      return 1;
+    }
+  }
+  if (add) {
+    c->bads[s][c->bad_at[s]++ & 3] = h;
+  }
+  return 0;
+}
+
+static void file_flush(FILE* f, const char* what) {
+  fflush(f);
+  if (ferror(f)) {
+    die(what);
+  }
+}
+
+static Reader chain_at(u8* map, u64 at) {
+  Reader r = {map + at, 8, 0};
   r.size = reader_u64(&r);
   return r;
 }
 
-// The block at `place`, read: the caller frees it.
+static Reader chain_bytes(Chain* c, u32 place) {
+  return chain_at(place < c->save ? c->map : c->stage, c->links[place].lies);
+}
+
 static Block chain_block(Chain* c, u32 place) {
-  Block  b;
-  Reader r = chain_bytes(c, c->links[place].lies);
+  Block b;
+  Reader r = chain_bytes(c, place);
   block_read(r.data, r.size, &b);
   return b;
 }
 
-// The key that the file keeps for the Tx i of the block at `place`.
 static Hash chain_key(Chain* c, u32 place, u64 i) {
-  Reader r = chain_bytes(c, c->links[place].lies);
-  Hash   key;
+  Reader r = chain_bytes(c, place);
+  Hash key;
   memcpy(key.byte, r.data + r.size + 32 * i, 32);
   return key;
 }
 
-// Applies the block at `place`, whose parent the state stands after: each
-// Tx in order, then the reward and the fees to `mine`. Returns 0, the
-// state as it was, if a Tx is not valid.
+static void chain_stage_cut(Chain* c, u64 end) {
+  c->stage_end = end;
+  if (fseeko(c->stage_file, (off_t)end, SEEK_SET)
+      || ftruncate(fileno(c->stage_file), (off_t)end)) {
+    die("the stage file: cannot write");
+  }
+}
+
+static void chain_clear(Chain* c, u32 from, u32 to) {
+  for (u32 i = from; i < to; i++) {
+    Link* l = &c->links[i];
+    chain_lose(c, i);
+    Step* s = &c->steps[l->height % BACK];
+    s->place = s->place == i ? NOWHERE : s->place;
+    Near* n = &c->near[l->height % KEEP];
+    if (n->place == i) {
+      block_free(&n->block);
+      n->place = NOWHERE;
+    }
+  }
+}
+
+static void chain_relink(Chain* c, u32 from, u32 to, u64 h) {
+  c->line[h] = c->at = to;
+  Step* s = &c->steps[h % BACK];
+  Near* n = &c->near[h % KEEP];
+  s->place = s->place == from ? to : s->place;
+  n->place = n->place == from ? to : n->place;
+}
+
+static void chain_flush_range(Chain* c, u32 first, u32 last) {
+  for (u32 i = first; i <= last; i++) {
+    u8* rec = c->stage + c->links[i].lies;
+    u64 size, count;
+    memcpy(&size, rec, 8);
+    memcpy(&count, rec + 88, 8);
+    u64 len = 8 + size + 32 * count;
+    fwrite(rec, 1, len, c->file);
+    c->links[i].lies = c->end;
+    c->end += len;
+  }
+  file_flush(c->file, "the blocks file: cannot write");
+}
+
+static void chain_refresh(Chain* c, u32 first, u32 last) {
+  for (u32 i = first; i <= last; i++) {
+    Near* n = &c->near[c->links[i].height % KEEP];
+    if (n->place == i) {
+      block_free(&n->block);
+      n->block = chain_block(c, i);
+    }
+  }
+}
+
+static void chain_drop(Chain* c, u32 to) {
+  if (c->size <= to) {
+    return;
+  }
+  chain_clear(c, to, c->size);
+  while (c->size > to) {
+    *chain_slot(c, c->links[--c->size].hash) = 0;
+  }
+  c->cut = to < c->cut ? to : c->cut;
+  c->stage_work = c->size == c->save ? 0 : c->stage_work;
+  chain_stage_cut(c, c->links[to].lies);
+}
+
+static void chain_commit(Chain* c, u32 place) {
+  u32  save = c->save;
+  Link win  = c->links[place];
+  u32  ext  = win.prev != NOWHERE && win.prev >= save;
+  if (!ext && place > save) {
+    u64 x_lies = win.lies;
+    chain_flush_range(c, place, place);
+    win.lies = c->links[place].lies;
+    chain_stage_cut(c, x_lies);
+    chain_clear(c, save, place);
+    for (u32 i = c->size; i-- > save;) {
+      *chain_slot(c, c->links[i].hash) = 0;
+    }
+    for (u32 i = place; i > save; i--) {
+      c->links[i] = c->links[i - 1];
+      c->links[i].prev += c->links[i].prev != NOWHERE && c->links[i].prev >= save;
+    }
+    c->links[save] = win;
+    for (u32 i = save; i < c->size; i++) {
+      *chain_slot(c, c->links[i].hash) = i + 1;
+    }
+    c->save = save + 1;
+    c->best = save;
+    chain_relink(c, place, save, win.height);
+    chain_refresh(c, save, save);
+    c->shift++;
+    return;
+  }
+  u32 dst = ext ? win.prev + 1 : save;
+  if (dst < place) {
+    chain_clear(c, dst, place);
+    while (c->size > dst) {
+      *chain_slot(c, c->links[--c->size].hash) = 0;
+    }
+    c->links[dst] = win;
+    *chain_slot(c, win.hash) = ++c->size;
+    c->cut = dst < c->cut ? dst : c->cut;
+    chain_relink(c, place, dst, win.height);
+  }
+  chain_flush_range(c, save, dst);
+  c->save       = c->size;
+  c->best       = dst;
+  c->stage_work = 0;
+  chain_refresh(c, save, dst);
+  chain_stage_cut(c, 0);
+}
+
 static u32 chain_apply(Chain* c, u32 place) {
+  static Near tmp;
   Link*  l     = &c->links[place];
   Near*  n     = &c->near[l->height % KEEP];
-  Block* b     = &n->block;
+  Block* b     = &tmp.block;
   Mark   mark  = book_mark();
   Val    past  = val_hold(c->root);
   u64    fees  = 0;
   u64    spent = l->prev == NOWHERE ? 0 : chain_step(c, l->prev)->spent;
   u64    since = l->prev == NOWHERE ? 0 : chain_step(c, l->prev)->since;
   u64    keeps = KEEPS;
-  block_free(b);
-  *b       = chain_block(c, place);
-  n->place = place;
+  u32    fill  = 0;
+  Hash   keys[BLOCK_SIZE / TX_BYTES];
+  *b        = chain_block(c, place);
+  tmp.place = place;
   for (u64 i = 0; i < b->count; i++) {
     Hash key = chain_key(c, place, i);
-    if (!tx_apply(&c->root, &b->txns[i], key, l->height, n->why[i])) {
+    u32  z   = hash_zero(key);
+    keys[i]  = z ? state_get(c->root, b->txns[i].from).key : key;
+    fill    |= z;
+    if (!tx_apply(&c->root, &b->txns[i], key, l->height, tmp.why[i])) {
+      block_free(b);
       val_lose(c->root);
       c->root = past;
       vm_undo(mark);
       return 0;
     }
     fees += b->txns[i].fees;
+  }
+  if (fill && place >= c->save) {
+    memcpy(c->stage + l->lies + 8 + b->size, keys, 32 * b->count);
   }
   Entry mine = state_get(c->root, b->mine);
   if (mine.kind == NONE) {
@@ -323,6 +412,9 @@ static u32 chain_apply(Chain* c, u32 place) {
   mine.coin += block_reward(l->height) + fees;
   Val next = c->root;
   state_put(&next, b->mine, mine);
+  block_free(&n->block);
+  *n = tmp;
+  tmp.block = (Block){0};
   val_keep(&next, TYPE_MAP);
   val_lose(c->root);
   val_lose(past);
@@ -347,6 +439,7 @@ static u32 chain_apply(Chain* c, u32 place) {
 // Marks the block at `place` and all that follow it as not valid. A block
 // comes after its parent in the tree, so one pass finds them.
 static void chain_bad(Chain* c, u32 place) {
+  chain_bad_hash(c, c->links[place].hash, 1);
   c->links[place].bad = 1;
   for (u32 i = place + 1; i < c->size; i++) {
     u32 prev = c->links[i].prev;
@@ -374,7 +467,8 @@ static u32 chain_stand(Chain* c, u32 to) {
   for (; ok && from < upto; from++) {
     ok = chain_apply(c, c->line[from]);
     if (!ok) {
-      chain_bad(c, c->line[from]);
+      c->fail = c->line[from];
+      chain_bad(c, c->fail);
     }
   }
   return ok;
@@ -407,19 +501,14 @@ static u32 head_fits(const u8* head, u64 height, u64 after, Diff* diff) {
   return time > time_now() + LEAD ? SOON : TOOK;
 }
 
-// Gives a block's bytes to the chain: no block (VOID) unless its Txs read
-// as Txs, in no more bytes than an applied block's (a Tx's size is its
-// bytes at the least). It is taken if its parent is in the tree, its head
-// is that of a block there, and it would be the best block or is wanted
-// (`want`: a block of the file, or of a line that a peer proved). A block
-// taken goes to the file; if it is now the best, the state stands after it
-// (once the file is read: a start applies the best line only).
-static u32 chain_add(Chain* c, const u8* data, u64 size, u32 want) {
+// Validates header/encoding and replays, stages, or commits a block.
+static u32 chain_add(Chain* c, const u8* data, u64 size, u128 want) {
   u8    head[HEAD_BYTES];
-  Link  l     = {.prev = NOWHERE, .lies = c->end};
+  Link  l     = {.prev = NOWHERE};
   u64   after = START;
   u32   took  = HAVE;
   u32   more  = 0;
+  u32   swapped = 0;
   Hash  prev;
   Diff  diff;
   Block b;
@@ -432,6 +521,10 @@ static u32 chain_add(Chain* c, const u8* data, u64 size, u32 want) {
   memcpy(prev.byte, head, 32);
   memcpy(l.pack.byte, head + 80, 32);
   l.hash = head_hash(head);
+  if (chain_bad_hash(c, l.hash, 0) || chain_bad_hash(c, prev, 0)) {
+    block_free(&b);
+    return VOID;
+  }
   l.prev = hash_zero(prev) ? NOWHERE : chain_find(c, prev);
   if (l.prev != NOWHERE) {
     Link* parent = &c->links[l.prev];
@@ -442,8 +535,8 @@ static u32 chain_add(Chain* c, const u8* data, u64 size, u32 want) {
   }
   u32* slot = chain_slot(c, l.hash);
   if (!*slot) {
-    took = l.prev == NOWHERE && !hash_zero(prev)
-         ? LONE : head_fits(head, l.height, after, &diff);
+    took = l.prev == NOWHERE && !hash_zero(prev) ? LONE
+         : l.bad ? VOID : head_fits(head, l.height, after, &diff);
     took = took == SOON && !c->file ? TOOK : took;
   }
   if (took == TOOK) {
@@ -451,33 +544,60 @@ static u32 chain_add(Chain* c, const u8* data, u64 size, u32 want) {
     more    = l.work > chain_work(c);
     took    = want || more ? TOOK : WAIT;
   }
-  if (!c->file && c->end + 8 + size + 32 * b.count > c->full) {
+  u64 rec = 8 + size + 32 * b.count;
+  if (!c->file && c->end + rec > c->full) {
     took = VOID;
+  }
+  if (c->file && took == TOOK && !more) {
+    u32 keep = l.prev != NOWHERE && l.prev >= c->save ? l.prev + 1 : c->save;
+    if (keep < c->size) {
+      if (want <= c->stage_work && time_ms() - c->stage_time < 2000) {
+        took = WAIT;
+      } else {
+        chain_drop(c, keep);
+        slot    = chain_slot(c, l.hash);
+        swapped = 1;
+      }
+    }
   }
   if (took != TOOK) {
     block_free(&b);
     return took;
   }
+  l.lies = c->file ? c->stage_end : c->end;
   u32 place = chain_push(c, l, slot);
-  if (c->file) {
-    fwrite(&size, 1, 8, c->file);
-    fwrite(data, 1, size, c->file);
-    for (u64 i = 0; i < b.count; i++) {
-      fwrite(tx_key(&b.txns[i]).byte, 1, 32, c->file);
-    }
-    fflush(c->file);
-    if (ferror(c->file)) {
-      die("the blocks file: cannot write");
-    }
-  }
-  c->end += 8 + size + 32 * b.count;
   block_free(&b);
-  if (!l.bad && more) {
-    c->best = place;
-    if (c->file && !chain_stand(c, place)) {
-      chain_lead(c);
-    }
+  if (!c->file) {
+    c->end += rec;
+    c->save = c->size;
+    c->best = !l.bad && more ? place : c->best;
+    return TOOK;
   }
+  if (c->stage_end + rec > TABLE_ROOM) {
+    die("the stage file: full");
+  }
+  static const u8 zero[32 * (BLOCK_SIZE / TX_BYTES)];
+  fwrite(&size, 1, 8, c->stage_file);
+  fwrite(data, 1, size, c->stage_file);
+  fwrite(zero, 1, rec - 8 - size, c->stage_file);
+  file_flush(c->stage_file, "the stage file: cannot write");
+  c->stage_end += rec;
+  if (!more) {
+    c->stage_time = time_ms();
+    c->stage_work = swapped || want > c->stage_work ? want : c->stage_work;
+    return TOOK;
+  }
+  u32 was = c->best;
+  if (!chain_stand(c, place)) {
+    u32 to = c->fail >= c->save ? c->fail
+           : c->links[c->save].bad ? c->save : place;
+    u32 on_tip = l.prev != NOWHERE && l.prev + 1 == place;
+    chain_stand(c, was);
+    chain_drop(c, to);
+    c->stage_work = to < place || on_tip ? 0 : c->stage_work;
+    return VOID;
+  }
+  chain_commit(c, place);
   return TOOK;
 }
 
@@ -485,10 +605,11 @@ static u32 chain_add(Chain* c, const u8* data, u64 size, u32 want) {
 // next ones go; with no directory, the file is new, and has no name.
 static void chain_init(Chain* c, const char* dir) {
   char path[1024];
-  *c = (Chain){.best = NOWHERE, .at = NOWHERE};
+  *c = (Chain){.best = NOWHERE, .at = NOWHERE, .cut = NOWHERE};
   c->links  = table_make(dir, &c->links_file);
   c->kids   = table_make(dir, &c->kids_file);
   c->line   = table_make(dir, &c->line_file);
+  c->stage  = table_make(dir, &c->stage_file);
   c->root   = map_none();
   c->origin = book_mark();
   FILE* file = dir ? fopen(dir_path(path, dir, "blocks"), "a+b") : tmpfile();
@@ -502,7 +623,7 @@ static void chain_init(Chain* c, const char* dir) {
     die("cannot map the blocks file");
   }
   while (c->end + 8 <= full) {
-    Reader b = chain_bytes(c, c->end);
+    Reader b = chain_at(c->map, c->end);
     if (b.size > full - c->end - 8 || chain_add(c, b.data, b.size, 1) != TOOK) {
       break;
     }
