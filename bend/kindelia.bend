@@ -913,11 +913,26 @@ def Node.run.turn.tick(
         flushed : Socket & node.Node <- Node.run.flush(path, sock, n)
         Node.run.turn.end(web, secs, rest, flushed)
 
-def Node.run.serve(web: Node.Web(), n: node.Node) ->
+def Node.run.serve.end(
+  door: Listener, now: word.U64, r: node.Node & List<&1, http.Conn>
+) -> IO(Node.Web() & node.Node):
+  match r:
+    case (n, conns):
+      do IO<Node.Web() & node.Node>:
+        open : Node.Web() <- http.Http.serve.end(door, now, conns)
+        return (open, n)
+
+# The explorer's connections: each one's turn (http.bend's IO, which holds no
+# node), the requests read answered by the node (Http.answers), a connection
+# taken.
+def Node.run.serve(web: Node.Web(), +n: node.Node) ->
   IO(Node.Web() & node.Node):
   match web:
     case (door, conns):
-      http.Http.serve(door, conns, n)
+      +now = node.Node.get.now(n)
+      do IO<Node.Web() & node.Node>:
+        gots : List<&1, http.Got> <- http.Http.serve.all(conns, now)
+        Node.run.serve.end(door, now, http.Http.answers(gots, n, Nil{}))
 
 def Node.run.turn.web(
   path: String,

@@ -47,13 +47,19 @@ import ./explorer.bend as explorer
 type Route is Type:
   Route{
     line: String,
-    serve: @+n: node.Node -> @+name: String -> node.Node & Maybe<&2, String>
+    serve: @+n: node.Node -> @+name: String -> Maybe<&2, String>
   }
 
 # A connection whose request is still coming or whose answer (`out`) is still
 # going; `since` is in ms.
 type Conn is Type:
   Conn{sock: Socket, since: word.U64, text: String, out: List<&2, U32>}
+
+# What a connection's turn left: the connection, kept; or a whole request
+# read, still to be answered (Http.answers).
+type Got is Type:
+  Kept{conn: Conn}
+  Asked{sock: Socket, since: word.U64, text: String}
 
 # Constants
 # ---------
@@ -331,9 +337,8 @@ def Http.from(+name: String, none: word.U64) -> word.U64:
   asked = word.U64.numb(String.drop(name, 6n), 10)
   Bool.pick(word.U64, String.starts_with(name, "?from="), asked, none)
 
-def Http.page(+n: node.Node, +name: String) ->
-  node.Node & Maybe<&2, String>:
-  Http.says(n, explorer.EXPLORER())
+def Http.page(+n: node.Node, +name: String) -> Maybe<&2, String>:
+  Some{explorer.EXPLORER()}
 
 def Http.info.best(home: tx.Net, +c: chain.Chain) -> String:
   +best = chain.Chain.tip(c)
@@ -351,8 +356,7 @@ def Http.info.mine(mine: Maybe<&2, hash.Hash>) -> String:
     case Some{mine}:
       String.append("\"mining\":1,", Json.hash("mine", mine))
 
-def Http.info(+n: node.Node, +name: String) ->
-  node.Node & Maybe<&2, String>:
+def Http.info(+n: node.Node, +name: String) -> Maybe<&2, String>:
   +home = node.Node.get.home(n)
   +c = node.Node.get.chain(n)
   book = nanobend.Book.size(vm.Vm.book(chain.Chain.book(c)))
@@ -372,7 +376,7 @@ def Http.info(+n: node.Node, +name: String) ->
     Http.info.mine(node.Node.get.mine(n)),
     Http.info.best(home, c)
   ])
-  Http.says(n, Json.close(text, '}'))
+  Some{Json.close(text, '}')}
 
 def Http.blocks.go(left: Nat, +home: tx.Net, +c: chain.Chain, +from: U32) ->
   String:
@@ -392,8 +396,7 @@ def Http.blocks.go(left: Nat, +home: tx.Net, +c: chain.Chain, +from: U32) ->
         ])
       )
 
-def Http.blocks(+n: node.Node, +name: String) ->
-  node.Node & Maybe<&2, String>:
+def Http.blocks(+n: node.Node, +name: String) -> Maybe<&2, String>:
   +top = node.Node.height(n)
   from = Http.from(name, word.U64.sub(top, word.U64{1, 0}))
   +from = word.U64.add(from, word.U64{1, 0})
@@ -401,7 +404,7 @@ def Http.blocks(+n: node.Node, +name: String) ->
   home = node.Node.get.home(n)
   c = node.Node.get.chain(n)
   text = Http.blocks.go(HTTP_PAGE(), home, c, word.U64.lo(from))
-  Http.says(n, Json.list(text))
+  Some{Json.list(text)}
 
 def Http.block.place(
   +n: node.Node, +name: String, hash: Maybe<&2, hash.Hash>
@@ -416,16 +419,15 @@ def Http.block.place(
       place = chain.Chain.line(node.Node.get.chain(n), word.U64.lo(at))
       Bool.pick(U32, digit && under, place, chain.NOWHERE())
 
-def Http.block(+n: node.Node, +name: String) ->
-  node.Node & Maybe<&2, String>:
+def Http.block(+n: node.Node, +name: String) -> Maybe<&2, String>:
   +place = Http.block.place(n, name, hash.Hash.read(name))
   home = node.Node.get.home(n)
   c = node.Node.get.chain(n)
   word.Bool.if(
-    node.Node & Maybe<&2, String>,
+    Maybe<&2, String>,
     U32.is_eq(place, chain.NOWHERE()),
-    u => (n, None{}),
-    u => Http.says(n, Json.block(home, c, place, True{}))
+    u => None{},
+    u => Some{Json.block(home, c, place, True{})}
   )
 
 def Http.tx.pool(pool: List<&2, node.Pend>, +name: hash.Hash) ->
@@ -510,9 +512,8 @@ def Http.tx.go(+n: node.Node, name: Maybe<&2, hash.Hash>) -> Maybe<&2, String>:
         u => Http.tx.line(U32.to_nat(chain.KEEP()), c, top, name)
       )
 
-def Http.tx(+n: node.Node, +name: String) ->
-  node.Node & Maybe<&2, String>:
-  (n, Http.tx.go(n, hash.Hash.read(name)))
+def Http.tx(+n: node.Node, +name: String) -> Maybe<&2, String>:
+  Http.tx.go(n, hash.Hash.read(name))
 
 def Http.txs.txns(
   rev: List<&2, tx.Tx>,
@@ -552,12 +553,11 @@ def Http.txs.go(back: Nat, +c: chain.Chain, +h: U32, +left: Nat) -> String:
         )
       )
 
-def Http.txs(+n: node.Node, +name: String) ->
-  node.Node & Maybe<&2, String>:
+def Http.txs(+n: node.Node, +name: String) -> Maybe<&2, String>:
   c = node.Node.get.chain(n)
   top = word.U64.lo(node.Node.height(n))
   text = Http.txs.go(U32.to_nat(chain.KEEP()), c, top, HTTP_PAGE())
-  Http.says(n, Json.list(text))
+  Some{Json.list(text)}
 
 def Http.entry.go(+n: node.Node, addr: Maybe<&2, hash.Hash>) ->
   Maybe<&2, String>:
@@ -568,9 +568,8 @@ def Http.entry.go(+n: node.Node, addr: Maybe<&2, hash.Hash>) ->
       root = chain.Chain.root(node.Node.get.chain(n))
       Some{Json.entry(addr, state.State.get(root, addr))}
 
-def Http.entry(+n: node.Node, +name: String) ->
-  node.Node & Maybe<&2, String>:
-  (n, Http.entry.go(n, hash.Hash.read(name)))
+def Http.entry(+n: node.Node, +name: String) -> Maybe<&2, String>:
+  Http.entry.go(n, hash.Hash.read(name))
 
 def Http.book.file(book: nanobend.Book, k: vm.Kept, end: U32) -> String:
   match k:
@@ -612,10 +611,9 @@ def Http.book.of(v: vm.Vm, from: word.U64) -> String:
       text = Http.book.go(files, book, from, HTTP_PAGE())
       Json.list(text)
 
-def Http.book(+n: node.Node, +name: String) ->
-  node.Node & Maybe<&2, String>:
+def Http.book(+n: node.Node, +name: String) -> Maybe<&2, String>:
   v = chain.Chain.book(node.Node.get.chain(n))
-  Http.says(n, Http.book.of(v, Http.from(name, word.U64.zero())))
+  Some{Http.book.of(v, Http.from(name, word.U64.zero()))}
 
 def Json.less(text: String) -> String:
   match text:
@@ -635,12 +633,11 @@ def Http.pool.go(pool: List<&2, node.Pend>) -> String:
       used = String.concat([",\"used\":", U32.show(used), "},"])
       String.concat([text, used, Http.pool.go(pool)])
 
-def Http.pool(+n: node.Node, +name: String) ->
-  node.Node & Maybe<&2, String>:
+def Http.pool(+n: node.Node, +name: String) -> Maybe<&2, String>:
   from = word.U64.size(Http.from(name, word.U64.zero()))
   pool = List.drop(&2, node.Pend, node.Node.get.pool(n), from)
   text = Http.pool.go(List.take(&2, node.Pend, pool, HTTP_PAGE()))
-  Http.says(n, Json.list(text))
+  Some{Json.list(text)}
 
 # A Tx's name is the hash of the bytes that came: Node.tx takes no byte more
 # than a Tx.
@@ -703,13 +700,12 @@ def Http.check.end(
 # Loads a file as a Defn would, says the numbers its definitions would take now
 # and the cells its Defn pays, and forgets it. Whether a Tx can carry the file
 # is the wallet's to say.
-def Http.check(+n: node.Node, +text: String) ->
-  node.Node & Maybe<&2, String>:
+def Http.check(+n: node.Node, +text: String) -> Maybe<&2, String>:
   +book = chain.Chain.book(node.Node.get.chain(n))
   numbers = Nat.div(Nat.add(String.length(text), 7n), 8n)
   kept = vm.Vm.keep(book, text)
   said = Http.check.end(vm.Vm.book(book), numbers, kept)
-  Http.says(n, Json.close(said, '}'))
+  Some{Json.close(said, '}')}
 
 # Each route, in the order they are tried.
 def ROUTES() -> List<&1, Route>:
@@ -723,7 +719,6 @@ def ROUTES() -> List<&1, Route>:
     Route{"GET /entry/", Http.entry},
     Route{"GET /book", Http.book},
     Route{"GET /pool", Http.pool},
-    Route{"POST /tx ", Http.post},
     Route{"POST /check ", Http.check}
   ]
 
@@ -763,21 +758,20 @@ def Http.answer.head(ok: Bool, page: Bool, size: Nat) -> String:
     "\r\nConnection: close\r\n\r\n"
   ])
 
-def Http.answer.end(page: Bool, r: node.Node & Maybe<&2, String>) ->
-  node.Node & String:
-  match r:
-    case (n, None{}):
+def Http.answer.text(page: Bool, out: Maybe<&2, String>) -> String:
+  match out:
+    case None{}:
       head = Http.answer.head(False{}, page, 19n)
-      (n, String.append(head, "{\"why\":\"not found\"}"))
-    case (n, Some{+out}):
+      String.append(head, "{\"why\":\"not found\"}")
+    case Some{+out}:
       head = Http.answer.head(True{}, page, String.length(out))
-      (n, String.append(head, out))
+      String.append(head, out)
 
 def Http.answer.go(routes: List<&1, Route>, +n: node.Node, +text: String) ->
-  node.Node & String:
+  String:
   match routes:
     case Nil{}:
-      Http.answer.end(False{}, (n, None{}))
+      Http.answer.text(False{}, None{})
     case Route{+line, serve} <> routes:
       get = U32.is_eq(word.String.at(text, 0n), 71)
       name = Http.answer.name(String.drop(text, String.length(line)))
@@ -785,15 +779,31 @@ def Http.answer.go(routes: List<&1, Route>, +n: node.Node, +text: String) ->
       name = Bool.pick(String, get, name, body)
       page = String.eq(line, "GET / ")
       word.Bool.if(
-        node.Node & String,
+        String,
         String.starts_with(text, line),
-        u => Http.answer.end(page, serve(n, name)),
+        u => Http.answer.text(page, serve(n, name)),
         u => Http.answer.go(routes, n, text)
       )
 
+def Http.answer.post(r: node.Node & Maybe<&2, String>) -> node.Node & String:
+  match r:
+    case (n, out):
+      (n, Http.answer.text(False{}, out))
+
 # A POST's body is what comes before its first zero byte: a text, as the C's.
-def Http.answer(n: node.Node, text: String) -> node.Node & String:
-  Http.answer.go(ROUTES(), n, text)
+# The one request that gives the node a Tx (POST /tx: Node.tx, or the reason
+# said); every other route reads the node and gives none back: its type cannot.
+def Http.answer.pick(+n: node.Node, +text: String, post: Bool) ->
+  node.Node & String:
+  match post:
+    case True{}:
+      body = nanobend.String.cut(Http.answer.body(text, "\r\n\r\n"))
+      Http.answer.post(Http.post(n, body))
+    case False{}:
+      (n, Http.answer.go(ROUTES(), n, text))
+
+def Http.answer(+n: node.Node, +text: String) -> node.Node & String:
+  Http.answer.pick(n, text, String.starts_with(text, "POST /tx "))
 
 def Http.whole.find(text: String, +key: String, +at: Nat) -> Maybe<&2, Nat>:
   match text:
@@ -844,141 +854,136 @@ def Http.Sent() -> Type:
 def Http.Took() -> Type:
   Listener & Poll<&1, &1, Result<&1, &1, U32 & String, Socket>, Unit>
 
-def Http.shut(n: node.Node, sock: Socket) -> IO(node.Node & Maybe<&1, Conn>):
-  do IO<node.Node & Maybe<&1, Conn>>:
+def Http.shut(sock: Socket) -> IO(Maybe<&1, Got>):
+  do IO<Maybe<&1, Got>>:
     Socket.close(sock)
-    return (n, None{})
+    return None{}
 
 def Http.keep(
-  n: node.Node,
-  sock: Socket,
-  since: word.U64,
-  text: String,
-  out: List<&2, U32>
-) -> IO(node.Node & Maybe<&1, Conn>):
-  IO.pure(node.Node & Maybe<&1, Conn>, (n, Some{Conn{sock, since, text, out}}))
-
-def Http.serve.made(
-  sock: Socket, since: word.U64, text: String, made: node.Node & String
-) -> IO(node.Node & Maybe<&1, Conn>):
-  match made:
-    case (n, out):
-      out = bytes.Bytes.list(bytes.Bytes.print(bytes.BNil{}, out))
-      Http.keep(n, sock, since, text, out)
+  sock: Socket, since: word.U64, text: String, out: List<&2, U32>
+) -> IO(Maybe<&1, Got>):
+  IO.pure(Maybe<&1, Got>, Some{Kept{Conn{sock, since, text, out}}})
 
 def Http.serve.took(
-  +n: node.Node,
-  sock: Socket,
-  since: word.U64,
-  +text: String,
-  whole: Bool,
-  full: Bool
-) -> IO(node.Node & Maybe<&1, Conn>):
+  sock: Socket, since: word.U64, text: String, whole: Bool, full: Bool
+) -> IO(Maybe<&1, Got>):
   match whole full:
     case True{} _:
-      Http.serve.made(sock, since, text, Http.answer(n, text))
+      IO.pure(Maybe<&1, Got>, Some{Asked{sock, since, text}})
     case False{} True{}:
-      Http.shut(n, sock)
+      Http.shut(sock)
     case False{} False{}:
-      Http.keep(n, sock, since, text, Nil{})
+      Http.keep(sock, since, text, Nil{})
 
 def Http.serve.old(
-  n: node.Node,
   sock: Socket,
   since: word.U64,
   text: String,
   out: List<&2, U32>,
   old: Bool
-) -> IO(node.Node & Maybe<&1, Conn>):
+) -> IO(Maybe<&1, Got>):
   match old:
     case True{}:
-      Http.shut(n, sock)
+      Http.shut(sock)
     case False{}:
-      Http.keep(n, sock, since, text, out)
+      Http.keep(sock, since, text, out)
 
 # Dropped if it closed, sent too much, or sent nothing and is HTTP_WAIT old.
 def Http.serve.read(
-  n: node.Node,
   +now: word.U64,
   +since: word.U64,
   +text: String,
   got: Http.Read()
-) -> IO(node.Node & Maybe<&1, Conn>):
+) -> IO(Maybe<&1, Got>):
   match got:
     case (sock, Ready{Done{Some{data}}}):
       more = exec.Bytes.text(bytes.Bytes.from_list(data))
       +text = String.append(text, more)
       full = Nat.is_ge(String.length(text), 65535n)
-      Http.serve.took(n, sock, since, text, Http.whole(text), full)
+      Http.serve.took(sock, since, text, Http.whole(text), full)
     case (sock, Ready{Done{None{}}}):
-      Http.shut(n, sock)
+      Http.shut(sock)
     case (sock, Ready{Fail{why}}):
-      Http.shut(n, sock)
+      Http.shut(sock)
     case (sock, Wait{unit}):
       old = word.U64.is_lt(HTTP_WAIT(), word.U64.sub(now, since))
-      Http.serve.old(n, sock, since, text, Nil{}, old)
+      Http.serve.old(sock, since, text, Nil{}, old)
 
 # Dropped if all went, or none could, or none did and it is HTTP_WAIT old.
 def Http.serve.wrote(
-  n: node.Node,
   +now: word.U64,
   +since: word.U64,
   text: String,
   +left: Nat,
   sent: Http.Sent()
-) -> IO(node.Node & Maybe<&1, Conn>):
+) -> IO(Maybe<&1, Got>):
   match sent:
     case (sock, Ready{Done{unit}}):
-      Http.shut(n, sock)
+      Http.shut(sock)
     case (sock, Ready{Fail{why}}):
-      Http.shut(n, sock)
+      Http.shut(sock)
     case (sock, Wait{+rest}):
       still = Nat.is_eq(List.length(&2, U32, rest), left)
       old = word.U64.is_lt(HTTP_WAIT(), word.U64.sub(now, since))
-      Http.serve.old(n, sock, since, text, rest, still && old)
+      Http.serve.old(sock, since, text, rest, still && old)
 
-def Http.serve.one(n: node.Node, +now: word.U64, c: Conn) ->
-  IO(node.Node & Maybe<&1, Conn>):
+def Http.serve.one(+now: word.U64, c: Conn) -> IO(Maybe<&1, Got>):
   match c:
     case Conn{sock, +since, +text, Nil{}}:
       room = U32.from_nat(Nat.sub(65535n, String.length(text)))
-      do IO<node.Node & Maybe<&1, Conn>>:
+      do IO<Maybe<&1, Got>>:
         got : Http.Read() <- TCP.try_recv_bytes(sock, room, 0)
-        Http.serve.read(n, now, since, text, got)
+        Http.serve.read(now, since, text, got)
     case Conn{sock, +since, text, b <> out}:
       +out = {b <> out : List<&2, U32>}
       left = List.length(&2, U32, out)
-      do IO<node.Node & Maybe<&1, Conn>>:
+      do IO<Maybe<&1, Got>>:
         sent : Http.Sent() <- TCP.try_send_bytes(sock, out, 0)
-        Http.serve.wrote(n, now, since, text, left, sent)
+        Http.serve.wrote(now, since, text, left, sent)
 
-def Http.serve.cons(c: Conn, r: node.Node & List<&1, Conn>) ->
-  node.Node & List<&1, Conn>:
+def Http.serve.con(r: Maybe<&1, Got>, rest: List<&1, Got>) -> List<&1, Got>:
   match r:
-    case (n, conns):
-      (n, c <> conns)
+    case None{}:
+      rest
+    case Some{g}:
+      g <> rest
 
-def Http.serve.con(
-  r: node.Node & Maybe<&1, Conn>,
-  rest: node.Node -> IO(node.Node & List<&1, Conn>)
-) -> IO(node.Node & List<&1, Conn>):
-  match r:
-    case (n, None{}):
-      rest(n)
-    case (n, Some{c}):
-      do IO<node.Node & List<&1, Conn>>:
-        r : node.Node & List<&1, Conn> <- rest(n)
-        return Http.serve.cons(c, r)
-
-def Http.serve.all(conns: List<&1, Conn>, n: node.Node, +now: word.U64) ->
-  IO(node.Node & List<&1, Conn>):
+# Each connection's turn, the first first: what they left.
+def Http.serve.all(conns: List<&1, Conn>, +now: word.U64) ->
+  IO(List<&1, Got>):
   match conns:
     case Nil{}:
-      IO.pure(node.Node & List<&1, Conn>, (n, Nil{}))
+      IO.pure(List<&1, Got>, Nil{})
     case c <> conns:
-      do IO<node.Node & List<&1, Conn>>:
-        r : node.Node & Maybe<&1, Conn> <- Http.serve.one(n, now, c)
-        Http.serve.con(r, n => Http.serve.all(conns, n, now))
+      do IO<List<&1, Got>>:
+        r : Maybe<&1, Got> <- Http.serve.one(now, c)
+        rest : List<&1, Got> <- Http.serve.all(conns, now)
+        return Http.serve.con(r, rest)
+
+def Http.answers.made(
+  made: node.Node & String,
+  rest: node.Node -> List<&2, U32> -> node.Node & List<&1, Conn>
+) -> node.Node & List<&1, Conn>:
+  match made:
+    case (n, out):
+      rest(n, bytes.Bytes.list(bytes.Bytes.print(bytes.BNil{}, out)))
+
+# The requests read answered, the first first, each by the node that the one
+# before left (`done`: the connections so far, the last first): the one
+# place where http.bend holds a node and gives one back.
+def Http.answers(gots: List<&1, Got>, n: node.Node, done: List<&1, Conn>) ->
+  node.Node & List<&1, Conn>:
+  match gots:
+    case Nil{}:
+      (n, List.reverse(&1, Conn, done))
+    case Kept{c} <> gots:
+      Http.answers(gots, n, c <> done)
+    case Asked{sock, since, +text} <> gots:
+      Http.answers.made(
+        Http.answer(n, text),
+        n => out =>
+          Http.answers(gots, n, Conn{sock, since, text, out} <> done)
+      )
 
 def Http.serve.long.con(c: Conn, r: Bool & List<&1, Conn>) ->
   Bool & List<&1, Conn>:
@@ -1021,21 +1026,9 @@ def Http.serve.new(conns: List<&1, Conn>, now: word.U64, took: Http.Took()) ->
     case (door, Wait{unit}):
       IO.pure(Listener & List<&1, Conn>, (door, conns))
 
-def Http.serve.end(
-  door: Listener, +now: word.U64, served: node.Node & List<&1, Conn>
-) -> IO((Listener & List<&1, Conn>) & node.Node):
-  match served:
-    case (n, conns):
-      do IO<(Listener & List<&1, Conn>) & node.Node>:
-        took : Http.Took() <- TCP.try_accept(door, 0)
-        open : Listener & List<&1, Conn> <- Http.serve.new(conns, now, took)
-        return (open, n)
-
-# A turn: the answer of each request that is whole now, of each answer what its
-# socket takes, the drops, and one new connection.
-def Http.serve(door: Listener, conns: List<&1, Conn>, +n: node.Node) ->
-  IO((Listener & List<&1, Conn>) & node.Node):
-  +now = node.Node.get.now(n)
-  do IO<(Listener & List<&1, Conn>) & node.Node>:
-    served : node.Node & List<&1, Conn> <- Http.serve.all(conns, n, now)
-    Http.serve.end(door, now, served)
+# A connection taken, if one waits.
+def Http.serve.end(door: Listener, +now: word.U64, conns: List<&1, Conn>) ->
+  IO(Listener & List<&1, Conn>):
+  do IO<Listener & List<&1, Conn>>:
+    took : Http.Took() <- TCP.try_accept(door, 0)
+    Http.serve.new(conns, now, took)

@@ -2943,6 +2943,25 @@ def Laws.run.flush(
     kindelia.Node.run.dead(dead, String.is_empty(dead))
     return (sock, n)
 
+# the explorer's connections, each one's turn (http.bend's IO: it holds
+# no node), then the requests that they read answered by the node, the
+# first first (Http.answers: answers_stay);
+def Laws.run.serve(
+  door: Listener, conns: List<&1, http.Conn>, +n: node.Node
+) -> IO(kindelia.Node.Web() & node.Node):
+  +now = node.Node.get.now(n)
+  do IO<kindelia.Node.Web() & node.Node>:
+    gots : List<&1, http.Got> <- http.Http.serve.all(conns, now)
+    kindelia.Node.run.serve.end(door, now, http.Http.answers(gots, n, Nil{}))
+
+# and a connection taken, the node handed on.
+def Laws.run.opened(
+  door: Listener, now: word.U64, conns: List<&1, http.Conn>, n: node.Node
+) -> IO(kindelia.Node.Web() & node.Node):
+  do IO<kindelia.Node.Web() & node.Node>:
+    open : kindelia.Node.Web() <- http.Http.serve.end(door, now, conns)
+    return (open, n)
+
 # What kindelia.bend's start and loop do to the node: every arm of
 # Node.run.* that holds the node, said. Where an arm changes the node, it
 # is by a move of node_stays (Laws.does), named in its equation: the node
@@ -2960,9 +2979,11 @@ def Laws.run.flush(
 # ends the run and hands on none (`bad`, `none`, `full`). Else the loop
 # could change the node between two moves: move the file's end back
 # after a tick, and the next block taken would be laid over an older
-# one's keys: a node that passes every law before this one. Not said
-# here: what http.bend does with the node (Http.serve takes the node and
-# gives one back: read); what the machine answers (the clock, the socket,
+# one's keys: a node that passes every law before this one. The
+# explorer's requests meet the node in Http.answers alone (`serve`; the
+# node is then handed on, `opened`): answers_stay says what they do to
+# it; http.bend's IO holds no node. Not said
+# here: what the machine answers (the clock, the socket,
 # the file); that Node.run gives Node.run.open the chain that it read
 # and the turns (it holds no node: read); the wallet's verbs.
 law run_steps:
@@ -3131,7 +3152,12 @@ law run_steps:
   }
   -serve: Type = {
     kindelia.Node.run.serve((door, conns), n)
-    == http.Http.serve(door, conns, n) : IO(kindelia.Node.Web() & node.Node)
+    == Laws.run.serve(door, conns, n) : IO(kindelia.Node.Web() & node.Node)
+  }
+  -opened: Type = {
+    kindelia.Node.run.serve.end(door, now, (n, conns))
+    == Laws.run.opened(door, now, conns, n)
+    : IO(kindelia.Node.Web() & node.Node)
   }
   -tick: Type = {
     kindelia.Node.run.turn.tick(path, sock, last, rest, (web, n))
@@ -3162,7 +3188,7 @@ law run_steps:
   }
   open & lone & each & bad & none & peer & full & put & start & ends & loop &
   turn & mine & idle & mined & dry & pump & quiet & came & part & whole &
-  heard & served & serve & tick & flush & done & end
+  heard & served & serve & opened & tick & flush & done & end
 
 # Net
 # ---
@@ -3532,3 +3558,30 @@ law walk_grows:
   {node.Peer.get.high(q) == high : word.U64} &
   {node.Peer.get.time(q) == time : word.U64} &
   {node.Peer.get.work(q) == work : word.U128}
+
+# What the explorer's requests do to the node. http.bend answers a request
+# with the node in hand (Http.answer), and the requests that one turn read,
+# the first first (Http.answers): a node whose chain steps made (Laws.made)
+# is, after them, a node whose chain steps made, from the same book, with
+# the same home. One request alone gives the node anything: POST /tx, a Tx
+# given (Node.tx) or the reason said; every other route reads, and its
+# type gives no node back. Else a node's explorer could write the chain:
+# one that gave an account 4,000,000,000 coins at a request passed every
+# law before this one (hp1), and so did one that moved the file's end back
+# before a Tx given (hp2). Not said: what the answers' texts are; which
+# steps made the chain after, only that there are some; http.bend's IO
+# (the connections read and written): its defs take and give no node, by
+# their types alone, under no law's statement.
+law answers_stay:
+  for +n: node.Node
+  for +book: vm.Vm
+  for +text: String
+  for gots: List<&1, http.Got>
+  -N: Type = node.Node
+  -L: Type = List<&1, http.Conn>
+  -one: N = Pair.fst(N, String, http.Http.answer(n, text))
+  -all: N = Pair.fst(N, L, http.Http.answers(gots, n, Nil{}))
+  -home: tx.Net = node.Node.get.home(n)
+  -a: Type = Laws.made(one, book) & {node.Node.get.home(one) == home : tx.Net}
+  -b: Type = Laws.made(all, book) & {node.Node.get.home(all) == home : tx.Net}
+  (Laws.made(n, book) -> (a & b))

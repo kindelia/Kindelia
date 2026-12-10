@@ -88491,8 +88491,8 @@ def laws.run_steps(
   ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==},
     (Run.loop_is(turns, zero, path, depth, sock, web, n, nonc, last), ({==},
     ({==}, ({==}, ({==}, ({==}, (Run.pump_is(left, sock, n, ms), ({==}, ({==},
-    ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, {==}
-  )))))))))))))))))))))))))))
+    ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, {==}
+  ))))))))))))))))))))))))))))
 
 # What the file's reading hands on after a record whole, and what it
 # stands on once read (load_steps: `whole_`, `took`, `ends`, `laid`), are
@@ -88525,3 +88525,141 @@ def laws.walk_grows(p, hash, time, more):
       a, b, c, d, e, f, _, g, h, i, j, k, l, m, n, o, q, r, s, t, v
     }:
       ({==}, ({==}, ({==}, ({==}, {==}))))
+
+# answers_stay: a request answered leaves a node that stays (Node.stays:
+# the home and Laws.made together). POST /tx alone gives the node
+# anything: the reason said (the move Said) or a Tx given (Stays.tx); the
+# other routes' answer is paired with the node as it was. The requests of
+# a turn: by the list, each answer's node handed to the rest.
+def Stays.post_end(
+  +data: bytes.Bytes, r: node.Node & Bool, -book: vm.Vm, -nh: tx.Net
+) -> (
+  Node.stays(Pair.fst(node.Node, Bool, r), book, nh) ->
+  Node.stays(
+    Pair.fst(
+      node.Node, String, http.Http.answer.post(http.Http.post.end(data, r))
+    ),
+    book,
+    nh
+  )
+):
+  match r:
+    case (n, ok):
+      s => s
+
+def Stays.post_go(
+  +n: node.Node, data: Maybe<&2, bytes.Bytes>, -book: vm.Vm, -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(
+    Pair.fst(
+      node.Node, String, http.Http.answer.post(http.Http.post.go(n, data))
+    ),
+    book,
+    nh
+  )
+):
+  match data:
+    case None{}:
+      s => Stays.moved(n, book, laws.Said{"not hex"}, nh)(s)
+    case Some{+data}:
+      s =>
+        Stays.post_end(data, node.Node.tx(n, data, None{}), book, nh)(
+          Stays.tx(n, data, None{}, book, nh)(s)
+        )
+
+def Stays.answer_pick(
+  +n: node.Node, +text: String, post: Bool, -book: vm.Vm, -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(
+    Pair.fst(node.Node, String, http.Http.answer.pick(n, text, post)), book, nh
+  )
+):
+  match post:
+    case True{}:
+      +hex = nanobend.String.cut(http.Http.answer.body(text, "\r\n\r\n"))
+      s => Stays.post_go(n, bytes.Hex.read(hex), book, nh)(s)
+    case False{}:
+      s => s
+
+def Stays.answer(+n: node.Node, +text: String, -book: vm.Vm, -nh: tx.Net) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(Pair.fst(node.Node, String, http.Http.answer(n, text)), book, nh)
+):
+  Stays.answer_pick(n, text, String.starts_with(text, "POST /tx "), book, nh)
+
+def Stays.answers_made(
+  made: node.Node & String,
+  -rest: node.Node -> List<&2, U32> -> node.Node & List<&1, http.Conn>,
+  -book: vm.Vm,
+  -nh: tx.Net,
+  h: @k: node.Node -> @o: List<&2, U32> -> Node.stays(k, book, nh) ->
+    Node.stays(
+      Pair.fst(node.Node, List<&1, http.Conn>, rest(k, o)), book, nh
+    )
+) -> (
+  Node.stays(Pair.fst(node.Node, String, made), book, nh) ->
+  Node.stays(
+    Pair.fst(
+      node.Node, List<&1, http.Conn>, http.Http.answers.made(made, rest)
+    ),
+    book,
+    nh
+  )
+):
+  match made:
+    case (k, out):
+      s => h(k, bytes.Bytes.list(bytes.Bytes.print(bytes.BNil{}, out)), s)
+
+def Stays.answers(
+  gots: List<&1, http.Got>,
+  +n: node.Node,
+  -done: List<&1, http.Conn>,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(
+    Pair.fst(
+      node.Node, List<&1, http.Conn>, http.Http.answers(gots, n, done)
+    ),
+    book,
+    nh
+  )
+):
+  match gots:
+    case Nil{}:
+      s => s
+    case http.Kept{c} <> gots:
+      s => Stays.answers(gots, n, c <> done, book, nh)(s)
+    case http.Asked{sock, since, +text} <> gots:
+      s =>
+        Stays.answers_made(
+          http.Http.answer(n, text),
+          k => out =>
+            http.Http.answers(
+              gots, k, http.Conn{sock, since, text, out} <> done
+            ),
+          book,
+          nh,
+          k => o => sk =>
+            Stays.answers(
+              gots, k, http.Conn{sock, since, text, o} <> done, book, nh
+            )(sk)
+        )(Stays.answer(n, text, book, nh)(s))
+
+def laws.answers_stay(n, book, text, gots):
+  +nh = node.Node.get.home(n)
+  -N = node.Node
+  -L = List<&1, http.Conn>
+  -one = Pair.fst(N, String, http.Http.answer(n, text))
+  -all = Pair.fst(N, L, http.Http.answers(gots, n, Nil{}))
+  made =>
+    +s = Stays.of(n, book, nh, {==}, made)
+    +a = Stays.answer(n, text, book, nh)(s)
+    +b = Stays.answers(gots, n, Nil{}, book, nh)(s)
+    (
+      (Stays.made(one, book, nh, a), Stays.home(one, book, nh, a)),
+      (Stays.made(all, book, nh, b), Stays.home(all, book, nh, b))
+    )
