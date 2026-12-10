@@ -76065,7 +76065,9 @@ def Chain.apply.end_right(
       +kept = state.Tree.kept(state.State.set(root, mine, to))
       +k = {chain.Kept{kept, book} : chain.Kept}
       +many = Nat.add(1n, List.length(&2, tx.Tx, chain.Block.txns(b)))
-      +each = word.U64.from_nat(Nat.mul(520n, nanobend.KEEP_WORK()))
+      +each = word.U64.mul(
+        word.U64.from_nat(520n), word.U64.from_nat(nanobend.KEEP_WORK())
+      )
       +path = word.U64.mul(word.U64.from_nat(many), each)
       +all = word.U64.add(spent, path)
       -n = {
@@ -77115,7 +77117,9 @@ def Chain.apply.end_file(
       +kept = state.Tree.kept(state.State.set(root, mine, to))
       +k = {chain.Kept{kept, book} : chain.Kept}
       +many = Nat.add(1n, List.length(&2, tx.Tx, chain.Block.txns(b)))
-      +each = word.U64.from_nat(Nat.mul(520n, nanobend.KEEP_WORK()))
+      +each = word.U64.mul(
+        word.U64.from_nat(520n), word.U64.from_nat(nanobend.KEEP_WORK())
+      )
       +path = word.U64.mul(word.U64.from_nat(many), each)
       +all = word.U64.add(spent, path)
       -n = {

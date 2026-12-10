@@ -755,7 +755,9 @@ def Chain.apply.end(
       root = state.Tree.kept(state.State.set(root, mine, to))
       +k = {Kept{root, book} : Kept}
       many = Nat.add(1n, List.length(&2, tx.Tx, Block.txns(b)))
-      each = word.U64.from_nat(Nat.mul(520n, nanobend.KEEP_WORK()))
+      each = word.U64.mul(
+        word.U64.from_nat(520n), word.U64.from_nat(nanobend.KEEP_WORK())
+      )
       path = word.U64.mul(word.U64.from_nat(many), each)
       l = Link.done(l, k, word.U64.add(spent, path))
       n = {Near{place, b, List.reverse(&2, String, whys)} : Near}
