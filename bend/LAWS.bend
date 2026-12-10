@@ -87,6 +87,62 @@ law sign_guard:
   -equal: Type = {sign.Hash.sum.go(n, a) == sign.Hash.sum.go(n, b) : Nat}
   (under -> equal -> {a == b : word.Vec(word.Byte, n)})
 
+# A hash, hashed again k times.
+def Laws.hashed(k: Nat, x: hash.Hash) -> hash.Hash:
+  match k:
+    case 0n:
+      x
+    case 1n+p:
+      Laws.hashed(p, hash.Hash.again(x))
+
+# The tops of n links under n bytes: each link hashed forward as many
+# times as its byte lacks to 255.
+def Laws.tops(
+  n: Nat, link: word.Vec(hash.Hash, n), row: word.Vec(word.Byte, n)
+) -> word.Vec(hash.Hash, n):
+  match n:
+    case 0n:
+      Unit{}
+    case 1n+p:
+      (l, link) = link
+      (d, row) = row
+      lacks = Nat.sub(255n, word.Byte.to_nat(d))
+      (Laws.hashed(lacks, l), Laws.tops(p, link, row))
+
+# A signature is opened against its digest: Sign.open hashes each link
+# forward as many times as the digest's byte at that place lacks to 255
+# (Laws.tops, of n links and n bytes, by Laws.hashed: Hash.again that
+# many times), and the key that a signature opens to is the hash of the
+# 32 tops that this gives, in their order. With sign_guard it is why a
+# signature is of its digest alone: who holds a signature can only hash
+# a link further, which opens to the same key only against a digest
+# whose byte there is more by as much, and two digests of one sum, one
+# nowhere under the other, are one. Else Sign.open could hash each link
+# 255 times whatever the digest (and Sign.make give the secret's parts):
+# sign_opens would hold, and a Tx carrying the signature of another Tx
+# of its account would open to the account's key and land. Not said
+# here: what Sign.make gives (sign_opens: only that it opens to the
+# secret's key); that the digest is the Tx's, and that only a digest
+# whose bytes sum to 4,080 is taken (tx_signed); Sign.key; that a hash
+# cannot be undone, nor that Hash.again is SHA3-256 of the hash's 32
+# bytes (hash.bend: under no law).
+law sign_steps:
+  for +n: Nat
+  for +link: word.Vec(hash.Hash, n)
+  for +row: word.Vec(word.Byte, n)
+  for +s: word.Vec(hash.Hash, 32n)
+  for +digest: hash.Hash
+  -H: Data = hash.Hash
+  -V: Type = word.Vec(H, n)
+  -W: Type = word.Vec(H, 32n)
+  -steps: Type = {
+    sign.Sign.open.go(n, link, row) == Laws.tops(n, link, row) : V
+  }
+  -tops: W = sign.Sign.open.go(32n, s, hash.Hash.bytes(digest))
+  -key: H = hash.Hash.of(sign.Bytes.push_hashes(32n, bytes.BNil{}, tops))
+  -opens: Type = {sign.Sign.open(sign.Sign{s}, digest) == key : H}
+  steps & opens
+
 # Tx
 # --
 

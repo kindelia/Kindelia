@@ -3364,6 +3364,74 @@ def laws.sign_guard(n, a, b):
         )
       )
 
+# What is left of a sum less its first part is its second.
+def Nat.add_sub(a: Nat, b: Nat) -> {Nat.sub(Nat.add(a, b), a) == b : Nat}:
+  match a b:
+    case 0n 0n:
+      {==}
+    case 0n 1n+q:
+      {==}
+    case 1n+p b:
+      Nat.add_sub(p, b)
+
+# A byte with its bits turned is what the byte lacks to 255.
+def Byte.not_lacks(d: word.Byte) -> {
+  word.Byte.to_nat(word.Byte.not(d)) == Nat.sub(255n, word.Byte.to_nat(d))
+  : Nat
+}:
+  match d:
+    case word.Byte{+w}:
+      +a = Word.to_nat(8n, w)
+      +b = Word.to_nat(8n, Word.not(8n, w))
+      %Word.not_sum(8n, w) : {b == Nat.sub(_, a) : Nat}
+      Equal.sym(Nat, Nat.sub(Nat.add(a, b), a), b, Nat.add_sub(a, b))
+
+# Hash.chain hashes again that many times.
+def Hash.chain_hashed(k: Nat, -x: hash.Hash) -> {
+  sign.Hash.chain(k, x) == laws.Laws.hashed(k, x) : hash.Hash
+}:
+  match k:
+    case 0n:
+      {==}
+    case 1n+p:
+      -y = hash.Hash.again(x)
+      Hash.chain_hashed(p, y)
+
+# Sign.open.go, link by link: the byte turned is what it lacks to 255,
+# and Hash.chain hashes again that many times; Sign.open is the hash of
+# what Sign.open.go gives.
+def laws.sign_steps(n, link, row, s, digest):
+  match n:
+    case 0n:
+      match link row:
+        case Unit{} Unit{}:
+          ({==}, {==})
+    case 1n+p:
+      (l, t) = link
+      (d, r) = row
+      word.Byte{+w} = d
+      -H = hash.Hash
+      -V = word.Vec(H, 1n+p)
+      +k = Word.to_nat(8n, Word.not(8n, w))
+      -m = Nat.sub(255n, Word.to_nat(8n, w))
+      -o = sign.Sign.open.go(p, t, r)
+      -x = sign.Hash.chain(k, l)
+      -key = sign.Sign.open(sign.Sign{s}, digest)
+      -A = {o == laws.Laws.tops(p, t, r) : word.Vec(H, p)}
+      -B = {key == key : H}
+      rest = Pair.fst(A, B, laws.sign_steps(p, t, r, s, digest))
+      (
+        (
+          %rest : {(x, o) == (laws.Laws.hashed(m, l), _) : V}
+          %Byte.not_lacks(word.Byte{w}) : {
+            (x, o) == (laws.Laws.hashed(_, l), o) : V
+          }
+          %Hash.chain_hashed(k, l) : {(x, o) == (_, o) : V}
+          {==}
+        ),
+        {==}
+      )
+
 # Tx
 # --
 #
