@@ -1560,6 +1560,62 @@ law walk_keeps:
   {chain.Chain.bytes(walked, y) == was : bytes.Bytes} &
   {lies == lay : word.U64}
 
+# The file of a chain: its map and its end.
+def Laws.file(c: chain.Chain) -> word.Tab<bytes.Bytes> & word.U64:
+  match c:
+    case chain.Chain{
+      links, size, index, line, best, at, ahead, root, book, origin, near,
+      map, end
+    }:
+      (map, end)
+
+# What Chain.add leaves of the file: when Chain.add takes a block (it
+# says Took) whose bytes read as the block b, the file of the chain that
+# it gives (Laws.file: the map and the end) is the one that
+# Chain.add.file lays (file_grows' `laid` and `past`): the map of the
+# chain given, with the block's bytes at its end and, 8 bytes and the
+# block's bytes further, the keys that the client writes for b's Txs;
+# the end 8 bytes, the block's bytes and the keys' bytes further. So the
+# rest of Chain.add (the best block named, the stand, the lead) writes
+# neither the map nor the end: file_grows left the end to reading. Else
+# a step after the block is laid could move the end back: the next block
+# taken would be laid over the keys of this one, and the chain would
+# read, as the key of a Tx of this block, bytes that the next block's
+# maker chose. In the proofs the end has its own family of lemmas
+# (`_ends`: each step of the rest of Chain.add leaves the file's end),
+# beside the map's (`_file`, under laws 47, 48 and 52). Not said here:
+# that each older block lies where it lay (the links: walk_keeps says it
+# of the lead's steps, no law of the whole of Chain.add); a block not
+# taken; anything of Chain.add when the bytes do not read as a block;
+# that a block laid at the end leaves every record that starts before
+# the end (the map is keyed by the low 32 bits of a place in the file);
+# the keys of a block with no Tx, a record of no bytes.
+law add_files:
+  for +net: tx.Net
+  for +c: chain.Chain
+  for +data: bytes.Bytes
+  for +want: Bool
+  for +now: word.U64
+  for +b: block.Block
+  -C: Type = chain.Chain
+  -B: Data = bytes.Bytes
+  -F: Type = word.Tab<B> & word.U64
+  -added: C & chain.Took = chain.Chain.add(net, c, data, want, now)
+  -after: C = Pair.fst(C, chain.Took, added)
+  -said: chain.Took = Pair.snd(C, chain.Took, added)
+  -took: Type = {said == chain.Took{} : chain.Took}
+  -read: Type = {block.Block.read(data) == Some{b} : Maybe<&2, block.Block>}
+  -map: word.Tab<B> = Pair.fst(word.Tab<B>, word.U64, Laws.file(c))
+  -end: word.U64 = Pair.snd(word.Tab<B>, word.U64, Laws.file(c))
+  -keys: B = chain.Txns.keys(chain.Block.txns(b), net, bytes.BNil{})
+  -many: Nat = bytes.Bytes.size(data)
+  -both: Nat = Nat.add(many, bytes.Bytes.size(keys))
+  -there: word.U64 = word.U64.add(end, word.U64.from_nat(Nat.add(8n, many)))
+  -past: word.U64 = word.U64.add(end, word.U64.from_nat(Nat.add(8n, both)))
+  -held: word.Tab<B> = word.Tab.set(B, map, word.U64.lo(end), data)
+  -laid: word.Tab<B> = word.Tab.set(B, held, word.U64.lo(there), keys)
+  (took -> read -> {Laws.file(after) == (laid, past) : F})
+
 # Net
 # ---
 #
