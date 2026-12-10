@@ -115,6 +115,20 @@ law hash_soaks:
   -zeros: Array<U32> = [0 : U32^6n]
   {hash.Hash.of(data) == Laws.soak(data, 33n, 0, zeros) : hash.Hash}
 
+# The hash of no bytes is SHA3-256 of no bytes, a7ffc6f8 bf1ed766 51c14756
+# a061d662 f580ff4d e43b49fa 82d80a4b 80f8434a: its 32 bytes as eight
+# numbers, the low byte of each first. One vector: the 24 rounds run once,
+# on the state of the two pads. Else a round could be wrong (a constant, a
+# turn of a lane): the node's hashes would be no other node's. Trusted, not
+# said: the 24 rounds are Keccak-f[1600] at every input: read, and one
+# vector.
+law hash_empty:
+  -a: word.U64 = word.U64{4173791143, 1725374143}
+  -b: word.U64 = word.U64{1447543121, 1658216864}
+  -c: word.U64 = word.U64{1308590325, 4199103460}
+  -d: word.U64 = word.U64{1259001986, 1245968512}
+  {hash.Hash.of(bytes.BNil{}) == hash.Hash{a, b, c, d} : hash.Hash}
+
 # Sign
 # ----
 

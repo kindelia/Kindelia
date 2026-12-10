@@ -3135,6 +3135,9 @@ def Hash.soak.is(data: bytes.Bytes, left: Nat, -i: U32, -a: Array<U32>) -> {
 def laws.hash_soaks(data):
   Hash.soak.is(data, 33n, 0, [0 : U32^6n])
 
+def laws.hash_empty():
+  {==}
+
 # Hashed a times, then b times, is hashed a + b times.
 # What `out` makes of the state of a hash whose eight numbers are these.
 def Hash.again.of(
