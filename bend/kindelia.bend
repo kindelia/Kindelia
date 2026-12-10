@@ -988,6 +988,7 @@ def Node.run.loop(
         )
 
 def Node.run.start(
+  turns: Nat,
   +a: Args,
   zero: word.U64,
   path: String,
@@ -1014,7 +1015,6 @@ def Node.run.start(
   ])
   best = chain.Chain.tip(node.Node.get.chain(n))
   nonc = {word.U64{0, word.U64.lo(node.Node.get.now(n))} : word.U64}
-  turns = Nat.mul(Nat.mul(65536n, 65536n), 65535n)
   n = node.Node.fill(n, best)
   depth = U32.log2(threads)
   web = {(door, Nil{}) : Node.Web()}
@@ -1034,6 +1034,7 @@ def Node.run.http(+port: U32, door: Result<&1, &1, U32 & String, Listener>) ->
       IO.pure(Listener, door)
 
 def Node.run.open(
+  turns: Nat,
   +a: Args,
   zero: word.U64,
   path: String,
@@ -1054,7 +1055,9 @@ def Node.run.open(
         door : Result<&1, &1, U32 & String, Listener> <- TCP.listen(host, port)
         door : Listener <- Node.run.http(port, door)
         mine : Maybe<&2, hash.Hash> <- Node.run.mine(Opt.text(opts, "--mine"))
-        Node.run.start(a, zero, path, sock, door, node.Node.set.mine(n, mine))
+        Node.run.start(
+          turns, a, zero, path, sock, door, node.Node.set.mine(n, mine)
+        )
 
 def Node.run.port.of(port: Result<&2, &2, String, U32>) -> IO(U32):
   match port:
@@ -1082,7 +1085,8 @@ def Node.run(+a: Args) -> IO(U32):
     c : chain.Chain <- Node.run.chain(home, path, secs)
     port : U32 <- Node.run.port(opts, "--port")
     opened : Socket & net.Net <- net.Net.open(port)
-    Node.run.open(a, zero, path, home, now, http, c, opened)
+    turns : Nat = Nat.mul(Nat.mul(65536n, 65536n), 65535n)
+    Node.run.open(turns, a, zero, path, home, now, http, c, opened)
 
 # Wallet
 # ------

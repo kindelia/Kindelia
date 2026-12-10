@@ -536,7 +536,7 @@ def String.at(text: String, i: Nat) -> U32:
 
 # The number of a Nat: a compiled Nat is under 2^48.
 def Nat.u64(+n: Nat) -> U64:
-  U64{U32.from_nat(n), U32.from_nat(Nat.div(n, Nat.mul(65536n, 65536n)))}
+  U64{U32.from_nat(n), U32.from_nat(Nat.div(Nat.div(n, 65536n), 65536n))}
 
 def Hex.digit(+n: U32) -> Char:
   high = Bool.to_u32(U32.is_ge(n, 10))
