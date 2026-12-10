@@ -1828,12 +1828,13 @@ def Laws.under(
 # and, in PROOF.bend, a later block is laid past every older record
 # (File.laid_keeps, Chain.add_reads).
 # Its three premises:
-# 1. The chain is made by those three steps from Chain.init. That a
-#    node holds no other chain is READ in node.bend, not proved: a node
-#    is given a chain by Node.set.chain, in three places: what Chain.add
-#    gave (Node.add.took), Chain.built of its chain (Node.pack.took),
-#    and Chain.stand of its chain (Node.fill.go). A chain read from a
-#    file at a start (kindelia.bend: Chain.lay, Chain.past, Chain.take
+# 1. The chain is made by those three steps from Chain.init. A node
+#    that holds such a chain holds one after Node.add, Node.pack and
+#    Node.fill (node_grows): what Node.set.chain sets in its three
+#    places (Node.add.took, Node.pack.took, Node.fill.go) is so made.
+#    What is still READ in node.bend, not proved: that no fourth
+#    function writes the node's chain; and the start. A chain read from
+#    a file at a start (kindelia.bend: Chain.lay, Chain.past, Chain.take
 #    with `file` False, Chain.load.lead) is not one of these: no law
 #    reads kindelia.bend, and such a chain believes the file's keys, on
 #    trust.
@@ -1921,7 +1922,9 @@ def Laws.noted(c: chain.Chain, +slot: U32, +note: chain.Near) -> chain.Chain:
 # that a block is refused for a Tx that fails otherwise (a fee that its
 # account cannot pay, a size below its bytes); a Tx after one that
 # refuses the block; that a node holds no chain but one so made (premise
-# 1 of made_signed: read in node.bend); a size past 2^32 - 1.
+# 1 of made_signed: node_grows says it of Node.add, Node.pack and
+# Node.fill; that no fourth function writes the node's chain, and the
+# start, are read in node.bend); a size past 2^32 - 1.
 law made_refuses:
   for +net: tx.Net
   for +book: vm.Vm
