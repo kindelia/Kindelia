@@ -1943,11 +1943,18 @@ law node_files:
 # to the Book and the state that the chain stands on, at the height of
 # the block being built, what they left is kept (Chain.built), and if
 # one of them is not valid the chain is as it was; the state stood after
-# a block (Chain.stand).
+# a block (Chain.stand); a record of the chain's file read at a start:
+# its block's bytes and its Txs' keys laid at the file's end, the block
+# taken as the file's own, and the end moved past the record if the
+# chain took it (Chain.lay, Chain.take, Chain.past: kindelia.bend's
+# reading, load_steps); and the state stood after the best valid block
+# once the file is read (Chain.load.lead).
 type Grow is Data:
   Add{data: bytes.Bytes, want: Bool, now: word.U64}
   Build{txs: List<&2, node.Pend>}
   Stood{to: U32}
+  Load{data: bytes.Bytes, keys: bytes.Bytes, now: word.U64}
+  Led{}
 
 # The height of the block that a chain's node builds: one over its best
 # block's, 0 with no block (Node.height's own lines, of a chain).
@@ -1967,6 +1974,16 @@ def Laws.built(
     case Done{exec.Land{book, root, why, left}}:
       chain.Chain.built(c, book, root)
 
+# The chain after a record of its file: past the record if the chain
+# took its block (the end moved by the 8 bytes of its length and `size`
+# bytes), else as the take left it.
+def Laws.loaded(r: chain.Chain & chain.Took, size: Nat) -> chain.Chain:
+  match r:
+    case (c, chain.Took{}):
+      chain.Chain.past(c, size)
+    case (c, took):
+      c
+
 def Chain.grow(+net: tx.Net, +c: chain.Chain, g: Grow) -> chain.Chain:
   match g:
     case Add{data, want, now}:
@@ -1980,6 +1997,13 @@ def Chain.grow(+net: tx.Net, +c: chain.Chain, g: Grow) -> chain.Chain:
       Laws.built(c, node.Bid.land(txs, net, Laws.high(c), first))
     case Stood{to}:
       Pair.fst(chain.Chain, Bool, chain.Chain.stand(net, c, to))
+    case Load{+data, +keys, now}:
+      size = Nat.add(bytes.Bytes.size(data), bytes.Bytes.size(keys))
+      laid = chain.Chain.lay(c, data, keys)
+      took = chain.Chain.take(net, laid, data, True{}, now, False{})
+      Laws.loaded(took, size)
+    case Led{}:
+      Pair.fst(chain.Chain, Nat, chain.Chain.load.lead(net, (c, 0n)))
 
 # The chain that the steps made, the last one first, from the chain of
 # no block (Chain.init).
@@ -2035,8 +2059,19 @@ def Laws.fit(+net: tx.Net, +c: chain.Chain, g: Grow, +most: U32) -> Data:
       Unit
     case Stood{to}:
       Unit
+    case Load{data, keys, now}:
+      -slot: Nat = U32.to_nat(word.U64.lo(chain.Chain.end(c)))
+      -both: Nat = Nat.add(bytes.Bytes.size(data), bytes.Bytes.size(keys))
+      -sum: Nat = Nat.add(slot, Nat.add(8n, both))
+      {Nat.is_le(sum, U32.to_nat(most)) == True{} : Bool}
+    case Led{}:
+      Unit
 
-# Every block that the steps took was laid under 2^32 (Laws.fits).
+# Every block that the steps took was laid under 2^32 (Laws.fits), and
+# every record that they loaded from a file, taken or not: the reading
+# lays a record before the chain answers. For this to hold, a node's
+# operator must believe that the chain's file ends under 2^32 bytes: the
+# blocks themselves, once they fill 4 GB, make it false.
 def Laws.under(
   +net: tx.Net, +book: vm.Vm, steps: List<&2, Grow>, +most: U32
 ) -> Data:
@@ -2048,9 +2083,66 @@ def Laws.under(
       -rest: Data = Laws.under(net, book, steps, most)
       +Sigma<Laws.fit(net, c, g, most), _ => rest>
 
+# The keys that a file gave for a block that the chain took are the keys
+# that its Txs' signatures open to; of a record not taken, nothing.
+def Laws.tells(
+  said: chain.Took, +net: tx.Net, +data: bytes.Bytes, keys: bytes.Bytes
+) -> Data:
+  match said:
+    case chain.Took{}:
+      -K: Data = block.Block
+      -read: Maybe<&2, K> = block.Block.read(data)
+      -b: K = Maybe.default(&2, K, read, chain.Block.none())
+      -opens: bytes.Bytes =
+        chain.Txns.keys(chain.Block.txns(b), net, bytes.BNil{})
+      {keys == opens : bytes.Bytes}
+    case chain.Have{}:
+      Unit
+    case chain.Lone{}:
+      Unit
+    case chain.Pass{}:
+      Unit
+    case chain.Soon{}:
+      Unit
+    case chain.Void{}:
+      Unit
+
+def Laws.told(+net: tx.Net, +c: chain.Chain, g: Grow) -> Data:
+  match g:
+    case Add{data, want, now}:
+      Unit
+    case Build{txs}:
+      Unit
+    case Stood{to}:
+      Unit
+    case Load{+data, +keys, now}:
+      -C: Type = chain.Chain
+      -T: Type = chain.Took
+      laid = chain.Chain.lay(c, data, keys)
+      took = chain.Chain.take(net, laid, data, True{}, now, False{})
+      Laws.tells(Pair.snd(C, T, took), net, data, keys)
+    case Led{}:
+      Unit
+
+# R2, a STATED TRUST: of every record that the steps loaded from a file
+# and the chain took, the keys that the file gave are the ones that its
+# block's Txs' signatures open to (Laws.tells). No law checks a file's
+# keys: a chain read from a file believes them. For this to hold, a
+# node's operator must believe that the chain's file is as his node
+# wrote it: whoever can write that file makes it false.
+def Laws.trusted(+net: tx.Net, +book: vm.Vm, steps: List<&2, Grow>) -> Data:
+  match steps:
+    case Nil{}:
+      Unit
+    case g <> steps:
+      -c: chain.Chain = Chain.grown(net, book, steps)
+      -rest: Data = Laws.trusted(net, book, steps)
+      +Sigma<Laws.told(net, c, g), _ => rest>
+
 # The end statement of the chain's keys. On every chain that the steps
 # of a node make from the chain of no block (Chain.grown: Chain.add,
-# whatever it says, Chain.built and Chain.stand, in any order), at every
+# whatever it says, Chain.built, Chain.stand, and a file's reading, its
+# records loaded and its lead, in any order), at every
 # place under the chain's size: the bytes that the chain reads where the
 # block of the place lies read as a block b, the one that Chain.block
 # gives; and Chain.apply at the place is Chain.apply.go of what b's Txs
@@ -2063,21 +2155,21 @@ def Laws.under(
 # walk_keeps), a block applied reads its keys there (apply_signed),
 # and, in PROOF.bend, a later block is laid past every older record
 # (File.laid_keeps, Chain.add_reads).
-# Its three premises:
-# 1. The chain is made by those three steps from Chain.init. A node
-#    that holds such a chain holds one after Node.add, Node.pack and
-#    Node.fill (node_grows): what Node.set.chain sets in its three
-#    places (Node.add.took, Node.pack.took, Node.fill.go) is so made.
-#    What is still READ in node.bend, not proved: that no fourth
-#    function writes the node's chain; and the start. A chain read from
-#    a file at a start (kindelia.bend: Chain.lay, Chain.past, Chain.take
-#    with `file` False, Chain.load.lead) is not one of these: no law
-#    reads kindelia.bend, and such a chain believes the file's keys, on
-#    trust.
-# 2. Every block taken was laid under 2^32 (Laws.under): it is said of
-#    each block, on the low 32 bits of the file's end, by which the map
-#    is keyed; past it a block is laid over older records.
-# 3. The place is under the chain's size.
+# Its four premises:
+# 1. The chain is made by those steps from Chain.init. A node that holds
+#    such a chain holds one after every move (node_grows, node_stays),
+#    and the chain that kindelia.bend reads from a file at a start is
+#    one: a Load for each record, then the lead, Led (load_steps). What
+#    is still READ, not proved: that Node.run gives Node.init the chain
+#    that it read.
+# 2. Every block taken, and every record loaded, was laid under 2^32
+#    (Laws.under): it is said on the low 32 bits of the file's end, by
+#    which the map is keyed; past it a record is laid over older ones.
+# 3. R2 (a file's lying keys) is a STATED TRUST, named premise `trusted`
+#    (Laws.trusted); refused by no law: of a record loaded and taken,
+#    the keys that the file gave are the ones that its Txs' signatures
+#    open to. A chain that loaded no record needs no trust.
+# 4. The place is under the chain's size.
 # Else a block applied again (a stand back, a new best line) could read,
 # as the key of one of its Txs, bytes that a later block's maker chose.
 # Not said here: that the state that the chain stands on when a block is
@@ -2097,6 +2189,7 @@ law made_signed:
   -K: Data = block.Block
   -c: C = Chain.grown(net, book, steps)
   -under: Type = Laws.under(net, book, steps, most)
+  -trusted: Type = Laws.trusted(net, book, steps)
   -has: Type = {True{} == U32.is_lt(place, chain.Chain.size(c)) : Bool}
   -lies: word.U64 = chain.Link.lies(chain.Chain.link(c, place))
   -data: bytes.Bytes = chain.Chain.bytes(c, lies)
@@ -2118,7 +2211,7 @@ law made_signed:
   -R: Type = chain.Chain & Bool
   -does: R = chain.Chain.apply(net, c, place)
   -goes: R = chain.Chain.apply.go(c, place, l, b, signed)
-  (under -> has -> read & {does == goes : R})
+  (under -> trusted -> has -> read & {does == goes : R})
 
 # The chain c with one note of a block tried set (made_refuses): field
 # by field the chain, but for `near` at the slot.
@@ -2136,8 +2229,9 @@ def Laws.noted(c: chain.Chain, +slot: U32, +note: chain.Near) -> chain.Chain:
 
 # The end statement of a block that a stranger's Tx refuses. On every
 # chain that the steps of a node make from the chain of no block
-# (made_signed's chain, under its three premises: the steps, every block
-# taken laid under 2^32, the place under the chain's size), if the Txs
+# (made_signed's chain, under its four premises: the steps, every block
+# taken and record loaded laid under 2^32, a file's keys trusted, the
+# place under the chain's size), if the Txs
 # of the block at the place are some Txs, then a Tx t, then the rest
 # (`whole`); the Txs before t, applied in order from the state that the
 # chain stands on, each with the key that its own signature opens to,
@@ -2159,8 +2253,8 @@ def Laws.noted(c: chain.Chain, +slot: U32, +note: chain.Near) -> chain.Chain:
 # account cannot pay, a size below its bytes); a Tx after one that
 # refuses the block; that a node holds no chain but one so made (premise
 # 1 of made_signed: node_grows says it of Node.add, Node.pack and
-# Node.fill; that no fourth function writes the node's chain, and the
-# start, are read in node.bend); a size past 2^32 - 1.
+# Node.fill; node_stays of every move; a start from a file is a Load for
+# each record and the lead, load_steps); a size past 2^32 - 1.
 law made_refuses:
   for +net: tx.Net
   for +book: vm.Vm
@@ -2187,6 +2281,7 @@ law made_refuses:
   -A: Data = chain.After
   -c: C = Chain.grown(net, book, steps)
   -under: Type = Laws.under(net, book, steps, most)
+  -trusted: Type = Laws.trusted(net, book, steps)
   -has: Type = {True{} == U32.is_lt(place, chain.Chain.size(c)) : Bool}
   -b: block.Block = chain.Chain.block(c, place)
   -own: chain.Link = chain.Chain.link(c, place)
@@ -2224,7 +2319,7 @@ law made_refuses:
   -note: chain.Near = chain.Near{place, b, Nil{}}
   -left: C = Laws.noted(c, slot, note)
   -does: C & Bool = chain.Chain.apply(net, c, place)
-  (under -> has -> whole -> lands -> stranger ->
+  (under -> trusted -> has -> whole -> lands -> stranger ->
     {does == (left, False{}) : C & Bool})
 
 # A node whose chain steps made (node_grows): there are steps by which
@@ -2343,10 +2438,12 @@ def Laws.does(+n: node.Node, m: Does) -> node.Node:
 # chain with the file's end moved back, and the next block taken would
 # be laid over an older one's keys; or a start could keep another net
 # as the node's home, and Txs signed for that net would land: a node
-# that passes every law before this one. Not said here: a start from a
-# file (the chain that kindelia.bend reads is given to Node.init: that
-# it is one that steps made is under no law, nor that its records' keys
-# are the ones their Txs' signatures open to); that http.bend changes
+# that passes every law before this one. Not said here: that Node.run
+# gives Node.init the chain that it read from the file (read: that chain
+# is one that steps made, a Load for each record and the lead,
+# load_steps, and Node.init holds the chain given); that a file's keys
+# are the ones its Txs' signatures open to (R2: the premise `trusted` of
+# made_signed, a stated trust); that http.bend changes
 # the node by these moves alone (it holds the node: read; of
 # kindelia.bend's start and loop, run_steps says it); which steps made
 # the chain; what a move does to the node's other fields; the home of a
