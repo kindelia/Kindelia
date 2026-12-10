@@ -75848,6 +75848,80 @@ def Txns.right(
         )
       )
 
+# What a block's Txs leave, less the work spent.
+def After.less(m: Maybe<&2, chain.After>) -> Maybe<&2, chain.After>:
+  match m:
+    case None{}:
+      None{}
+    case Some{chain.After{book, root, sum, spent, whys}}:
+      Some{chain.After{book, root, sum, word.U64.zero(), whys}}
+
+# One Tx of a block, after x or after y of work spent: what the block
+# leaves, less the work spent, is the same, if what the Txs after it leave
+# is.
+def Txns.go_less(
+  -book: vm.Vm, -root: state.Tree, +sum: word.U64, +x: word.U64,
+  +y: word.U64, +whys: List<&2, String>, +fees: word.U64, +work: word.U64,
+  r: Result<&2, &2, String, exec.Land>,
+  -f: chain.After -> Maybe<&2, chain.After>,
+  rest: @b: vm.Vm -> @t: state.Tree -> @s: word.U64 -> @p: word.U64 ->
+    @q: word.U64 -> @w: List<&2, String> -> {
+      After.less(f(chain.After{b, t, s, p, w}))
+      == After.less(f(chain.After{b, t, s, q, w})) : Maybe<&2, chain.After>
+    }
+) -> {
+  After.less(Maybe.bind(&2, chain.After, chain.After, chain.Txns.apply.go(
+    chain.After{book, root, sum, x, whys}, fees, work, r
+  ), f))
+  == After.less(Maybe.bind(&2, chain.After, chain.After, chain.Txns.apply.go(
+    chain.After{book, root, sum, y, whys}, fees, work, r
+  ), f)) : Maybe<&2, chain.After>
+}:
+  match r:
+    case Fail{why}:
+      {==}
+    case Done{exec.Land{left, after, why, +more}}:
+      p = word.U64.add(x, word.U64.sub(work, word.U64.from_nat(more)))
+      q = word.U64.add(y, word.U64.sub(work, word.U64.from_nat(more)))
+      rest(left)(after)(word.U64.add(sum, fees))(p)(q)(why <> whys)
+
+# The work that a chain had spent before a block changes nothing of what
+# the block's Txs leave but the work spent: not whether they are all valid,
+# nor the Book, the state, the fees, the reasons. A lemma under no law: it
+# stops no wrong client. The work spent is read by Chain.hold alone, which
+# chooses the states that a chain holds.
+def Txns.less(
+  txns: List<&2, tx.Tx>, +c: chain.Chain, +place: U32, +i: Nat, +net: tx.Net,
+  +high: word.U64, +book: vm.Vm, +root: state.Tree, +sum: word.U64,
+  +x: word.U64, +y: word.U64, +whys: List<&2, String>
+) -> {
+  After.less(chain.Txns.apply(
+    txns, c, place, i, net, high, chain.After{book, root, sum, x, whys}
+  ))
+  == After.less(chain.Txns.apply(
+    txns, c, place, i, net, high, chain.After{book, root, sum, y, whys}
+  )) : Maybe<&2, chain.After>
+}:
+  match txns:
+    case Nil{}:
+      {==}
+    case tx.Tx{
+      +from, +next, +fees, +work, +size, +salt, +body, +sign, +name
+    } <> txns:
+      -M = Maybe<&2, chain.After>
+      +t = {tx.Tx{from, next, fees, work, size, salt, body, sign, name} : tx.Tx}
+      +kept = chain.Chain.key(c, place, i)
+      -f = {
+        d => chain.Txns.apply(txns, c, place, 1n+i, net, high, d)
+        : chain.After -> M
+      }
+      Txns.go_less(
+        book, root, sum, x, y, whys, fees, work,
+        exec.Tx.apply(net, book, root, t, kept, high), f,
+        b => r => s => p => q => w =>
+          Txns.less(txns, c, place, 1n+i, net, high, b, r, s, p, q, w)
+      )
+
 # The entry that a reward is put to keeps its marks right.
 def Entry.gain_right(
   e: Maybe<&2, state.Entry>, -addr: hash.Hash, -more: word.U64
