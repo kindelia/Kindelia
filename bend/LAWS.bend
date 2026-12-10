@@ -2467,6 +2467,50 @@ law node_stays:
   -first: Type = Laws.made(none, book)
   (Laws.made(n, book) -> (grown & kept)) & (holds & (homed & first))
 
+# The newest act that a node left to its loop, if any (a Todo keeps the
+# last first).
+def Laws.newest(t: node.Todo) -> Maybe<&2, node.Act>:
+  match t:
+    case node.Todo{Nil{}, dead}:
+      None{}
+    case node.Todo{a <> acts, dead}:
+      Some{a}
+
+# What a node hands its writer: when Node.add takes a block (it says
+# Took), the newest act that the node left to its loop (Laws.newest) is
+# a Keep of the bytes given and of the keys record that the node's chain
+# reads for its newest block (Chain.keys, of the place under the chain's
+# size). These are the two records that kindelia.bend's loop writes at
+# the end of the chain's file, that a start reads back (load_steps) and
+# that it believes (the premise `trusted` of made_signed). Every law
+# before this one is of the chain that the node holds, none of what it
+# leaves to be written. Else a node could hand its writer another
+# block's keys, and after a start its chain would read, as the key of a
+# Tx of that block, bytes that no signature of that Tx opened to (the
+# judge's z5p). Not said here: that the keys record of the newest block
+# is what its Txs' signatures open to (made_signed says it, of a chain
+# that steps made and laid under 2^32); that the newest block is the
+# one given (add_keeps: it lies at the old end, where add_files laid the
+# bytes given); that the loop writes the Keep, whole, in the order
+# asked, and nothing else at the file's end (run_steps names the arm
+# that takes the acts; what the machine answers is not said); that no
+# other function leaves a Keep (read: Keep is built only in Node.keep,
+# called only in Node.add.keep); the acts under the newest one.
+law node_hands:
+  for +n: node.Node
+  for +data: bytes.Bytes
+  -N: Type = node.Node
+  -A: Data = node.Act
+  -added: N & chain.Took = node.Node.add(n, data)
+  -after: N = Pair.fst(N, chain.Took, added)
+  -said: chain.Took = Pair.snd(N, chain.Took, added)
+  -took: Type = {said == chain.Took{} : chain.Took}
+  -c: chain.Chain = node.Node.get.chain(after)
+  -last: U32 = (chain.Chain.size(c) - 1 : U32)
+  -keep: A = node.Keep{data, chain.Chain.keys(c, last)}
+  -left: Maybe<&2, A> = Laws.newest(node.Node.get.todo(after))
+  (took -> {left == Some{keep} : Maybe<&2, A>})
+
 # The start
 # ---------
 

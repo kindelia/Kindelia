@@ -83539,6 +83539,179 @@ def laws.node_grows(n, book, data, was):
     (Node.pack_grows(n, book)(made), Node.fill_grown(n, was, book, made))
   )
 
+# What a node hands its writer (node_hands)
+# ----------------------------------------
+#
+# The node m holds the chain c, and the newest act that it left is a.
+def Node.leaves(-m: node.Node, -c: chain.Chain, -a: node.Act) -> Type:
+  {c == node.Node.get.chain(m) : chain.Chain} &
+  {laws.Laws.newest(node.Node.get.todo(m)) == Some{a} : Maybe<&2, node.Act>}
+
+def Node.act_go_leaves(m: node.Node, -a: node.Act, t: node.Todo) ->
+  Node.leaves(node.Node.act.go(m, a, t), node.Node.get.chain(m), a):
+  match m t:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _} node.Todo{acts, dead}:
+      ({==}, {==})
+
+# The messages drained change no chain.
+def Node.drain_go_chain(n: node.Node, r: net.Net & List<&2, net.Sent>) -> {
+  node.Node.get.chain(node.Node.drain.go(n, r)) == node.Node.get.chain(n)
+  : chain.Chain
+}:
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, node.Todo{_, _}}:
+      match r:
+        case (nets, sent):
+          {==}
+
+# Node.act: the act given is the newest left, and the chain is the node's.
+def Node.act_leaves(+n: node.Node, -a: node.Act) ->
+  Node.leaves(node.Node.act(n, a), node.Node.get.chain(n), a):
+  +m = node.Node.drain(n)
+  -C = chain.Chain
+  -after = node.Node.act.go(m, a, node.Node.get.todo(m))
+  -P = {x => Node.leaves(after, x, a) : C -> Type}
+  Equal.move(
+    C,
+    P,
+    node.Node.get.chain(m),
+    node.Node.get.chain(n),
+    Node.drain_go_chain(n, net.Net.flush(node.Node.get.net(n))),
+    Node.act_go_leaves(m, a, node.Node.get.todo(m))
+  )
+
+# What Node.add gave hands the writer the newest block's keys: if it
+# says Took, the newest act left is the Keep of the bytes given and of
+# the keys record of the chain's newest block.
+def Node.handed(-data: bytes.Bytes, -r: node.Node & chain.Took) -> Type:
+  -n = Pair.fst(node.Node, chain.Took, r)
+  -said = Pair.snd(node.Node, chain.Took, r)
+  -c = node.Node.get.chain(n)
+  -last = (chain.Chain.size(c) - 1 : U32)
+  -keep = {node.Keep{data, chain.Chain.keys(c, last)} : node.Act}
+  -left = laws.Laws.newest(node.Node.get.todo(n))
+  ({said == chain.Took{} : chain.Took} ->
+    {left == Some{keep} : Maybe<&2, node.Act>})
+
+# No block taken: nothing is said.
+def Node.handed_none(
+  -data: bytes.Bytes, -n: node.Node, -k: chain.Took, u: Took.at(k)
+) -> Node.handed(data, (n, k)):
+  -c = node.Node.get.chain(n)
+  -last = (chain.Chain.size(c) - 1 : U32)
+  -keep = {node.Keep{data, chain.Chain.keys(c, last)} : node.Act}
+  -left = laws.Laws.newest(node.Node.get.todo(n))
+  e => Empty.absurd(
+    {left == Some{keep} : Maybe<&2, node.Act>}, Took.clash(k, u, e)
+  )
+
+def Node.chain_set(n: node.Node, -c: chain.Chain) -> {
+  node.Node.get.chain(node.Node.set.chain(n, c)) == c : chain.Chain
+}:
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      {==}
+
+# The Keep of a block's bytes and of the keys record of the newest block
+# of c, left the newest by a node that holds c: of the node's own chain.
+def Node.kept_hands(
+  -m: node.Node,
+  -c: chain.Chain,
+  -data: bytes.Bytes,
+  h: Node.leaves(
+    m,
+    c,
+    node.Keep{data, chain.Chain.keys(c, (chain.Chain.size(c) - 1 : U32))}
+  )
+) -> Node.handed(data, (m, chain.Took{})):
+  (held, newest) = h
+  -C = chain.Chain
+  -left = laws.Laws.newest(node.Node.get.todo(m))
+  -P = {
+    x =>
+      -end = (chain.Chain.size(x) - 1 : U32)
+      -keep = {node.Keep{data, chain.Chain.keys(x, end)} : node.Act}
+      {left == Some{keep} : Maybe<&2, node.Act>}
+    : C -> Type
+  }
+  took => Equal.move(C, P, c, node.Node.get.chain(m), held, newest)
+
+def Node.add_took_hands(
+  +n: node.Node, -data: bytes.Bytes, r: chain.Chain & chain.Took
+) -> Node.handed(data, node.Node.add.took(n, data, r)):
+  match r:
+    case (c, chain.Took{}):
+      +m = node.Node.set.chain(n, c)
+      -C = chain.Chain
+      -last = (chain.Chain.size(c) - 1 : U32)
+      -keep = {node.Keep{data, chain.Chain.keys(c, last)} : node.Act}
+      -after = node.Node.act(m, keep)
+      -P = {x => Node.leaves(after, x, keep) : C -> Type}
+      -held = node.Node.get.chain(m)
+      Node.kept_hands(
+        after,
+        c,
+        data,
+        Equal.move(
+          C, P, held, c, Node.chain_set(n, c), Node.act_leaves(m, keep)
+        )
+      )
+    case (c, chain.Have{}):
+      Node.handed_none(data, node.Node.set.chain(n, c), chain.Have{}, Unit{})
+    case (c, chain.Lone{}):
+      Node.handed_none(data, node.Node.set.chain(n, c), chain.Lone{}, Unit{})
+    case (c, chain.Pass{}):
+      Node.handed_none(data, node.Node.set.chain(n, c), chain.Pass{}, Unit{})
+    case (c, chain.Soon{}):
+      Node.handed_none(data, node.Node.set.chain(n, c), chain.Soon{}, Unit{})
+    case (c, chain.Void{}):
+      Node.handed_none(data, node.Node.set.chain(n, c), chain.Void{}, Unit{})
+
+def Node.add_want_hands(+data: bytes.Bytes, r: node.Node & Bool) ->
+  Node.handed(data, node.Node.add.want(data, r)):
+  match r:
+    case (n, False{}):
+      Node.handed_none(data, n, chain.Pass{}, Unit{})
+    case (+n, True{}):
+      +home = node.Node.get.home(n)
+      +c = node.Node.get.chain(n)
+      Node.add_took_hands(
+        n, data, chain.Chain.add(home, c, data, True{}, node.Node.clock(n))
+      )
+
+# A block not taken (Pass) is given again, wanted, if a peer wants it.
+def Node.add_go_hands(+data: bytes.Bytes, r: node.Node & chain.Took) -> (
+  Node.handed(data, r) ->
+  Node.handed(data, node.Node.add.go(data, r))
+):
+  match r:
+    case (+n, chain.Pass{}):
+      +hash = block.Head.hash(block.Block.head(data))
+      was => Node.add_want_hands(data, node.Node.wants(n, hash))
+    case (n, chain.Took{}):
+      was => was
+    case (n, chain.Have{}):
+      was => was
+    case (n, chain.Lone{}):
+      was => was
+    case (n, chain.Soon{}):
+      was => was
+    case (n, chain.Void{}):
+      was => was
+
+def laws.node_hands(n, data):
+  +home = node.Node.get.home(n)
+  +c = node.Node.get.chain(n)
+  +now = node.Node.clock(n)
+  Node.add_go_hands(
+    data,
+    node.Node.add.took(n, data, chain.Chain.add(home, c, data, False{}, now))
+  )(
+    Node.add_took_hands(
+      n, data, chain.Chain.add(home, c, data, False{}, now)
+    )
+  )
+
 # The home of a node, kept by the same functions
 # ---------------------------------------------
 #
