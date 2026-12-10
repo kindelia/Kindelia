@@ -685,7 +685,9 @@ def Chain.thin(
 
 # States are held no more from `old` up while the blocks after one spent more
 # work than HOLD cells kept anew cost, but at heights that 2^15 divides. The
-# walk ends where the next one starts: no block is walked twice.
+# walk ends where the next one starts: no block is walked twice. Its turns
+# are the heights from `old` to the block's own and one, 65,537 at most: a
+# turn walks one height, and at the block's own no work was spent since.
 def Chain.hold(
   turns: Nat,
   links: word.Tab<Link>,
@@ -736,7 +738,10 @@ def Chain.apply.put(
       +line = word.Tab.set(U32, line, h, place)
       links = Chain.thin(9n, U32.is_ge(h, KEEP()), links, line, h, KEEP())
       +old = Link.since(l)
-      links = Chain.hold(65537n, links, line, Link.spent(l), place, old)
+      +left = (h - old : U32)
+      most = Bool.pick(U32, U32.is_lt(left, 65536), left, 65536)
+      turns = Nat.add(1n, U32.to_nat(most))
+      links = Chain.hold(turns, links, line, Link.spent(l), place, old)
       near = word.Tab.set(Near, near, (h % KEEP() : U32), n)
       Chain{
         links, size, index, line, best, place, False{}, root, book, origin,
@@ -755,8 +760,11 @@ def Chain.apply.end(
       root = state.Tree.kept(state.State.set(root, mine, to))
       +k = {Kept{root, book} : Kept}
       many = Nat.add(1n, List.length(&2, tx.Tx, Block.txns(b)))
-      path = Nat.mul(many, Nat.mul(520n, nanobend.KEEP_WORK()))
-      l = Link.done(l, k, word.U64.add(spent, word.U64.from_nat(path)))
+      each = word.U64.mul(
+        word.U64.from_nat(520n), word.U64.from_nat(nanobend.KEEP_WORK())
+      )
+      path = word.U64.mul(word.U64.from_nat(many), each)
+      l = Link.done(l, k, word.U64.add(spent, path))
       n = {Near{place, b, List.reverse(&2, String, whys)} : Near}
       Chain.apply.put(c, place, word.U64.lo(high), l, k, n)
 
@@ -1159,7 +1167,7 @@ def Chain.take(
   now: word.U64,
   file: Bool
 ) -> Chain & Took:
-  most = Nat.add(block.BLOCK_BYTES(), word.U64.to_nat(block.BLOCK_SIZE()))
+  most = Nat.add(block.BLOCK_BYTES(), block.BLOCK_ROOM())
   whole = bytes.Bytes.has(block.BLOCK_BYTES(), data)
   short = Bool.not(bytes.Bytes.has(1n+most, data))
   read = block.Block.read(data)

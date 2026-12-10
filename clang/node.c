@@ -93,7 +93,7 @@ typedef struct {
 
 // What the miners work on: the block's core hash and difficulty, under a
 // number that changes with it (`turn`); and the nonce one found, with the
-// turn it was found for. `wake` is a pipe that tells the loop.
+// turn it was found for.
 typedef struct {
   pthread_mutex_t lock;
   Hash core;
@@ -102,7 +102,6 @@ typedef struct {
   u32  done;
   u64  done_nonc;
   u64  done_turn;
-  int  wake[2];
 } Job;
 
 // The most Txs that wait.
@@ -1067,9 +1066,6 @@ static void* job_mine(void* arg) {
       job->done_nonc = nonc;
       job->done_turn = turn;
       pthread_mutex_unlock(&job->lock);
-      if (write(job->wake[1], "", 1) < 0) {
-        return NULL;
-      }
       break;
     }
   }
@@ -1079,10 +1075,6 @@ static void* job_mine(void* arg) {
 // taken as any block is.
 static void node_mined(Node* n) {
   Job* job = &n->job;
-  char woke[64];
-  if (read(job->wake[0], woke, sizeof woke) < 0) {
-    return;
-  }
   pthread_mutex_lock(&job->lock);
   u32 done = job->done && job->done_turn == job->turn;
   u64 nonc = job->done_nonc;
