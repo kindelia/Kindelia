@@ -21,6 +21,7 @@ import ./exec.bend as exec
 import ./chain.bend as chain
 import ./net.bend as net
 import ./node.bend as node
+import ./http.bend as http
 import ./kindelia.bend as kindelia
 import ./LAWS.bend as laws
 
@@ -3108,6 +3109,20 @@ def Hash.soak.end_is(data: bytes.Bytes, -i: U32, -a: Array<U32>) -> {
       -s = hash.Keccak.byte(a, i, word.Byte.to_u32(h))
       Hash.soak.end_is(t, (i + 1 : U32), s)
 
+# Four bytes' bits by one match (Bytes.word) are the number that
+# Bytes.u32 joins bit by bit.
+def Bytes.word_is(a: word.Byte, b: word.Byte, c: word.Byte, d: word.Byte) -> {
+  bytes.Bytes.word(a, b, c, d) == bytes.Bytes.u32(a, b, c, d) : U32
+}:
+  match a b c d:
+    case word.Byte{WCon{a0, WCon{a1, WCon{a2, WCon{a3, WCon{a4, WCon{a5,
+    WCon{a6, WCon{a7, WNil{}}}}}}}}}} word.Byte{WCon{b0, WCon{b1, WCon{b2,
+    WCon{b3, WCon{b4, WCon{b5, WCon{b6, WCon{b7, WNil{}}}}}}}}}}
+    word.Byte{WCon{c0, WCon{c1, WCon{c2, WCon{c3, WCon{c4, WCon{c5, WCon{c6,
+    WCon{c7, WNil{}}}}}}}}}} word.Byte{WCon{d0, WCon{d1, WCon{d2, WCon{d3,
+    WCon{d4, WCon{d5, WCon{d6, WCon{d7, WNil{}}}}}}}}}}:
+      {==}
+
 # The client soaks the bytes as the law does: number by number, block by
 # block.
 def Hash.soak.is(data: bytes.Bytes, left: Nat, -i: U32, -a: Array<U32>) -> {
@@ -3117,10 +3132,38 @@ def Hash.soak.is(data: bytes.Bytes, left: Nat, -i: U32, -a: Array<U32>) -> {
   match data left:
     case bytes.BCon{b, bytes.BCon{c, bytes.BCon{d, bytes.BCon{e, t}}}} 0n:
       -s = hash.Keccak.mix(a[33], 33, bytes.Bytes.u32(b, c, d, e))
-      Hash.soak.is(t, 33n, 0, hash.Keccak.keccak(s))
+      -P = {
+        z => {
+          hash.Hash.soak(
+            s => hash.Hash.out(s), t, 33n, 0,
+            hash.Keccak.keccak(hash.Keccak.mix(a[33], 33, z))
+          )
+          == laws.Laws.soak(t, 33n, 0, hash.Keccak.keccak(s)) : hash.Hash
+        } : U32 -> Type
+      }
+      -u = bytes.Bytes.u32(b, c, d, e)
+      -w = bytes.Bytes.word(b, c, d, e)
+      Equal.move(
+        U32, P, u, w, Equal.sym(U32, w, u, Bytes.word_is(b, c, d, e)),
+        Hash.soak.is(t, 33n, 0, hash.Keccak.keccak(s))
+      )
     case bytes.BCon{b, bytes.BCon{c, bytes.BCon{d, bytes.BCon{e, t}}}} 1n+p:
       -s = hash.Keccak.mix(a[i], i, bytes.Bytes.u32(b, c, d, e))
-      Hash.soak.is(t, p, (i + 1 : U32), s)
+      -P = {
+        z => {
+          hash.Hash.soak(
+            s => hash.Hash.out(s), t, p, (i + 1 : U32),
+            hash.Keccak.mix(a[i], i, z)
+          )
+          == laws.Laws.soak(t, p, (i + 1 : U32), s) : hash.Hash
+        } : U32 -> Type
+      }
+      -u = bytes.Bytes.u32(b, c, d, e)
+      -w = bytes.Bytes.word(b, c, d, e)
+      Equal.move(
+        U32, P, u, w, Equal.sym(U32, w, u, Bytes.word_is(b, c, d, e)),
+        Hash.soak.is(t, p, (i + 1 : U32), s)
+      )
     case bytes.BNil{} left:
       Hash.soak.end_is(bytes.BNil{}, (4 * i : U32), a)
     case bytes.BCon{b, bytes.BNil{}} left:
@@ -3143,6 +3186,29 @@ def laws.hash_empty():
   {==}
 
 # Hashed a times, then b times, is hashed a + b times.
+# The number that Bytes.word makes of a number's own four bytes is that
+# number (as word.U32.from_bytes: U32.bytes_back).
+def Bytes.word.of(v: word.Vec(word.Byte, 4n)) -> U32:
+  match v:
+    case (a, (b, (c, (d, Unit{})))):
+      bytes.Bytes.word(a, b, c, d)
+
+def Bytes.word.of_is(v: word.Vec(word.Byte, 4n)) -> {
+  Bytes.word.of(v) == word.U32.from_bytes(v) : U32
+}:
+  match v:
+    case (a, (b, (c, (d, Unit{})))):
+      Bytes.word_is(a, b, c, d)
+
+def Bytes.word.back(+x: U32) -> {
+  Bytes.word.of(word.U32.bytes(x)) == x : U32
+}:
+  -v = word.U32.bytes(x)
+  Equal.trans(
+    U32, Bytes.word.of(v), word.U32.from_bytes(v), x,
+    Bytes.word.of_is(word.U32.bytes(x)), U32.bytes_back(x)
+  )
+
 # What `out` makes of the state of a hash whose eight numbers are these.
 def Hash.again.of(
   out: Array<U32> -> hash.Hash,
@@ -3174,23 +3240,23 @@ def Hash.again.with.is(-out: Array<U32> -> hash.Hash, h: hash.Hash) -> {
       +xf = {U32{f} : U32}
       +xg = {U32{g} : U32}
       +xi = {U32{i} : U32}
-      -ba = word.U32.from_bytes(word.U32.bytes(xa))
-      -bb = word.U32.from_bytes(word.U32.bytes(xb))
-      -bc = word.U32.from_bytes(word.U32.bytes(xc))
-      -bd = word.U32.from_bytes(word.U32.bytes(xd))
-      -be = word.U32.from_bytes(word.U32.bytes(xe))
-      -bf = word.U32.from_bytes(word.U32.bytes(xf))
-      -bg = word.U32.from_bytes(word.U32.bytes(xg))
-      -bi = word.U32.from_bytes(word.U32.bytes(xi))
+      -ba = Bytes.word.of(word.U32.bytes(xa))
+      -bb = Bytes.word.of(word.U32.bytes(xb))
+      -bc = Bytes.word.of(word.U32.bytes(xc))
+      -bd = Bytes.word.of(word.U32.bytes(xd))
+      -be = Bytes.word.of(word.U32.bytes(xe))
+      -bf = Bytes.word.of(word.U32.bytes(xf))
+      -bg = Bytes.word.of(word.U32.bytes(xg))
+      -bi = Bytes.word.of(word.U32.bytes(xi))
       -l = Hash.again.of(out, xa, xb, xc, xd, xe, xf, xg, xi)
-      %Equal.sym(U32, bi, xi, U32.bytes_back(xi)) : {l == Hash.again.of(out, ba, bb, bc, bd, be, bf, bg, _) : H}
-      %Equal.sym(U32, bg, xg, U32.bytes_back(xg)) : {l == Hash.again.of(out, ba, bb, bc, bd, be, bf, _, xi) : H}
-      %Equal.sym(U32, bf, xf, U32.bytes_back(xf)) : {l == Hash.again.of(out, ba, bb, bc, bd, be, _, xg, xi) : H}
-      %Equal.sym(U32, be, xe, U32.bytes_back(xe)) : {l == Hash.again.of(out, ba, bb, bc, bd, _, xf, xg, xi) : H}
-      %Equal.sym(U32, bd, xd, U32.bytes_back(xd)) : {l == Hash.again.of(out, ba, bb, bc, _, xe, xf, xg, xi) : H}
-      %Equal.sym(U32, bc, xc, U32.bytes_back(xc)) : {l == Hash.again.of(out, ba, bb, _, xd, xe, xf, xg, xi) : H}
-      %Equal.sym(U32, bb, xb, U32.bytes_back(xb)) : {l == Hash.again.of(out, ba, _, xc, xd, xe, xf, xg, xi) : H}
-      %Equal.sym(U32, ba, xa, U32.bytes_back(xa)) : {l == Hash.again.of(out, _, xb, xc, xd, xe, xf, xg, xi) : H}
+      %Equal.sym(U32, bi, xi, Bytes.word.back(xi)) : {l == Hash.again.of(out, ba, bb, bc, bd, be, bf, bg, _) : H}
+      %Equal.sym(U32, bg, xg, Bytes.word.back(xg)) : {l == Hash.again.of(out, ba, bb, bc, bd, be, bf, _, xi) : H}
+      %Equal.sym(U32, bf, xf, Bytes.word.back(xf)) : {l == Hash.again.of(out, ba, bb, bc, bd, be, _, xg, xi) : H}
+      %Equal.sym(U32, be, xe, Bytes.word.back(xe)) : {l == Hash.again.of(out, ba, bb, bc, bd, _, xf, xg, xi) : H}
+      %Equal.sym(U32, bd, xd, Bytes.word.back(xd)) : {l == Hash.again.of(out, ba, bb, bc, _, xe, xf, xg, xi) : H}
+      %Equal.sym(U32, bc, xc, Bytes.word.back(xc)) : {l == Hash.again.of(out, ba, bb, _, xd, xe, xf, xg, xi) : H}
+      %Equal.sym(U32, bb, xb, Bytes.word.back(xb)) : {l == Hash.again.of(out, ba, _, xc, xd, xe, xf, xg, xi) : H}
+      %Equal.sym(U32, ba, xa, Bytes.word.back(xa)) : {l == Hash.again.of(out, _, xb, xc, xd, xe, xf, xg, xi) : H}
       {==}
 
 # The hash of a hash's 32 bytes, taken straight from its numbers, is
@@ -30535,8 +30601,132 @@ def Node.fill_places(
         )
       )
 
+# Nothing added to a U64 is the U64.
+def U64.zero_add(+x: word.U64) -> {
+  word.U64.add(word.U64.zero(), x) == x : word.U64
+}:
+  -W = word.U64
+  +zero = word.U64.zero()
+  Equal.trans(
+    W,
+    word.U64.add(zero, x),
+    word.U64.add(x, zero),
+    x,
+    U64.add_comm(zero, x),
+    U64.add_zero(x)
+  )
+
+# The unit of one Tx that may bid and fits is picked for a block with
+# nothing in it: the unit of a Tx after none is of one Tx (`many` is
+# False: what failed units left is not read), its `out` is the mark's
+# second bit, and nothing more than the Tx's work and size is weighed
+# against a block's; with no unit picked before, any unit that fits
+# pays more.
+def laws.pack_picks(w, lost):
+  match w:
+    case node.Pend{+t, key, used, +late, told}:
+      -B = Maybe<&2, node.Bid>
+      -W = word.U64
+      +zero = word.U64.zero()
+      +load = tx.Tx.work(t)
+      +room = node.Tx.size(t)
+      -unit = {
+        o => node.Bid{
+          node.Tx.from(t), tx.Tx.hash(t), tx.Tx.fees(t), load, room, False{},
+          o, late
+        } : Bool -> node.Bid
+      }
+      -G = {
+        o => a => b => {
+          node.Node.pack.pick(unit(o), a, b, lost, None{}) == Some{unit(o)}
+          : B
+        } : Bool -> W -> W -> Type
+      }
+      -one = unit(False{})
+      -top = block.BLOCK_WORK()
+      -cap = block.BLOCK_SIZE()
+      -H = {
+        p => q => {
+          Bool.pick(B, (p && q && True{}) && True{}, Some{one}, None{})
+          == Some{one}
+          : B
+        } : Bool -> Bool -> Type
+      }
+      bids => light => short =>
+        -out = U32.is_eq((late .&. 2 : U32), 2)
+        -much = word.U64.add(zero, load)
+        -over = word.U64.add(zero, room)
+        -l = word.U64.is_le(load, top)
+        -s = word.U64.is_le(room, cap)
+        back = U64.zero_add(room)
+        %Equal.sym(Bool, out, False{}, bids) : G(_, zero, zero)
+        %Equal.sym(W, much, load, U64.zero_add(load)) : H(
+          word.U64.is_le(_, top), word.U64.is_le(over, cap)
+        )
+        %Equal.sym(W, over, room, back) : H(l, word.U64.is_le(_, cap))
+        %Equal.sym(Bool, l, True{}, light) : H(_, s)
+        %Equal.sym(Bool, s, True{}, short) : H(True{}, _)
+        {==}
+
+# The low bit of a mark has no second bit: a mark cut to its low bit
+# does not put its Tx out (Bid.next's `out`). The bits over the second
+# are those of a word of zeros (Word.and.zero); the second, set or not,
+# is cut by the 1.
+def U32.low_bids(l: U32) -> {
+  U32.is_eq(((l .&. 1 : U32) .&. 2 : U32), 2) == False{} : Bool
+}:
+  match l:
+    case U32{WCon{a, WCon{True{}, t}}}:
+      %Word.and.zero(30n, t) : {
+        U32.is_eq(
+          (U32{WCon{a && True{}, WCon{False{}, _}}} .&. 2 : U32), 2
+        ) == False{}
+        : Bool
+      }
+      {==}
+    case U32{WCon{a, WCon{False{}, t}}}:
+      %Word.and.zero(30n, t) : {
+        U32.is_eq(
+          (U32{WCon{a && True{}, WCon{False{}, _}}} .&. 2 : U32), 2
+        ) == False{}
+        : Bool
+      }
+      {==}
+
+# What tick_places asks of the picker, of a Tx as a fill keeps it (at no
+# place, its mark cut to the low bit): if its work and its size are no
+# more than a block's, its unit is picked for a block with nothing in
+# it.
+def Pend.Picks(+w: node.Pend) -> Type:
+  -late: U32 = (node.Pend.late(w) .&. 1 : U32)
+  -x: node.Pend = node.Pend.mark(node.Pend.use(w, 0), late)
+  -u: node.Bid = node.Bid.next(x, None{})
+  -t: tx.Tx = node.Pend.tx(w)
+  -zero: word.U64 = word.U64.zero()
+  -none: word.U128 = word.U128.wide(zero, 0n)
+  -work: word.U64 = block.BLOCK_WORK()
+  -size: word.U64 = block.BLOCK_SIZE()
+  -light: Type = {word.U64.is_le(tx.Tx.work(t), work) == True{} : Bool}
+  -short: Type = {word.U64.is_le(node.Tx.size(t), size) == True{} : Bool}
+  -picks: Type = {
+    node.Node.pack.pick(u, zero, zero, none, None{}) == Some{u}
+    : Maybe<&2, node.Bid>
+  }
+  (light -> short -> picks)
+
+# It is pack_picks of that Tx: its mark may bid (U32.low_bids).
+def Pend.kept_picks(w: node.Pend) -> Pend.Picks(w):
+  match w:
+    case node.Pend{t, key, used, +late, told}:
+      +zero = word.U64.zero()
+      light => short => laws.pack_picks(
+        node.Pend{t, key, 0, (late .&. 1 : U32), told},
+        word.U128.wide(zero, 0n)
+      )(U32.low_bids(late))(light)(short)
+
 # So of the tick of a node that finds the block marked: the tick is that
-# fill, on the chain stood at the best block.
+# fill, on the chain stood at the best block; the fill's premise of the
+# picker is Pend.kept_picks.
 def laws.tick_places(n, w, mine, land):
   +a = node.Node.tick.tell(n, chain.Chain.tip(node.Node.get.chain(n)))
   +b = node.Node.tick.hello(node.Net.peers(node.Node.get.net(a)), a)
@@ -30548,31 +30738,32 @@ def laws.tick_places(n, w, mine, land):
   -stood = Pair.fst(chain.Chain, Bool, chain.Chain.stand(home, c, best))
   -stale = node.Draft.stale(node.Node.get.draft(m))
   -to = Node.placing(m, stood, w, land)
-  mines => marked => one => stays => takes => picks => lands => Equal.move(
-    Bool,
-    s => Node.Placed(
-      word.Bool.if(N, s, u => node.Node.fill(m, best), u => node.Node.job(m)),
-      w
-    ),
-    True{},
-    stale,
-    Equal.sym(Bool, stale, True{}, marked),
+  mines => marked => one => stays => takes => light => short => lands =>
     Equal.move(
-      N,
-      x => Node.Placed(x, w),
-      to,
-      node.Node.fill(m, best),
-      Equal.sym(
-        N,
-        node.Node.fill(m, best),
-        to,
-        Node.fill_places(
-          chain.Chain.stand(home, c, best), m, w, land, mine, best
-        )(mines)(one)(stays)(takes)(picks)(lands)
+      Bool,
+      s => Node.Placed(
+        word.Bool.if(N, s, u => node.Node.fill(m, best), u => node.Node.job(m)),
+        w
       ),
-      Node.placing_placed(m, stood, w, land)
+      True{},
+      stale,
+      Equal.sym(Bool, stale, True{}, marked),
+      Equal.move(
+        N,
+        x => Node.Placed(x, w),
+        to,
+        node.Node.fill(m, best),
+        Equal.sym(
+          N,
+          node.Node.fill(m, best),
+          to,
+          Node.fill_places(
+            chain.Chain.stand(home, c, best), m, w, land, mine, best
+          )(mines)(one)(stays)(takes)(Pend.kept_picks(w)(light)(short))(lands)
+        ),
+        Node.placing_placed(m, stood, w, land)
+      )
     )
-  )
 
 # The name of a Tx read
 # ---------------------
@@ -76252,12 +76443,15 @@ def Chain.apply.put_right(
       +more = U32.is_ge(h, chain.KEEP())
       +links2 = chain.Chain.thin(9n, more, links1, line1, h, chain.KEEP())
       +old = chain.Link.since(l)
+      +left = (h - old : U32)
+      most = Bool.pick(U32, U32.is_lt(left, 65536), left, 65536)
+      turns = Nat.add(1n, U32.to_nat(most))
       +a1 = Links.put(links, place, l, all, hl)
       +a2 = Chain.thin_right(9n, more, links1, line1, h, chain.KEEP(), a1)
       (
         hk,
         Chain.hold_right(
-          65537n, links2, line1, chain.Link.spent(l), place, old, a2
+          turns, links2, line1, chain.Link.spent(l), place, old, a2
         )
       )
 
@@ -77316,14 +77510,17 @@ def Chain.apply.put_file(
       +links2 = chain.Chain.thin(9n, more, links1, line1, h, chain.KEEP())
       +old = chain.Link.since(l)
       +spent = chain.Link.spent(l)
-      -links3 = chain.Chain.hold(65537n, links2, line1, spent, place, old)
+      +left = (h - old : U32)
+      most = Bool.pick(U32, U32.is_lt(left, 65536), left, 65536)
+      +turns = Nat.add(1n, U32.to_nat(most))
+      -links3 = chain.Chain.hold(turns, links2, line1, spent, place, old)
       -x3 = Links.lie(links3, j)
       -x2 = Links.lie(links2, j)
       -x1 = Links.lie(links1, j)
       -x0 = Links.lie(links, j)
       a = Links.lie_put(links, place, l, j, same)
       b = Chain.thin_lies(9n, more, links1, line1, h, chain.KEEP(), j)
-      d = Chain.hold_lies(65537n, links2, line1, spent, place, old, j)
+      d = Chain.hold_lies(turns, links2, line1, spent, place, old, j)
       e = Equal.trans(W, x3, x2, x1, d, b)
       e = Equal.trans(W, x3, x1, x0, e, a)
       (Equal.trans(W, x3, x0, x, e, hl), hm)
@@ -80065,6 +80262,1006 @@ def laws.add_keeps(net, c, data, want, now, j):
         k => n => (ne => {==}, Chain.added_same(k, c0)(n))
       )
 
+# The rest of Chain.add keeps the links
+# -------------------------------------
+#
+# The link of a place, after each step of the rest of Chain.add, is kin
+# to what it was (laws.Laws.kin): the same but for the four fields that
+# the lead writes, and bad if it was. The family `_kin` follows the
+# map's family (`_file`, above) step by step. Links.at is the link of a
+# place.
+
+# A chain whose place j is kin to the link x.
+def Chain.kin(c: chain.Chain, j: U32, x: chain.Link) -> Type:
+  match c:
+    case chain.Chain{
+      links, size, index, line, best, at, ahead, root, book, origin, near,
+      map, end
+    }:
+      laws.Laws.kin(Links.at(links, j), x)
+
+def Chain.kin_link(
+  c: chain.Chain, -j: U32, -x: chain.Link, h: Chain.kin(c, j, x)
+) -> laws.Laws.kin(chain.Chain.link(c, j), x):
+  match c:
+    case chain.Chain{
+      links, size, index, line, best, at, ahead, root, book, origin, near,
+      map, end
+    }:
+      h
+
+def Chain.fst_kin(-B: Data, p: chain.Chain & B, j: U32, x: chain.Link) ->
+  Type:
+  match p:
+    case (c, b):
+      Chain.kin(c, j, x)
+
+# A link is kin to itself, and kin of kin is kin.
+def Link.kin_is(-a: chain.Link, -b: chain.Link, e: {a == b : chain.Link}) ->
+  laws.Laws.kin(a, b):
+  %e : laws.Laws.kin(a, _)
+  ({==}, h => h)
+
+def Link.kin_trans(
+  -a: chain.Link,
+  -b: chain.Link,
+  -c: chain.Link,
+  ab: laws.Laws.kin(a, b),
+  bc: laws.Laws.kin(b, c)
+) -> laws.Laws.kin(a, c):
+  (e, f) = ab
+  (g, i) = bc
+  -L = chain.Link
+  -B = {x => laws.Laws.block(x) : L -> L}
+  (Equal.trans(L, B(a), B(b), B(c), e, g), h => f(i(h)))
+
+# A block that is given a state to keep, or none; held from a height;
+# marked not valid; done: it is kin to what it was.
+def Link.keep_kin(l: chain.Link, -k: Maybe<&2, chain.Kept>) ->
+  laws.Laws.kin(chain.Link.keep(l, k), l):
+  match l:
+    case chain.Link{
+      lies, time, pack, hash, height, spent, since, work, prev, bad, kept
+    }:
+      ({==}, h => h)
+
+def Link.hold_kin(l: chain.Link, -from: U32) ->
+  laws.Laws.kin(chain.Link.hold(l, from), l):
+  match l:
+    case chain.Link{
+      lies, time, pack, hash, height, spent, since, work, prev, bad, kept
+    }:
+      ({==}, h => h)
+
+def Link.spoil_kin(l: chain.Link, -more: Bool) ->
+  laws.Laws.kin(chain.Link.spoil(l, more), l):
+  match l:
+    case chain.Link{
+      lies, time, pack, hash, height, spent, since, work, prev, +bad, kept
+    }:
+      (
+        {==},
+        h =>
+          %Equal.sym(Bool, bad, True{}, h) : {(_ || more) == True{} : Bool}
+          {==}
+      )
+
+def Link.done_kin(l: chain.Link, -k: chain.Kept, -all: word.U64) ->
+  laws.Laws.kin(chain.Link.done(l, k, all), l):
+  match l:
+    case chain.Link{
+      lies, time, pack, hash, height, spent, since, work, prev, bad, kept
+    }:
+      ({==}, h => h)
+
+# A link set at a place, kin to the one there: each place is kin to what
+# it was.
+def Links.kin_same(
+  t: word.Tab<chain.Link>,
+  +i: U32,
+  -l: chain.Link,
+  same: laws.Laws.kin(l, Links.at(t, i))
+) -> laws.Laws.kin(
+  Links.at(word.Tab.set(chain.Link, t, i, l), i), Links.at(t, i)
+):
+  -L = chain.Link
+  -none = chain.Link.none()
+  -set = word.Tab.set(L, t, i, l)
+  a = Tab.set.same(L, t, i, l, none)
+  Link.kin_trans(
+    Links.at(set, i),
+    l,
+    Links.at(t, i),
+    Link.kin_is(Links.at(set, i), l, a),
+    same
+  )
+
+def Links.kin_put(
+  +t: word.Tab<chain.Link>,
+  +i: U32,
+  -l: chain.Link,
+  +j: U32,
+  same: laws.Laws.kin(l, Links.at(t, i))
+) -> laws.Laws.kin(
+  Links.at(word.Tab.set(chain.Link, t, i, l), j), Links.at(t, j)
+):
+  -L = chain.Link
+  -none = chain.Link.none()
+  -set = word.Tab.set(L, t, i, l)
+  -M = {
+    k => laws.Laws.kin(Links.at(set, k), Links.at(t, k)) : U32 -> Type
+  }
+  Bool.case(
+    U32.is_eq(i, j),
+    z => laws.Laws.kin(Links.at(set, j), Links.at(t, j)),
+    e => Equal.move(
+      U32,
+      M,
+      i,
+      j,
+      U32.eq_same(i, j)(Equal.sym(Bool, True{}, U32.is_eq(i, j), e)),
+      Links.kin_same(t, i, l, same)
+    ),
+    e => Link.kin_is(
+      Links.at(set, j),
+      Links.at(t, j),
+      Tab.set.other(L, t, i, j, l, none, U32.ne.of(i, j, e))
+    )
+  )
+
+# The one of two that a Bool picks. Of two not made yet (Links.if_kin),
+# what holds of each is not made either: Chain.hold's 65,537 turns are
+# not walked when its lemma is named with that number.
+def Links.pick_kin(
+  c: Bool,
+  -a: word.Tab<chain.Link>,
+  -b: word.Tab<chain.Link>,
+  -j: U32,
+  -x: chain.Link,
+  ha: laws.Laws.kin(Links.at(a, j), x),
+  hb: laws.Laws.kin(Links.at(b, j), x)
+) -> laws.Laws.kin(
+  Links.at(Bool.pick(word.Tab<chain.Link>, c, a, b), j), x
+):
+  match c:
+    case True{}:
+      ha
+    case False{}:
+      hb
+
+def Links.if_kin(
+  c: Bool,
+  -a: Unit -> word.Tab<chain.Link>,
+  -b: Unit -> word.Tab<chain.Link>,
+  -j: U32,
+  -x: chain.Link,
+  ha: Unit -> laws.Laws.kin(Links.at(a(Unit{}), j), x),
+  hb: Unit -> laws.Laws.kin(Links.at(b(Unit{}), j), x)
+) -> laws.Laws.kin(
+  Links.at(word.Bool.if(word.Tab<chain.Link>, c, a, b), j), x
+):
+  match c:
+    case True{}:
+      ha(Unit{})
+    case False{}:
+      hb(Unit{})
+
+# The blocks of a line that keep their states no more are kin to what
+# they were.
+def Chain.back.go_kin(
+  k: Nat,
+  +links: word.Tab<chain.Link>,
+  +line: word.Tab<U32>,
+  +h: U32,
+  +j: U32
+) -> laws.Laws.kin(
+  Links.at(chain.Chain.back.go(k, links, line, h), j),
+  Links.at(links, j)
+):
+  match k:
+    case 0n:
+      ({==}, h => h)
+    case 1n+k:
+      -L = chain.Link
+      +place = word.Tab.get(U32, chain.NOWHERE(), line, h)
+      +was = word.Tab.get(L, chain.Link.none(), links, place)
+      +l = chain.Link.keep(was, None{})
+      +next = word.Tab.set(L, links, place, l)
+      Link.kin_trans(
+        Links.at(chain.Chain.back.go(k, next, line, (h + 1 : U32)), j),
+        Links.at(next, j),
+        Links.at(links, j),
+        Chain.back.go_kin(k, next, line, (h + 1 : U32), j),
+        Links.kin_put(links, place, l, j, Link.keep_kin(was, None{}))
+      )
+
+def Chain.thin_kin(
+  left: Nat,
+  more: Bool,
+  +links: word.Tab<chain.Link>,
+  +line: word.Tab<U32>,
+  +h: U32,
+  +span: U32,
+  +j: U32
+) -> laws.Laws.kin(
+  Links.at(chain.Chain.thin(left, more, links, line, h, span), j),
+  Links.at(links, j)
+):
+  match left more:
+    case 0n more:
+      ({==}, h => h)
+    case 1n+left False{}:
+      ({==}, h => h)
+    case 1n+left True{}:
+      +old = (h - span : U32)
+      +stay = chain.Chain.thin.stay(old, span)
+      +drop = U32.to_nat(Bool.to_u32(Bool.not(stay)))
+      +next = (span * 2 : U32)
+      +back = chain.Chain.back.go(drop, links, line, old)
+      +on = U32.is_ge(h, next)
+      Link.kin_trans(
+        Links.at(chain.Chain.thin(left, on, back, line, h, next), j),
+        Links.at(back, j),
+        Links.at(links, j),
+        Chain.thin_kin(left, on, back, line, h, next, j),
+        Chain.back.go_kin(drop, links, line, old, j)
+      )
+
+def Chain.hold_kin(
+  turns: Nat,
+  +links: word.Tab<chain.Link>,
+  +line: word.Tab<U32>,
+  +spent: word.U64,
+  +top: U32,
+  +old: U32,
+  +j: U32
+) -> laws.Laws.kin(
+  Links.at(chain.Chain.hold(turns, links, line, spent, top, old), j),
+  Links.at(links, j)
+):
+  match turns:
+    case 0n:
+      ({==}, h => h)
+    case 1n+turns:
+      -L = chain.Link
+      -T = word.Tab<L>
+      +none = chain.Link.none()
+      +place = word.Tab.get(U32, chain.NOWHERE(), line, old)
+      +l = word.Tab.get(L, none, links, place)
+      +work = word.U64.from_nat(nanobend.KEEP_WORK())
+      +most = word.U64.mul(chain.HOLD(), work)
+      +over = word.U64.is_lt(most, word.U64.sub(spent, chain.Link.spent(l)))
+      +goes = U32.is_ne((old % 32768 : U32), 0)
+      +none_kept = chain.Link.keep(l, None{})
+      +lost = word.Tab.set(L, links, place, none_kept)
+      +held = Bool.pick(T, goes, lost, links)
+      +tip = word.Tab.get(L, none, links, top)
+      +since = chain.Link.hold(tip, old)
+      +next = (old + 1 : U32)
+      -x = Links.at(links, j)
+      -on = chain.Chain.hold(turns, held, line, spent, top, next)
+      Links.if_kin(
+        over,
+        u => chain.Chain.hold(turns, held, line, spent, top, next),
+        u => word.Tab.set(L, links, top, since),
+        j,
+        x,
+        u => Link.kin_trans(
+          Links.at(on, j),
+          Links.at(held, j),
+          x,
+          Chain.hold_kin(turns, held, line, spent, top, next, j),
+          Links.pick_kin(
+            goes,
+            lost,
+            links,
+            j,
+            x,
+            Links.kin_put(
+              links, place, none_kept, j, Link.keep_kin(l, None{})
+            ),
+            ({==}, h => h)
+          )
+        ),
+        u => Links.kin_put(links, top, since, j, Link.hold_kin(tip, old))
+      )
+
+def Chain.bad.go_kin(
+  k: Nat, +links: word.Tab<chain.Link>, +i: U32, +j: U32
+) -> laws.Laws.kin(
+  Links.at(chain.Chain.bad.go(k, links, i), j),
+  Links.at(links, j)
+):
+  match k:
+    case 0n:
+      ({==}, h => h)
+    case 1n+k:
+      -L = chain.Link
+      +none = chain.Link.none()
+      +l = word.Tab.get(L, none, links, i)
+      +prev = chain.Link.prev(l)
+      +p = word.Tab.get(L, none, links, prev)
+      +more = U32.is_ne(prev, chain.NOWHERE()) && chain.Link.bad(p)
+      +to = chain.Link.spoil(l, more)
+      +next = word.Tab.set(L, links, i, to)
+      Link.kin_trans(
+        Links.at(chain.Chain.bad.go(k, next, (i + 1 : U32)), j),
+        Links.at(next, j),
+        Links.at(links, j),
+        Chain.bad.go_kin(k, next, (i + 1 : U32), j),
+        Links.kin_put(links, i, to, j, Link.spoil_kin(l, more))
+      )
+
+# A block applied: each place is kin to what it was.
+def Chain.apply.put_kin(
+  c: chain.Chain,
+  +place: U32,
+  +h: U32,
+  +l: chain.Link,
+  k: chain.Kept,
+  -n: chain.Near,
+  +j: U32,
+  -x: chain.Link,
+  hc: Chain.kin(c, j, x),
+  same: laws.Laws.kin(l, chain.Chain.link(c, place))
+) -> Chain.kin(chain.Chain.apply.put(c, place, h, l, k, n), j, x):
+  match c k:
+    case chain.Chain{
+      +links, size, index, +line, best, at, ahead, root, book, origin, near,
+      map, end
+    } chain.Kept{kroot, kbook}:
+      hl = hc
+      -L = chain.Link
+      +links1 = word.Tab.set(L, links, place, l)
+      +line1 = word.Tab.set(U32, line, h, place)
+      +more = U32.is_ge(h, chain.KEEP())
+      +links2 = chain.Chain.thin(9n, more, links1, line1, h, chain.KEEP())
+      +old = chain.Link.since(l)
+      +spent = chain.Link.spent(l)
+      +left = (h - old : U32)
+      most = Bool.pick(U32, U32.is_lt(left, 65536), left, 65536)
+      +turns = Nat.add(1n, U32.to_nat(most))
+      -links3 = chain.Chain.hold(turns, links2, line1, spent, place, old)
+      -x3 = Links.at(links3, j)
+      -x2 = Links.at(links2, j)
+      -x1 = Links.at(links1, j)
+      -x0 = Links.at(links, j)
+      a = Links.kin_put(links, place, l, j, same)
+      b = Chain.thin_kin(9n, more, links1, line1, h, chain.KEEP(), j)
+      d = Chain.hold_kin(turns, links2, line1, spent, place, old, j)
+      e = Link.kin_trans(x3, x2, x1, d, b)
+      e = Link.kin_trans(x3, x1, x0, e, a)
+      Link.kin_trans(x3, x0, x, e, hl)
+
+def Chain.apply.end_kin(
+  +c: chain.Chain,
+  +place: U32,
+  +l: chain.Link,
+  +b: block.Block,
+  d: chain.After,
+  +j: U32,
+  -x: chain.Link,
+  hc: Chain.kin(c, j, x),
+  same: laws.Laws.kin(l, chain.Chain.link(c, place))
+) -> Chain.fst_kin(Bool, chain.Chain.apply.end(c, place, l, b, d), j, x):
+  match d:
+    case chain.After{+book, +root, +fees, +spent, +whys}:
+      +mine = chain.Block.mine(b)
+      +high = chain.Link.high(l)
+      +more = word.U64.add(block.Block.reward(high), fees)
+      +to = chain.Entry.gain(state.State.get(root, mine), mine, more)
+      +kept = state.Tree.kept(state.State.set(root, mine, to))
+      +k = {chain.Kept{kept, book} : chain.Kept}
+      +many = Nat.add(1n, List.length(&2, tx.Tx, chain.Block.txns(b)))
+      +each = word.U64.mul(
+        word.U64.from_nat(520n), word.U64.from_nat(nanobend.KEEP_WORK())
+      )
+      +path = word.U64.mul(word.U64.from_nat(many), each)
+      +all = word.U64.add(spent, path)
+      -n = {
+        chain.Near{place, b, List.reverse(&2, String, whys)} : chain.Near
+      }
+      +done = chain.Link.done(l, k, all)
+      -P = {r => Chain.kin(c, j, x) -> Chain.fst_kin(Bool, r, j, x) : (chain.Chain & Bool) -> Type}
+      yes = {held => Chain.apply.put_kin(
+        c,
+        place,
+        word.U64.lo(high),
+        done,
+        k,
+        n,
+        j,
+        x,
+        held,
+        Link.kin_trans(
+          done,
+          l,
+          chain.Chain.link(c, place),
+          Link.done_kin(l, k, all),
+          same
+        )
+      ) : Chain.kin(c, j, x) -> Chain.kin(chain.Chain.apply.put(c, place, word.U64.lo(high), done, k, n), j, x)}
+      -accept = {c => (chain.Chain.apply.put(c, place, word.U64.lo(high), done, k, n), True{})
+                 : chain.Chain -> chain.Chain & Bool}
+      preserve = {Post.install_both(profile.POST_STATE_V1(), c, done, kept, book, accept,
+        P, yes, held => held) : Chain.kin(c, j, x) ->
+          Chain.fst_kin(Bool, chain.Chain.check.post(profile.POST_STATE_V1(), c, done, kept, book, accept), j, x)}
+      preserve(hc)
+
+def Chain.apply.near_kin(
+  c: chain.Chain,
+  -h: U32,
+  -n: chain.Near,
+  -j: U32,
+  -x: chain.Link,
+  hc: Chain.kin(c, j, x)
+) -> Chain.kin(chain.Chain.apply.near(c, h, n), j, x):
+  match c:
+    case chain.Chain{
+      links, size, index, line, best, at, ahead, root, book, origin, near,
+      map, end
+    }:
+      hc
+
+def Chain.apply.go_kin(
+  +c: chain.Chain,
+  +place: U32,
+  +l: chain.Link,
+  +b: block.Block,
+  d: Maybe<&2, chain.After>,
+  +j: U32,
+  -x: chain.Link,
+  hc: Chain.kin(c, j, x),
+  same: laws.Laws.kin(l, chain.Chain.link(c, place))
+) -> Chain.fst_kin(
+  Bool, chain.Chain.apply.go(c, place, l, b, d), j, x
+):
+  match d:
+    case None{}:
+      -n = {chain.Near{place, b, Nil{}} : chain.Near}
+      Chain.apply.near_kin(c, chain.Link.height(l), n, j, x, hc)
+    case Some{d}:
+      Chain.apply.end_kin(c, place, l, b, d, j, x, hc, same)
+
+def Chain.apply_kin(
+  +net: tx.Net,
+  c: chain.Chain,
+  +place: U32,
+  +j: U32,
+  -x: chain.Link,
+  hc: Chain.kin(c, j, x)
+) -> Chain.fst_kin(Bool, chain.Chain.apply(net, c, place), j, x):
+  match c:
+    case chain.Chain{
+      +links, +size, +index, +line, +best, +at, +ahead, +root, +book, +origin,
+      +near, +map, +end
+    }:
+      hl = hc
+      +c0 = {
+        chain.Chain{
+          links, size, index, line, best, at, ahead, root, book, origin, near,
+          map, end
+        } : chain.Chain
+      }
+      +l0 = chain.Chain.link(c0, place)
+      +b = chain.Chain.block(c0, place)
+      +parent = chain.Chain.link(c0, chain.Link.prev(l0))
+      +from = chain.Link.since(parent)
+      +l = chain.Link.hold(l0, from)
+      +spent = chain.Link.spent(parent)
+      -A = chain.After
+      +d = {chain.After{book, root, word.U64.zero(), spent, Nil{}} : A}
+      +txns = chain.Block.txns(b)
+      +high = chain.Link.high(l)
+      Chain.apply.go_kin(
+        c0,
+        place,
+        l,
+        b,
+        chain.Txns.apply(txns, c0, place, 0n, net, high, d),
+        j,
+        x,
+        hl,
+        Link.hold_kin(l0, from)
+      )
+
+def Chain.bad_kin(
+  c: chain.Chain,
+  +place: U32,
+  +j: U32,
+  -x: chain.Link,
+  hc: Chain.kin(c, j, x)
+) -> Chain.kin(chain.Chain.bad(c, place), j, x):
+  match c:
+    case chain.Chain{
+      +links, +size, index, line, best, at, ahead, root, book, origin, near,
+      map, end
+    }:
+      hl = hc
+      -L = chain.Link
+      +was = word.Tab.get(L, chain.Link.none(), links, place)
+      +l = chain.Link.spoil(was, True{})
+      +links1 = word.Tab.set(L, links, place, l)
+      +k = U32.to_nat((size - place - 1 : U32))
+      +next = (place + 1 : U32)
+      -x2 = Links.at(chain.Chain.bad.go(k, links1, next), j)
+      -x1 = Links.at(links1, j)
+      -x0 = Links.at(links, j)
+      a = Links.kin_put(links, place, l, j, Link.spoil_kin(was, True{}))
+      b = Chain.bad.go_kin(k, links1, next, j)
+      e = Link.kin_trans(x2, x1, x0, b, a)
+      Link.kin_trans(x2, x0, x, e, hl)
+
+def Chain.walk.go_kin(
+  p: chain.Chain & Bool,
+  +place: U32,
+  -rest: chain.Chain -> chain.Chain & Bool,
+  +j: U32,
+  -x: chain.Link,
+  hrest:
+    @c: chain.Chain ->
+    Chain.kin(c, j, x) ->
+    Chain.fst_kin(Bool, rest(c), j, x)
+) -> (
+  Chain.fst_kin(Bool, p, j, x) ->
+  Chain.fst_kin(Bool, chain.Chain.walk.go(p, place, rest), j, x)
+):
+  match p:
+    case (c, True{}):
+      h => hrest(c)(h)
+    case (c, False{}):
+      h => Chain.bad_kin(c, place, j, x, h)
+
+def Chain.walk_kin(
+  path: List<&2, U32>,
+  +net: tx.Net,
+  +c: chain.Chain,
+  +j: U32,
+  -x: chain.Link
+) -> (
+  Chain.kin(c, j, x) ->
+  Chain.fst_kin(Bool, chain.Chain.walk(path, net, c), j, x)
+):
+  match path:
+    case Nil{}:
+      h => h
+    case +place <> path:
+      -R = chain.Chain & Bool
+      -rest = {c => chain.Chain.walk(path, net, c) : chain.Chain -> R}
+      h => Chain.walk.go_kin(
+        chain.Chain.apply(net, c, place),
+        place,
+        rest,
+        j,
+        x,
+        c => h => Chain.walk_kin(path, net, c, j, x)(h)
+      )(Chain.apply_kin(net, c, place, j, x, h))
+
+# A stand back: the chain has the links given.
+def Chain.back.end_kin(
+  c: chain.Chain,
+  -links: word.Tab<chain.Link>,
+  -to: U32,
+  kept: chain.Kept,
+  -j: U32,
+  -x: chain.Link,
+  hl: laws.Laws.kin(Links.at(links, j), x)
+) -> Chain.kin(chain.Chain.back.end(c, links, to, kept), j, x):
+  match c kept:
+    case chain.Chain{
+      was, size, index, line, best, at, ahead, old, vm, origin, near, map, end
+    } chain.Kept{root, book}:
+      hl
+
+def Chain.back_kin(
+  c: chain.Chain,
+  +to: U32,
+  +j: U32,
+  -x: chain.Link,
+  hc: Chain.kin(c, j, x)
+) -> Chain.kin(chain.Chain.back(c, to), j, x):
+  match c:
+    case chain.Chain{
+      +links, +size, +index, +line, +best, +at, +ahead, +root, +book, +origin,
+      +near, +map, +end
+    }:
+      hl = hc
+      +c0 = {
+        chain.Chain{
+          links, size, index, line, best, at, ahead, root, book, origin, near,
+          map, end
+        } : chain.Chain
+      }
+      +from = chain.Chain.count(c0, to)
+      +upto = chain.Chain.count(c0, at)
+      +k = U32.to_nat((upto - from : U32))
+      +had = chain.Link.kept(chain.Chain.link(c0, to))
+      +kept = chain.Chain.back.kept(had, origin)
+      +links1 = chain.Chain.back.go(k, links, line, from)
+      -y = Links.at(links, j)
+      Chain.back.end_kin(
+        c0,
+        links1,
+        to,
+        kept,
+        j,
+        x,
+        Link.kin_trans(
+          Links.at(links1, j),
+          y,
+          x,
+          Chain.back.go_kin(k, links, line, from, j),
+          hl
+        )
+      )
+
+def Chain.back.if_kin(
+  moved: Bool,
+  +c: chain.Chain,
+  +to: U32,
+  +j: U32,
+  -x: chain.Link,
+  hc: Chain.kin(c, j, x)
+) -> Chain.kin(
+  word.Bool.if(chain.Chain, moved, u => chain.Chain.back(c, to), u => c),
+  j,
+  x
+):
+  match moved:
+    case True{}:
+      Chain.back_kin(c, to, j, x, hc)
+    case False{}:
+      hc
+
+def Chain.stand.go_kin(
+  +net: tx.Net,
+  +c: chain.Chain,
+  path: List<&2, U32>,
+  +j: U32,
+  -x: chain.Link
+) -> (
+  Chain.kin(c, j, x) ->
+  Chain.fst_kin(Bool, chain.Chain.stand.go(net, c, path), j, x)
+):
+  match path:
+    case +to <> path:
+      -C = chain.Chain
+      +moved = U32.is_ne(to, chain.Chain.at(c)) || chain.Chain.ahead(c)
+      hc => Chain.walk_kin(
+        path,
+        net,
+        word.Bool.if(C, moved, u => chain.Chain.back(c, to), u => c),
+        j,
+        x
+      )(Chain.back.if_kin(moved, c, to, j, x, hc))
+    case Nil{}:
+      h => h
+
+def Chain.stand_kin(
+  +net: tx.Net,
+  +c: chain.Chain,
+  +to: U32,
+  +j: U32,
+  -x: chain.Link
+) -> (
+  Chain.kin(c, j, x) ->
+  Chain.fst_kin(Bool, chain.Chain.stand(net, c, to), j, x)
+):
+  +turns = U32.to_nat(chain.Chain.size(c))
+  h => Chain.stand.go_kin(
+    net, c, chain.Chain.path(turns, c, to, Nil{}), j, x
+  )(h)
+
+def Chain.best_kin(
+  c: chain.Chain,
+  -to: U32,
+  -j: U32,
+  -x: chain.Link,
+  hc: Chain.kin(c, j, x)
+) -> Chain.kin(chain.Chain.best(c, to), j, x):
+  match c:
+    case chain.Chain{
+      links, size, index, line, best, at, ahead, root, book, origin, near,
+      map, end
+    }:
+      hc
+
+def Chain.lead.go_kin(
+  p: chain.Chain & Bool,
+  -rest: chain.Chain -> chain.Chain,
+  -j: U32,
+  -x: chain.Link,
+  hrest:
+    @c: chain.Chain ->
+    Chain.kin(c, j, x) ->
+    Chain.kin(rest(c), j, x)
+) -> (
+  Chain.fst_kin(Bool, p, j, x) ->
+  Chain.kin(chain.Chain.lead.go(p, rest), j, x)
+):
+  match p:
+    case (c, True{}):
+      h => h
+    case (c, False{}):
+      h => hrest(c)(h)
+
+def Chain.lead_kin(
+  turns: Nat,
+  +net: tx.Net,
+  +c: chain.Chain,
+  +j: U32,
+  -x: chain.Link
+) -> (
+  Chain.kin(c, j, x) ->
+  Chain.kin(chain.Chain.lead(turns, net, c), j, x)
+):
+  match turns:
+    case 0n:
+      h => h
+    case 1n+turns:
+      +k = U32.to_nat(chain.Chain.size(c))
+      +best = chain.Chain.most(k, chain.Chain.links(c), 0, chain.NOWHERE())
+      +to = chain.Chain.best(c, best)
+      -C = chain.Chain
+      -rest = {c => chain.Chain.lead(turns, net, c) : C -> C}
+      h => Chain.lead.go_kin(
+        chain.Chain.stand(net, to, best),
+        rest,
+        j,
+        x,
+        c => h => Chain.lead_kin(turns, net, c, j, x)(h)
+      )(
+        Chain.stand_kin(net, to, best, j, x)(
+          Chain.best_kin(c, best, j, x, h)
+        )
+      )
+
+def Chain.add.lead_kin(
+  turns: Nat,
+  +net: tx.Net,
+  p: chain.Chain & Bool,
+  +j: U32,
+  -x: chain.Link
+) -> (
+  Chain.fst_kin(Bool, p, j, x) ->
+  Chain.kin(chain.Chain.add.lead(turns, net, p), j, x)
+):
+  match p:
+    case (+c, True{}):
+      h => h
+    case (+c, False{}):
+      h => Chain.lead_kin(turns, net, c, j, x)(h)
+
+def Chain.add.best_kin(
+  +net: tx.Net,
+  +c: chain.Chain,
+  +place: U32,
+  lead: Bool,
+  file: Bool,
+  +j: U32,
+  -x: chain.Link
+) -> (
+  Chain.kin(c, j, x) ->
+  Chain.kin(chain.Chain.add.best(net, c, place, lead, file), j, x)
+):
+  match lead file:
+    case False{} False{}:
+      h => h
+    case False{} True{}:
+      h => h
+    case True{} False{}:
+      h => Chain.best_kin(c, place, j, x, h)
+    case True{} True{}:
+      +turns = Nat.add(1n, U32.to_nat(chain.Chain.size(c)))
+      +to = chain.Chain.best(c, place)
+      h => Chain.add.lead_kin(
+        turns, net, chain.Chain.stand(net, to, place), j, x
+      )(
+        Chain.stand_kin(net, to, place, j, x)(
+          Chain.best_kin(c, place, j, x, h)
+        )
+      )
+
+
+# When Chain.add takes a block, the link that it pushed is the one that
+# the block's bytes and the chain say (laws.Laws.link): what holds of the
+# chain that takes that link holds of what Chain.add gives, if it says
+# Took.
+def Chain.add.go_made(
+  net: tx.Net,
+  +c: chain.Chain,
+  +data: bytes.Bytes,
+  +b: block.Block,
+  +want: Bool,
+  +now: word.U64,
+  +file: Bool,
+  -P: (chain.Chain & chain.Took) -> Type,
+  yes:
+    @lead: Bool ->
+    P(
+      (
+        chain.Chain.add.push(
+          net,
+          chain.Chain.add.file(
+            chain.Chain.push(c, laws.Laws.link(net, c, data)),
+            net,
+            data,
+            b,
+            file
+          ),
+          lead,
+          file
+        ),
+        chain.Took{}
+      )
+    )
+) -> (
+  {
+    Pair.snd(
+      chain.Chain,
+      chain.Took,
+      chain.Chain.add.go(net, c, data, b, want, now, file)
+    )
+    == chain.Took{}
+    : chain.Took
+  } ->
+  P(chain.Chain.add.go(net, c, data, b, want, now, file))
+):
+  match net:
+    case tx.Net{+start, +level}:
+      +net0 = {tx.Net{start, level} : tx.Net}
+      +head = wire.Block.head(data)
+      +prev = chain.Head.at(head, 0n)
+      +hash = block.Head.hash(head)
+      +free = chain.Hash.zero(prev)
+      +p = Bool.pick(U32, free, chain.NOWHERE(), chain.Chain.find(c, prev))
+      +first = U32.is_eq(p, chain.NOWHERE())
+      +parent = chain.Chain.link(c, p)
+      +one = word.U64.from_u32(1)
+      +next = word.U64.add(chain.Link.high(parent), one)
+      +height = Bool.pick(word.U64, first, word.U64.zero(), next)
+      +after = Bool.pick(word.U64, first, start, chain.Link.time(parent))
+      +d = block.Diff.at(net0, height, after)
+      +have = U32.is_ne(chain.Chain.find(c, hash), chain.NOWHERE())
+      +lone = first && Bool.not(free)
+      +took0 = chain.Took.read(chain.Head.fits(d, head, after, now), file)
+      +took1 = Bool.pick(chain.Took, lone, chain.Lone{}, took0)
+      +took = Bool.pick(chain.Took, have, chain.Have{}, took1)
+      +work = word.U128.add(chain.Link.work(parent), block.Diff.work(d))
+      +bad = chain.Link.bad(parent)
+      +more = chain.Chain.add.more(c, work)
+      +pack = chain.Head.at(head, 80n)
+      +time = block.Head.time(head)
+      +zero = word.U64.zero()
+      +l = {
+        chain.Link{
+          chain.Chain.end(c), time, pack, hash, height, zero, 0, work, p, bad,
+          None{}
+        } : chain.Link
+      }
+      +lead = Bool.not(bad) && more
+      e => Chain.add.end_took(
+        net0,
+        c,
+        l,
+        took,
+        want || more,
+        lead,
+        data,
+        b,
+        file,
+        P,
+        yes(lead)
+      )(e)
+
+def Chain.add.read_made(
+  +net: tx.Net,
+  +c: chain.Chain,
+  +data: bytes.Bytes,
+  +want: Bool,
+  +now: word.U64,
+  +file: Bool,
+  r: Maybe<&2, block.Block>,
+  whole: Bool,
+  -P: (chain.Chain & chain.Took) -> Type,
+  yes:
+    @b: block.Block ->
+    @lead: Bool ->
+    P(
+      (
+        chain.Chain.add.push(
+          net,
+          chain.Chain.add.file(
+            chain.Chain.push(c, laws.Laws.link(net, c, data)),
+            net,
+            data,
+            b,
+            file
+          ),
+          lead,
+          file
+        ),
+        chain.Took{}
+      )
+    )
+) -> (
+  {
+    Pair.snd(
+      chain.Chain,
+      chain.Took,
+      chain.Chain.add.read(net, c, data, want, now, file, r, whole)
+    )
+    == chain.Took{}
+    : chain.Took
+  } ->
+  P(chain.Chain.add.read(net, c, data, want, now, file, r, whole))
+):
+  match r whole:
+    case Some{+b} True{}:
+      e => Chain.add.go_made(net, c, data, b, want, now, file, P, yes(b))(e)
+    case Some{b} False{}:
+      e => Chain.took_only(P, c, chain.Void{}, Unit{}, e)
+    case None{} True{}:
+      e => Chain.took_only(P, c, chain.Void{}, Unit{}, e)
+    case None{} False{}:
+      e => Chain.took_only(P, c, chain.Void{}, Unit{}, e)
+
+
+# The link that Chain.add pushes for a block taken is laws.Laws.link of
+# the net, the chain and the bytes; push sets it at the new place, the
+# old size; add.file writes no link; the best block named, the stand and
+# the lead leave it kin (add.best_kin).
+def laws.add_links(net, c, data, want, now):
+  match c:
+    case chain.Chain{
+      +links, +size, +index, +line, +best, +at, +ahead, +root, +book, +origin,
+      +near, +map, +end
+    }:
+      -C = chain.Chain
+      -T = chain.Took
+      -L = chain.Link
+      +c0 = {
+        chain.Chain{
+          links, size, index, line, best, at, ahead, root, book, origin, near,
+          map, end
+        } : C
+      }
+      +made = laws.Laws.link(net, c0, data)
+      -P = {
+        p => laws.Laws.kin(chain.Chain.link(Pair.fst(C, T, p), size), made)
+        : (C & T) -> Type
+      }
+      +most = Nat.add(wire.Block.minimum(), block.BLOCK_ROOM())
+      +whole = bytes.Bytes.has(wire.Block.minimum(), data)
+      +short = Bool.not(bytes.Bytes.has(1n+most, data))
+      Chain.add.read_made(
+        net,
+        c0,
+        data,
+        want,
+        now,
+        True{},
+        wire.Block.read(data),
+        whole && short,
+        P,
+        +b => +lead =>
+          +c1 = Pair.fst(C, U32, Chain.laid(c0, made, net, data, b))
+          -put = word.Tab.set(L, links, size, made)
+          +after = chain.Chain.add.best(net, c1, size, lead, True{})
+          Chain.kin_link(
+            after,
+            size,
+            made,
+            Chain.add.best_kin(net, c1, size, lead, True{}, size, made)(
+              Link.kin_is(
+                Links.at(put, size),
+                made,
+                Tab.set.same(L, links, size, made, chain.Link.none())
+              )
+            )
+          )
+      )
+
 # A block laid under 2^32 leaves the records under the end
 # -------------------------------------------------------
 #
@@ -81317,6 +82514,9 @@ def Node.fill_files(+n: node.Node, +was: U32) -> Node.files(
 def laws.node_files(n, was, c, book, root):
   (Chain.built_files(c, book, root), Node.fill_files(n, was))
 
+def laws.file_starts(book):
+  {==}
+
 # Every place of a chain that a node's steps made reads its records
 # -----------------------------------------------------------------
 #
@@ -81466,8 +82666,13 @@ def File.reads_new(
   +m: word.Tab<bytes.Bytes>,
   +data: bytes.Bytes,
   +got: block.Block,
+  +keys: bytes.Bytes,
   +f: U32,
   +reads: {wire.Block.read(data) == Some{got} : Maybe<&2, block.Block>},
+  ek: {
+    keys == chain.Txns.keys(chain.Block.txns(got), net, bytes.BNil{})
+    : bytes.Bytes
+  },
   +apart: {
     True{} == U32.is_lt(word.U64.lo(end), File.there(end, data)) : Bool
   },
@@ -81480,7 +82685,7 @@ def File.reads_new(
     bytes.Bytes,
     word.Tab.set(bytes.Bytes, m, word.U64.lo(end), data),
     File.there(end, data),
-    chain.Txns.keys(chain.Block.txns(got), net, bytes.BNil{})
+    keys
   ),
   f
 ):
@@ -81490,7 +82695,7 @@ def File.reads_new(
   +none = {bytes.BNil{} : B}
   +e = word.U64.lo(end)
   +t = File.there(end, data)
-  +keys = chain.Txns.keys(chain.Block.txns(got), net, bytes.BNil{})
+  -opens = chain.Txns.keys(chain.Block.txns(got), net, bytes.BNil{})
   +held = word.Tab.set(B, m, e, data)
   +laid = word.Tab.set(B, held, t, keys)
   -b = Maybe.default(&2, K, wire.Block.read(data), chain.Block.none())
@@ -81524,9 +82729,16 @@ def File.reads_new(
   k = Keys.kept_all(
     chain.Block.txns(got),
     word.Tab.get(B, none, laid, t),
-    keys,
+    opens,
     0n,
-    Tab.set.same(B, held, t, keys, none)
+    Equal.trans(
+      B,
+      word.Tab.get(B, none, laid, t),
+      keys,
+      opens,
+      Tab.set.same(B, held, t, keys, none),
+      ek
+    )
   )
   k = Equal.move(K, Q, got, b, Equal.sym(K, b, got, same), k)
   top = Equal.move(K, T, got, b, Equal.sym(K, b, got, same), past)
@@ -82041,14 +83253,523 @@ def Chain.add_reads(
                 Chain.filed_says(
                   net, after, size, end, laid, end2, hf, he,
                   File.reads_new(
-                    net, end, map, data, got, f, reads, apart, back,
-                    File.keys_past(txns, net, end, n, top)(fit)
+                    net, end, map, data, got, keys, f, reads, {==}, apart,
+                    back, File.keys_past(txns, net, end, n, top)(fit)
                   )
                 )
               )
           ),
         k => n => inv => fits => inv
       )
+
+# The end moved past a record keeps the size, where each place lies and
+# the map; and it is the end and the record's bytes more.
+def Chain.past_sizes(c: chain.Chain, -n: Nat, -s: U32) -> (
+  Chain.sizes(c, s) -> Chain.sizes(chain.Chain.past(c, n), s)
+):
+  match c:
+    case chain.Chain{_, _, _, _, _, _, _, _, _, _, _, _, _}:
+      h => h
+
+def Chain.past_file(
+  c: chain.Chain, -n: Nat, -j: U32, -x: word.U64, -m: word.Tab<bytes.Bytes>
+) -> (
+  Chain.filed(c, j, x, m) -> Chain.filed(chain.Chain.past(c, n), j, x, m)
+):
+  match c:
+    case chain.Chain{_, _, _, _, _, _, _, _, _, _, _, _, _}:
+      h => h
+
+def Chain.past_ends(c: chain.Chain, -n: Nat, -e: word.U64) -> (
+  Chain.ends(c, e) ->
+  Chain.ends(
+    chain.Chain.past(c, n),
+    word.U64.add(e, word.U64.from_nat(Nat.add(8n, n)))
+  )
+):
+  match c:
+    case chain.Chain{_, _, _, _, _, _, _, _, _, _, _, _, end}:
+      -W = word.U64
+      -f = {v => word.U64.add(v, word.U64.from_nat(Nat.add(8n, n))) : W -> W}
+      h => Equal.cong(W, W, f, end, e, h)
+
+# A record laid at the end under 2^32, the end not moved: each place
+# reads what it read (File.reads_laid).
+def Chain.laid_reads(
+  +net: tx.Net,
+  +links: word.Tab<chain.Link>,
+  +size: U32,
+  +map: word.Tab<bytes.Bytes>,
+  +end: word.U64,
+  +data: bytes.Bytes,
+  +keys: bytes.Bytes,
+  +top: U32
+) -> (
+  (
+    @j: U32 ->
+    {True{} == U32.is_lt(j, size) : Bool} ->
+    File.reads(net, Links.lie(links, j), map, word.U64.lo(end))
+  ) ->
+  {
+    Nat.is_le(
+      Nat.add(
+        U32.to_nat(word.U64.lo(end)),
+        Nat.add(
+          8n, Nat.add(bytes.Bytes.size(data), bytes.Bytes.size(keys))
+        )
+      ),
+      U32.to_nat(top)
+    )
+    == True{}
+    : Bool
+  } ->
+  @j: U32 ->
+  {True{} == U32.is_lt(j, size) : Bool} ->
+  File.reads(
+    net,
+    Links.lie(links, j),
+    word.Tab.set(
+      bytes.Bytes,
+      word.Tab.set(bytes.Bytes, map, word.U64.lo(end), data),
+      File.there(end, data),
+      keys
+    ),
+    word.U64.lo(end)
+  )
+):
+  +n = bytes.Bytes.size(data)
+  +k = bytes.Bytes.size(keys)
+  +e = word.U64.lo(end)
+  +t = File.there(end, data)
+  -past = word.U64.from_nat(Nat.add(8n, Nat.add(n, k)))
+  -OA = {True{} == U32.is_lt(e, t) : Bool}
+  -OB = {False{} == U32.is_lt(word.U64.lo(word.U64.add(end, past)), t) : Bool}
+  inv => +fit => +j => lt =>
+    File.reads_laid(
+      net, Links.lie(links, j), map, e, t, e, data, keys,
+      Pair.fst(OA, OB, File.laid_order(end, n, k, top, fit)), U32.lt.self(e),
+      inv(j)(lt)
+    )
+
+# A record not taken: the chain after it is the chain as the take left
+# it, and each place reads what it read there.
+def Chain.unloaded_reads(
+  k: chain.Took, -net: tx.Net, -c: chain.Chain, -size: Nat,
+  -data: bytes.Bytes, -keys: bytes.Bytes
+) -> (
+  Took.at(k) ->
+  (
+    @j: U32 ->
+    {True{} == U32.is_lt(j, chain.Chain.size(c)) : Bool} ->
+    File.reads(
+      net,
+      chain.Link.lies(chain.Chain.link(c, j)),
+      Chain.map(c),
+      word.U64.lo(chain.Chain.end(c))
+    )
+  ) ->
+  laws.Laws.tells(k, net, data, keys) ->
+  @j: U32 ->
+  {
+    True{}
+    == U32.is_lt(
+      j, chain.Chain.size(laws.Laws.loaded((c, k), size))
+    )
+    : Bool
+  } ->
+  File.reads(
+    net,
+    chain.Link.lies(
+      chain.Chain.link(laws.Laws.loaded((c, k), size), j)
+    ),
+    Chain.map(laws.Laws.loaded((c, k), size)),
+    word.U64.lo(
+      chain.Chain.end(laws.Laws.loaded((c, k), size))
+    )
+  )
+):
+  match k:
+    case chain.Took{}:
+      -after = chain.Chain.past(c, size)
+      n => inv => tells => j => lt => Empty.absurd(
+        File.reads(
+          net,
+          chain.Link.lies(chain.Chain.link(after, j)),
+          Chain.map(after),
+          word.U64.lo(chain.Chain.end(after))
+        ),
+        n
+      )
+    case chain.Have{}:
+      n => inv => tells => inv
+    case chain.Lone{}:
+      n => inv => tells => inv
+    case chain.Pass{}:
+      n => inv => tells => inv
+    case chain.Soon{}:
+      n => inv => tells => inv
+    case chain.Void{}:
+      n => inv => tells => inv
+
+# A record of a file: laid at the end under 2^32, then its block given
+# to the chain as the file's own. Not taken: the chain is the laid one,
+# and each place reads what it read (Chain.laid_reads). Taken, its keys
+# the ones that its Txs' signatures open to (the trust): as an add
+# (Chain.add_reads), but the record is laid before the place is pushed,
+# the state does not stand, and the end moves past the record last.
+def Chain.loaded_reads(
+  +net: tx.Net,
+  c: chain.Chain,
+  +data: bytes.Bytes,
+  +keys: bytes.Bytes,
+  +now: word.U64,
+  +top: U32
+) -> (
+  (
+    @j: U32 ->
+    {True{} == U32.is_lt(j, chain.Chain.size(c)) : Bool} ->
+    File.reads(
+      net,
+      chain.Link.lies(chain.Chain.link(c, j)),
+      Chain.map(c),
+      word.U64.lo(chain.Chain.end(c))
+    )
+  ) ->
+  laws.Laws.fit(net, c, laws.Load{data, keys, now}, top) ->
+  laws.Laws.told(net, c, laws.Load{data, keys, now}) ->
+  @j: U32 ->
+  {
+    True{}
+    == U32.is_lt(
+      j, chain.Chain.size(laws.Chain.grow(net, c, laws.Load{data, keys, now}))
+    )
+    : Bool
+  } ->
+  File.reads(
+    net,
+    chain.Link.lies(
+      chain.Chain.link(laws.Chain.grow(net, c, laws.Load{data, keys, now}), j)
+    ),
+    Chain.map(laws.Chain.grow(net, c, laws.Load{data, keys, now})),
+    word.U64.lo(
+      chain.Chain.end(laws.Chain.grow(net, c, laws.Load{data, keys, now}))
+    )
+  )
+):
+  match c:
+    case chain.Chain{
+      +links, +size, +index, +line, +best, +at, +ahead, +root, +book, +origin,
+      +near, +map, +end
+    }:
+      -C = chain.Chain
+      -T = chain.Took
+      -L = chain.Link
+      -W = word.U64
+      -B = bytes.Bytes
+      -K = block.Block
+      -M = Maybe<&2, K>
+      +n = bytes.Bytes.size(data)
+      +k = bytes.Bytes.size(keys)
+      +e = word.U64.lo(end)
+      +t = File.there(end, data)
+      +laid = word.Tab.set(B, word.Tab.set(B, map, e, data), t, keys)
+      +cl = {
+        chain.Chain{
+          links, size, index, line, best, at, ahead, root, book, origin, near,
+          laid, end
+        } : C
+      }
+      -Fit = {
+        Nat.is_le(
+          Nat.add(U32.to_nat(e), Nat.add(8n, Nat.add(n, k))), U32.to_nat(top)
+        )
+        == True{}
+        : Bool
+      }
+      -P = {
+        p =>
+          (
+            @j: U32 ->
+            {True{} == U32.is_lt(j, size) : Bool} ->
+            File.reads(net, Links.lie(links, j), map, e)
+          ) ->
+          Fit ->
+          laws.Laws.tells(Pair.snd(C, T, p), net, data, keys) ->
+          @j: U32 ->
+          {
+            True{}
+            == U32.is_lt(
+              j, chain.Chain.size(laws.Laws.loaded(p, Nat.add(n, k)))
+            )
+            : Bool
+          } ->
+          File.reads(
+            net,
+            chain.Link.lies(
+              chain.Chain.link(laws.Laws.loaded(p, Nat.add(n, k)), j)
+            ),
+            Chain.map(laws.Laws.loaded(p, Nat.add(n, k))),
+            word.U64.lo(chain.Chain.end(laws.Laws.loaded(p, Nat.add(n, k))))
+          )
+        : (C & T) -> Type
+      }
+      +most = Nat.add(wire.Block.minimum(), block.BLOCK_ROOM())
+      +whole = bytes.Bytes.has(wire.Block.minimum(), data)
+      +short = Bool.not(bytes.Bytes.has(1n+most, data))
+      Chain.add.read_gives(
+        net,
+        cl,
+        data,
+        True{},
+        now,
+        False{},
+        wire.Block.read(data),
+        whole && short,
+        P,
+        +got => +reads => +l => +lead => lies => inv => +fit => tells => +j =>
+          lt =>
+          +txns = chain.Block.txns(got)
+          -opens = chain.Txns.keys(txns, net, bytes.BNil{})
+          +past = word.U64.from_nat(Nat.add(8n, Nat.add(n, k)))
+          +end2 = word.U64.add(end, past)
+          +f = word.U64.lo(end2)
+          +put = word.Tab.set(L, links, size, l)
+          +c1 = Pair.fst(C, U32, chain.Chain.push(cl, l))
+          +mid = chain.Chain.add.best(net, c1, size, lead, False{})
+          +after = chain.Chain.past(mid, Nat.add(n, k))
+          -b = Maybe.default(&2, K, wire.Block.read(data), chain.Block.none())
+          -of = {v => Maybe.default(&2, K, v, chain.Block.none()) : M -> K}
+          -E = {
+            z => {
+              keys == chain.Txns.keys(chain.Block.txns(z), net, bytes.BNil{})
+              : B
+            } : K -> Type
+          }
+          +ek = {
+            Equal.move(
+              K,
+              E,
+              b,
+              got,
+              Equal.cong(M, K, of, wire.Block.read(data), Some{got}, reads),
+              tells
+            ) : {keys == opens : B}
+          }
+          -F = {
+            v => {
+              Nat.is_le(
+                Nat.add(
+                  U32.to_nat(e), Nat.add(8n, Nat.add(n, bytes.Bytes.size(v)))
+                ),
+                U32.to_nat(top)
+              )
+              == True{}
+              : Bool
+            } : B -> Type
+          }
+          -G = {
+            v => File.past(
+              txns,
+              t,
+              word.U64.lo(
+                word.U64.add(
+                  end,
+                  word.U64.from_nat(
+                    Nat.add(8n, Nat.add(n, bytes.Bytes.size(v)))
+                  )
+                )
+              )
+            ) : B -> Type
+          }
+          room = File.keys_past(txns, net, end, n, top)(
+            Equal.move(B, F, keys, opens, ek, fit)
+          )
+          room = Equal.move(
+            B, G, opens, keys, Equal.sym(B, keys, opens, ek), room
+          )
+          -OA = {True{} == U32.is_lt(e, t) : Bool}
+          -OB = {False{} == U32.is_lt(f, t) : Bool}
+          +apart = {
+            Pair.fst(OA, OB, File.laid_order(end, n, k, top, fit)) : OA
+          }
+          +back = {
+            Pair.snd(OA, OB, File.laid_order(end, n, k, top, fit)) : OB
+          }
+          +ge = U32.ge.trans(e, t, f, U32.lt.flip(e, t, apart), back)
+          -S = {v => {True{} == U32.is_lt(j, v) : Bool} : U32 -> Type}
+          -R = File.reads(
+            net,
+            chain.Link.lies(chain.Chain.link(after, j)),
+            Chain.map(after),
+            word.U64.lo(chain.Chain.end(after))
+          )
+          hs = Chain.past_sizes(mid, Nat.add(n, k), (size + 1 : U32))(
+            Chain.add.best_sizes(
+              net, c1, size, lead, False{}, (size + 1 : U32)
+            )({==})
+          )
+          lt = Equal.move(
+            U32, S, chain.Chain.size(after), (size + 1 : U32), hs, lt
+          )
+          Either.fold(
+            {True{} == U32.is_lt(j, size) : Bool},
+            {j == size : U32},
+            R,
+            U32.under.last(j, size)(lt),
+            +old =>
+              +x = Links.lie(links, j)
+              hf = Chain.past_file(mid, Nat.add(n, k), j, x, laid)(
+                Chain.add.best_file(
+                  net, c1, size, lead, False{}, j, x, laid
+                )(
+                  (
+                    Links.lie_other(
+                      links, size, l, j, U32.lt.apart(j, size, old)
+                    ),
+                    {==}
+                  )
+                )
+              )
+              he = Chain.past_ends(mid, Nat.add(n, k), end)(
+                Chain.add.best_ends(net, c1, size, lead, False{}, end)({==})
+              )
+              Chain.filed_says(
+                net, after, j, x, laid, end2, hf, he,
+                File.reads_laid(
+                  net, x, map, e, t, f, data, keys, apart, ge, inv(j)(old)
+                )
+              ),
+            same =>
+              -N = {
+                v => File.reads(
+                  net,
+                  chain.Link.lies(chain.Chain.link(after, v)),
+                  Chain.map(after),
+                  word.U64.lo(chain.Chain.end(after))
+                )
+                : U32 -> Type
+              }
+              -lies_of = {v => chain.Link.lies(v) : L -> W}
+              set = Tab.set.same(L, links, size, l, chain.Link.none())
+              set = Equal.cong(
+                L, W, lies_of, word.Tab.get(L, chain.Link.none(), put, size),
+                l, set
+              )
+              set = Equal.trans(
+                W, Links.lie(put, size), lies_of(l), end, set, lies
+              )
+              hf = Chain.past_file(mid, Nat.add(n, k), size, end, laid)(
+                Chain.add.best_file(
+                  net, c1, size, lead, False{}, size, end, laid
+                )((set, {==}))
+              )
+              he = Chain.past_ends(mid, Nat.add(n, k), end)(
+                Chain.add.best_ends(net, c1, size, lead, False{}, end)({==})
+              )
+              Equal.move(
+                U32,
+                N,
+                size,
+                j,
+                Equal.sym(U32, j, size, same),
+                Chain.filed_says(
+                  net, after, size, end, laid, end2, hf, he,
+                  File.reads_new(
+                    net, end, map, data, got, keys, f, reads, ek, apart,
+                    back, room
+                  )
+                )
+              )
+          ),
+        v => na => inv => fit => tells =>
+          Chain.unloaded_reads(v, net, cl, Nat.add(n, k), data, keys)(na)(
+            Chain.laid_reads(net, links, size, map, end, data, keys, top)(inv)(
+              fit
+            )
+          )(tells)
+      )
+
+# The state stood after the best valid block once a file is read: the
+# file, the end, the places and the size are as they were
+# (Chain.lead_file, Chain.lead_ends, Chain.lead_sizes).
+def Chain.led_reads(+net: tx.Net, +c: chain.Chain) -> (
+  (
+    @j: U32 ->
+    {True{} == U32.is_lt(j, chain.Chain.size(c)) : Bool} ->
+    File.reads(
+      net,
+      chain.Link.lies(chain.Chain.link(c, j)),
+      Chain.map(c),
+      word.U64.lo(chain.Chain.end(c))
+    )
+  ) ->
+  @j: U32 ->
+  {
+    True{}
+    == U32.is_lt(
+      j, chain.Chain.size(laws.Chain.grow(net, c, laws.Led{}))
+    )
+    : Bool
+  } ->
+  File.reads(
+    net,
+    chain.Link.lies(
+      chain.Chain.link(laws.Chain.grow(net, c, laws.Led{}), j)
+    ),
+    Chain.map(laws.Chain.grow(net, c, laws.Led{})),
+    word.U64.lo(
+      chain.Chain.end(laws.Chain.grow(net, c, laws.Led{}))
+    )
+  )
+):
+  -C = chain.Chain
+  +turns = Nat.add(1n, U32.to_nat(chain.Chain.size(c)))
+  +after = chain.Chain.lead(turns, net, c)
+  +end = chain.Chain.end(c)
+  +m = Chain.map(c)
+  inv => +j => lt =>
+    +x = chain.Link.lies(chain.Chain.link(c, j))
+    -S = {v => {True{} == U32.is_lt(j, v) : Bool} : U32 -> Type}
+    hf = Chain.lead_file(turns, net, c, j, x, m)(Chain.filed_self(c, j))
+    he = Chain.lead_ends(turns, net, c, end)({==})
+    hs = Chain.lead_sizes(turns, net, c, chain.Chain.size(c))({==})
+    lt = Equal.move(
+      U32, S, chain.Chain.size(after), chain.Chain.size(c), hs, lt
+    )
+    Chain.filed_says(net, after, j, x, m, end, hf, he, inv(j)(lt))
+
+# What a unit's Txs left, kept, or the chain as it was: the chain reads
+# at each place what it read.
+def Chain.landed_reads(
+  +net: tx.Net, c: chain.Chain, land: Result<&2, &2, hash.Hash, exec.Land>
+) -> (
+  (
+    @j: U32 ->
+    {True{} == U32.is_lt(j, chain.Chain.size(c)) : Bool} ->
+    File.reads(
+      net,
+      chain.Link.lies(chain.Chain.link(c, j)),
+      Chain.map(c),
+      word.U64.lo(chain.Chain.end(c))
+    )
+  ) ->
+  @j: U32 ->
+  {
+    True{} == U32.is_lt(j, chain.Chain.size(laws.Laws.built(c, land)))
+    : Bool
+  } ->
+  File.reads(
+    net,
+    chain.Link.lies(chain.Chain.link(laws.Laws.built(c, land), j)),
+    Chain.map(laws.Laws.built(c, land)),
+    word.U64.lo(chain.Chain.end(laws.Laws.built(c, land)))
+  )
+):
+  match land:
+    case Fail{name}:
+      inv => inv
+    case Done{exec.Land{book, root, why, left}}:
+      inv => Chain.built_reads(net, c, book, root)(inv)
 
 # One step of a node's chain keeps what every place reads.
 def Chain.grow_reads(
@@ -82065,6 +83786,7 @@ def Chain.grow_reads(
     )
   ) ->
   laws.Laws.fit(net, c, g, top) ->
+  laws.Laws.told(net, c, g) ->
   @j: U32 ->
   {
     True{} == U32.is_lt(j, chain.Chain.size(laws.Chain.grow(net, c, g)))
@@ -82079,11 +83801,22 @@ def Chain.grow_reads(
 ):
   match g:
     case laws.Add{+data, +want, +now}:
-      inv => fit => Chain.add_reads(net, c, data, want, now, top)(inv)(fit)
-    case laws.Build{book, root}:
-      inv => fit => Chain.built_reads(net, c, book, root)(inv)
+      inv => fit => told =>
+        Chain.add_reads(net, c, data, want, now, top)(inv)(fit)
+    case laws.Build{txs}:
+      -L = exec.Land
+      first = {
+        exec.Land{chain.Chain.book(c), chain.Chain.state(c), "", 0n} : L
+      }
+      inv => fit => told => Chain.landed_reads(
+        net, c, node.Bid.land(txs, net, laws.Laws.high(c), first)
+      )(inv)
     case laws.Stood{+to}:
-      inv => fit => Chain.stood_reads(net, c, to)(inv)
+      inv => fit => told => Chain.stood_reads(net, c, to)(inv)
+    case laws.Load{+data, +keys, +now}:
+      Chain.loaded_reads(net, c, data, keys, now, top)
+    case laws.Led{}:
+      inv => fit => told => Chain.led_reads(net, c)(inv)
 
 # Every place under the size of a chain that the steps made, each block
 # taken laid under 2^32, reads its two records: by the steps, from the
@@ -82092,6 +83825,7 @@ def Chain.grown_reads(
   +net: tx.Net, +book: vm.Vm, steps: List<&2, laws.Grow>, +top: U32
 ) -> (
   laws.Laws.under(net, book, steps, top) ->
+  laws.Laws.trusted(net, book, steps) ->
   @j: U32 ->
   {
     True{}
@@ -82119,14 +83853,18 @@ def Chain.grown_reads(
         )
         : U32 -> Type
       }
-      u => j => lt => Empty.absurd(G(j), U32.lt.none(j, lt))
+      u => v => j => lt => Empty.absurd(G(j), U32.lt.none(j, lt))
     case g <> +steps:
       +c = laws.Chain.grown(net, book, steps)
       -A = laws.Laws.fit(net, c, g, top)
       -B = laws.Laws.under(net, book, steps, top)
-      +u => Chain.grow_reads(net, c, g, top)(
-        Chain.grown_reads(net, book, steps, top)(Both.snd(A, B, u))
-      )(Both.fst(A, B, u))
+      -D = laws.Laws.told(net, c, g)
+      -E = laws.Laws.trusted(net, book, steps)
+      +u => +v => Chain.grow_reads(net, c, g, top)(
+        Chain.grown_reads(net, book, steps, top)(Both.snd(A, B, u))(
+          Both.snd(D, E, v)
+        )
+      )(Both.fst(A, B, u))(Both.fst(D, E, v))
 
 # A place that reads its two records is applied with the keys that its
 # Txs' signatures open to (apply_signed).
@@ -82207,10 +83945,10 @@ def Chain.reads_signed(
 
 def laws.made_signed(net, book, steps, most, place):
   +c = laws.Chain.grown(net, book, steps)
-  under => has =>
+  under => trusted => has =>
     Chain.reads_signed(
       net, c, place,
-      Chain.grown_reads(net, book, steps, most)(under)(place)(has)
+      Chain.grown_reads(net, book, steps, most)(under)(trusted)(place)(has)
     )
 
 # Every place of a chain that a node's steps made refuses a stranger
@@ -82341,11 +84079,11 @@ def laws.made_refuses(
   body, link, name, rest, book1, root1, sum, spent, whys
 ):
   +c = laws.Chain.grown(net, book, steps)
-  under => has =>
+  under => trusted => has =>
     Chain.reads_refuses(
       net, c, place, before, from, next, fees, work, room, salt, body, link,
       name, rest, book1, root1, sum, spent, whys,
-      Chain.grown_reads(net, book, steps, most)(under)(place)(has)
+      Chain.grown_reads(net, book, steps, most)(under)(trusted)(place)(has)
     )
 
 # A node's chain stays one that steps made
@@ -82358,23 +84096,31 @@ def Chain.Grown(c: chain.Chain, +net: tx.Net, +book: vm.Vm) -> Data:
   -S: Data = List<&2, laws.Grow>
   +Sigma<S, steps => {c == laws.Chain.grown(net, book, steps) : C}>
 
-# One step more: a Chain.built of such a chain is such a chain.
-def Chain.built_grown(
+# One step more: such a chain given what a unit's Txs left on it (a
+# Build) is such a chain.
+def Chain.landed_grown(
   -c: chain.Chain,
   -net: tx.Net,
-  +b: vm.Vm,
-  +r: state.Tree,
+  +txs: List<&2, node.Pend>,
   -book: vm.Vm,
   was: Chain.Grown(c, net, book)
-) -> Chain.Grown(chain.Chain.built(c, b, r), net, book):
+) -> Chain.Grown(laws.Chain.grow(net, c, laws.Build{txs}), net, book):
   match was:
     case (+steps, e):
       -C = chain.Chain
       -made = laws.Chain.grown(net, book, steps)
-      (
-        laws.Build{b, r} <> steps,
-        Equal.cong(C, C, x => chain.Chain.built(x, b, r), c, made, e)
-      )
+      -f = {x => laws.Chain.grow(net, x, laws.Build{txs}) : C -> C}
+      (laws.Build{txs} <> steps, Equal.cong(C, C, f, c, made, e))
+
+# What a unit's Txs leave on the state that a node's chain stands on, at
+# the height of the block that the node builds (Node.pack.put's lines).
+def Node.lands(+n: node.Node, txs: List<&2, node.Pend>) ->
+  Result<&2, &2, hash.Hash, exec.Land>:
+  +c = node.Node.get.chain(n)
+  first = {
+    exec.Land{chain.Chain.book(c), chain.Chain.state(c), "", 0n} : exec.Land
+  }
+  node.Bid.land(txs, node.Node.get.home(n), node.Node.height(n), first)
 
 # A node given a chain that the steps made holds one.
 def Node.chain_grown(
@@ -82435,24 +84181,46 @@ def Node.why_grown(
     case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
       was => was
 
-# A unit that landed: the state and the book that it left are kept by
-# Chain.built, one step more.
+# A unit that landed: the state and the book kept by Chain.built are
+# what its Txs left on the state that the chain stood on: a Build, one
+# step more.
 def Node.landed_grown(
   n: node.Node,
   -from: hash.Hash,
   -last: hash.Hash,
-  +b: vm.Vm,
-  +r: state.Tree,
-  -txs: List<&2, node.Pend>,
+  -b: vm.Vm,
+  -r: state.Tree,
+  +txs: List<&2, node.Pend>,
   -why: String,
+  -left: Nat,
   -book: vm.Vm
 ) -> (
+  {
+    Node.lands(n, txs) == Done{exec.Land{b, r, why, left}}
+    : Result<&2, &2, hash.Hash, exec.Land>
+  } ->
   laws.Laws.made(n, book) ->
   laws.Laws.made(Node.landed(n, from, last, b, r, txs, why), book)
 ):
   match n:
-    case node.Node{c, _, _, _, _, _, _, _, _, home, _, _}:
-      was => Chain.built_grown(c, home, b, r, book, was)
+    case node.Node{
+      c, net, pool, held, next, mine, draft, job, said, home, now, todo
+    }:
+      -R = Result<&2, &2, hash.Hash, exec.Land>
+      -G = {x => Chain.Grown(laws.Laws.built(c, x), home, book) : R -> Type}
+      -n = {
+        node.Node{
+          c, net, pool, held, next, mine, draft, job, said, home, now, todo
+        } : node.Node
+      }
+      el => was => Equal.move(
+        R,
+        G,
+        Node.lands(n, txs),
+        Done{exec.Land{b, r, why, left}},
+        el,
+        Chain.landed_grown(c, home, txs, book, was)
+      )
 
 def Node.took_grown(
   +n: node.Node,
@@ -82468,6 +84236,7 @@ def Node.took_grown(
     laws.Laws.made(m, book) ->
     laws.Laws.made(rest(m)(l), book)
 ) -> (
+  {Node.lands(n, txs) == land : Result<&2, &2, hash.Hash, exec.Land>} ->
   laws.Laws.made(n, book) ->
   laws.Laws.made(node.Node.pack.took(n, u, lost, rest, txs, land), book)
 ):
@@ -82476,14 +84245,14 @@ def Node.took_grown(
       +bit = Bool.pick(U32, many, 1, 2)
       +pool = node.Pool.late(node.Node.get.pool(n), name, bit)
       more = word.U128.add(lost, node.Pool.share(work, room))
-      was => h(node.Node.set.pool(n, pool))(
+      el => was => h(node.Node.set.pool(n, pool))(
         Bool.pick(word.U128, many, more, lost)
       )(Node.pool_grown(n, pool, book)(was))
     case node.Bid{+from, +last, _, _, _, _, _, _} Done{
-      exec.Land{+b, +r, y, _}
+      exec.Land{+b, +r, y, l}
     }:
-      was => h(Node.landed(n, from, last, b, r, txs, y))(lost)(
-        Node.landed_grown(n, from, last, b, r, txs, y, book)(was)
+      el => was => h(Node.landed(n, from, last, b, r, txs, y))(lost)(
+        Node.landed_grown(n, from, last, b, r, txs, y, l, book)(el)(was)
       )
 
 def Node.best_grown(
@@ -82513,7 +84282,7 @@ def Node.best_grown(
         exec.Land{chain.Chain.book(c), chain.Chain.state(c), "", 0n} : exec.Land
       }
       land = node.Bid.land(txs, home, high, first)
-      was => Node.took_grown(n, u, lost, rest, txs, land, book, h)(was)
+      was => Node.took_grown(n, u, lost, rest, txs, land, book, h)({==})(was)
 
 # The pool's build (Node.pack.go), with all the units that it takes.
 def Node.pack_grown(
@@ -83022,6 +84791,179 @@ def laws.node_grows(n, book, data, was):
   +made => (
     Node.add_grown(n, data, book)(made),
     (Node.pack_grows(n, book)(made), Node.fill_grown(n, was, book, made))
+  )
+
+# What a node hands its writer (node_hands)
+# ----------------------------------------
+#
+# The node m holds the chain c, and the newest act that it left is a.
+def Node.leaves(-m: node.Node, -c: chain.Chain, -a: node.Act) -> Type:
+  {c == node.Node.get.chain(m) : chain.Chain} &
+  {laws.Laws.newest(node.Node.get.todo(m)) == Some{a} : Maybe<&2, node.Act>}
+
+def Node.act_go_leaves(m: node.Node, -a: node.Act, t: node.Todo) ->
+  Node.leaves(node.Node.act.go(m, a, t), node.Node.get.chain(m), a):
+  match m t:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _} node.Todo{acts, dead}:
+      ({==}, {==})
+
+# The messages drained change no chain.
+def Node.drain_go_chain(n: node.Node, r: net.Net & List<&2, net.Sent>) -> {
+  node.Node.get.chain(node.Node.drain.go(n, r)) == node.Node.get.chain(n)
+  : chain.Chain
+}:
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, node.Todo{_, _}}:
+      match r:
+        case (nets, sent):
+          {==}
+
+# Node.act: the act given is the newest left, and the chain is the node's.
+def Node.act_leaves(+n: node.Node, -a: node.Act) ->
+  Node.leaves(node.Node.act(n, a), node.Node.get.chain(n), a):
+  +m = node.Node.drain(n)
+  -C = chain.Chain
+  -after = node.Node.act.go(m, a, node.Node.get.todo(m))
+  -P = {x => Node.leaves(after, x, a) : C -> Type}
+  Equal.move(
+    C,
+    P,
+    node.Node.get.chain(m),
+    node.Node.get.chain(n),
+    Node.drain_go_chain(n, net.Net.flush(node.Node.get.net(n))),
+    Node.act_go_leaves(m, a, node.Node.get.todo(m))
+  )
+
+# What Node.add gave hands the writer the newest block's keys: if it
+# says Took, the newest act left is the Keep of the bytes given and of
+# the keys record of the chain's newest block.
+def Node.handed(-data: bytes.Bytes, -r: node.Node & chain.Took) -> Type:
+  -n = Pair.fst(node.Node, chain.Took, r)
+  -said = Pair.snd(node.Node, chain.Took, r)
+  -c = node.Node.get.chain(n)
+  -last = (chain.Chain.size(c) - 1 : U32)
+  -keep = {node.Keep{data, chain.Chain.keys(c, last)} : node.Act}
+  -left = laws.Laws.newest(node.Node.get.todo(n))
+  ({said == chain.Took{} : chain.Took} ->
+    {left == Some{keep} : Maybe<&2, node.Act>})
+
+# No block taken: nothing is said.
+def Node.handed_none(
+  -data: bytes.Bytes, -n: node.Node, -k: chain.Took, u: Took.at(k)
+) -> Node.handed(data, (n, k)):
+  -c = node.Node.get.chain(n)
+  -last = (chain.Chain.size(c) - 1 : U32)
+  -keep = {node.Keep{data, chain.Chain.keys(c, last)} : node.Act}
+  -left = laws.Laws.newest(node.Node.get.todo(n))
+  e => Empty.absurd(
+    {left == Some{keep} : Maybe<&2, node.Act>}, Took.clash(k, u, e)
+  )
+
+def Node.chain_set(n: node.Node, -c: chain.Chain) -> {
+  node.Node.get.chain(node.Node.set.chain(n, c)) == c : chain.Chain
+}:
+  match n:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _}:
+      {==}
+
+# The Keep of a block's bytes and of the keys record of the newest block
+# of c, left the newest by a node that holds c: of the node's own chain.
+def Node.kept_hands(
+  -m: node.Node,
+  -c: chain.Chain,
+  -data: bytes.Bytes,
+  h: Node.leaves(
+    m,
+    c,
+    node.Keep{data, chain.Chain.keys(c, (chain.Chain.size(c) - 1 : U32))}
+  )
+) -> Node.handed(data, (m, chain.Took{})):
+  (held, newest) = h
+  -C = chain.Chain
+  -left = laws.Laws.newest(node.Node.get.todo(m))
+  -P = {
+    x =>
+      -end = (chain.Chain.size(x) - 1 : U32)
+      -keep = {node.Keep{data, chain.Chain.keys(x, end)} : node.Act}
+      {left == Some{keep} : Maybe<&2, node.Act>}
+    : C -> Type
+  }
+  took => Equal.move(C, P, c, node.Node.get.chain(m), held, newest)
+
+def Node.add_took_hands(
+  +n: node.Node, -data: bytes.Bytes, r: chain.Chain & chain.Took
+) -> Node.handed(data, node.Node.add.took(n, data, r)):
+  match r:
+    case (c, chain.Took{}):
+      +m = node.Node.set.chain(n, c)
+      -C = chain.Chain
+      -last = (chain.Chain.size(c) - 1 : U32)
+      -keep = {node.Keep{data, chain.Chain.keys(c, last)} : node.Act}
+      -after = node.Node.act(m, keep)
+      -P = {x => Node.leaves(after, x, keep) : C -> Type}
+      -held = node.Node.get.chain(m)
+      Node.kept_hands(
+        after,
+        c,
+        data,
+        Equal.move(
+          C, P, held, c, Node.chain_set(n, c), Node.act_leaves(m, keep)
+        )
+      )
+    case (c, chain.Have{}):
+      Node.handed_none(data, node.Node.set.chain(n, c), chain.Have{}, Unit{})
+    case (c, chain.Lone{}):
+      Node.handed_none(data, node.Node.set.chain(n, c), chain.Lone{}, Unit{})
+    case (c, chain.Pass{}):
+      Node.handed_none(data, node.Node.set.chain(n, c), chain.Pass{}, Unit{})
+    case (c, chain.Soon{}):
+      Node.handed_none(data, node.Node.set.chain(n, c), chain.Soon{}, Unit{})
+    case (c, chain.Void{}):
+      Node.handed_none(data, node.Node.set.chain(n, c), chain.Void{}, Unit{})
+
+def Node.add_want_hands(+data: bytes.Bytes, r: node.Node & Bool) ->
+  Node.handed(data, node.Node.add.want(data, r)):
+  match r:
+    case (n, False{}):
+      Node.handed_none(data, n, chain.Pass{}, Unit{})
+    case (+n, True{}):
+      +home = node.Node.get.home(n)
+      +c = node.Node.get.chain(n)
+      Node.add_took_hands(
+        n, data, chain.Chain.add(home, c, data, True{}, node.Node.clock(n))
+      )
+
+# A block not taken (Pass) is given again, wanted, if a peer wants it.
+def Node.add_go_hands(+data: bytes.Bytes, r: node.Node & chain.Took) -> (
+  Node.handed(data, r) ->
+  Node.handed(data, node.Node.add.go(data, r))
+):
+  match r:
+    case (+n, chain.Pass{}):
+      +hash = block.Head.hash(wire.Block.head(data))
+      was => Node.add_want_hands(data, node.Node.wants(n, hash))
+    case (n, chain.Took{}):
+      was => was
+    case (n, chain.Have{}):
+      was => was
+    case (n, chain.Lone{}):
+      was => was
+    case (n, chain.Soon{}):
+      was => was
+    case (n, chain.Void{}):
+      was => was
+
+def laws.node_hands(n, data):
+  +home = node.Node.get.home(n)
+  +c = node.Node.get.chain(n)
+  +now = node.Node.clock(n)
+  Node.add_go_hands(
+    data,
+    node.Node.add.took(n, data, chain.Chain.add(home, c, data, False{}, now))
+  )(
+    Node.add_took_hands(
+      n, data, chain.Chain.add(home, c, data, False{}, now)
+    )
   )
 
 # The home of a node, kept by the same functions
@@ -86062,6 +88004,7 @@ def Node.signed(
     : chain.Chain
   } ->
   laws.Laws.under(node.Node.get.home(n), book, steps, most) ->
+  laws.Laws.trusted(node.Node.get.home(n), book, steps) ->
   {
     True{} == U32.is_lt(place, chain.Chain.size(node.Node.get.chain(n)))
     : Bool
@@ -86078,9 +88021,9 @@ def Node.signed(
       Chain.applied(net, x, place)
     : C -> Type
   }
-  made => under =>
+  made => under => trusted =>
     %Equal.sym(C, c, old, made) : M(_)
-    laws.made_signed(net, book, steps, most, place)(under)
+    laws.made_signed(net, book, steps, most, place)(under)(trusted)
 
 # The chain that a node holds after its pool's build (Node.pack), the
 # node given a chain whose marks are right: its marks are right.
@@ -86798,6 +88741,70 @@ def laws.load_steps(
     ({==}, ({==}, ({==}, {==}
   ))))))))))))))))))
 
+# A turn of the loop, and a packet asked, are the law's own. By the two
+# shapes of the turns left: the kernel runs the turn after it only on a
+# shape (as Load.next_is).
+def Run.loop_is(
+  turns: Nat, -zero: word.U64, -path: String, -depth: Nat, -sock: Socket,
+  -web: kindelia.Node.Web(), -n: node.Node, -nonc: word.U64, -last: word.U64
+) -> {
+  kindelia.Node.run.loop(
+    1n+turns, zero, path, depth, sock, web, n, nonc, last
+  )
+  == laws.Laws.run.loop(turns, zero, path, depth, sock, web, n, nonc, last)
+  : IO(Unit)
+}:
+  match turns:
+    case 0n:
+      {==}
+    case 1n+left:
+      {==}
+
+def Run.pump_is(left: Nat, -sock: Socket, -n: node.Node, -ms: U32) -> {
+  kindelia.Node.run.pump(1n+left, sock, n, ms)
+  == laws.Laws.run.pump(left, sock, n, ms) : IO(Socket & node.Node)
+}:
+  match left:
+    case 0n:
+      {==}
+    case 1n+less:
+      {==}
+
+# run_steps: each arm of the start and of the loop, run, is the law's own.
+def laws.run_steps(
+  n, a, zero, path, depth, nonc, last, now, secs, turns, left, ms, port, home,
+  c, nets, from, kind, data, found, text, peers, acts, dead, p, why, sock, door,
+  conns, web, rest, more
+):
+  ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==},
+    (Run.loop_is(turns, zero, path, depth, sock, web, n, nonc, last), ({==},
+    ({==}, ({==}, ({==}, ({==}, (Run.pump_is(left, sock, n, ms), ({==}, ({==},
+    ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, ({==}, {==}
+  )))))))))))))))))))))))))))))
+
+# What the file's reading hands on after a record whole, and what it
+# stands on once read (load_steps: `whole_`, `took`, `ends`, `laid`), are
+# the chain after a Load and after the lead (Chain.grow): by running.
+def Load.grows(
+  -home: tx.Net, -now: word.U64, -c: chain.Chain, -whole: Nat,
+  -data: bytes.Bytes, -keys: bytes.Bytes
+) -> (
+  {
+    laws.Laws.loaded(
+      chain.Chain.take(
+        home, chain.Chain.lay(c, data, keys), data, True{}, now, False{}
+      ),
+      Nat.add(bytes.Bytes.size(data), bytes.Bytes.size(keys))
+    )
+    == laws.Chain.grow(home, c, laws.Load{data, keys, now}) : chain.Chain
+  } &
+  {
+    Pair.fst(chain.Chain, Nat, chain.Chain.load.lead(home, (c, whole)))
+    == laws.Chain.grow(home, c, laws.Led{}) : chain.Chain
+  }
+):
+  ({==}, {==})
+
 # walk_grows: a head put on a walk. With the peer opened, each of the five
 # is read off the peer that the put builds.
 def laws.walk_grows(p, hash, time, more):
@@ -86806,3 +88813,852 @@ def laws.walk_grows(p, hash, time, more):
       a, b, c, d, e, f, _, g, h, i, j, k, l, m, n, o, q, r, s, t, v
     }:
       ({==}, ({==}, ({==}, ({==}, {==}))))
+
+# answers_stay: a request answered leaves a node that stays (Node.stays:
+# the home and Laws.made together). POST /tx alone gives the node
+# anything: the reason said (the move Said) or a Tx given (Stays.tx); the
+# other routes' answer is paired with the node as it was. The requests of
+# a turn: by the list, each answer's node handed to the rest.
+def Stays.post_end(
+  +data: bytes.Bytes, r: node.Node & Bool, -book: vm.Vm, -nh: tx.Net
+) -> (
+  Node.stays(Pair.fst(node.Node, Bool, r), book, nh) ->
+  Node.stays(
+    Pair.fst(
+      node.Node, String, http.Http.answer.post(http.Http.post.end(data, r))
+    ),
+    book,
+    nh
+  )
+):
+  match r:
+    case (n, ok):
+      s => s
+
+def Stays.post_go(
+  +n: node.Node, data: Maybe<&2, bytes.Bytes>, -book: vm.Vm, -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(
+    Pair.fst(
+      node.Node, String, http.Http.answer.post(http.Http.post.go(n, data))
+    ),
+    book,
+    nh
+  )
+):
+  match data:
+    case None{}:
+      s => Stays.moved(n, book, laws.Said{"not hex"}, nh)(s)
+    case Some{+data}:
+      s =>
+        Stays.post_end(data, node.Node.tx(n, data, None{}), book, nh)(
+          Stays.tx(n, data, None{}, book, nh)(s)
+        )
+
+def Stays.answer_pick(
+  +n: node.Node, +text: String, post: Bool, -book: vm.Vm, -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(
+    Pair.fst(node.Node, String, http.Http.answer.pick(n, text, post)), book, nh
+  )
+):
+  match post:
+    case True{}:
+      +hex = nanobend.String.cut(http.Http.answer.body(text, "\r\n\r\n"))
+      s => Stays.post_go(n, bytes.Hex.read(hex), book, nh)(s)
+    case False{}:
+      s => s
+
+def Stays.answer(+n: node.Node, +text: String, -book: vm.Vm, -nh: tx.Net) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(Pair.fst(node.Node, String, http.Http.answer(n, text)), book, nh)
+):
+  Stays.answer_pick(n, text, String.starts_with(text, "POST /tx "), book, nh)
+
+def Stays.answers_made(
+  made: node.Node & String,
+  -rest: node.Node -> List<&2, U32> -> node.Node & List<&1, http.Conn>,
+  -book: vm.Vm,
+  -nh: tx.Net,
+  h: @k: node.Node -> @o: List<&2, U32> -> Node.stays(k, book, nh) ->
+    Node.stays(
+      Pair.fst(node.Node, List<&1, http.Conn>, rest(k, o)), book, nh
+    )
+) -> (
+  Node.stays(Pair.fst(node.Node, String, made), book, nh) ->
+  Node.stays(
+    Pair.fst(
+      node.Node, List<&1, http.Conn>, http.Http.answers.made(made, rest)
+    ),
+    book,
+    nh
+  )
+):
+  match made:
+    case (k, out):
+      s => h(k, bytes.Bytes.list(bytes.Bytes.print(bytes.BNil{}, out)), s)
+
+def Stays.answers(
+  gots: List<&1, http.Got>,
+  +n: node.Node,
+  -done: List<&1, http.Conn>,
+  -book: vm.Vm,
+  -nh: tx.Net
+) -> (
+  Node.stays(n, book, nh) ->
+  Node.stays(
+    Pair.fst(
+      node.Node, List<&1, http.Conn>, http.Http.answers(gots, n, done)
+    ),
+    book,
+    nh
+  )
+):
+  match gots:
+    case Nil{}:
+      s => s
+    case http.Kept{c} <> gots:
+      s => Stays.answers(gots, n, c <> done, book, nh)(s)
+    case http.Asked{sock, since, +text} <> gots:
+      s =>
+        Stays.answers_made(
+          http.Http.answer(n, text),
+          k => out =>
+            http.Http.answers(
+              gots, k, http.Conn{sock, since, text, out} <> done
+            ),
+          book,
+          nh,
+          k => o => sk =>
+            Stays.answers(
+              gots, k, http.Conn{sock, since, text, o} <> done, book, nh
+            )(sk)
+        )(Stays.answer(n, text, book, nh)(s))
+
+def laws.answers_stay(n, book, text, gots):
+  +nh = node.Node.get.home(n)
+  -N = node.Node
+  -L = List<&1, http.Conn>
+  -one = Pair.fst(N, String, http.Http.answer(n, text))
+  -all = Pair.fst(N, L, http.Http.answers(gots, n, Nil{}))
+  made =>
+    +s = Stays.of(n, book, nh, {==}, made)
+    +a = Stays.answer(n, text, book, nh)(s)
+    +b = Stays.answers(gots, n, Nil{}, book, nh)(s)
+    (
+      (Stays.made(one, book, nh, a), Stays.home(one, book, nh, a)),
+      (Stays.made(all, book, nh, b), Stays.home(all, book, nh, b))
+    )
+
+# stand_drops: the path of a stand reads the links alone, so the two
+# chains have one path (Stand.path_same); a path has a first place
+# (Stand.path_heads); the chain built is ahead, so the stand goes back
+# to that place (Stand.or_true), and Chain.back writes over what the
+# build left: from there the two stands are one walk.
+def Stand.or_true(x: Bool) -> {(x || True{}) == True{} : Bool}:
+  match x:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Stand.if_same(
+  x: Bool,
+  -A: Type,
+  -a: Unit -> A,
+  -b: Unit -> A,
+  -d: Unit -> A,
+  e: {b(Unit{}) == d(Unit{}) : A}
+) -> {word.Bool.if(A, x, a, b) == word.Bool.if(A, x, a, d) : A}:
+  match x:
+    case True{}:
+      {==}
+    case False{}:
+      e
+
+def Stand.path_same(
+  turns: Nat,
+  +c: chain.Chain,
+  +to: U32,
+  +path: List<&2, U32>,
+  -b1: vm.Vm,
+  -r1: state.Tree,
+  -b2: vm.Vm,
+  -r2: state.Tree
+) -> {
+  chain.Chain.path(turns, chain.Chain.built(c, b1, r1), to, path)
+  == chain.Chain.path(turns, chain.Chain.built(c, b2, r2), to, path)
+  : List<&2, U32>
+}:
+  match turns c:
+    case 0n c:
+      {==}
+    case 1n+turns chain.Chain{
+      links, size, index, line, best, at, ahead, root, book, origin, near,
+      map, end
+    }:
+      -L = List<&2, U32>
+      +c = {
+        chain.Chain{
+          links, size, index, line, best, at, ahead, root, book, origin, near,
+          map, end
+        } : chain.Chain
+      }
+      +l = chain.Chain.link(c, to)
+      kept = Maybe.is_some(&2, chain.Kept, chain.Link.kept(l))
+      Stand.if_same(
+        U32.is_eq(to, chain.NOWHERE()) || kept,
+        L,
+        u => to <> path,
+        u =>
+          chain.Chain.path(
+            turns, chain.Chain.built(c, b1, r1), chain.Link.prev(l), to <> path
+          ),
+        u =>
+          chain.Chain.path(
+            turns, chain.Chain.built(c, b2, r2), chain.Link.prev(l), to <> path
+          ),
+        Stand.path_same(
+          turns, c, chain.Link.prev(l), to <> path, b1, r1, b2, r2
+        )
+      )
+
+def Stand.Heads(p: List<&2, U32>) -> Data:
+  -L: Data = List<&2, U32>
+  +Sigma<U32, h => +Sigma<L, t => {p == h <> t : L}>>
+
+def Stand.heads_if(
+  x: Bool,
+  +to: U32,
+  +path: List<&2, U32>,
+  -b: Unit -> List<&2, U32>,
+  r: Stand.Heads(b(Unit{}))
+) -> Stand.Heads(word.Bool.if(List<&2, U32>, x, u => to <> path, b)):
+  match x:
+    case True{}:
+      (to, (path, {==}))
+    case False{}:
+      r
+
+def Stand.path_heads(
+  turns: Nat, +c: chain.Chain, +to: U32, +path: List<&2, U32>
+) -> Stand.Heads(chain.Chain.path(turns, c, to, path)):
+  match turns:
+    case 0n:
+      (to, (path, {==}))
+    case 1n+turns:
+      +l = chain.Chain.link(c, to)
+      kept = Maybe.is_some(&2, chain.Kept, chain.Link.kept(l))
+      Stand.heads_if(
+        U32.is_eq(to, chain.NOWHERE()) || kept,
+        to,
+        path,
+        u => chain.Chain.path(turns, c, chain.Link.prev(l), to <> path),
+        Stand.path_heads(turns, c, chain.Link.prev(l), to <> path)
+      )
+
+# Chain.back's last step writes the state kept over what the chain held.
+def Stand.end_same(
+  kept: chain.Kept,
+  -links: word.Tab<chain.Link>,
+  -size: U32,
+  -index: chain.Index,
+  -line: word.Tab<U32>,
+  -best: U32,
+  -at: U32,
+  -origin: vm.Vm,
+  -near: word.Tab<chain.Near>,
+  -map: word.Tab<bytes.Bytes>,
+  -end: word.U64,
+  -b1: vm.Vm,
+  -r1: state.Tree,
+  -b2: vm.Vm,
+  -r2: state.Tree,
+  -go: word.Tab<chain.Link>,
+  -h: U32
+) -> {
+  chain.Chain.back.end(
+    chain.Chain{
+      links, size, index, line, best, at, True{}, r1, b1, origin, near, map,
+      end
+    },
+    go, h, kept
+  )
+  == chain.Chain.back.end(
+    chain.Chain{
+      links, size, index, line, best, at, True{}, r2, b2, origin, near, map,
+      end
+    },
+    go, h, kept
+  ) : chain.Chain
+}:
+  match kept:
+    case chain.Kept{root, book}:
+      {==}
+
+# From the first place of the path: the chain built is ahead, so both
+# stands go back to it, and Chain.back gives one chain of the two.
+def Stand.drops_go(
+  +net: tx.Net,
+  +c: chain.Chain,
+  +h: U32,
+  +t: List<&2, U32>,
+  -b1: vm.Vm,
+  -r1: state.Tree,
+  -b2: vm.Vm,
+  -r2: state.Tree
+) -> {
+  chain.Chain.stand.go(net, chain.Chain.built(c, b1, r1), h <> t)
+  == chain.Chain.stand.go(net, chain.Chain.built(c, b2, r2), h <> t)
+  : chain.Chain & Bool
+}:
+  match c:
+    case chain.Chain{
+      links, size, index, line, best, at, ahead, root, book, origin, near,
+      map, end
+    }:
+      -C = chain.Chain
+      -T = chain.Chain & Bool
+      +c = {
+        chain.Chain{
+          links, size, index, line, best, at, ahead, root, book, origin, near,
+          map, end
+        } : chain.Chain
+      }
+      -x1 = chain.Chain.built(c, b1, r1)
+      -x2 = chain.Chain.built(c, b2, r2)
+      +y = U32.is_ne(h, at) || True{}
+      -G = {
+        y => {
+          chain.Chain.walk(
+            t, net,
+            word.Bool.if(C, y, u => chain.Chain.back(x1, h), u => x1)
+          )
+          == chain.Chain.walk(
+            t, net,
+            word.Bool.if(C, y, u => chain.Chain.back(x2, h), u => x2)
+          ) : T
+        } : Bool -> Type
+      }
+      +from = chain.Chain.count(c, h)
+      +k = U32.to_nat((chain.Chain.count(c, at) - from : U32))
+      +eb = Stand.end_same(
+        chain.Chain.back.kept(chain.Link.kept(chain.Chain.link(c, h)), origin),
+        links, size, index, line, best, at, origin, near, map, end, b1, r1,
+        b2, r2, chain.Chain.back.go(k, links, line, from), h
+      )
+      -Z = {
+        z => {
+          chain.Chain.walk(t, net, chain.Chain.back(x1, h))
+          == chain.Chain.walk(t, net, z) : T
+        } : C -> Type
+      }
+      Equal.move(
+        Bool, G, True{}, y,
+        Equal.sym(Bool, y, True{}, Stand.or_true(U32.is_ne(h, at))),
+        Equal.move(
+          C, Z, chain.Chain.back(x1, h), chain.Chain.back(x2, h), eb, {==}
+        )
+      )
+
+def Stand.drops_at(
+  +net: tx.Net,
+  +x1: chain.Chain,
+  +x2: chain.Chain,
+  +p1: List<&2, U32>,
+  +p2: List<&2, U32>,
+  +e12: {p1 == p2 : List<&2, U32>},
+  hs: Stand.Heads(p1),
+  g: @h: U32 -> @t: List<&2, U32> -> {
+    chain.Chain.stand.go(net, x1, h <> t)
+    == chain.Chain.stand.go(net, x2, h <> t) : chain.Chain & Bool
+  }
+) -> {
+  chain.Chain.stand.go(net, x1, p1) == chain.Chain.stand.go(net, x2, p2)
+  : chain.Chain & Bool
+}:
+  match hs:
+    case (+h, (+t, +eh)):
+      -L = List<&2, U32>
+      -T = chain.Chain & Bool
+      -Q = {
+        x => {
+          chain.Chain.stand.go(net, x1, x) == chain.Chain.stand.go(net, x2, x)
+          : T
+        } : L -> Type
+      }
+      -R = {
+        x => {
+          chain.Chain.stand.go(net, x1, p1) == chain.Chain.stand.go(net, x2, x)
+          : T
+        } : L -> Type
+      }
+      q = Equal.move(L, Q, h <> t, p1, Equal.sym(L, p1, h <> t, eh), g(h, t))
+      Equal.move(L, R, p1, p2, e12, q)
+
+def laws.stand_drops(net, c, to, b1, r1, b2, r2):
+  match c:
+    case chain.Chain{
+      links, size, index, line, best, at, ahead, root, book, origin, near,
+      map, end
+    }:
+      -C = chain.Chain
+      -T = chain.Chain & Bool
+      -L = List<&2, U32>
+      +c = {
+        chain.Chain{
+          links, size, index, line, best, at, ahead, root, book, origin, near,
+          map, end
+        } : chain.Chain
+      }
+      +x1 = chain.Chain.built(c, b1, r1)
+      +x2 = chain.Chain.built(c, b2, r2)
+      +turns = U32.to_nat(size)
+      +p1 = chain.Chain.path(turns, x1, to, Nil{})
+      +p2 = chain.Chain.path(turns, x2, to, Nil{})
+      +e12 = Stand.path_same(turns, c, to, Nil{}, b1, r1, b2, r2)
+      Stand.drops_at(
+        net, x1, x2, p1, p2, e12, Stand.path_heads(turns, x1, to, Nil{}),
+        h => t => Stand.drops_go(net, c, h, t, b1, r1, b2, r2)
+      )
+
+# apply_keeps: the `_kin` lemmas of a block applied, said again of the
+# state that a link keeps (Laws.fades: it is the state kept before, or
+# none).
+def Link.fades_is(-a: chain.Link, -b: chain.Link, e: {a == b : chain.Link}) ->
+  laws.Laws.fades(a, b):
+  %e : laws.Laws.fades(a, _)
+  (True{}, {==})
+
+def Dims.trans.go(
+  -a: Maybe<&2, chain.Kept>,
+  -b: Maybe<&2, chain.Kept>,
+  -c: Maybe<&2, chain.Kept>,
+  y: Bool,
+  e: {a == b : Maybe<&2, chain.Kept>},
+  g: {
+    b == Bool.pick(Maybe<&2, chain.Kept>, y, c, None{})
+    : Maybe<&2, chain.Kept>
+  }
+) -> laws.Laws.dims(a, c):
+  -K = Maybe<&2, chain.Kept>
+  (y, Equal.trans(K, a, b, Bool.pick(K, y, c, None{}), e, g))
+
+def Dims.trans.at(
+  -a: Maybe<&2, chain.Kept>,
+  -b: Maybe<&2, chain.Kept>,
+  -c: Maybe<&2, chain.Kept>,
+  x: Bool,
+  e: {
+    a == Bool.pick(Maybe<&2, chain.Kept>, x, b, None{})
+    : Maybe<&2, chain.Kept>
+  },
+  bc: laws.Laws.dims(b, c)
+) -> laws.Laws.dims(a, c):
+  match x:
+    case True{}:
+      (y, g) = bc
+      Dims.trans.go(a, b, c, y, e, g)
+    case False{}:
+      (False{}, e)
+
+def Dims.trans(
+  -a: Maybe<&2, chain.Kept>,
+  -b: Maybe<&2, chain.Kept>,
+  -c: Maybe<&2, chain.Kept>,
+  ab: laws.Laws.dims(a, b),
+  bc: laws.Laws.dims(b, c)
+) -> laws.Laws.dims(a, c):
+  (x, e) = ab
+  Dims.trans.at(a, b, c, x, e, bc)
+
+def Link.fades_trans(
+  -a: chain.Link,
+  -b: chain.Link,
+  -c: chain.Link,
+  ab: laws.Laws.fades(a, b),
+  bc: laws.Laws.fades(b, c)
+) -> laws.Laws.fades(a, c):
+  Dims.trans(
+    chain.Link.kept(a), chain.Link.kept(b), chain.Link.kept(c), ab, bc
+  )
+
+# A block that keeps no state any more, or is held from a height: its
+# link fades from what it was.
+def Link.keep_fades(l: chain.Link, -k: Maybe<&2, chain.Kept>) ->
+  laws.Laws.fades(chain.Link.keep(l, None{}), l):
+  match l:
+    case chain.Link{
+      lies, time, pack, hash, height, spent, since, work, prev, bad, kept
+    }:
+      (False{}, {==})
+
+def Link.hold_fades(l: chain.Link, -from: U32) ->
+  laws.Laws.fades(chain.Link.hold(l, from), l):
+  match l:
+    case chain.Link{
+      lies, time, pack, hash, height, spent, since, work, prev, bad, kept
+    }:
+      (True{}, {==})
+
+# A link set at a place, faded from the one there: each place fades from what
+# it was.
+def Links.fades_same(
+  t: word.Tab<chain.Link>,
+  +i: U32,
+  -l: chain.Link,
+  same: laws.Laws.fades(l, Links.at(t, i))
+) -> laws.Laws.fades(
+  Links.at(word.Tab.set(chain.Link, t, i, l), i), Links.at(t, i)
+):
+  -L = chain.Link
+  -none = chain.Link.none()
+  -set = word.Tab.set(L, t, i, l)
+  a = Tab.set.same(L, t, i, l, none)
+  Link.fades_trans(
+    Links.at(set, i),
+    l,
+    Links.at(t, i),
+    Link.fades_is(Links.at(set, i), l, a),
+    same
+  )
+
+def Links.fades_put(
+  +t: word.Tab<chain.Link>,
+  +i: U32,
+  -l: chain.Link,
+  +j: U32,
+  same: laws.Laws.fades(l, Links.at(t, i))
+) -> laws.Laws.fades(
+  Links.at(word.Tab.set(chain.Link, t, i, l), j), Links.at(t, j)
+):
+  -L = chain.Link
+  -none = chain.Link.none()
+  -set = word.Tab.set(L, t, i, l)
+  -M = {
+    k => laws.Laws.fades(Links.at(set, k), Links.at(t, k)) : U32 -> Type
+  }
+  Bool.case(
+    U32.is_eq(i, j),
+    z => laws.Laws.fades(Links.at(set, j), Links.at(t, j)),
+    e => Equal.move(
+      U32,
+      M,
+      i,
+      j,
+      U32.eq_same(i, j)(Equal.sym(Bool, True{}, U32.is_eq(i, j), e)),
+      Links.fades_same(t, i, l, same)
+    ),
+    e => Link.fades_is(
+      Links.at(set, j),
+      Links.at(t, j),
+      Tab.set.other(L, t, i, j, l, none, U32.ne.of(i, j, e))
+    )
+  )
+
+# The one of two that a Bool picks. Of two not made yet (Links.if_fades),
+# what holds of each is not made either: Chain.hold's 65,537 turns are
+# not walked when its lemma is named with that number.
+def Links.pick_fades(
+  c: Bool,
+  -a: word.Tab<chain.Link>,
+  -b: word.Tab<chain.Link>,
+  -j: U32,
+  -x: chain.Link,
+  ha: laws.Laws.fades(Links.at(a, j), x),
+  hb: laws.Laws.fades(Links.at(b, j), x)
+) -> laws.Laws.fades(
+  Links.at(Bool.pick(word.Tab<chain.Link>, c, a, b), j), x
+):
+  match c:
+    case True{}:
+      ha
+    case False{}:
+      hb
+
+def Links.if_fades(
+  c: Bool,
+  -a: Unit -> word.Tab<chain.Link>,
+  -b: Unit -> word.Tab<chain.Link>,
+  -j: U32,
+  -x: chain.Link,
+  ha: Unit -> laws.Laws.fades(Links.at(a(Unit{}), j), x),
+  hb: Unit -> laws.Laws.fades(Links.at(b(Unit{}), j), x)
+) -> laws.Laws.fades(
+  Links.at(word.Bool.if(word.Tab<chain.Link>, c, a, b), j), x
+):
+  match c:
+    case True{}:
+      ha(Unit{})
+    case False{}:
+      hb(Unit{})
+
+# The blocks of a line that keep their states no more fade from what
+# they were.
+def Chain.back.go_fades(
+  k: Nat,
+  +links: word.Tab<chain.Link>,
+  +line: word.Tab<U32>,
+  +h: U32,
+  +j: U32
+) -> laws.Laws.fades(
+  Links.at(chain.Chain.back.go(k, links, line, h), j),
+  Links.at(links, j)
+):
+  match k:
+    case 0n:
+      (True{}, {==})
+    case 1n+k:
+      -L = chain.Link
+      +place = word.Tab.get(U32, chain.NOWHERE(), line, h)
+      +was = word.Tab.get(L, chain.Link.none(), links, place)
+      +l = chain.Link.keep(was, None{})
+      +next = word.Tab.set(L, links, place, l)
+      Link.fades_trans(
+        Links.at(chain.Chain.back.go(k, next, line, (h + 1 : U32)), j),
+        Links.at(next, j),
+        Links.at(links, j),
+        Chain.back.go_fades(k, next, line, (h + 1 : U32), j),
+        Links.fades_put(links, place, l, j, Link.keep_fades(was, None{}))
+      )
+
+def Chain.thin_fades(
+  left: Nat,
+  more: Bool,
+  +links: word.Tab<chain.Link>,
+  +line: word.Tab<U32>,
+  +h: U32,
+  +span: U32,
+  +j: U32
+) -> laws.Laws.fades(
+  Links.at(chain.Chain.thin(left, more, links, line, h, span), j),
+  Links.at(links, j)
+):
+  match left more:
+    case 0n more:
+      (True{}, {==})
+    case 1n+left False{}:
+      (True{}, {==})
+    case 1n+left True{}:
+      +old = (h - span : U32)
+      +stay = chain.Chain.thin.stay(old, span)
+      +drop = U32.to_nat(Bool.to_u32(Bool.not(stay)))
+      +next = (span * 2 : U32)
+      +back = chain.Chain.back.go(drop, links, line, old)
+      +on = U32.is_ge(h, next)
+      Link.fades_trans(
+        Links.at(chain.Chain.thin(left, on, back, line, h, next), j),
+        Links.at(back, j),
+        Links.at(links, j),
+        Chain.thin_fades(left, on, back, line, h, next, j),
+        Chain.back.go_fades(drop, links, line, old, j)
+      )
+
+def Chain.hold_fades(
+  turns: Nat,
+  +links: word.Tab<chain.Link>,
+  +line: word.Tab<U32>,
+  +spent: word.U64,
+  +top: U32,
+  +old: U32,
+  +j: U32
+) -> laws.Laws.fades(
+  Links.at(chain.Chain.hold(turns, links, line, spent, top, old), j),
+  Links.at(links, j)
+):
+  match turns:
+    case 0n:
+      (True{}, {==})
+    case 1n+turns:
+      -L = chain.Link
+      -T = word.Tab<L>
+      +none = chain.Link.none()
+      +place = word.Tab.get(U32, chain.NOWHERE(), line, old)
+      +l = word.Tab.get(L, none, links, place)
+      +work = word.U64.from_nat(nanobend.KEEP_WORK())
+      +most = word.U64.mul(chain.HOLD(), work)
+      +over = word.U64.is_lt(most, word.U64.sub(spent, chain.Link.spent(l)))
+      +goes = U32.is_ne((old % 32768 : U32), 0)
+      +none_kept = chain.Link.keep(l, None{})
+      +lost = word.Tab.set(L, links, place, none_kept)
+      +held = Bool.pick(T, goes, lost, links)
+      +tip = word.Tab.get(L, none, links, top)
+      +since = chain.Link.hold(tip, old)
+      +next = (old + 1 : U32)
+      -x = Links.at(links, j)
+      -on = chain.Chain.hold(turns, held, line, spent, top, next)
+      Links.if_fades(
+        over,
+        u => chain.Chain.hold(turns, held, line, spent, top, next),
+        u => word.Tab.set(L, links, top, since),
+        j,
+        x,
+        u => Link.fades_trans(
+          Links.at(on, j),
+          Links.at(held, j),
+          x,
+          Chain.hold_fades(turns, held, line, spent, top, next, j),
+          Links.pick_fades(
+            goes,
+            lost,
+            links,
+            j,
+            x,
+            Links.fades_put(
+              links, place, none_kept, j, Link.keep_fades(l, None{})
+            ),
+            (True{}, {==})
+          )
+        ),
+        u => Links.fades_put(links, top, since, j, Link.hold_fades(tip, old))
+      )
+
+# What the link at a place keeps once a link is set at another, or there.
+def Links.set_kept(
+  +t: word.Tab<chain.Link>, +i: U32, -l: chain.Link, +j: U32
+) -> {
+  chain.Link.kept(Links.at(word.Tab.set(chain.Link, t, i, l), j))
+  == Bool.pick(
+    Maybe<&2, chain.Kept>,
+    U32.is_eq(i, j),
+    chain.Link.kept(l),
+    chain.Link.kept(Links.at(t, j))
+  ) : Maybe<&2, chain.Kept>
+}:
+  -L = chain.Link
+  -K = Maybe<&2, chain.Kept>
+  -none = chain.Link.none()
+  -set = word.Tab.set(L, t, i, l)
+  -M = {
+    k => {chain.Link.kept(Links.at(set, k)) == chain.Link.kept(l) : K}
+    : U32 -> Type
+  }
+  Bool.case(
+    U32.is_eq(i, j),
+    z => {
+      chain.Link.kept(Links.at(set, j))
+      == Bool.pick(K, z, chain.Link.kept(l), chain.Link.kept(Links.at(t, j)))
+      : K
+    },
+    e => Equal.move(
+      U32,
+      M,
+      i,
+      j,
+      U32.eq_same(i, j)(Equal.sym(Bool, True{}, U32.is_eq(i, j), e)),
+      Equal.cong(
+        L, K, z => chain.Link.kept(z), Links.at(set, i), l,
+        Tab.set.same(L, t, i, l, none)
+      )
+    ),
+    e => Equal.cong(
+      L, K, z => chain.Link.kept(z), Links.at(set, j), Links.at(t, j),
+      Tab.set.other(L, t, i, j, l, none, U32.ne.of(i, j, e))
+    )
+  )
+
+# A block applied: each place keeps what it kept, or none; the block's
+# own, what its link was given, or none.
+def Chain.apply.put_fades(
+  c: chain.Chain,
+  +place: U32,
+  +h: U32,
+  +l: chain.Link,
+  k: chain.Kept,
+  -n: chain.Near,
+  +j: U32
+) -> laws.Laws.dims(
+  chain.Link.kept(
+    chain.Chain.link(chain.Chain.apply.put(c, place, h, l, k, n), j)
+  ),
+  Bool.pick(
+    Maybe<&2, chain.Kept>,
+    U32.is_eq(place, j),
+    chain.Link.kept(l),
+    chain.Link.kept(chain.Chain.link(c, j))
+  )
+):
+  match c k:
+    case chain.Chain{
+      +links, size, index, +line, best, at, ahead, root, book, origin, near,
+      map, end
+    } chain.Kept{kroot, kbook}:
+      -L = chain.Link
+      -K = Maybe<&2, chain.Kept>
+      +links1 = word.Tab.set(L, links, place, l)
+      +line1 = word.Tab.set(U32, line, h, place)
+      +more = U32.is_ge(h, chain.KEEP())
+      +links2 = chain.Chain.thin(9n, more, links1, line1, h, chain.KEEP())
+      +old = chain.Link.since(l)
+      +spent = chain.Link.spent(l)
+      +left = (h - old : U32)
+      most = Bool.pick(U32, U32.is_lt(left, 65536), left, 65536)
+      +turns = Nat.add(1n, U32.to_nat(most))
+      -links3 = chain.Chain.hold(turns, links2, line1, spent, place, old)
+      -x3 = Links.at(links3, j)
+      -x2 = Links.at(links2, j)
+      -x1 = Links.at(links1, j)
+      b = Chain.thin_fades(9n, more, links1, line1, h, chain.KEEP(), j)
+      d = Chain.hold_fades(turns, links2, line1, spent, place, old, j)
+      e = Link.fades_trans(x3, x2, x1, d, b)
+      -Z = {z => laws.Laws.dims(chain.Link.kept(x3), z) : K -> Type}
+      Equal.move(
+        K,
+        Z,
+        chain.Link.kept(x1),
+        Bool.pick(
+          K,
+          U32.is_eq(place, j),
+          chain.Link.kept(l),
+          chain.Link.kept(Links.at(links, j))
+        ),
+        Links.set_kept(links, place, l, j),
+        e
+      )
+
+def laws.apply_keeps(c, place, l, b, d, j):
+  match c l d:
+    case chain.Chain{
+      links, size, index, line, best, at, ahead, croot, cbook, origin, near,
+      map, end
+    } chain.Link{
+      lies, time, pack, hash, height, lspent, since, work, prev, bad, lkept
+    } chain.After{+book, +root, +fees, +spent, +whys}:
+      +c = {
+        chain.Chain{
+          links, size, index, line, best, at, ahead, croot, cbook, origin,
+          near, map, end
+        } : chain.Chain
+      }
+      +l = {
+        chain.Link{
+          lies, time, pack, hash, height, lspent, since, work, prev, bad,
+          lkept
+        } : chain.Link
+      }
+      +mine = chain.Block.mine(b)
+      +high = chain.Link.high(l)
+      +more = word.U64.add(block.Block.reward(high), fees)
+      +to = chain.Entry.gain(state.State.get(root, mine), mine, more)
+      +kept = state.Tree.kept(state.State.set(root, mine, to))
+      +k = {chain.Kept{kept, book} : chain.Kept}
+      +many = Nat.add(1n, List.length(&2, tx.Tx, chain.Block.txns(b)))
+      +each = word.U64.mul(
+        word.U64.from_nat(520n), word.U64.from_nat(nanobend.KEEP_WORK())
+      )
+      +path = word.U64.mul(word.U64.from_nat(many), each)
+      +all = word.U64.add(spent, path)
+      -n = {
+        chain.Near{place, b, List.reverse(&2, String, whys)} : chain.Near
+      }
+      +done = chain.Link.done(l, k, all)
+      -accept = {
+        c => (chain.Chain.apply.put(c, place, word.U64.lo(high), done, k, n), True{})
+        : chain.Chain -> chain.Chain & Bool
+      }
+      Post.install_both(profile.POST_STATE_V1(), c, done, kept, book, accept,
+        r => laws.Laws.install_keeps(c, place, j, r),
+        Chain.apply.put_fades(c, place, word.U64.lo(high), done, k, n, j),
+        {==})

@@ -112,6 +112,23 @@ def Bytes.vec(n: Nat, b: Bytes) -> word.Vec(word.Byte, n):
 def Bytes.u32(a: word.Byte, b: word.Byte, c: word.Byte, d: word.Byte) -> U32:
   word.U32.from_bytes((a, (b, (c, (d, Unit{})))))
 
+# The same number by one match on the four bytes' bits, the first byte's
+# first: Bytes.u32 joins them bit by bit, and the hash takes a number for
+# every four bytes that it soaks.
+def Bytes.word(a: word.Byte, b: word.Byte, c: word.Byte, d: word.Byte) -> U32:
+  match a b c d:
+    case word.Byte{WCon{a0, WCon{a1, WCon{a2, WCon{a3, WCon{a4, WCon{a5,
+    WCon{a6, WCon{a7, WNil{}}}}}}}}}} word.Byte{WCon{b0, WCon{b1, WCon{b2,
+    WCon{b3, WCon{b4, WCon{b5, WCon{b6, WCon{b7, WNil{}}}}}}}}}}
+    word.Byte{WCon{c0, WCon{c1, WCon{c2, WCon{c3, WCon{c4, WCon{c5, WCon{c6,
+    WCon{c7, WNil{}}}}}}}}}} word.Byte{WCon{d0, WCon{d1, WCon{d2, WCon{d3,
+    WCon{d4, WCon{d5, WCon{d6, WCon{d7, WNil{}}}}}}}}}}:
+      U32{WCon{a0, WCon{a1, WCon{a2, WCon{a3, WCon{a4, WCon{a5, WCon{a6,
+      WCon{a7, WCon{b0, WCon{b1, WCon{b2, WCon{b3, WCon{b4, WCon{b5, WCon{b6,
+      WCon{b7, WCon{c0, WCon{c1, WCon{c2, WCon{c3, WCon{c4, WCon{c5, WCon{c6,
+      WCon{c7, WCon{d0, WCon{d1, WCon{d2, WCon{d3, WCon{d4, WCon{d5, WCon{d6,
+      WCon{d7, WNil{}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}}
+
 def Bytes.push_u64(b: Bytes, n: word.U64) -> Bytes:
   Bytes.push(b, Bytes.from_vec(8n, word.U64.bytes(n)))
 

@@ -26,6 +26,7 @@ import ./exec.bend as exec
 import ./chain.bend as chain
 import ./net.bend as net
 import ./node.bend as node
+import ./http.bend as http
 import ./kindelia.bend as kindelia
 
 # Bytes
@@ -204,19 +205,23 @@ def Laws.tops(
 # forward as many times as the digest's byte at that place lacks to 255
 # (Laws.tops, of n links and n bytes, by Laws.hashed: Hash.again that
 # many times), and the key that a signature opens to is the hash of the
-# 32 tops that this gives, in their order. With sign_guard it is why a
-# signature is of its digest alone: who holds a signature can only hash
-# a link further, which opens to the same key only against a digest
-# whose byte there is more by as much, and two digests of one sum, one
-# nowhere under the other, are one. Else Sign.open could hash each link
+# 32 tops that this gives, in their order. Who holds a signature can
+# hash each link further: by this law the tops then come out the same
+# against a digest whose byte there is more by as much; and by
+# sign_guard two rows of bytes of one sum, one nowhere under the other,
+# are one row. That a signature is of its digest alone needs more,
+# which no law says: that a link cannot be hashed backward and that two
+# rows of tops have not one key (Hash.again, Hash.of: trust in
+# SHA3-256). That two digests have not the same 32 bytes is bytes_read.
+# Else Sign.open could hash each link
 # 255 times whatever the digest (and Sign.make give the secret's parts):
 # sign_opens would hold, and a Tx carrying the signature of another Tx
 # of its account would open to the account's key and land. Not said
-# here: what Sign.make gives (sign_opens: only that it opens to the
-# secret's key); that the digest is the Tx's, and that only a digest
-# whose bytes sum to 4,080 is taken (tx_signed); Sign.key; that a hash
-# cannot be undone, nor that Hash.again is SHA3-256 of the hash's 32
-# bytes (hash.bend: under no law).
+# here: what Sign.make and Sign.key give (sign_makes); that the digest
+# is the Tx's, and that only a digest whose bytes sum to 4,080 is taken
+# (tx_signed, sum_reads); that a hash cannot be undone, nor that
+# Hash.again and Hash.of are SHA3-256 (again_hashes, hash_soaks and
+# hash_empty: the loop and one vector; the 24 rounds are trusted).
 law sign_steps:
   for +n: Nat
   for +link: word.Vec(hash.Hash, n)
@@ -1923,6 +1928,95 @@ law add_keeps:
   -other: Type = {chain.Chain.size(c) == j : U32} -> Empty
   (other -> {lies == lay : word.U64}) & Laws.added(said, c, after)
 
+# The link of a block of the tree, less what the lead writes on it: the
+# work that its line spent, the height from which that work holds, the
+# bad mark and the state kept.
+def Laws.block(l: chain.Link) -> chain.Link:
+  match l:
+    case chain.Link{
+      lies, time, pack, hash, height, spent, since, work, prev, bad, kept
+    }:
+      chain.Link{
+        lies, time, pack, hash, height, word.U64.zero(), 0, work, prev,
+        False{}, None{}
+      }
+
+# The link of a block given, as its bytes and the chain say it
+# (add_links): it lies at the file's end; its time is its head's, its
+# two hashes the hash of its Txs that the head says and the head's own;
+# its parent is the place of the block that the head names, or nowhere
+# for a head that names none; its height is one more than the parent's,
+# or zero with no parent; its work is the parent's and the work of the
+# difficulty of that height after the parent's time (after the net's
+# start with no parent); no work spent, no state kept; and it is bad as
+# its parent is.
+def Laws.link(net: tx.Net, +c: chain.Chain, +data: bytes.Bytes) -> chain.Link:
+  match net:
+    case tx.Net{+start, +level}:
+      +home = {tx.Net{start, level} : tx.Net}
+      +head = wire.Block.head(data)
+      +prev = chain.Head.at(head, 0n)
+      +free = chain.Hash.zero(prev)
+      +p = Bool.pick(U32, free, chain.NOWHERE(), chain.Chain.find(c, prev))
+      +first = U32.is_eq(p, chain.NOWHERE())
+      +parent = chain.Chain.link(c, p)
+      +next = word.U64.add(chain.Link.high(parent), word.U64.from_u32(1))
+      +height = Bool.pick(word.U64, first, word.U64.zero(), next)
+      +after = Bool.pick(word.U64, first, start, chain.Link.time(parent))
+      +d = block.Diff.at(home, height, after)
+      +work = word.U128.add(chain.Link.work(parent), block.Diff.work(d))
+      chain.Link{
+        chain.Chain.end(c), block.Head.time(head), chain.Head.at(head, 80n),
+        block.Head.hash(head), height, word.U64.zero(), 0, work, p,
+        chain.Link.bad(parent), None{}
+      }
+
+# A link that is the link x but for what the lead writes, and is bad if
+# x is.
+def Laws.kin(-l: chain.Link, -x: chain.Link) -> Type:
+  -same: Type = {Laws.block(l) == Laws.block(x) : chain.Link}
+  -was: Type = {chain.Link.bad(x) == True{} : Bool}
+  -bad: Type = {chain.Link.bad(l) == True{} : Bool}
+  same & (was -> bad)
+
+# The link that a block taken gets is the block's. When Chain.add says
+# Took, the link at the new place, the old size, is the one that the
+# block's bytes and the chain given say (Laws.link: where it lies, its
+# time, the hash of its Txs and its own, its height, its work and its
+# parent's place), but for what the lead writes on a link (Laws.block:
+# the work spent, the height from which it holds, the bad mark, the
+# state kept); and if the parent is bad, the block is bad after the
+# whole of Chain.add (Laws.kin). The next block's time and difficulty
+# are checked against this link's time and height, the best block is
+# picked by its work, and a line is walked by its parent's place: else a
+# node could keep every block with the time zero or with the parent 0
+# and pass every law before this one, and two honest nodes would take
+# different blocks after it. In the proofs the links have their own
+# family of lemmas (`_kin`: each step of the rest of Chain.add leaves
+# each link the same but for the lead's four fields, and leaves a bad
+# block bad), beside the map's (`_file`). Not said here: the same of the
+# older blocks' links (the family gives it; no law says it); that a
+# block is bad only if its parent is or one of its Txs fails (the lead
+# marks; a good parent's block may be marked or not); the work spent,
+# the height it holds from and the state kept; that the parent found is
+# the block with that hash (Chain.find, the index); the line, the best
+# block and the state of the chain after; a chain read from a file
+# (Chain.take with `file` False); what the block's head must be for the
+# block to be taken (Head.fits).
+law add_links:
+  for +net: tx.Net
+  for +c: chain.Chain
+  for +data: bytes.Bytes
+  for +want: Bool
+  for +now: word.U64
+  -C: Type = chain.Chain
+  -added: C & chain.Took = chain.Chain.add(net, c, data, want, now)
+  -after: C = Pair.fst(C, chain.Took, added)
+  -said: chain.Took = Pair.snd(C, chain.Took, added)
+  -took: Type = {said == chain.Took{} : chain.Took}
+  -last: chain.Link = chain.Chain.link(after, chain.Chain.size(c))
+  (took -> Laws.kin(last, Laws.link(net, c, data)))
+
 # The file of a node's chain changes only where a block is taken: so of
 # the two other steps by which node.bend gives its node a chain. The
 # state and the book that a block being built left (Chain.built, at each
@@ -1960,24 +2054,87 @@ law node_files:
   {Laws.file(built) == Laws.file(c) : F} &
   {Laws.file(filled) == Laws.file(held) : F}
 
+# Where the file starts: the chain of no block (Chain.init, of any Book)
+# has its file's end at zero. Every chain that steps made starts from it
+# (Chain.grown), and a block taken or a record loaded is laid at the end
+# and moves it on (add_files, load_steps). Else a client could start the
+# end at 2^32 - 1 (the judge's z4): no block could then be laid under
+# 2^32, the premise `under` of made_signed would hold of no chain that
+# took one, and laws 59 and 60 would say nothing of that node. Not said
+# here: the map of that chain (a record is read only where a block's
+# link says that it lies); that the end stays under 2^32 (`under`, still
+# asked).
+law file_starts:
+  for +book: vm.Vm
+  {chain.Chain.end(chain.Chain.init(book)) == word.U64.zero() : word.U64}
+
 # A step that a node's chain takes (made_signed): a block's bytes given
 # to Chain.add (with whether the block is wanted, and the clock); the
-# state and the book that a block being built left (Chain.built); the
-# state stood after a block (Chain.stand).
+# Txs of a unit that a block being built takes: applied in their order
+# to the Book and the state that the chain stands on, at the height of
+# the block being built, what they left is kept (Chain.built), and if
+# one of them is not valid the chain is as it was; the state stood after
+# a block (Chain.stand); a record of the chain's file read at a start:
+# its block's bytes and its Txs' keys laid at the file's end, the block
+# taken as the file's own, and the end moved past the record if the
+# chain took it (Chain.lay, Chain.take, Chain.past: kindelia.bend's
+# reading, load_steps); and the state stood after the best valid block
+# once the file is read (Chain.load.lead).
 type Grow is Data:
   Add{data: bytes.Bytes, want: Bool, now: word.U64}
-  Build{book: vm.Vm, root: state.Tree}
+  Build{txs: List<&2, node.Pend>}
   Stood{to: U32}
+  Load{data: bytes.Bytes, keys: bytes.Bytes, now: word.U64}
+  Led{}
 
-def Chain.grow(+net: tx.Net, c: chain.Chain, g: Grow) -> chain.Chain:
+# The height of the block that a chain's node builds: one over its best
+# block's, 0 with no block (Node.height's own lines, of a chain).
+def Laws.high(+c: chain.Chain) -> word.U64:
+  +best = chain.Chain.tip(c)
+  high = chain.Link.high(chain.Chain.link(c, best))
+  high = word.U64.add(high, word.U64{1, 0})
+  Bool.pick(word.U64, U32.is_eq(best, chain.NOWHERE()), word.U64.zero(), high)
+
+# The chain given what a unit's Txs left, or as it was.
+def Laws.built(
+  c: chain.Chain, land: Result<&2, &2, hash.Hash, exec.Land>
+) -> chain.Chain:
+  match land:
+    case Fail{name}:
+      c
+    case Done{exec.Land{book, root, why, left}}:
+      chain.Chain.built(c, book, root)
+
+# The chain after a record of its file: past the record if the chain
+# took its block (the end moved by the 8 bytes of its length and `size`
+# bytes), else as the take left it.
+def Laws.loaded(r: chain.Chain & chain.Took, size: Nat) -> chain.Chain:
+  match r:
+    case (c, chain.Took{}):
+      chain.Chain.past(c, size)
+    case (c, took):
+      c
+
+def Chain.grow(+net: tx.Net, +c: chain.Chain, g: Grow) -> chain.Chain:
   match g:
     case Add{data, want, now}:
       -T: Type = chain.Took
       Pair.fst(chain.Chain, T, chain.Chain.add(net, c, data, want, now))
-    case Build{book, root}:
-      chain.Chain.built(c, book, root)
+    case Build{txs}:
+      -L: Type = exec.Land
+      first = {
+        exec.Land{chain.Chain.book(c), chain.Chain.state(c), "", 0n} : L
+      }
+      Laws.built(c, node.Bid.land(txs, net, Laws.high(c), first))
     case Stood{to}:
       Pair.fst(chain.Chain, Bool, chain.Chain.stand(net, c, to))
+    case Load{+data, +keys, now}:
+      size = Nat.add(bytes.Bytes.size(data), bytes.Bytes.size(keys))
+      laid = chain.Chain.lay(c, data, keys)
+      took = chain.Chain.take(net, laid, data, True{}, now, False{})
+      Laws.loaded(took, size)
+    case Led{}:
+      Pair.fst(chain.Chain, Nat, chain.Chain.load.lead(net, (c, 0n)))
 
 # The chain that the steps made, the last one first, from the chain of
 # no block (Chain.init).
@@ -2029,12 +2186,23 @@ def Laws.fit(+net: tx.Net, +c: chain.Chain, g: Grow, +most: U32) -> Data:
       -T: Type = chain.Took
       said = Pair.snd(C, T, chain.Chain.add(net, c, data, want, now))
       Laws.fits(said, net, chain.Chain.end(c), data, most)
-    case Build{book, root}:
+    case Build{txs}:
       Unit
     case Stood{to}:
       Unit
+    case Load{data, keys, now}:
+      -slot: Nat = U32.to_nat(word.U64.lo(chain.Chain.end(c)))
+      -both: Nat = Nat.add(bytes.Bytes.size(data), bytes.Bytes.size(keys))
+      -sum: Nat = Nat.add(slot, Nat.add(8n, both))
+      {Nat.is_le(sum, U32.to_nat(most)) == True{} : Bool}
+    case Led{}:
+      Unit
 
-# Every block that the steps took was laid under 2^32 (Laws.fits).
+# Every block that the steps took was laid under 2^32 (Laws.fits), and
+# every record that they loaded from a file, taken or not: the reading
+# lays a record before the chain answers. For this to hold, a node's
+# operator must believe that the chain's file ends under 2^32 bytes: the
+# blocks themselves, once they fill 4 GB, make it false.
 def Laws.under(
   +net: tx.Net, +book: vm.Vm, steps: List<&2, Grow>, +most: U32
 ) -> Data:
@@ -2046,9 +2214,66 @@ def Laws.under(
       -rest: Data = Laws.under(net, book, steps, most)
       +Sigma<Laws.fit(net, c, g, most), _ => rest>
 
+# The keys that a file gave for a block that the chain took are the keys
+# that its Txs' signatures open to; of a record not taken, nothing.
+def Laws.tells(
+  said: chain.Took, +net: tx.Net, +data: bytes.Bytes, keys: bytes.Bytes
+) -> Data:
+  match said:
+    case chain.Took{}:
+      -K: Data = block.Block
+      -read: Maybe<&2, K> = wire.Block.read(data)
+      -b: K = Maybe.default(&2, K, read, chain.Block.none())
+      -opens: bytes.Bytes =
+        chain.Txns.keys(chain.Block.txns(b), net, bytes.BNil{})
+      {keys == opens : bytes.Bytes}
+    case chain.Have{}:
+      Unit
+    case chain.Lone{}:
+      Unit
+    case chain.Pass{}:
+      Unit
+    case chain.Soon{}:
+      Unit
+    case chain.Void{}:
+      Unit
+
+def Laws.told(+net: tx.Net, +c: chain.Chain, g: Grow) -> Data:
+  match g:
+    case Add{data, want, now}:
+      Unit
+    case Build{txs}:
+      Unit
+    case Stood{to}:
+      Unit
+    case Load{+data, +keys, now}:
+      -C: Type = chain.Chain
+      -T: Type = chain.Took
+      laid = chain.Chain.lay(c, data, keys)
+      took = chain.Chain.take(net, laid, data, True{}, now, False{})
+      Laws.tells(Pair.snd(C, T, took), net, data, keys)
+    case Led{}:
+      Unit
+
+# R2, a STATED TRUST: of every record that the steps loaded from a file
+# and the chain took, the keys that the file gave are the ones that its
+# block's Txs' signatures open to (Laws.tells). No law checks a file's
+# keys: a chain read from a file believes them. For this to hold, a
+# node's operator must believe that the chain's file is as his node
+# wrote it: whoever can write that file makes it false.
+def Laws.trusted(+net: tx.Net, +book: vm.Vm, steps: List<&2, Grow>) -> Data:
+  match steps:
+    case Nil{}:
+      Unit
+    case g <> steps:
+      -c: chain.Chain = Chain.grown(net, book, steps)
+      -rest: Data = Laws.trusted(net, book, steps)
+      +Sigma<Laws.told(net, c, g), _ => rest>
+
 # The end statement of the chain's keys. On every chain that the steps
 # of a node make from the chain of no block (Chain.grown: Chain.add,
-# whatever it says, Chain.built and Chain.stand, in any order), at every
+# whatever it says, Chain.built, Chain.stand, and a file's reading, its
+# records loaded and its lead, in any order), at every
 # place under the chain's size: the bytes that the chain reads where the
 # block of the place lies read as a block b, the one that Chain.block
 # gives; and Chain.apply at the place is Chain.apply.go of what b's Txs
@@ -2061,21 +2286,21 @@ def Laws.under(
 # walk_keeps), a block applied reads its keys there (apply_signed),
 # and, in PROOF.bend, a later block is laid past every older record
 # (File.laid_keeps, Chain.add_reads).
-# Its three premises:
-# 1. The chain is made by those three steps from Chain.init. A node
-#    that holds such a chain holds one after Node.add, Node.pack and
-#    Node.fill (node_grows): what Node.set.chain sets in its three
-#    places (Node.add.took, Node.pack.took, Node.fill.go) is so made.
-#    What is still READ in node.bend, not proved: that no fourth
-#    function writes the node's chain; and the start. A chain read from
-#    a file at a start (kindelia.bend: Chain.lay, Chain.past, Chain.take
-#    with `file` False, Chain.load.lead) is not one of these: no law
-#    reads kindelia.bend, and such a chain believes the file's keys, on
-#    trust.
-# 2. Every block taken was laid under 2^32 (Laws.under): it is said of
-#    each block, on the low 32 bits of the file's end, by which the map
-#    is keyed; past it a block is laid over older records.
-# 3. The place is under the chain's size.
+# Its four premises:
+# 1. The chain is made by those steps from Chain.init. A node that holds
+#    such a chain holds one after every move (node_grows, node_stays),
+#    and the chain that kindelia.bend reads from a file at a start is
+#    one: a Load for each record, then the lead, Led (load_steps). That
+#    Node.run gives Node.init the chain that it read is run_steps'
+#    (`run`, `open`).
+# 2. Every block taken, and every record loaded, was laid under 2^32
+#    (Laws.under): it is said on the low 32 bits of the file's end, by
+#    which the map is keyed; past it a record is laid over older ones.
+# 3. R2 (a file's lying keys) is a STATED TRUST, named premise `trusted`
+#    (Laws.trusted); refused by no law: of a record loaded and taken,
+#    the keys that the file gave are the ones that its Txs' signatures
+#    open to. A chain that loaded no record needs no trust.
+# 4. The place is under the chain's size.
 # Else a block applied again (a stand back, a new best line) could read,
 # as the key of one of its Txs, bytes that a later block's maker chose.
 # Not said here: that the state that the chain stands on when a block is
@@ -2084,6 +2309,10 @@ def Laws.under(
 # under no law); that a block with a Tx whose key is not its account's
 # is refused (made_refuses says it of this chain, of a Tx that no user
 # of its account signed);
+# the work that a kept path costs (`each`, 520 x KEEP_WORK in
+# `Chain.apply.end`) and a link's `spent`: under no law; by reading they
+# choose only which states `Chain.hold` keeps (memory, and the time of a
+# reorg), never a block's verdict nor the tip;
 # the fields of a link but where it lies; a size past 2^32 - 1.
 law made_signed:
   for +net: tx.Net
@@ -2095,6 +2324,7 @@ law made_signed:
   -K: Data = block.Block
   -c: C = Chain.grown(net, book, steps)
   -under: Type = Laws.under(net, book, steps, most)
+  -trusted: Type = Laws.trusted(net, book, steps)
   -has: Type = {True{} == U32.is_lt(place, chain.Chain.size(c)) : Bool}
   -lies: word.U64 = chain.Link.lies(chain.Chain.link(c, place))
   -data: bytes.Bytes = chain.Chain.bytes(c, lies)
@@ -2116,7 +2346,7 @@ law made_signed:
   -R: Type = chain.Chain & Bool
   -does: R = chain.Chain.apply(net, c, place)
   -goes: R = chain.Chain.apply.go(c, place, l, b, signed)
-  (under -> has -> read & {does == goes : R})
+  (under -> trusted -> has -> read & {does == goes : R})
 
 # The chain c with one note of a block tried set (made_refuses): field
 # by field the chain, but for `near` at the slot.
@@ -2134,8 +2364,9 @@ def Laws.noted(c: chain.Chain, +slot: U32, +note: chain.Near) -> chain.Chain:
 
 # The end statement of a block that a stranger's Tx refuses. On every
 # chain that the steps of a node make from the chain of no block
-# (made_signed's chain, under its three premises: the steps, every block
-# taken laid under 2^32, the place under the chain's size), if the Txs
+# (made_signed's chain, under its four premises: the steps, every block
+# taken and record loaded laid under 2^32, a file's keys trusted, the
+# place under the chain's size), if the Txs
 # of the block at the place are some Txs, then a Tx t, then the rest
 # (`whole`); the Txs before t, applied in order from the state that the
 # chain stands on, each with the key that its own signature opens to,
@@ -2157,8 +2388,8 @@ def Laws.noted(c: chain.Chain, +slot: U32, +note: chain.Near) -> chain.Chain:
 # account cannot pay, a size below its bytes); a Tx after one that
 # refuses the block; that a node holds no chain but one so made (premise
 # 1 of made_signed: node_grows says it of Node.add, Node.pack and
-# Node.fill; that no fourth function writes the node's chain, and the
-# start, are read in node.bend); a size past 2^32 - 1.
+# Node.fill; node_stays of every move; a start from a file is a Load for
+# each record and the lead, load_steps); a size past 2^32 - 1.
 law made_refuses:
   for +net: tx.Net
   for +book: vm.Vm
@@ -2185,6 +2416,7 @@ law made_refuses:
   -A: Data = chain.After
   -c: C = Chain.grown(net, book, steps)
   -under: Type = Laws.under(net, book, steps, most)
+  -trusted: Type = Laws.trusted(net, book, steps)
   -has: Type = {True{} == U32.is_lt(place, chain.Chain.size(c)) : Bool}
   -b: block.Block = chain.Chain.block(c, place)
   -own: chain.Link = chain.Chain.link(c, place)
@@ -2222,7 +2454,7 @@ law made_refuses:
   -note: chain.Near = chain.Near{place, b, Nil{}}
   -left: C = Laws.noted(c, slot, note)
   -does: C & Bool = chain.Chain.apply(net, c, place)
-  (under -> has -> whole -> lands -> stranger ->
+  (under -> trusted -> has -> whole -> lands -> stranger ->
     {does == (left, False{}) : C & Bool})
 
 # A node whose chain steps made (node_grows): there are steps by which
@@ -2341,15 +2573,16 @@ def Laws.does(+n: node.Node, m: Does) -> node.Node:
 # chain with the file's end moved back, and the next block taken would
 # be laid over an older one's keys; or a start could keep another net
 # as the node's home, and Txs signed for that net would land: a node
-# that passes every law before this one. Not said here: the state that
-# the chain stands on (a step may build on any state: Laws.made's
-# Build); a start from a file (the chain that kindelia.bend reads is
-# given to Node.init: that it is one that steps made is under no law,
-# nor that its records' keys are the ones their Txs' signatures open
-# to); that kindelia.bend and http.bend change the node by these moves
-# alone (they hold the node: read; the checker reads neither file);
-# which steps made the chain; what a move does to the node's other
-# fields; the home of a node whose chain no steps made.
+# that passes every law before this one. Not said here: that Node.run
+# gives Node.init the chain that it read from the file (read: that chain
+# is one that steps made, a Load for each record and the lead,
+# load_steps, and Node.init holds the chain given); that a file's keys
+# are the ones its Txs' signatures open to (R2: the premise `trusted` of
+# made_signed, a stated trust); that http.bend changes
+# the node by these moves alone (it holds the node: read; of
+# kindelia.bend's start and loop, run_steps says it); which steps made
+# the chain; what a move does to the node's other fields; the home of a
+# node whose chain no steps made.
 law node_stays:
   for +n: node.Node
   for +book: vm.Vm
@@ -2368,6 +2601,50 @@ law node_stays:
   -none: N = node.Node.init(home, chain.Chain.init(book), nets, mine)
   -first: Type = Laws.made(none, book)
   (Laws.made(n, book) -> (grown & kept)) & (holds & (homed & first))
+
+# The newest act that a node left to its loop, if any (a Todo keeps the
+# last first).
+def Laws.newest(t: node.Todo) -> Maybe<&2, node.Act>:
+  match t:
+    case node.Todo{Nil{}, dead}:
+      None{}
+    case node.Todo{a <> acts, dead}:
+      Some{a}
+
+# What a node hands its writer: when Node.add takes a block (it says
+# Took), the newest act that the node left to its loop (Laws.newest) is
+# a Keep of the bytes given and of the keys record that the node's chain
+# reads for its newest block (Chain.keys, of the place under the chain's
+# size). These are the two records that kindelia.bend's loop writes at
+# the end of the chain's file, that a start reads back (load_steps) and
+# that it believes (the premise `trusted` of made_signed). Every law
+# before this one is of the chain that the node holds, none of what it
+# leaves to be written. Else a node could hand its writer another
+# block's keys, and after a start its chain would read, as the key of a
+# Tx of that block, bytes that no signature of that Tx opened to (the
+# judge's z5p). Not said here: that the keys record of the newest block
+# is what its Txs' signatures open to (made_signed says it, of a chain
+# that steps made and laid under 2^32); that the newest block is the
+# one given (add_keeps: it lies at the old end, where add_files laid the
+# bytes given); that the loop writes the Keep, whole, in the order
+# asked, and nothing else at the file's end (run_steps names the arm
+# that takes the acts; what the machine answers is not said); that no
+# other function leaves a Keep (read: Keep is built only in Node.keep,
+# called only in Node.add.keep); the acts under the newest one.
+law node_hands:
+  for +n: node.Node
+  for +data: bytes.Bytes
+  -N: Type = node.Node
+  -A: Data = node.Act
+  -added: N & chain.Took = node.Node.add(n, data)
+  -after: N = Pair.fst(N, chain.Took, added)
+  -said: chain.Took = Pair.snd(N, chain.Took, added)
+  -took: Type = {said == chain.Took{} : chain.Took}
+  -c: chain.Chain = node.Node.get.chain(after)
+  -last: U32 = (chain.Chain.size(c) - 1 : U32)
+  -keep: A = node.Keep{data, chain.Chain.keys(c, last)}
+  -left: Maybe<&2, A> = Laws.newest(node.Node.get.todo(after))
+  (took -> {left == Some{keep} : Maybe<&2, A>})
 
 # The start
 # ---------
@@ -2558,6 +2835,417 @@ law load_steps:
   ends(chain.Have{}) & ends(chain.Lone{}) & ends(chain.Pass{}) &
   ends(chain.Soon{}) & ends(chain.Void{}) &
   start & first & laid & done & kept
+
+# The loop
+# --------
+
+# The node's start and loop (kindelia.bend's Node.run.*), in the laws'
+# words. The steps of an arm that asks the machine something, each written
+# here as the arm does them. The start: a hello to each peer given, the
+# door of the explorer opened, the miner's address read and set (Miner);
+def Laws.run.open(
+  turns: Nat, +a: kindelia.Args, zero: word.U64, path: String, sock: Socket,
+  +port: U32, n: node.Node
+) -> IO(U32):
+  +opts = kindelia.Args.opts(a)
+  open = String.eq(kindelia.Opt.word(opts, "--open"), kindelia.ON())
+  host = Bool.pick(String, open, "0.0.0.0", "127.0.0.1")
+  do IO<U32>:
+    n : node.Node <- kindelia.Node.run.peers(kindelia.Args.peer(a), n)
+    door : Result<&1, &1, U32 & String, Listener> <- TCP.listen(host, port)
+    door : Listener <- kindelia.Node.run.http(port, door)
+    mine : Maybe<&2, hash.Hash> <-
+      kindelia.Node.run.mine(kindelia.Opt.text(opts, "--mine"))
+    kindelia.Node.run.start(
+      turns, a, zero, path, sock, door, Laws.does(n, Miner{mine})
+    )
+
+# a peer given, then the peers after it;
+def Laws.run.peers(+text: String, peers: List<&2, String>, n: node.Node) ->
+  IO(node.Node):
+  do IO<node.Node>:
+    n : node.Node <- kindelia.Node.run.peer(n, text, net.Addr.read(text))
+    kindelia.Node.run.peers(peers, n)
+
+# the node's word of itself said, then the loop of the turns given, with
+# the node `filled`;
+def Laws.run.start(
+  turns: Nat, +a: kindelia.Args, zero: word.U64, path: String, sock: Socket,
+  door: Listener, +n: node.Node, filled: node.Node
+) -> IO(U32):
+  +opts = kindelia.Args.opts(a)
+  +home = node.Node.get.home(n)
+  threads = word.U64.lo(kindelia.Opt.numb(opts, "--threads"))
+  level = U32.show(word.U64.lo(node.Net.level(home)))
+  line = String.concat([
+    "network ",
+    word.U64.show(node.Net.start(home)),
+    ":",
+    level,
+    ", ",
+    word.U64.show(node.Node.height(n)),
+    " blocks, UDP ",
+    word.U64.show(kindelia.Opt.numb(opts, "--port")),
+    ", explorer http://127.0.0.1:",
+    word.U64.show(kindelia.Opt.numb(opts, "--http")),
+    "/"
+  ])
+  nonc = {word.U64{0, word.U64.lo(node.Node.get.now(n))} : word.U64}
+  depth = U32.log2(threads)
+  web = {(door, Nil{}) : kindelia.Node.Web()}
+  last = word.U64.zero()
+  do IO<U32>:
+    bytes.say(line)
+    kindelia.Node.run.loop(
+      turns, zero, path, depth, sock, web, filled, nonc, last
+    )
+    return 0
+
+# a turn of the loop: the clock read, the turn, then the turns left, with
+# the nonces tried counted on;
+def Laws.run.loop(
+  turns: Nat, +zero: word.U64, +path: String, +depth: Nat, sock: Socket,
+  web: kindelia.Node.Web(), n: node.Node, +nonc: word.U64, last: word.U64
+) -> IO(Unit):
+  tried = Nat.mul(kindelia.Node.run.slice(), Nat.pow(2n, depth))
+  next = word.U64.add(nonc, word.Nat.u64(tried))
+  do IO<Unit>:
+    now : word.U64 <- bytes.Time.ms(zero)
+    kindelia.Node.run.turn(
+      path, depth, sock, web, n, nonc, last, now,
+      s => w => n => l =>
+        kindelia.Node.run.loop(turns, zero, path, depth, s, w, n, next, l)
+    )
+
+# the packets that came taken, 256 at most, waiting for the first only if
+# the node neither mines nor has a Tx left to ask for;
+def Laws.run.turn(
+  path: String, sock: Socket, web: kindelia.Node.Web(), last: word.U64,
+  rest: Socket -> kindelia.Node.Web() -> node.Node -> word.U64 -> IO(Unit),
+  +n: node.Node
+) -> IO(Unit):
+  busy = kindelia.Node.run.mines(n) || node.Node.left(n)
+  wait = Bool.pick(U32, busy, 0, 20)
+  do IO<Unit>:
+    pumped : Socket & node.Node <-
+      kindelia.Node.run.pump(256n, sock, n, wait)
+    kindelia.Node.run.turn.web(path, web, last, rest, pumped)
+
+# a packet asked of the socket;
+def Laws.run.pump(left: Nat, sock: Socket, +n: node.Node, ms: U32) ->
+  IO(Socket & node.Node):
+  do IO<Socket & node.Node>:
+    took : Socket & Maybe<&1, net.Addr & bytes.Bytes> <-
+      net.Net.take(sock, ms)
+    kindelia.Node.run.pump.one(
+      n, took, s => n => kindelia.Node.run.pump(left, s, n, 0)
+    )
+
+# the explorer's connections served;
+def Laws.run.web(
+  path: String, sock: Socket, web: kindelia.Node.Web(), last: word.U64,
+  rest: Socket -> kindelia.Node.Web() -> node.Node -> word.U64 -> IO(Unit),
+  n: node.Node
+) -> IO(Unit):
+  do IO<Unit>:
+    served : kindelia.Node.Web() & node.Node <-
+      kindelia.Node.run.serve(web, n)
+    kindelia.Node.run.turn.tick(path, sock, last, rest, served)
+
+# what the node left to do, done;
+def Laws.run.tick(
+  path: String, sock: Socket, web: kindelia.Node.Web(), secs: word.U64,
+  rest: Socket -> kindelia.Node.Web() -> node.Node -> word.U64 -> IO(Unit),
+  n: node.Node
+) -> IO(Unit):
+  do IO<Unit>:
+    flushed : Socket & node.Node <- kindelia.Node.run.flush(path, sock, n)
+    kindelia.Node.run.turn.end(web, secs, rest, flushed)
+
+# and its acts, the first first: a block to the file, a line said, a
+# message sent; then the node ended if it said it is dead.
+def Laws.run.flush(
+  path: String, sock: Socket, acts: List<&2, node.Act>, +dead: String,
+  n: node.Node
+) -> IO(Socket & node.Node):
+  do IO<Socket & node.Node>:
+    sock : Socket <- kindelia.Node.run.acts(
+      List.reverse(&2, node.Act, acts), path, sock
+    )
+    kindelia.Node.run.dead(dead, String.is_empty(dead))
+    return (sock, n)
+
+# the explorer's connections, each one's turn (http.bend's IO: it holds
+# no node), then the requests that they read answered by the node, the
+# first first (Http.answers: answers_stay);
+def Laws.run.serve(
+  door: Listener, conns: List<&1, http.Conn>, +n: node.Node
+) -> IO(kindelia.Node.Web() & node.Node):
+  +now = node.Node.get.now(n)
+  do IO<kindelia.Node.Web() & node.Node>:
+    gots : List<&1, http.Got> <- http.Http.serve.all(conns, now)
+    kindelia.Node.run.serve.end(door, now, http.Http.answers(gots, n, Nil{}))
+
+# and a connection taken, the node handed on.
+def Laws.run.opened(
+  door: Listener, now: word.U64, conns: List<&1, http.Conn>, n: node.Node
+) -> IO(kindelia.Node.Web() & node.Node):
+  do IO<kindelia.Node.Web() & node.Node>:
+    open : kindelia.Node.Web() <- http.Http.serve.end(door, now, conns)
+    return (open, n)
+
+# the start: the clock's zero, the folder made, the network, the chain
+# read from the folder's file (load_steps), the socket opened, the turns
+# of the loop, and Node.run.open given that chain.
+def Laws.run(turns: Nat, +a: kindelia.Args) -> IO(U32):
+  do IO<U32>:
+    +zero : word.U64 <- bytes.Time.zero()
+    +opts : List<&2, kindelia.Opt> = kindelia.Args.opts(a)
+    +dir : String = kindelia.Opt.word(opts, "--dir")
+    http : U32 <- kindelia.Node.run.port(opts, "--http")
+    made : Result<&1, &1, U32 & String, U32 & (String & String)> <-
+      Process.run("mkdir", [dir], "", 64, 1000)
+    +home : tx.Net <- kindelia.Node.network(a, zero)
+    +now : word.U64 <- bytes.Time.ms(zero)
+    +path : String = String.append(dir, "/blocks")
+    secs : word.U64 = word.U64.div(now, word.U64{1000, 0})
+    c : chain.Chain <- kindelia.Node.run.chain(home, path, secs)
+    port : U32 <- kindelia.Node.run.port(opts, "--port")
+    opened : Socket & net.Net <- net.Net.open(port)
+    kindelia.Node.run.open(turns, a, zero, path, home, now, http, c, opened)
+
+# What kindelia.bend's start and loop do to the node: every arm of
+# Node.run.* that holds the node, said. Where an arm changes the node, it
+# is by a move of node_stays (Laws.does), named in its equation: Node.run
+# (Node.run.go, which Node.run calls with the turns) gives Node.run.open
+# the chain that it read from the file (`run`: its own lines); the node
+# is Node.init's, with the chain, the home and the net given, then its
+# clock set (`open`: Clock); a hello to each peer given, in the net that
+# the peer was put in (`put`: Nets, Hello); the miner set (Laws.run.open:
+# Miner); the pool filled after the tip (`start`: Fill); each turn the
+# clock set (`turn`: Clock), a nonce found (`mined`: Mined), each packet
+# heard in the net that received it (`part`, `whole`, `heard`: Nets,
+# Hear), the node's own turn (`served`: Turn), a tick when the second
+# changed (`tick`: Tick), the messages drained (`flush`: Drain) and the
+# acts taken (`done`: Acts). Every other equation says only that its arm
+# hands the node on unchanged (`lone`, `each`, `peer`, `ends`, `loop`,
+# `mine`, `idle`, `dry`, `pump`, `quiet`, `came`, `serve`, `end`), or
+# ends the run and hands on none (`bad`, `none`, `full`). Else the loop
+# could change the node between two moves: move the file's end back
+# after a tick, and the next block taken would be laid over an older
+# one's keys: a node that passes every law before this one. The
+# explorer's requests meet the node in Http.answers alone (`serve`; the
+# node is then handed on, `opened`): answers_stay says what they do to
+# it; http.bend's IO holds no node. Not said
+# here: what the machine answers (the clock, the socket,
+# the file); the wallet's verbs.
+law run_steps:
+  for +n: node.Node
+  for +a: kindelia.Args
+  for +zero: word.U64
+  for +path: String
+  for +depth: Nat
+  for +nonc: word.U64
+  for +last: word.U64
+  for +now: word.U64
+  for +secs: word.U64
+  for +turns: Nat
+  for +left: Nat
+  for +ms: U32
+  for +port: U32
+  for +home: tx.Net
+  for +c: chain.Chain
+  for +nets: net.Net
+  for +from: net.Addr
+  for +kind: Char
+  for +data: bytes.Bytes
+  for +found: word.U64
+  for +text: String
+  for +peers: List<&2, String>
+  for +acts: List<&2, node.Act>
+  for +dead: String
+  for +p: net.Peer
+  for +why: String
+  for sock: Socket
+  for door: Listener
+  for conns: List<&1, http.Conn>
+  for web: kindelia.Node.Web()
+  for rest: Socket -> kindelia.Node.Web() -> node.Node -> word.U64 -> IO(Unit)
+  for more: Socket -> node.Node -> IO(Socket & node.Node)
+  -run: Type = {
+    kindelia.Node.run.go(turns, a) == Laws.run(turns, a) : IO(U32)
+  }
+  -open: Type = {
+    kindelia.Node.run.open(
+      turns, a, zero, path, home, now, port, c, (sock, nets)
+    )
+    == Laws.run.open(
+      turns, a, zero, path, sock, port,
+      Laws.does(node.Node.init(home, c, nets, None{}), Clock{now})
+    ) : IO(U32)
+  }
+  -lone: Type = {
+    kindelia.Node.run.peers(Nil{}, n)
+    == IO.pure(node.Node, n) : IO(node.Node)
+  }
+  -each: Type = {
+    kindelia.Node.run.peers(text <> peers, n)
+    == Laws.run.peers(text, peers, n) : IO(node.Node)
+  }
+  -bad: Type = {
+    kindelia.Node.run.peer(n, text, Fail{why})
+    == bytes.die(node.Node, why) : IO(node.Node)
+  }
+  -none: Type = {
+    kindelia.Node.run.peer(n, text, Done{None{}})
+    == bytes.die(node.Node, String.append("no such peer: ", text))
+    : IO(node.Node)
+  }
+  -peer: Type = {
+    kindelia.Node.run.peer(n, text, Done{Some{from}})
+    == kindelia.Node.run.peer.put(
+      n, text, from,
+      net.Net.peer(node.Node.get.net(n), node.Node.get.now(n), from, True{})
+    ) : IO(node.Node)
+  }
+  -full: Type = {
+    kindelia.Node.run.peer.put(n, text, from, (nets, None{}))
+    == bytes.die(node.Node, String.append("no place for the peer ", text))
+    : IO(node.Node)
+  }
+  -put: Type = {
+    kindelia.Node.run.peer.put(n, text, from, (nets, Some{p}))
+    == IO.pure(
+      node.Node,
+      Laws.does(
+        Laws.does(n, Nets{nets}), Hello{from, word.U64.zero(), True{}}
+      )
+    ) : IO(node.Node)
+  }
+  -start: Type = {
+    kindelia.Node.run.start(turns, a, zero, path, sock, door, n)
+    == Laws.run.start(
+      turns, a, zero, path, sock, door, n,
+      Laws.does(n, Fill{chain.Chain.tip(node.Node.get.chain(n))})
+    ) : IO(U32)
+  }
+  -ends: Type = {
+    kindelia.Node.run.loop(0n, zero, path, depth, sock, web, n, nonc, last)
+    == Socket.close(sock) : IO(Unit)
+  }
+  -loop: Type = {
+    kindelia.Node.run.loop(
+      1n+turns, zero, path, depth, sock, web, n, nonc, last
+    )
+    == Laws.run.loop(turns, zero, path, depth, sock, web, n, nonc, last)
+    : IO(Unit)
+  }
+  -turn: Type = {
+    kindelia.Node.run.turn(path, depth, sock, web, n, nonc, last, now, rest)
+    == Laws.run.turn(
+      path, sock, web, last, rest,
+      kindelia.Node.run.mine.go(depth, Laws.does(n, Clock{now}), nonc)
+    ) : IO(Unit)
+  }
+  -mine: Type = {
+    kindelia.Node.run.mine.go(depth, n, nonc)
+    == word.Bool.if(
+      node.Node, kindelia.Node.run.mines(n),
+      u => kindelia.Node.run.mined(
+        n,
+        node.Job.mine.fork(
+          depth, kindelia.Node.run.slice(), node.Node.get.job(n), nonc
+        )
+      ),
+      u => n
+    ) : node.Node
+  }
+  -idle: Type = {
+    kindelia.Node.run.mined(n, None{})
+    == n : node.Node
+  }
+  -mined: Type = {
+    kindelia.Node.run.mined(n, Some{found})
+    == Laws.does(n, Mined{found}) : node.Node
+  }
+  -dry: Type = {
+    kindelia.Node.run.pump(0n, sock, n, ms)
+    == IO.pure(Socket & node.Node, (sock, n)) : IO(Socket & node.Node)
+  }
+  -pump: Type = {
+    kindelia.Node.run.pump(1n+left, sock, n, ms)
+    == Laws.run.pump(left, sock, n, ms) : IO(Socket & node.Node)
+  }
+  -quiet: Type = {
+    kindelia.Node.run.pump.one(n, (sock, None{}), more)
+    == IO.pure(Socket & node.Node, (sock, n)) : IO(Socket & node.Node)
+  }
+  -came: Type = {
+    kindelia.Node.run.pump.one(n, (sock, Some{(from, data)}), more)
+    == more(sock)(
+      kindelia.Node.run.hear(
+        n, from, net.Net.recv(node.Node.get.net(n), from, data)
+      )
+    ) : IO(Socket & node.Node)
+  }
+  -part: Type = {
+    kindelia.Node.run.hear(n, from, (nets, None{}))
+    == Laws.does(n, Nets{nets}) : node.Node
+  }
+  -whole: Type = {
+    kindelia.Node.run.hear(n, from, (nets, Some{(kind, data)}))
+    == kindelia.Node.run.hear.go(Laws.does(n, Nets{nets}), from, (kind, data))
+    : node.Node
+  }
+  -heard: Type = {
+    kindelia.Node.run.hear.go(n, from, (kind, data))
+    == Laws.does(n, Hear{kind, from, data}) : node.Node
+  }
+  -served: Type = {
+    kindelia.Node.run.turn.web(path, web, last, rest, (sock, n))
+    == Laws.run.web(path, sock, web, last, rest, Laws.does(n, Turn{}))
+    : IO(Unit)
+  }
+  -serve: Type = {
+    kindelia.Node.run.serve((door, conns), n)
+    == Laws.run.serve(door, conns, n) : IO(kindelia.Node.Web() & node.Node)
+  }
+  -opened: Type = {
+    kindelia.Node.run.serve.end(door, now, (n, conns))
+    == Laws.run.opened(door, now, conns, n)
+    : IO(kindelia.Node.Web() & node.Node)
+  }
+  -tick: Type = {
+    kindelia.Node.run.turn.tick(path, sock, last, rest, (web, n))
+    == Laws.run.tick(
+      path, sock, web, node.Node.clock(n), rest,
+      word.Bool.if(
+        node.Node, word.U64.is_eq(node.Node.clock(n), last), u => n,
+        u => Laws.does(n, Tick{})
+      )
+    ) : IO(Unit)
+  }
+  -flush: Type = {
+    kindelia.Node.run.flush(path, sock, n)
+    == kindelia.Node.run.flush.go(
+      path, sock, Laws.does(n, Drain{}),
+      node.Node.get.todo(Laws.does(n, Drain{}))
+    ) : IO(Socket & node.Node)
+  }
+  -done: Type = {
+    kindelia.Node.run.flush.go(path, sock, n, node.Todo{acts, dead})
+    == Laws.run.flush(
+      path, sock, acts, dead, Laws.does(n, Acts{node.Todo{Nil{}, ""}})
+    ) : IO(Socket & node.Node)
+  }
+  -end: Type = {
+    kindelia.Node.run.turn.end(web, secs, rest, (sock, n))
+    == rest(sock)(web)(n)(secs) : IO(Unit)
+  }
+  run & open & lone & each & bad & none & peer & full & put & start & ends &
+  loop &
+  turn & mine & idle & mined & dry & pump & quiet & came & part & whole &
+  heard & served & serve & opened & tick & flush & done & end
 
 # Net
 # ---
@@ -2843,21 +3531,66 @@ def Laws.places(pool: List<&2, node.Pend>) -> List<&2, node.Pend>:
     case +w <> pool:
       Laws.place(w, node.Pend.used(w)) <> Laws.places(pool)
 
+# A Tx that waits alone, may bid and fits is picked for a block with
+# nothing in it. The unit of a Tx that bids after no other of its
+# account (Bid.next of it and of no unit before: a unit of one Tx): if
+# its late mark does not put it out (`bids`: the mark's second bit is
+# clear: it did not fail alone in a block), its work is no more than a
+# block's (`light`) and its size no more than a block's (`short`), then
+# Node.pack.pick, for a block with no work and no size in it yet and no
+# unit picked before, picks that unit, whatever failed units left of a
+# block's share (`lost`). Else a miner whose picker never picks would
+# pass every law before this one and build blocks of no Tx for ever: no
+# Tx given to it would be in a block. Not said here: a unit of more than
+# one Tx (it is picked only if its share fits what failed units of many
+# left, `spare` in Node.pack.pick: under no law); which of two units is
+# picked (Node.pack.more: the one that pays more for its share); a block
+# with a Tx in it already; that the pool's walk gives the picker this
+# unit (Node.pack.best, Bids.of), and that the unit picked is built and
+# lands. The Tx of tick_places may bid: its mark is the low bit of the
+# mark it had (`late .&. 1`), whose second bit is clear, so that law
+# has no premise of the picker: it takes `light` and `short`.
+law pack_picks:
+  for +w: node.Pend
+  for +lost: word.U128
+  -t: tx.Tx = node.Pend.tx(w)
+  -late: U32 = node.Pend.late(w)
+  -u: node.Bid = node.Bid.next(w, None{})
+  -zero: word.U64 = word.U64.zero()
+  -work: word.U64 = block.BLOCK_WORK()
+  -size: word.U64 = block.BLOCK_SIZE()
+  -bids: Type = {U32.is_eq((late .&. 2 : U32), 2) == False{} : Bool}
+  -light: Type = {word.U64.is_le(tx.Tx.work(t), work) == True{} : Bool}
+  -short: Type = {word.U64.is_le(node.Tx.size(t), size) == True{} : Bool}
+  -picked: Type = {
+    node.Node.pack.pick(u, zero, zero, lost, None{}) == Some{u}
+    : Maybe<&2, node.Bid>
+  }
+  (bids -> light -> short -> picked)
+
 # A Tx that waits alone is in the block that a tick builds again, at the
 # first place. Of a node that mines, after the tick's first three lines
 # (it says its best block, says hello, tries the blocks held), whose
 # block being built is marked as old and whose pool is one Tx: if no
 # block left the best line (`stays`), the pool still takes the Tx on the
-# chain that the tick stands on (`takes`), the Tx's unit, alone, is
-# picked for a block with nothing in it (`picks`), and the Tx lands on
+# chain that the tick stands on (`takes`), the Tx's work and its size
+# are no more than a block's (`light`, `short`), and the Tx lands on
 # that chain's state (`lands`), then after Node.tick the block being
 # built counts one Tx, and the pool is that Tx alone, with the place 1.
-# The four are premises, under no law: that the stand keeps the best
-# block and that it leads (then Node.fill.left has no block), when the
-# picker picks a unit (its room, its pay, its marks), and that a Tx
-# lands are not said here. Nor are: a pool of more than one Tx; the Tx's
-# late mark after; a node that does not mine; the chain and the state
-# after; the bytes handed to the miners (Node.job's block).
+# That the picker picks the Tx's unit is no premise: the fill leaves the
+# Tx the low bit of the mark it had, such a mark does not put it out,
+# and pack_picks then gives its unit from `light` and `short`. Else a
+# miner whose picker never picks passed this law, and no Tx given to it
+# was ever in a block. Three premises stay under no law, each a trust
+# named here: `stays`, that the stand keeps the best block and that it
+# leads (then Node.fill.left has no block); `takes`, that the pool's
+# ask (Pool.takes) refuses no Tx whose account has the key and the coin
+# for it; `lands`, that the unit of a Tx that is valid lands (Bid.land).
+# `light` and `short` are of the Tx's own two numbers: Pend.read asks
+# them of every Tx that Node.tx reads, which no law says. Not said
+# either: a pool of more than one Tx; the Tx's late mark after; a node
+# that does not mine; the chain and the state after; the bytes handed
+# to the miners (Node.job's block).
 law tick_places:
   for +n: node.Node
   for +w: node.Pend
@@ -2876,9 +3609,9 @@ law tick_places:
   -late: U32 = (node.Pend.late(w) .&. 1 : U32)
   -x: node.Pend = node.Pend.mark(node.Pend.use(w, 0), late)
   -kept: N = node.Node.set.pool(node.Node.set.chain(m, stood), Nil{})
-  -u: node.Bid = node.Bid.next(x, None{})
-  -zero: word.U64 = word.U64.zero()
-  -none: word.U128 = word.U128.wide(zero, 0n)
+  -t: tx.Tx = node.Pend.tx(w)
+  -work: word.U64 = block.BLOCK_WORK()
+  -size: word.U64 = block.BLOCK_SIZE()
   -high: word.U64 = node.Node.height(kept)
   -book: vm.Vm = chain.Chain.book(stood)
   -first: exec.Land = exec.Land{book, chain.Chain.state(stood), "", 0n}
@@ -2894,16 +3627,14 @@ law tick_places:
   -takes: Type = {
     node.Pool.takes(kept, x, node.POOL_SIZE()) == None{} : Maybe<&2, String>
   }
-  -picks: Type = {
-    node.Node.pack.pick(u, zero, zero, none, None{}) == Some{u}
-    : Maybe<&2, node.Bid>
-  }
+  -light: Type = {word.U64.is_le(tx.Tx.work(t), work) == True{} : Bool}
+  -short: Type = {word.U64.is_le(node.Tx.size(t), size) == True{} : Bool}
   -lands: Type = {node.Bid.land([x], home, high, first) == Done{land} : L}
   -count: Type = {node.Draft.txns(node.Node.get.draft(after)) == 1 : U32}
   -place: Type = {
     Laws.places(node.Node.get.pool(after)) == [Laws.place(w, 1)] : T
   }
-  (mines -> marked -> one -> stays -> takes -> picks -> lands ->
+  (mines -> marked -> one -> stays -> takes -> light -> short -> lands ->
     (count & place))
 
 # A head put on a peer's walk leaves the walk with that head's hash at its
@@ -2927,3 +3658,112 @@ law walk_grows:
   {node.Peer.get.high(q) == high : word.U64} &
   {node.Peer.get.time(q) == time : word.U64} &
   {node.Peer.get.work(q) == work : word.U128}
+
+# What the explorer's requests do to the node. http.bend answers a request
+# with the node in hand (Http.answer), and the requests that one turn read,
+# the first first (Http.answers): a node whose chain steps made (Laws.made)
+# is, after them, a node whose chain steps made, from the same book, with
+# the same home. One request alone gives the node anything: POST /tx, a Tx
+# given (Node.tx) or the reason said; every other route reads, and its
+# type gives no node back. Else a node's explorer could write the chain:
+# one that gave an account 4,000,000,000 coins at a request passed every
+# law before this one (hp1), and so did one that moved the file's end back
+# before a Tx given (hp2). Not said: what the answers' texts are; which
+# steps made the chain after, only that there are some; http.bend's IO
+# (the connections read and written): its defs take and give no node, by
+# their types alone, under no law's statement.
+law answers_stay:
+  for +n: node.Node
+  for +book: vm.Vm
+  for +text: String
+  for gots: List<&1, http.Got>
+  -N: Type = node.Node
+  -L: Type = List<&1, http.Conn>
+  -one: N = Pair.fst(N, String, http.Http.answer(n, text))
+  -all: N = Pair.fst(N, L, http.Http.answers(gots, n, Nil{}))
+  -home: tx.Net = node.Node.get.home(n)
+  -a: Type = Laws.made(one, book) & {node.Node.get.home(one) == home : tx.Net}
+  -b: Type = Laws.made(all, book) & {node.Node.get.home(all) == home : tx.Net}
+  (Laws.made(n, book) -> (a & b))
+
+# What a build leaves never reaches a block. A node that builds a block
+# applies its pool's Txs to the state that its chain stands on
+# (Chain.built: the standing state, ahead of the block stood on). A stand
+# (Chain.stand: back to the last block of the line that kept its state,
+# then each block after it applied) gives the same chain whatever was
+# built: of two chains that differ only by the Book and the state that a
+# build left, the stands to any place are one. So a block is never
+# applied over Txs that are in no block. Else a client whose stand kept
+# the standing state when asked for the place stood on passed every law
+# before this one, with its proof's five lines changed alike (st1p): the
+# next block was applied over the pool's Txs, and that node's state was
+# no longer the one that its blocks make. Not said: what the stand
+# gives, only that the build has no part in it (the state kept at a
+# block: under no law); a chain that stands ahead by another road than
+# Chain.built (there is none in the client: read).
+law stand_drops:
+  for +net: tx.Net
+  for +c: chain.Chain
+  for +to: U32
+  for +b1: vm.Vm
+  for +r1: state.Tree
+  for +b2: vm.Vm
+  for +r2: state.Tree
+  -T: Type = chain.Chain & Bool
+  {
+    chain.Chain.stand(net, chain.Chain.built(c, b1, r1), to)
+    == chain.Chain.stand(net, chain.Chain.built(c, b2, r2), to) : T
+  }
+
+# One state kept is another, or none: `same` says which.
+def Laws.dims(
+  -new: Maybe<&2, chain.Kept>, -old: Maybe<&2, chain.Kept>
+) -> Data:
+  -K: Data = Maybe<&2, chain.Kept>
+  +Sigma<Bool, same => {new == Bool.pick(K, same, old, None{}) : K}>
+
+# What a link keeps is what another kept, or nothing.
+def Laws.fades(-l: chain.Link, -x: chain.Link) -> Data:
+  Laws.dims(chain.Link.kept(l), chain.Link.kept(x))
+
+# On acceptance the installed link keeps the post-state or nothing. On
+# rejection the entire chain is the one supplied to the installer.
+def Laws.install_keeps(
+  +c: chain.Chain, +place: U32, +j: U32, result: chain.Chain & Bool
+) -> Data:
+  match result:
+    case (after, False{}):
+      Laws.same(c, after)
+    case (+after, True{}):
+      -K: Data = Maybe<&2, chain.Kept>
+      -own: K = {
+        Some{chain.Kept{chain.Chain.state(after), chain.Chain.book(after)}} : K
+      }
+      -was: K = chain.Link.kept(chain.Chain.link(c, j))
+      Laws.dims(
+        chain.Link.kept(chain.Chain.link(after, j)),
+        Bool.pick(K, U32.is_eq(place, j), own, was)
+      )
+
+# The state that a block keeps is the one that its Txs left. When a block
+# is applied (Chain.apply.end, with what its Txs left), the link at each
+# place keeps, after, the state that it kept before, or none; and the
+# block's own link keeps the Book and the state that the chain then
+# stands on, or none. So a stand, which goes back to a state kept
+# (Chain.back) and applies the blocks after it, never starts from a
+# state that no block's Txs left. Else a client whose block applied kept
+# the state of no block in its link passed every law before this one,
+# with seven lines of its proof changed alike (k1r): after a stand back
+# to that block the node stood on that state. Not said: that the state
+# kept at the block's own place is not dropped at once (it is kept until
+# the chain grows past it: read); the links of Chain.back, Chain.bad and
+# Chain.add's other steps (they keep or drop, by their lemmas: under no
+# law's statement); what the Txs left (tx_signed, apply_signed).
+law apply_keeps:
+  for +c: chain.Chain
+  for +place: U32
+  for +l: chain.Link
+  for +b: block.Block
+  for +d: chain.After
+  for +j: U32
+  Laws.install_keeps(c, place, j, chain.Chain.apply.end(c, place, l, b, d))
