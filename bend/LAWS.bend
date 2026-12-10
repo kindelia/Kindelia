@@ -3490,11 +3490,9 @@ def Laws.places(pool: List<&2, node.Pend>) -> List<&2, node.Pend>:
 # picked (Node.pack.more: the one that pays more for its share); a block
 # with a Tx in it already; that the pool's walk gives the picker this
 # unit (Node.pack.best, Bids.of), and that the unit picked is built and
-# lands. Nor that the Tx of tick_places may bid: its mark is the low bit
-# of the mark it had (`late .&. 1`), and that such a mark has its second
-# bit clear is a fact of `.&.` on a U32 not known, which is not proved:
-# so `picks` stays a premise of tick_places, and this law gives it from
-# `bids`, `light` and `short`.
+# lands. The Tx of tick_places may bid: its mark is the low bit of the
+# mark it had (`late .&. 1`), whose second bit is clear, so that law
+# has no premise of the picker: it takes `light` and `short`.
 law pack_picks:
   for +w: node.Pend
   for +lost: word.U128
@@ -3518,16 +3516,24 @@ law pack_picks:
 # (it says its best block, says hello, tries the blocks held), whose
 # block being built is marked as old and whose pool is one Tx: if no
 # block left the best line (`stays`), the pool still takes the Tx on the
-# chain that the tick stands on (`takes`), the Tx's unit, alone, is
-# picked for a block with nothing in it (`picks`), and the Tx lands on
+# chain that the tick stands on (`takes`), the Tx's work and its size
+# are no more than a block's (`light`, `short`), and the Tx lands on
 # that chain's state (`lands`), then after Node.tick the block being
 # built counts one Tx, and the pool is that Tx alone, with the place 1.
-# The four are premises, under no law: that the stand keeps the best
-# block and that it leads (then Node.fill.left has no block), when the
-# picker picks a unit (its room, its pay, its marks), and that a Tx
-# lands are not said here. Nor are: a pool of more than one Tx; the Tx's
-# late mark after; a node that does not mine; the chain and the state
-# after; the bytes handed to the miners (Node.job's block).
+# That the picker picks the Tx's unit is no premise: the fill leaves the
+# Tx the low bit of the mark it had, such a mark does not put it out,
+# and pack_picks then gives its unit from `light` and `short`. Else a
+# miner whose picker never picks passed this law, and no Tx given to it
+# was ever in a block. Three premises stay under no law, each a trust
+# named here: `stays`, that the stand keeps the best block and that it
+# leads (then Node.fill.left has no block); `takes`, that the pool's
+# ask (Pool.takes) refuses no Tx whose account has the key and the coin
+# for it; `lands`, that the unit of a Tx that is valid lands (Bid.land).
+# `light` and `short` are of the Tx's own two numbers: Pend.read asks
+# them of every Tx that Node.tx reads, which no law says. Not said
+# either: a pool of more than one Tx; the Tx's late mark after; a node
+# that does not mine; the chain and the state after; the bytes handed
+# to the miners (Node.job's block).
 law tick_places:
   for +n: node.Node
   for +w: node.Pend
@@ -3546,9 +3552,9 @@ law tick_places:
   -late: U32 = (node.Pend.late(w) .&. 1 : U32)
   -x: node.Pend = node.Pend.mark(node.Pend.use(w, 0), late)
   -kept: N = node.Node.set.pool(node.Node.set.chain(m, stood), Nil{})
-  -u: node.Bid = node.Bid.next(x, None{})
-  -zero: word.U64 = word.U64.zero()
-  -none: word.U128 = word.U128.wide(zero, 0n)
+  -t: tx.Tx = node.Pend.tx(w)
+  -work: word.U64 = block.BLOCK_WORK()
+  -size: word.U64 = block.BLOCK_SIZE()
   -high: word.U64 = node.Node.height(kept)
   -book: vm.Vm = chain.Chain.book(stood)
   -first: exec.Land = exec.Land{book, chain.Chain.state(stood), "", 0n}
@@ -3564,16 +3570,14 @@ law tick_places:
   -takes: Type = {
     node.Pool.takes(kept, x, node.POOL_SIZE()) == None{} : Maybe<&2, String>
   }
-  -picks: Type = {
-    node.Node.pack.pick(u, zero, zero, none, None{}) == Some{u}
-    : Maybe<&2, node.Bid>
-  }
+  -light: Type = {word.U64.is_le(tx.Tx.work(t), work) == True{} : Bool}
+  -short: Type = {word.U64.is_le(node.Tx.size(t), size) == True{} : Bool}
   -lands: Type = {node.Bid.land([x], home, high, first) == Done{land} : L}
   -count: Type = {node.Draft.txns(node.Node.get.draft(after)) == 1 : U32}
   -place: Type = {
     Laws.places(node.Node.get.pool(after)) == [Laws.place(w, 1)] : T
   }
-  (mines -> marked -> one -> stays -> takes -> picks -> lands ->
+  (mines -> marked -> one -> stays -> takes -> light -> short -> lands ->
     (count & place))
 
 # A head put on a peer's walk leaves the walk with that head's hash at its

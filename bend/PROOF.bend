@@ -30591,8 +30591,65 @@ def laws.pack_picks(w, lost):
         %Equal.sym(Bool, s, True{}, short) : H(True{}, _)
         {==}
 
+# The low bit of a mark has no second bit: a mark cut to its low bit
+# does not put its Tx out (Bid.next's `out`). The bits over the second
+# are those of a word of zeros (Word.and.zero); the second, set or not,
+# is cut by the 1.
+def U32.low_bids(l: U32) -> {
+  U32.is_eq(((l .&. 1 : U32) .&. 2 : U32), 2) == False{} : Bool
+}:
+  match l:
+    case U32{WCon{a, WCon{True{}, t}}}:
+      %Word.and.zero(30n, t) : {
+        U32.is_eq(
+          (U32{WCon{a && True{}, WCon{False{}, _}}} .&. 2 : U32), 2
+        ) == False{}
+        : Bool
+      }
+      {==}
+    case U32{WCon{a, WCon{False{}, t}}}:
+      %Word.and.zero(30n, t) : {
+        U32.is_eq(
+          (U32{WCon{a && True{}, WCon{False{}, _}}} .&. 2 : U32), 2
+        ) == False{}
+        : Bool
+      }
+      {==}
+
+# What tick_places asks of the picker, of a Tx as a fill keeps it (at no
+# place, its mark cut to the low bit): if its work and its size are no
+# more than a block's, its unit is picked for a block with nothing in
+# it.
+def Pend.Picks(+w: node.Pend) -> Type:
+  -late: U32 = (node.Pend.late(w) .&. 1 : U32)
+  -x: node.Pend = node.Pend.mark(node.Pend.use(w, 0), late)
+  -u: node.Bid = node.Bid.next(x, None{})
+  -t: tx.Tx = node.Pend.tx(w)
+  -zero: word.U64 = word.U64.zero()
+  -none: word.U128 = word.U128.wide(zero, 0n)
+  -work: word.U64 = block.BLOCK_WORK()
+  -size: word.U64 = block.BLOCK_SIZE()
+  -light: Type = {word.U64.is_le(tx.Tx.work(t), work) == True{} : Bool}
+  -short: Type = {word.U64.is_le(node.Tx.size(t), size) == True{} : Bool}
+  -picks: Type = {
+    node.Node.pack.pick(u, zero, zero, none, None{}) == Some{u}
+    : Maybe<&2, node.Bid>
+  }
+  (light -> short -> picks)
+
+# It is pack_picks of that Tx: its mark may bid (U32.low_bids).
+def Pend.kept_picks(w: node.Pend) -> Pend.Picks(w):
+  match w:
+    case node.Pend{t, key, used, +late, told}:
+      +zero = word.U64.zero()
+      light => short => laws.pack_picks(
+        node.Pend{t, key, 0, (late .&. 1 : U32), told},
+        word.U128.wide(zero, 0n)
+      )(U32.low_bids(late))(light)(short)
+
 # So of the tick of a node that finds the block marked: the tick is that
-# fill, on the chain stood at the best block.
+# fill, on the chain stood at the best block; the fill's premise of the
+# picker is Pend.kept_picks.
 def laws.tick_places(n, w, mine, land):
   +a = node.Node.tick.tell(n, chain.Chain.tip(node.Node.get.chain(n)))
   +b = node.Node.tick.hello(node.Net.peers(node.Node.get.net(a)), a)
@@ -30604,31 +30661,32 @@ def laws.tick_places(n, w, mine, land):
   -stood = Pair.fst(chain.Chain, Bool, chain.Chain.stand(home, c, best))
   -stale = node.Draft.stale(node.Node.get.draft(m))
   -to = Node.placing(m, stood, w, land)
-  mines => marked => one => stays => takes => picks => lands => Equal.move(
-    Bool,
-    s => Node.Placed(
-      word.Bool.if(N, s, u => node.Node.fill(m, best), u => node.Node.job(m)),
-      w
-    ),
-    True{},
-    stale,
-    Equal.sym(Bool, stale, True{}, marked),
+  mines => marked => one => stays => takes => light => short => lands =>
     Equal.move(
-      N,
-      x => Node.Placed(x, w),
-      to,
-      node.Node.fill(m, best),
-      Equal.sym(
-        N,
-        node.Node.fill(m, best),
-        to,
-        Node.fill_places(
-          chain.Chain.stand(home, c, best), m, w, land, mine, best
-        )(mines)(one)(stays)(takes)(picks)(lands)
+      Bool,
+      s => Node.Placed(
+        word.Bool.if(N, s, u => node.Node.fill(m, best), u => node.Node.job(m)),
+        w
       ),
-      Node.placing_placed(m, stood, w, land)
+      True{},
+      stale,
+      Equal.sym(Bool, stale, True{}, marked),
+      Equal.move(
+        N,
+        x => Node.Placed(x, w),
+        to,
+        node.Node.fill(m, best),
+        Equal.sym(
+          N,
+          node.Node.fill(m, best),
+          to,
+          Node.fill_places(
+            chain.Chain.stand(home, c, best), m, w, land, mine, best
+          )(mines)(one)(stays)(takes)(Pend.kept_picks(w)(light)(short))(lands)
+        ),
+        Node.placing_placed(m, stood, w, land)
+      )
     )
-  )
 
 # The name of a Tx read
 # ---------------------
