@@ -3383,6 +3383,9 @@ def laws.sign_guard(n, a, b):
         )
       )
 
+def laws.sum_reads(digest):
+  {==}
+
 # What is left of a sum less its first part is its second.
 def Nat.add_sub(a: Nat, b: Nat) -> {Nat.sub(Nat.add(a, b), a) == b : Nat}:
   match a b:

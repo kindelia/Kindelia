@@ -111,6 +111,15 @@ law sign_guard:
   -equal: Type = {sign.Hash.sum.go(n, a) == sign.Hash.sum.go(n, b) : Nat}
   (under -> equal -> {a == b : word.Vec(word.Byte, n)})
 
+# The sum of a digest is the sum of its 32 bytes, each as a number. Else
+# Hash.sum could say 4,080 of every digest: none would be refused for its
+# sum, and who saw one signature could sign every digest whose bytes are
+# each at least the signed one's, by hashing the links forward.
+law sum_reads:
+  for +digest: hash.Hash
+  -row: word.Vec(word.Byte, 32n) = hash.Hash.bytes(digest)
+  {sign.Hash.sum(digest) == sign.Hash.sum.go(32n, row) : Nat}
+
 # A hash, hashed again k times.
 def Laws.hashed(k: Nat, x: hash.Hash) -> hash.Hash:
   match k:
