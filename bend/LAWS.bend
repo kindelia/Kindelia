@@ -3628,3 +3628,32 @@ law answers_stay:
   -a: Type = Laws.made(one, book) & {node.Node.get.home(one) == home : tx.Net}
   -b: Type = Laws.made(all, book) & {node.Node.get.home(all) == home : tx.Net}
   (Laws.made(n, book) -> (a & b))
+
+# What a build leaves never reaches a block. A node that builds a block
+# applies its pool's Txs to the state that its chain stands on
+# (Chain.built: the standing state, ahead of the block stood on). A stand
+# (Chain.stand: back to the last block of the line that kept its state,
+# then each block after it applied) gives the same chain whatever was
+# built: of two chains that differ only by the Book and the state that a
+# build left, the stands to any place are one. So a block is never
+# applied over Txs that are in no block. Else a client whose stand kept
+# the standing state when asked for the place stood on passed every law
+# before this one, with its proof's five lines changed alike (st1p): the
+# next block was applied over the pool's Txs, and that node's state was
+# no longer the one that its blocks make. Not said: what the stand
+# gives, only that the build has no part in it (the state kept at a
+# block: under no law); a chain that stands ahead by another road than
+# Chain.built (there is none in the client: read).
+law stand_drops:
+  for +net: tx.Net
+  for +c: chain.Chain
+  for +to: U32
+  for +b1: vm.Vm
+  for +r1: state.Tree
+  for +b2: vm.Vm
+  for +r2: state.Tree
+  -T: Type = chain.Chain & Bool
+  {
+    chain.Chain.stand(net, chain.Chain.built(c, b1, r1), to)
+    == chain.Chain.stand(net, chain.Chain.built(c, b2, r2), to) : T
+  }

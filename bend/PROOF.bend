@@ -88788,3 +88788,275 @@ def laws.answers_stay(n, book, text, gots):
       (Stays.made(one, book, nh, a), Stays.home(one, book, nh, a)),
       (Stays.made(all, book, nh, b), Stays.home(all, book, nh, b))
     )
+
+# stand_drops: the path of a stand reads the links alone, so the two
+# chains have one path (Stand.path_same); a path has a first place
+# (Stand.path_heads); the chain built is ahead, so the stand goes back
+# to that place (Stand.or_true), and Chain.back writes over what the
+# build left: from there the two stands are one walk.
+def Stand.or_true(x: Bool) -> {(x || True{}) == True{} : Bool}:
+  match x:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def Stand.if_same(
+  x: Bool,
+  -A: Type,
+  -a: Unit -> A,
+  -b: Unit -> A,
+  -d: Unit -> A,
+  e: {b(Unit{}) == d(Unit{}) : A}
+) -> {word.Bool.if(A, x, a, b) == word.Bool.if(A, x, a, d) : A}:
+  match x:
+    case True{}:
+      {==}
+    case False{}:
+      e
+
+def Stand.path_same(
+  turns: Nat,
+  +c: chain.Chain,
+  +to: U32,
+  +path: List<&2, U32>,
+  -b1: vm.Vm,
+  -r1: state.Tree,
+  -b2: vm.Vm,
+  -r2: state.Tree
+) -> {
+  chain.Chain.path(turns, chain.Chain.built(c, b1, r1), to, path)
+  == chain.Chain.path(turns, chain.Chain.built(c, b2, r2), to, path)
+  : List<&2, U32>
+}:
+  match turns c:
+    case 0n c:
+      {==}
+    case 1n+turns chain.Chain{
+      links, size, index, line, best, at, ahead, root, book, origin, near,
+      map, end
+    }:
+      -L = List<&2, U32>
+      +c = {
+        chain.Chain{
+          links, size, index, line, best, at, ahead, root, book, origin, near,
+          map, end
+        } : chain.Chain
+      }
+      +l = chain.Chain.link(c, to)
+      kept = Maybe.is_some(&2, chain.Kept, chain.Link.kept(l))
+      Stand.if_same(
+        U32.is_eq(to, chain.NOWHERE()) || kept,
+        L,
+        u => to <> path,
+        u =>
+          chain.Chain.path(
+            turns, chain.Chain.built(c, b1, r1), chain.Link.prev(l), to <> path
+          ),
+        u =>
+          chain.Chain.path(
+            turns, chain.Chain.built(c, b2, r2), chain.Link.prev(l), to <> path
+          ),
+        Stand.path_same(
+          turns, c, chain.Link.prev(l), to <> path, b1, r1, b2, r2
+        )
+      )
+
+def Stand.Heads(p: List<&2, U32>) -> Data:
+  -L: Data = List<&2, U32>
+  +Sigma<U32, h => +Sigma<L, t => {p == h <> t : L}>>
+
+def Stand.heads_if(
+  x: Bool,
+  +to: U32,
+  +path: List<&2, U32>,
+  -b: Unit -> List<&2, U32>,
+  r: Stand.Heads(b(Unit{}))
+) -> Stand.Heads(word.Bool.if(List<&2, U32>, x, u => to <> path, b)):
+  match x:
+    case True{}:
+      (to, (path, {==}))
+    case False{}:
+      r
+
+def Stand.path_heads(
+  turns: Nat, +c: chain.Chain, +to: U32, +path: List<&2, U32>
+) -> Stand.Heads(chain.Chain.path(turns, c, to, path)):
+  match turns:
+    case 0n:
+      (to, (path, {==}))
+    case 1n+turns:
+      +l = chain.Chain.link(c, to)
+      kept = Maybe.is_some(&2, chain.Kept, chain.Link.kept(l))
+      Stand.heads_if(
+        U32.is_eq(to, chain.NOWHERE()) || kept,
+        to,
+        path,
+        u => chain.Chain.path(turns, c, chain.Link.prev(l), to <> path),
+        Stand.path_heads(turns, c, chain.Link.prev(l), to <> path)
+      )
+
+# Chain.back's last step writes the state kept over what the chain held.
+def Stand.end_same(
+  kept: chain.Kept,
+  -links: word.Tab<chain.Link>,
+  -size: U32,
+  -index: chain.Index,
+  -line: word.Tab<U32>,
+  -best: U32,
+  -at: U32,
+  -origin: vm.Vm,
+  -near: word.Tab<chain.Near>,
+  -map: word.Tab<bytes.Bytes>,
+  -end: word.U64,
+  -b1: vm.Vm,
+  -r1: state.Tree,
+  -b2: vm.Vm,
+  -r2: state.Tree,
+  -go: word.Tab<chain.Link>,
+  -h: U32
+) -> {
+  chain.Chain.back.end(
+    chain.Chain{
+      links, size, index, line, best, at, True{}, r1, b1, origin, near, map,
+      end
+    },
+    go, h, kept
+  )
+  == chain.Chain.back.end(
+    chain.Chain{
+      links, size, index, line, best, at, True{}, r2, b2, origin, near, map,
+      end
+    },
+    go, h, kept
+  ) : chain.Chain
+}:
+  match kept:
+    case chain.Kept{root, book}:
+      {==}
+
+# From the first place of the path: the chain built is ahead, so both
+# stands go back to it, and Chain.back gives one chain of the two.
+def Stand.drops_go(
+  +net: tx.Net,
+  +c: chain.Chain,
+  +h: U32,
+  +t: List<&2, U32>,
+  -b1: vm.Vm,
+  -r1: state.Tree,
+  -b2: vm.Vm,
+  -r2: state.Tree
+) -> {
+  chain.Chain.stand.go(net, chain.Chain.built(c, b1, r1), h <> t)
+  == chain.Chain.stand.go(net, chain.Chain.built(c, b2, r2), h <> t)
+  : chain.Chain & Bool
+}:
+  match c:
+    case chain.Chain{
+      links, size, index, line, best, at, ahead, root, book, origin, near,
+      map, end
+    }:
+      -C = chain.Chain
+      -T = chain.Chain & Bool
+      +c = {
+        chain.Chain{
+          links, size, index, line, best, at, ahead, root, book, origin, near,
+          map, end
+        } : chain.Chain
+      }
+      -x1 = chain.Chain.built(c, b1, r1)
+      -x2 = chain.Chain.built(c, b2, r2)
+      +y = U32.is_ne(h, at) || True{}
+      -G = {
+        y => {
+          chain.Chain.walk(
+            t, net,
+            word.Bool.if(C, y, u => chain.Chain.back(x1, h), u => x1)
+          )
+          == chain.Chain.walk(
+            t, net,
+            word.Bool.if(C, y, u => chain.Chain.back(x2, h), u => x2)
+          ) : T
+        } : Bool -> Type
+      }
+      +from = chain.Chain.count(c, h)
+      +k = U32.to_nat((chain.Chain.count(c, at) - from : U32))
+      +eb = Stand.end_same(
+        chain.Chain.back.kept(chain.Link.kept(chain.Chain.link(c, h)), origin),
+        links, size, index, line, best, at, origin, near, map, end, b1, r1,
+        b2, r2, chain.Chain.back.go(k, links, line, from), h
+      )
+      -Z = {
+        z => {
+          chain.Chain.walk(t, net, chain.Chain.back(x1, h))
+          == chain.Chain.walk(t, net, z) : T
+        } : C -> Type
+      }
+      Equal.move(
+        Bool, G, True{}, y,
+        Equal.sym(Bool, y, True{}, Stand.or_true(U32.is_ne(h, at))),
+        Equal.move(
+          C, Z, chain.Chain.back(x1, h), chain.Chain.back(x2, h), eb, {==}
+        )
+      )
+
+def Stand.drops_at(
+  +net: tx.Net,
+  +x1: chain.Chain,
+  +x2: chain.Chain,
+  +p1: List<&2, U32>,
+  +p2: List<&2, U32>,
+  +e12: {p1 == p2 : List<&2, U32>},
+  hs: Stand.Heads(p1),
+  g: @h: U32 -> @t: List<&2, U32> -> {
+    chain.Chain.stand.go(net, x1, h <> t)
+    == chain.Chain.stand.go(net, x2, h <> t) : chain.Chain & Bool
+  }
+) -> {
+  chain.Chain.stand.go(net, x1, p1) == chain.Chain.stand.go(net, x2, p2)
+  : chain.Chain & Bool
+}:
+  match hs:
+    case (+h, (+t, +eh)):
+      -L = List<&2, U32>
+      -T = chain.Chain & Bool
+      -Q = {
+        x => {
+          chain.Chain.stand.go(net, x1, x) == chain.Chain.stand.go(net, x2, x)
+          : T
+        } : L -> Type
+      }
+      -R = {
+        x => {
+          chain.Chain.stand.go(net, x1, p1) == chain.Chain.stand.go(net, x2, x)
+          : T
+        } : L -> Type
+      }
+      q = Equal.move(L, Q, h <> t, p1, Equal.sym(L, p1, h <> t, eh), g(h, t))
+      Equal.move(L, R, p1, p2, e12, q)
+
+def laws.stand_drops(net, c, to, b1, r1, b2, r2):
+  match c:
+    case chain.Chain{
+      links, size, index, line, best, at, ahead, root, book, origin, near,
+      map, end
+    }:
+      -C = chain.Chain
+      -T = chain.Chain & Bool
+      -L = List<&2, U32>
+      +c = {
+        chain.Chain{
+          links, size, index, line, best, at, ahead, root, book, origin, near,
+          map, end
+        } : chain.Chain
+      }
+      +x1 = chain.Chain.built(c, b1, r1)
+      +x2 = chain.Chain.built(c, b2, r2)
+      +turns = U32.to_nat(size)
+      +p1 = chain.Chain.path(turns, x1, to, Nil{})
+      +p2 = chain.Chain.path(turns, x2, to, Nil{})
+      +e12 = Stand.path_same(turns, c, to, Nil{}, b1, r1, b2, r2)
+      Stand.drops_at(
+        net, x1, x2, p1, p2, e12, Stand.path_heads(turns, x1, to, Nil{}),
+        h => t => Stand.drops_go(net, c, h, t, b1, r1, b2, r2)
+      )
