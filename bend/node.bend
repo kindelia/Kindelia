@@ -2273,12 +2273,14 @@ def Node.serve.send(
       some = bytes.Bytes.has(1n, all)
       Node.set.net(n, Bool.pick(net.Net, some, sent, net))
 
+# The turns are the heights left to serve and one, 4,096 at most: a turn
+# serves one height, and the turn at the top serves none.
 def Node.serve.owed(
   +n: Node,
   to: net.Addr,
   +heads: Bool,
   +from: word.U64,
-  top: word.U64,
+  +top: word.U64,
   r: net.Net & U32
 ) -> Node:
   match r:
@@ -2286,7 +2288,11 @@ def Node.serve.owed(
       last = word.U64.add(from, word.U64.from_u32(SERVE_HEADS()))
       c = Node.get.chain(n)
       owed = Net.get.owed(net, i)
-      sent = Node.serve.go(4096n, c, owed, heads, from, top, last, 0n, Nil{})
+      +left = word.U64.sub(top, from)
+      few = word.U64.is_lt(left, word.U64.from_u32(4095))
+      most = Bool.pick(U32, few, word.U64.lo(left), 4095)
+      turns = Nat.add(1n, U32.to_nat(most))
+      sent = Node.serve.go(turns, c, owed, heads, from, top, last, 0n, Nil{})
       Node.serve.send(Node.set.net(n, net), to, i, heads, sent)
 
 def Node.serve.end(
@@ -2809,12 +2815,14 @@ def Node.hear.heads.end(+n: Node, full: Bool, r: net.Peer & chain.Took) ->
 # is wanted now, the blocks held are tried, and the peer is asked on.
 def Node.hear.heads(+n: Node, p: net.Peer, +r: bytes.Bytes) -> Node:
   +size = bytes.Bytes.size(r)
-  whole = Nat.mul(U32.to_nat(SERVE_HEADS()), block.HEAD_BYTES())
+  each = word.U64.from_nat(block.HEAD_BYTES())
+  whole = word.U64.mul(word.U64.from_u32(SERVE_HEADS()), each)
+  full = word.U64.is_eq(word.U64.from_nat(size), whole)
   turns = Nat.add(1n, Nat.div(size, block.HEAD_BYTES()))
   home = Node.get.home(n)
   c = Node.get.chain(n)
   took = Node.hear.heads.go(turns, home, c, Node.clock(n), p, r, chain.Took{})
-  Node.hear.heads.end(n, Nat.is_eq(size, whole), took)
+  Node.hear.heads.end(n, full, took)
 
 def Node.hear.blocks.one(
   +n: Node,

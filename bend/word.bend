@@ -462,24 +462,30 @@ def U128.scale(+x: U64, y: U128) -> U128:
 # Tab
 # ---
 
-# `d` if i has no entry; n bits of i are left, and k is its path's next step.
-def Tab.get.go(-A: Data, n: Nat, t: Tab<A>, i: U32, d: A, k: Nat) -> A:
+# The entry of i, if it has one; n bits of i are left, and k is its path's next
+# step.
+def Tab.find.go(-A: Data, n: Nat, t: Tab<A>, i: U32, k: Nat) -> Maybe<&2, A>:
   match n t k:
     case 0n _ _:
-      d
+      None{}
     case 1n+p Tip{} _:
-      d
+      None{}
     case 1n+p Bin{at, lo, hi} 0n:
-      Maybe.default(&2, A, at, d)
+      at
     case 1n+p Bin{at, lo, hi} 1n:
       +j = (i >> 1n : U32)
-      Tab.get.go(A, p, lo, j, d, U32.turn(j))
+      Tab.find.go(A, p, lo, j, U32.turn(j))
     case 1n+p Bin{at, lo, hi} 2n+q:
       +j = (i >> 1n : U32)
-      Tab.get.go(A, p, hi, j, d, U32.turn(j))
+      Tab.find.go(A, p, hi, j, U32.turn(j))
 
+def Tab.find(-A: Data, t: Tab<A>, +i: U32) -> Maybe<&2, A>:
+  Tab.find.go(A, 33n, t, i, U32.turn(i))
+
+# The entry of i, or `d` if it has none. A caller whose `d` costs to build
+# takes Tab.find, and builds it on a miss.
 def Tab.get(-A: Data, d: A, t: Tab<A>, +i: U32) -> A:
-  Tab.get.go(A, 33n, t, i, d, U32.turn(i))
+  Maybe.default(&2, A, Tab.find(A, t, i), d)
 
 def Tab.set.go(-A: Data, n: Nat, t: Tab<A>, i: U32, x: A, k: Nat) -> Tab<A>:
   match n t k:

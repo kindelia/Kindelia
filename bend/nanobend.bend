@@ -843,16 +843,14 @@ def Val.word.go(gas: Nat, v: Val, +n: Nat) -> Nat & Bool:
     case _ _:
       (n, False{})
 
+# The signs in a value's word, as the C has them, 0 to 20: of what the walk
+# of its signs gave (Val.word.go).
 def Val.word.end(r: Nat & Bool) -> Nat:
   match r:
     case (+n, True{}):
       Bool.pick(Nat, Nat.is_lt(20n, n), Nat.sub(n, 20n), n)
     case (n, False{}):
       n
-
-# The signs in v's word, as the C has them: 0 to 20.
-def Val.word(v: Val) -> Nat:
-  Val.word.end(Val.word.go(42n, v, 0n))
 
 def Val.boxed.end(r: Nat & Bool) -> Bool:
   match r:
@@ -2218,15 +2216,31 @@ def Booked.waits(b: Booked) -> List<&2, U32>:
 # Frame
 # -----
 
+# What a table gave under a name's id: a checked program finds one, so the
+# one that is none is built only here.
+def Fun.found(g: Maybe<&2, Fun>) -> Fun:
+  match g:
+    case Some{g}:
+      g
+    case None{}:
+      Fun.none()
+
+def Lain.found(n: Maybe<&2, Lain>) -> Lain:
+  match n:
+    case Some{n}:
+      n
+    case None{}:
+      Lain.none()
+
 def Frame.fun(f: Frame, x: U32) -> Fun:
   match f:
     case Frame{name, funs, lays, code, vars, size, todo}:
-      word.Tab.get(Fun, Fun.none(), funs, x)
+      Fun.found(word.Tab.find(Fun, funs, x))
 
 def Frame.coded.if(f: Frame, entry: U32, x: U32, own: Bool) -> Coded:
   match f own:
     case Frame{name, funs, +lays, code, vars, size, todo} True{}:
-      Coded.of(word.Tab.get(Lain, Lain.none(), lays, x), lays)
+      Coded.of(Lain.found(word.Tab.find(Lain, lays, x)), lays)
     case Frame{name, funs, lays, code, vars, size, todo} False{}:
       word.Tab.get(Coded, Coded.none(), code, (entry - 1 : U32))
 
@@ -3548,22 +3562,44 @@ def Term.row.group(+j: Nat, +c0: Nat) -> Nat:
   later = Nat.is_lt(c0, j) && Nat.is_eq(Nat.mod(rest, 16n), 0n)
   Bool.pick(Nat, Nat.is_eq(j, 1n), c0, Bool.pick(Nat, later, 16n, 0n))
 
+# v under the sign x, whose cell is born if it has one (`box`).
+def Term.run.sign.put(box: Bool, x: Bool, v: Val) -> R(Val):
+  match box:
+    case True{}:
+      do R<Val>:
+        n : Nat <- R.born()
+        return VInj{CBorn{n}, x, v}
+    case False{}:
+      R.pure(Val, VInj{CBare{}, x, v})
+
 # v under the sign x, which counted 1 before its row ran, and counts 1 more
-# unless v is a number. The sign's cell, if it has one, is born (a box counts 1,
-# as a pair does). `c` signs are put at once with this one: if they do not fit
-# v's word, the C's helper counts.
+# unless v is a number; a box counts 1 more, as a pair does. `c` signs are put
+# at once with this one: if they do not fit v's word, the C's helper counts.
+# r is the walk of v's signs (Val.word.go), made once.
+def Term.run.sign.at(+x: Bool, +v: Val, c: Nat, r: Nat & Bool) -> R(Val):
+  match r:
+    case (+n, +end):
+      +box = Val.is_num(v) || Val.boxed.end((n, end))
+      full = Nat.is_lt(20n, Nat.add(Val.word.end((n, end)), c))
+      help = Bool.pick(Nat, full, HELP_WORK(), 0n)
+      more = Bool.pick(Nat, Val.is_num(v), 0n, Bool.pick(Nat, box, 2n, 1n))
+      do R<Val>:
+        R.pay(Nat.add(help, more))
+        Term.run.sign.put(box, x, v)
+
 def Term.run.sign(+x: Bool, +v: Val, c: Nat) -> R(Val):
-  +box = Val.boxed(v)
-  born = do R<Val>:
-    n : Nat <- R.born()
-    return VInj{CBorn{n}, x, v}
-  sign = Bool.pick(R(Val), box, born, R.pure(Val, VInj{CBare{}, x, v}))
-  full = Nat.is_lt(20n, Nat.add(Val.word(v), c))
-  help = Bool.pick(Nat, full, HELP_WORK(), 0n)
-  more = Bool.pick(Nat, Val.is_num(v), 0n, Bool.pick(Nat, box, 2n, 1n))
+  Term.run.sign.at(x, v, c, Val.word.go(42n, v, 0n))
+
+# A call's argument v enters the function g: its kept pairs of g's shape are
+# read and counted, those that the run bore by the far rule; then the stack's
+# test, unless the call is its body's last. Gives v as g finds it.
+def Term.run.enter(+g: Fun, +v: Val, last: Bool, ends: Nat) -> R(Val):
+  +e = Val.enter(v, Fun.shape(g))
   do R<Val>:
-    R.pay(Nat.add(help, more))
-    sign
+    R.pay(Nat.mul(KEPT_WORK(), Born.cells(e)))
+    R.enter(v, Fun.shape(g))
+    Bool.pick(R(Unit), last, R.pure(Unit, Unit{}), R.deep(ends))
+    return Born.val(e)
 
 def Term.run.row(sides: List<&2, Bool>, +j: Nat, +c0: Nat, v: Val) ->
   R(Val):
@@ -3619,45 +3655,51 @@ def Term.run(
         v : Val <- Term.run(gas, a, Lay.a(l), f, deep, False{}, Mask.a(m))
         w : Val <- Term.run(gas, b, Lay.b(l), f, deep, False{}, Mask.b(m))
         Term.run.tup(m, v, w)
+    case 1n+p Cal{at, x, Non{}, b}:
+      +g = Frame.fun(f, x)
+      +c = Frame.coded(f, g, x)
+      +n = Coded.lain(c)
+      back = Bool.pick(Nat, Lay.far(l), FAR_WORK(), 0n)
+      self = Bool.pick(Nat, last, 1n, Nat.add(8n, back))
+      hands = Fun.hands(g, Non{})
+      slots = Nat.add(Lay.up(l), Nat.add(4n, Nat.mul(3n, Mask.pairs(hands))))
+      ends = Nat.add(deep, Nat.mul(8n, slots))
+      under = Bool.pick(Nat, last, deep, Nat.add(deep, Nat.mul(8n, Lay.up(l))))
+      do R<Val>:
+        R.pay(Nat.add(self, Bool.pick(Nat, Lain.far(n), FAR_WORK(), 0n)))
+        w : Val <- Term.run.enter(g, VOne{}, last, ends)
+        Term.run(
+          gas,
+          b,
+          Lain.lay(n),
+          Frame.call(f, g, Coded.lays(c), VOne{}),
+          under,
+          True{},
+          MAny{}
+        )
     case 1n+p Cal{at, x, a, b}:
       +g = Frame.fun(f, x)
       +c = Frame.coded(f, g, x)
       +n = Coded.lain(c)
       +hands = Fun.hands(g, a)
       back = Bool.pick(Nat, Lay.far(l), FAR_WORK(), 0n)
-      lone = Bool.pick(Nat, Term.is_non(a), 1n, 0n)
-      self = Bool.pick(Nat, last, lone, Nat.add(8n, back))
+      self = Bool.pick(Nat, last, 0n, Nat.add(8n, back))
       slots = Nat.add(Lay.up(l), Nat.add(4n, Nat.mul(3n, Mask.pairs(hands))))
       ends = Nat.add(deep, Nat.mul(8n, slots))
-      +under = Bool.pick(Nat, last, deep, Nat.add(deep, Nat.mul(8n, Lay.up(l))))
+      under = Bool.pick(Nat, last, deep, Nat.add(deep, Nat.mul(8n, Lay.up(l))))
       do R<Val>:
         R.pay(Nat.add(self, Bool.pick(Nat, Lain.far(n), FAR_WORK(), 0n)))
-        +v : Val <- Term.run(gas, a, Lay.a(l), f, deep, False{}, hands)
-        +e : Born = Val.enter(v, Fun.shape(g))
-        R.pay(Nat.mul(KEPT_WORK(), Born.cells(e)))
-        R.enter(v, Fun.shape(g))
-        Bool.pick(R(Unit), last, R.pure(Unit, Unit{}), R.deep(ends))
-        +lays : word.Tab<Lain> = Coded.lays(c)
-        todo : Val = Val.pair(Born.val(e), VOne{})
-        con : R(Val) = R.lazy(Val, _ => Term.run(
-          gas,
-          b,
-          Lain.lay(n),
-          Frame.call(f, g, lays, VOne{}),
-          under,
-          True{},
-          MAny{}
-        ))
-        fun : R(Val) = R.lazy(Val, _ => Term.run(
+        v : Val <- Term.run(gas, a, Lay.a(l), f, deep, False{}, hands)
+        w : Val <- Term.run.enter(g, v, last, ends)
+        Term.run(
           p,
           Fun.tree(g),
           Lain.lay(n),
-          Frame.call(f, g, lays, todo),
+          Frame.call(f, g, Coded.lays(c), Val.pair(w, VOne{})),
           under,
           True{},
           MAny{}
-        ))
-        Bool.pick(R(Val), Term.is_non(a), con, fun)
+        )
     case 1n+p Num{at, x}:
       do R<Val>:
         R.pay(1n)
@@ -3692,7 +3734,8 @@ def Term.run(
         R.pay(Nat.add(5n+Bool.pick(Nat, gone, 0n, read), far))
         R.far(Bool.pick(Cell, gone, CBare{}, Val.cell(Frame.top(f))))
         +g : Frame = Frame.peel(f)
-        halt : R(Val) = R.fail(Val, Term.run.halt(Frame.name(f), x))
+        halt : R(Val) =
+          R.lazy(Val, _ => R.fail(Val, Term.run.halt(Frame.name(f), x)))
         la : R(Val) =
           R.lazy(Val, _ => Term.run(gas, a, Lay.a(l), g, deep, True{}, MAny{}))
         lb : R(Val) =
