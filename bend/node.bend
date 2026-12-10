@@ -2796,12 +2796,14 @@ def Node.hear.heads.end(+n: Node, full: Bool, r: net.Peer & chain.Took) ->
 # is wanted now, the blocks held are tried, and the peer is asked on.
 def Node.hear.heads(+n: Node, p: net.Peer, +r: bytes.Bytes) -> Node:
   +size = bytes.Bytes.size(r)
-  whole = Nat.mul(U32.to_nat(SERVE_HEADS()), block.HEAD_BYTES())
+  each = word.U64.from_nat(block.HEAD_BYTES())
+  whole = word.U64.mul(word.U64.from_u32(SERVE_HEADS()), each)
+  full = word.U64.is_eq(word.U64.from_nat(size), whole)
   turns = Nat.add(1n, Nat.div(size, block.HEAD_BYTES()))
   home = Node.get.home(n)
   c = Node.get.chain(n)
   took = Node.hear.heads.go(turns, home, c, Node.clock(n), p, r, chain.Took{})
-  Node.hear.heads.end(n, Nat.is_eq(size, whole), took)
+  Node.hear.heads.end(n, full, took)
 
 def Node.hear.blocks.one(
   +n: Node,
