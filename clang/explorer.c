@@ -13,6 +13,8 @@
 //   GET  /book?from=N      32 files of the Book, from the one of entry N
 //   GET  /pool?from=K      32 of the Txs that wait, from the K-th
 
+#define HTTP_DOOR
+
 static const char EXPLORER[] =
   "<!doctype html>\n"
   "<html lang=\"en\">\n"
@@ -573,6 +575,7 @@ static u32 http_whole(const char* text, u64 size) {
 // Opens the door on a port, of this machine alone unless `open`.
 static void http_init(Node* n, u32 port, u32 open) {
   n->http = conn_listen(port, open);
+  printf("explorer http://127.0.0.1:%u/\n", port);
   for (u32 i = 0; i < 16; i++) {
     CONNS[i].sock = -1;
   }
@@ -827,5 +830,4 @@ static const Route EXPLORE[] = {
 
 __attribute__((constructor)) static void explorer_add(void) {
   EXTRA = EXPLORE;
-  WEB  = (Web){http_init, http_wait, http_serve};
 }

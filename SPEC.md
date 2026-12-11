@@ -538,14 +538,33 @@ A question ('g', 'w') has one answer ('w' answers in lines of `name
 value`), empty if there is nothing, and a peer is asked one at a time. Each second a node says its
 tip; a peer quiet for 30 s is closed.
 
-**Places** [M]. A node dials 16 places and accepts 48; nobody is put out
-of one. It dials each address given by hand, always, and the rest at
-random from a table of told addresses (in `who`, and the ports of the
-streams it accepts), one slot a network (IPv4 /16; the slot a hash of it
-under the node's secret; the newest wins), one dialed peer a network. An
-accepted stream is closed at once if 48 are taken or its network holds 2.
-So no number of incoming streams takes a place that the node chose, and
-an attacker of k networks holds k slots of the table.
+**Places** [M]. A node dials 16 places and accepts 48. A dialed place is
+never taken. It dials each address given by hand, always, and the rest at
+random from a table of told addresses (the `who` of tips), one slot a
+teller's network (the IPv4 /16 of the peer that told it, whatever it
+names; the slot a hash of that network under the node's secret; the newest
+wins, but none while the node has a stream with the slot's address), one
+dialed peer a network. So one stream holds one slot, a slot one dialed
+place: an attacker of k networks holds at most k of a node's 16 dialed
+places; the price: a node learns at most one address a network of its
+peers, so a peer's tells of many networks do not widen the table by
+themselves. An accepted stream is closed at once if its network holds 2.
+It takes a free accepted place at once; when the 48 are taken, it takes
+the place of a peer drawn at random (the system's), if that is an accepted
+peer and its own network took none in the last 64 s (a second kept for
+each of the 65,536 networks); else it is closed. So no number of incoming
+streams takes a place that the node chose, squatting holds nobody out, and
+closing and reopening his own streams gains an attacker nothing: of k
+networks he puts out k places in 64 s, each a given peer's with chance
+1/48, so a peer keeps an accepted place 48 x 64 / k s on average, 128 s
+against the smallest attacker that fills a node (24 networks), in which a
+peer as far as Tokyo (7.7 blocks a second) fetches about 985 blocks while
+the chain makes 32; put out, a joiner dials again and goes on. A wallet is
+an accepted stream too: it can be the one put out, and then says "the node
+hung up" and ends (exit 1); run again, it is a newcomer. What it does not
+do: an attacker of thousands of networks shortens the stay in proportion
+(4,800: under 1 s), as he holds that many slots of the table: the premise
+of k networks (gap 23).
 
 **Turns** [M]. What peers say is done in turns: one message of each, and
 one Tx of one; a peer's Txs wait apart, 2^20 bytes at most (more are not
@@ -838,7 +857,9 @@ What the client does not do yet, and what is not decided.
 23. **A teller names whom it likes.** Why: an attack on joiners: who
     hears only an attacker's nodes sees only his line. A node's 16 dialed
     places are its own pick, one a network, but a joiner's first peers
-    are those given by hand. A node whose peers all died finds none.
+    are those given by hand. A node whose peers all died finds none. Its
+    48 accepted places turn over (Places): an attacker of k networks
+    makes a stay there 48 x 64 / k s on average.
 24. **Telling and fetching.** Why: a node's bandwidth, and a slow sync.
     A Tx goes to every speaking peer but its sender, and a new best's
     tip; its block goes to each peer that asks, once. Of all a node

@@ -6,12 +6,12 @@
 // of this is the chain's rule. The stream proves the address: no answer
 // goes where it was not asked from.
 //
-// A place is DIALED (this node opened the stream) or ACCEPTED, and nobody
-// is put out of one: no number of streams that others open takes a place
-// that the node chose. It dials the addresses given by hand, and others
-// told by peers, kept one a network (IPv4 /16) in slots that a secret
-// picks: an attacker of k networks holds k slots. Of the ACCEPTS places,
-// a network takes 2 at most.
+// A place is DIALED (this node opened the stream) or ACCEPTED. No number
+// of streams that others open takes a place that the node chose. It dials
+// the addresses given by hand, and others told by peers, kept one a
+// teller's network (IPv4 /16) in slots that a secret picks: an attacker of
+// k networks holds k slots. Of the ACCEPTS places, a network takes 2 at
+// most, and of full ones a drawn one, once in TAKE_WAIT s.
 
 // Types
 // -----
@@ -60,16 +60,16 @@ typedef struct {
 } Peer;
 
 // The socket that takes streams, the node's name, port and secret, the
-// peers and the told addresses.
+// peers, the told addresses, and when each network last took a place.
 typedef struct {
   int  sock;
   u64  name;
   u64  port;
   Hash secret;
-  u64  draws;
   Peer peers[64];
   u32  size;
   Addr told[256];
+  u64  took[1 << 16];
 } Net;
 
 // Constants
@@ -86,6 +86,9 @@ typedef struct {
 // A peer that said nothing for this long (ms) is closed: each says its
 // best block every second.
 #define QUIET 30000
+
+// A network takes a full place at most once in this many seconds.
+#define TAKE_WAIT 64
 
 // Conn
 // ----
@@ -174,12 +177,12 @@ static void conn_shut(Conn* c) {
 // Takes what the socket has, up to `most` bytes waiting: 0 if the stream
 // ended or failed.
 static u32 conn_read(Conn* c, u64 most) {
-  u8      buf[1 << 16];
-  u64     room = most - c->in.size;
-  ssize_t got  = room ? read(c->sock, buf, room < sizeof buf ? room : sizeof buf) : 1;
+  u8  buf[1 << 16];
+  u64 room = most - c->in.size;
   if (!room) {
     return 1;
   }
+  ssize_t got = read(c->sock, buf, room < sizeof buf ? room : sizeof buf);
   if (got <= 0) {
     return got < 0 && errno == EAGAIN;
   }
@@ -254,14 +257,19 @@ static u32 net_count(Net* net, u32 dialed, const Addr* addr) {
   return count;
 }
 
-// Puts an address that a peer told in its network's slot.
-static void net_told(Net* net, Addr addr) {
-  net->told[hash_numb(hash_with(net->secret, net_of(addr)), 0) % 256] = addr;
+// Puts an address that a peer at `from` told in the slot of from's
+// network, unless the node has a stream with the slot's address: so one
+// stream holds one slot, and a slot one place at a time.
+static void net_told(Net* net, Addr from, Addr addr) {
+  u64 at = hash_numb(hash_with(net->secret, net_of(from)), 0) % 256;
+  if (!net_find(net, net->told[at])) {
+    net->told[at] = addr;
+  }
 }
 
 // A told address, drawn at random: the first one from a slot drawn on.
 static Addr net_draw(Net* net) {
-  u64 at = hash_numb(hash_with(net->secret, ++net->draws), 1);
+  u64 at = hash_numb(hash_random(), 0);
   for (u32 i = 0; i < 256 && !net->told[at % 256].sin_port; i++) {
     at++;
   }
@@ -279,16 +287,25 @@ static void net_drop(Net* net, Peer* p) {
 }
 
 // A place for a stream of addr: one that the node dialed has one; one
-// that it accepted, while fewer than ACCEPTS are and fewer than 2 of its
-// network. Else NULL, and the stream is closed.
+// that it accepted, while its network holds fewer than 2, a free place,
+// else that of a drawn peer, if accepted and its network took none in
+// TAKE_WAIT s. Else NULL, and the stream is closed.
 static Peer* net_peer(Net* net, Conn c, Addr addr, u32 dialed) {
-  u32 room = dialed || (net_count(net, 0, NULL) < ACCEPTS
-                        && net_count(net, 0, &addr) < 2);
-  if (!room || net->size == 64) {
+  u64*  took = &net->took[net_of(addr)];
+  u32   room = dialed || net_count(net, 0, NULL) < ACCEPTS;
+  Peer* p    = room ? NULL
+             : &net->peers[hash_numb(hash_random(), 0) % net->size];
+  u32   take = p && !p->dialed && time_now() >= *took + TAKE_WAIT;
+  if ((!dialed && net_count(net, 0, &addr) >= 2) || !(room || take)
+      || (room && net->size == 64)) {
     conn_shut(&c);
     return NULL;
   }
-  Peer* p = &net->peers[net->size++];
+  if (take) {
+    *took = time_now();
+    net_drop(net, p);
+  }
+  p  = &net->peers[net->size++];
   *p = (Peer){.conn = c, .addr = addr, .dialed = dialed};
   return p;
 }

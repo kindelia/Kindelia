@@ -689,8 +689,7 @@ static void node_accept(Node* n) {
 
 // Takes a hello: 0 if the stream must end (another network, this node
 // itself, or a node that is a peer already). The first makes the peer
-// known, at the port that it listens on (told, if the peer opened the
-// stream), and asks it for its line.
+// known, at the port that it listens on, and asks it for its line.
 static u32 node_greet(Node* n, Peer* p, Reader r) {
   u64 start = reader_u64(&r);
   u64 level = reader_u64(&r);
@@ -709,9 +708,6 @@ static u32 node_greet(Node* n, Peer* p, Reader r) {
   p->known         = 1;
   p->name          = name;
   p->addr.sin_port = htons((uint16_t)port);
-  if (!p->dialed) {
-    net_told(&n->net, p->addr);
-  }
   if (first) {
     node_ask(n, p);
   }
@@ -764,7 +760,7 @@ static void node_take(Node* n, Peer* p, u8 kind, Reader r) {
         node_ask(n, p);
       }
       if (!r.bad && who) {
-        net_told(&n->net, addr_of(who));
+        net_told(&n->net, p->addr, addr_of(who));
       }
       return;
     }
@@ -936,13 +932,3 @@ static void node_mine(Node* n) {
     }
   }
 }
-
-// The explorer's HTTP door, if it is built in: explorer.c sets it as the
-// program starts. A node needs none: a wallet speaks the peer port.
-typedef struct {
-  void (*open)(Node* n, u32 port, u32 open);
-  void (*wait)(Node* n, fd_set* reads, fd_set* writes, int* top);
-  void (*serve)(Node* n, fd_set* reads, fd_set* writes);
-} Web;
-
-static Web WEB;

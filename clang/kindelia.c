@@ -36,6 +36,14 @@
 #include "explorer.c"
 #endif
 
+// The explorer's HTTP door, if explorer.c is built in (it says HTTP_DOOR);
+// else none: a node needs none, a wallet speaks the peer port.
+#ifndef HTTP_DOOR
+static void http_init(Node* n, u32 port, u32 open) {}
+static void http_wait(Node* n, fd_set* reads, fd_set* writes, int* top) {}
+static void http_serve(Node* n, fd_set* reads, fd_set* writes) {}
+#endif
+
 // Types
 // -----
 
@@ -226,12 +234,10 @@ static int node_run(Args* a) {
   vm_init();
   chain_init(&n.chain, opt_text("--dir"));
   net_init(&n.net, port);
-  if (WEB.open) {
-    WEB.open(&n, http, opt_text("--open") == ON);
-  }
   signal(SIGPIPE, SIG_IGN);
-  printf("network %llu:%u, %llu blocks, TCP %u, explorer http://%s:%u/\n",
-         START, LEVEL, node_height(&n), port, "127.0.0.1", http);
+  printf("network %llu:%u, %llu blocks, TCP %u\n", START, LEVEL,
+         node_height(&n), port);
+  http_init(&n, http, opt_text("--open") == ON);
   fflush(stdout);
   node_fill(&n, n.chain.best);
   for (u64 last = 0;;) {
@@ -242,17 +248,13 @@ static int node_run(Args* a) {
     FD_ZERO(&reads);
     FD_ZERO(&writes);
     node_wait(&n, &reads, &writes, &top);
-    if (WEB.wait) {
-      WEB.wait(&n, &reads, &writes, &top);
-    }
+    http_wait(&n, &reads, &writes, &top);
     if (select(top + 1, &reads, &writes, NULL, &wait) < 0) {
       FD_ZERO(&reads);
       FD_ZERO(&writes);
     }
     node_talk(&n, &reads, &writes);
-    if (WEB.serve) {
-      WEB.serve(&n, &reads, &writes);
-    }
+    http_serve(&n, &reads, &writes);
     if (n.mining) {
       node_mine(&n);
     }
