@@ -18,11 +18,11 @@ Kindelia is a proof-of-work decentralized computer rebuilt from scratch to fix
 all five flaws, designed so version 1 is its final version. It starts from an
 empty ledger with no premine, no developer reward, and no upgrade mechanism.
 Every cryptographic step uses a single primitive, SHA3-256, making accounts
-quantum-resistant from block zero. A complete full node in C fits in < 10k
-lines, roughly 57x smaller than Ethereum's. Smart contracts run in NanoBend,
+quantum-resistant from block zero. A complete full node in C is 6,433
+lines, roughly 83x smaller than Ethereum's. Smart contracts run in NanoBend,
 the linear core of Bend, so they can be written and formally verified in the
-same language that executes on-chain. Blocks arrive every second with 2^28
-computation steps (roughly 160x Ethereum's raw arithmetic throughput), trading
+same language that executes on-chain. Blocks arrive every 4 seconds with 2^25
+units of work (roughly 5x Ethereum's raw arithmetic throughput), trading
 base-layer payment volume for quantum-safe signatures and bounded chain growth.
 
 ## 1. Motivation and Principles
@@ -80,17 +80,19 @@ requires both an execution client and a consensus client, spanning over half a
 million lines of code:
 
     Ethereum full node (go-ethereum + Prysm)    533,173 lines
-    Kindelia full node (C reference client)       9,355 lines
+    Kindelia full node (C reference client)       6,433 lines
 
 Almost no user can audit half a million lines, so in practice everyone trusts
 the few teams that maintain them. Complexity also hides consensus bugs and puts
 machine-checked verification out of reach.
 
-Kindelia's reference C client (virtual machine, miner, networking, wallet, and
-HTTP server) is roughly 57x smaller, small enough for one engineer to read
-whole. It stays that small by leaving out everything a shared computer does not
-strictly need: Merkle state roots, light clients, receipts, event logs, storage
-slots, nonces, transaction types, fee markets, and human-readable names.
+Kindelia's reference C client (virtual machine, state on disk, miner,
+networking and wallet; the optional block explorer is 833 lines more) is
+roughly 83x smaller, small enough for one engineer to read whole: by rule it
+stays under 64,000 tokens, comments included. It stays that small by leaving
+out everything a shared computer does not strictly need: Merkle
+state roots, light clients, receipts, event logs, storage slots, nonces,
+transaction types, fee markets, and human-readable names.
 (Ethereum's count excludes third-party libraries; Kindelia uses only the C
 standard library, though its size will grow as the items in Section 5 land.)
 
@@ -116,9 +118,9 @@ mathematical proofs live together:
   the code that runs.
 - **Protocol:** Consensus is designed to be specified by formal laws in Bend
   and proved across mirrored clients in Bend and Lean, alongside reference
-  clients in C, TypeScript, Go, and other languages. (The C client is built and
-  tested; the laws, proofs, and Bend-to-NanoBend pipeline are not built yet:
-  see Section 5.)
+  clients in C, TypeScript, Go, and other languages. (Built today: the C
+  client, and a second client in Bend that follows its chain; ten laws are
+  written in Bend over the Bend client and proved: see Section 5.)
 
 ### 1.5 Speed and Its Tradeoffs
 
@@ -128,15 +130,16 @@ by every user on Earth. Because on-chain compute is that scarce, real
 applications push their logic onto centralized servers, reintroducing the trust
 a blockchain exists to remove.
 
-Kindelia produces 1-second blocks capped at 2^28 interactions per second,
-giving 12x faster blocks and roughly 160x Ethereum's raw arithmetic throughput.
-Dropping Merkle state hashing and garbage collection lets a single CPU core run
-a full 2^28-work arithmetic block in 0.07 to 0.14 s.
+Kindelia produces 4-second blocks capped at 2^25 units of work, giving 3x
+faster blocks and roughly 5x Ethereum's raw arithmetic throughput. With no
+Merkle state hashing, the slowest full block found (programs made to be
+slow, each a whole block) runs in 0.115 s on a Linux PC (Ryzen 9 7900X)
+and 0.050 s on an M4, under the 0.2 s each block is allowed.
 
                        Kindelia             Ethereum
-    Block time         1 s                  12 s
-    Computation / s    268M interactions    5M gas (1.67M additions)
-    Payments / s       12 (<=14 encoded)    238 limit, 25 average (2026)
+    Block time         4 s                  12 s
+    Computation / s    8.4M units of work   5M gas (1.67M additions)
+    Payments / s       1.75 (7 a block)     238 limit, 25 average (2026)
 
 Ethereum figures: 60M gas per 12 s block [9], 3 gas per addition, 21,000 per
 payment, and 2.17M daily transactions in 2026 [10].
@@ -144,15 +147,24 @@ payment, and 2.17M daily transactions in 2026 [10].
 This speed involves three deliberate tradeoffs:
 
 - **Fewer base-layer payments:** 1,024-byte hash signatures and 16 KiB blocks
-  cap simple transfers at 12 per second in the current text format (at most 14
-  with bit encoding). Kindelia optimizes for fast, heavy on-chain computation
-  rather than base-layer payment count.
-- **Higher orphan rate:** At 1-second proof-of-work blocks, network simulations
-  show roughly 15% orphaned blocks across global links, lowering the honest
-  mining threshold from 50% to about 46%.
-- **Full nodes only:** There are no light clients. Chain growth is capped at
-  517 GB per year (16 KiB/s), and replaying a year of completely full blocks
-  takes about 5 weeks on one CPU core.
+  cap simple transfers at about 7 a block, 1.75 a second: a payment is
+  1,294 bytes and writes about 63 cells of 16 bytes, and each transaction
+  asks at least its own bytes plus 1,024 of room and 2^22 work, so whatever
+  the state's shape, its account's walk is paid. Kindelia optimizes for
+  fast, heavy on-chain computation rather than base-layer payment count.
+- **Orphan rate:** Four one-core miners in Sao Paulo, New York, Tokyo and
+  London, each link delayed and lossy by its distance, left 8.7% of their
+  blocks off the best chain at 4-second blocks with every block full (each
+  must be fetched and run before it is built on); empty blocks lost 9.5% at
+  1 s and 2.3% at 4 s. An attacker's blocks never go stale, so he needs
+  less than half of the power.
+- **Full nodes only:** There are no light clients. With every block full of
+  payments the chain and the state grow 131 GB a year; whatever the blocks
+  hold, at most 0.16 TB. What bounds the rate is the worst block's 0.2 s on
+  the slower machine, and the price of a cold page of the state (2^17
+  work; a payment reads about 22). A new node takes blocks as fast as it runs
+  them from a near peer: a year of blocks full of payments in 1.1 days (83 a
+  second, one M4 core), and from a single peer as far as Tokyo in 10 days.
 
 The remainder of this paper is an overview of the language and protocol;
 `SPEC.md` is the complete specification.
@@ -234,7 +246,7 @@ signatures [5, 6] over plain SHA3-256:
     sign(i) = H^(d(i))(part(i))             d(i) = byte i of digest
 
 - **Verification:** Hash each `sign(i)` an additional `255 - d(i)` times and
-  check that the 32 tops hash to `key` (4,080 hashes total, under 2 ms).
+  check that the 32 tops hash to `key` (4,080 hashes total, about 2 ms).
 - **Constant-sum digest:** No checksum chains are used. Only digests whose 32
   bytes sum to 4,080 are valid [6], preventing an attacker from forging by
   advancing chains. The signer increments `tx.salt` until met (~1,000 tries).
@@ -265,9 +277,11 @@ signed for one network, such as a test network, is invalid on every other.
 
 A transaction is valid iff:
 
-1. `from` exists in `State` and holds at least `fees`.
-2. `size` is at least the transaction's byte length.
-3. The digest byte sum is 4,080 and `sign` matches `from.key`.
+1. Its `work` pays the walk to its account in the state, and `from` is an
+   account holding at least `fees`.
+2. `work >= 2^22`, and `size` is at least its byte length plus 1,024: what
+   its account's walk and write may cost, whatever the state's shape.
+3. The digest byte sum is 4,080 and `sign` opens to `from.key`.
 
 Execution proceeds in two steps:
 
@@ -345,64 +359,65 @@ Example contract that increments and returns a counter on every call:
 
 ### 3.5 Metering
 
-Execution time is bounded by `work`:
+The node runs NanoBend on one interpreter: each definition is checked and
+compiled once, when its file joins the Book, to instructions that one loop
+runs. Over 24 benchmarks it is 4.4 times slower than the native compiler
+it replaced (M4 and Ryzen alike); over the 16 that both run, 2.0 (M4) and
+1.26 (Ryzen) times slower than NanoBend's own fastest interpreter. Of that
+gap, metering costs 5 to 8 %; the rest is its instruction format. The
+compiler was dropped to keep the client small: the engine fell from
+47,112 tokens (with two assemblers) to 21,529.
 
-    value-taking λ, U64 operation          1 (`*` 2, `/` and `%` 6)
-    opening a pair; branch                 2; 5
-    constructing a pair or U64; a choice   1; 2
-    function call that is not a tail call  8
-    tail call, erasure, shared variable    0
-    each read of a cell kept in the state  260
-    each new cell left in the state        2,304
-    each state-tree node an action walks   434
-    each call of a main                    2,560
-    Hash (per U64 word)                    325
-    Send                                   7,936
-    Inst                                   2^13
-    Defn (plus 1,520 per U64 word of code) 2^12
+Execution time is bounded by `work`. A run counts on the program's text,
+each step before it is taken:
+
+    a λ!, a pair or number written, a U64 operation    1
+    *^, a λ{}, a call with its return                  2
+    / and %                                             3
+    an erasure of a pair or choice; each cell freed     7; 3
+    a use of a shared pair or choice but the last       1
+    a read of a run's own cell                          0 to 68, by how
+                                                        many it holds
+    each call of a main                                 2,560
+    a read of a kept cell                               2^17 for a page's
+                                                        first, else 3
 
 Every cell is made by a step that counts, so a run's memory is bounded by its
-work, and every call that deepens the stack counts, so its stack is too.
+work, and every call that deepens the stack counts, so its stack is too. Each
+action is priced before it checks anything: Send 16, Inst 2^13, Hash 16 a
+number; a Defn pays 2^10 and 32 per byte for its file's load, once, when the
+file joins the Book. The prices are set in nanoseconds: a unit is 1.4 ns, and
+each price is the worst time measured of what it pays for, on one M4 core or
+one Ryzen 9 7900X core, the slower, over 1.4 ns, rounded up. The block's 2^25
+is the largest power of two whose worst block stays under 0.2 s on both.
 
-State memory is priced as a cache miss, about 100 ns against 1 ns for a plain
-step, because no CPU cache holds it. A run pays 260 before reading a cell that
-was in the state before its transaction, the transaction pays 2,304 for each new
-cell it leaves there, and each node of the state's binary tree (keyed by
-address bits) that a `Send`, an `Inst`, or a returning contract call walks
-costs 434. Copying, erasing or moving a stored value whole reads nothing and is
-free; a stored pair that every arm of a function opens or erases, one at least
-opening it, is read as the function is entered, whichever arm then runs.
-
-A run's own memory is priced too. No transaction is capped below a block's
-work; instead a read that misses the cache costs the work of the time it
-takes. A cell is near while it is among the last 2^11 born; on one of the last
-2^8 pages entered its read counts 46, and any other read 1,787 more. New memory
-is paid by the page: 2,560 for 256 cells, 3,072 for 4 KiB of stack past the
-first 256 KiB. A file's code is priced so too: past a transaction's first 128
-KiB of code, each function entered, branch taken or call returned counts 307.
+State memory is priced as a disk read: the state lives in a file of 4 KiB
+pages, and a transaction pays 2^17 for each page it reads first, before the
+read, so a block reads at most 2^25 / 2^17 = 256 pages it did not pay for
+already. A read that the work left does not pay is not made: the
+transaction ends out of work there.
 
 Storage growth is bounded by `size`: the transaction's byte length plus 16
-bytes per cell that the state grows by. The whole state is one value, and the
-growth is its size after the transaction minus its size before:
+bytes per cell it writes in the state:
 
 - A value's size is counted as a tree: each pair is 1 cell, a `U64` inside a
-  pair and `$` are 0, a `U64` directly under a choice tag is 1, and other
-  choice tags are free (up to 31 per cell). Every node computes the exact
-  same size regardless of internal sharing or retained history.
-- A new account costs 10 cells, wherever its address falls (free via block
-  reward). A new contract costs 8 cells plus its initial state. A `Defn` costs
-  1 cell per 16 bytes of code, 2 per definition and 1 per type node.
-- The chain keeps a file's text, never its machine code: a transaction that
-  calls into a file pays for compiling it (2^12 work and 190 per byte, once
-  per transaction), so nothing a node keeps is unpaid.
+  pair and `$` are 0, a `U64` under a choice tag is 1, and choice tags are
+  free up to 20 in a row. Every node computes the same size whatever it
+  shares.
+- The state is one binary map keyed by the hash of each address, so a path
+  deep in it costs its maker about 2^d hashes. Setting an entry writes its
+  leaf, its body and each node above it.
+- A `Defn` costs 1 cell per 16 bytes of code, 2 per definition and 1 per
+  type node.
 - There is no storage rent and no refunds. All fees go to the miner.
 
 Per-block limits (summing declared transaction budgets):
 
-    work  <=  2^28
+    work  <=  2^25
     size  <=  2^14 bytes (16 KiB)
 
-There is no protocol minimum fee; miners select transactions freely.
+So a block holds at most 7 transactions. There is no protocol minimum fee;
+miners select transactions freely.
 
 ### 3.6 Blocks
 
@@ -423,7 +438,7 @@ the transactions of the heaviest one alone. A block is valid iff:
    requires `time >= start`).
 2. `time >= prev.time` (blocks dated in the future wait locally until due).
 3. `hash * difficulty < 2^256` (in exact integer arithmetic).
-4. Summed transaction budgets satisfy `work <= 2^28` and `size <= 2^14`.
+4. Summed transaction budgets satisfy `work <= 2^25` and `size <= 2^14`.
 5. Every transaction is valid when applied in order.
 
 The miner address `mine` receives the block reward plus all transaction fees
@@ -432,16 +447,16 @@ carry no state root.
 
 ### 3.7 Difficulty
 
-Block `n` targets `n` seconds after launch (`start`), following Bitcoin Cash's
-ASERT schedule [11]:
+Block `n` targets `4n` seconds after launch (`start`), following Bitcoin
+Cash's ASERT schedule [11]:
 
-    x          = height - (prev.time - start)
+    x          = height - floor((prev.time - start) / 4)
     q, r       = floor(x / 2^10), x - q * 2^10
     difficulty = max(1, floor(D0 * (2^10 + r) * 2^q / 2^10))
 
 - `x` measures how many blocks the chain is ahead of schedule (with
   `prev.time = start` at height 0).
-- Difficulty doubles per 1,024 blocks ahead and halves per 1,024 seconds
+- Difficulty doubles per 1,024 blocks ahead and halves per 4,096 seconds
   behind, starting from `D0 = 2^32`.
 - Reading `prev.time` rather than the block's own timestamp eliminates
   timestamp-manipulation races where miners backdate blocks for extra weight
@@ -451,53 +466,70 @@ ASERT schedule [11]:
 
     reward(height) = 10,000,000 >> (height >> 26)    base units
 
-Issuance starts at 10 Ki per block, halving every 2^26 blocks (~2.13 years),
-and terminates after 24 eras (~51 years) at 1,342,176,743.13 Ki total supply.
+Issuance starts at 10 Ki per block, halving every 2^26 blocks (~8.5 years),
+and terminates after 24 eras (~204 years) at 1,342,176,743.13 Ki total supply.
 
 ### 3.9 Fork Choice
 
 The canonical chain is the valid chain with the highest cumulative difficulty;
 ties break by first seen.
 
+### 3.10 Network
+
+Nodes talk over TCP, one stream a peer. Each second, and when it changes, a
+node says its best block's hash; a peer that lacks the block asks for it. A
+block goes to a peer only in an answer, so no block goes to a peer twice. A
+node dials 16 peers of its own choice, at most one per network (/16), and
+accepts 48; no number of incoming streams takes a place it dialed. Addresses
+are numbers: no name is looked up. A peer that reads nothing holds at most a
+block's bytes, one answer and the tips sent since; 4 MiB waiting closes it.
+
 ## 4. Measurements
 
-Single-core timings measured on an Apple M4:
+Single-core timings, Apple M4 unless said:
 
     SHA3-256 hash                         480 ns
-    Winternitz sign / verify              1.8 ms
+    Winternitz sign / verify              1.8 ms / 1.8 to 2.0 ms
     Proof-of-work attempt                 487 ns (2.05M / s)
     Simple payment                        1,294 bytes, 1.9 ms
-    Full 2^28-work block, arithmetic      0.07 to 0.14 s
-    Full 2^28-work block, building memory 0.01 to 0.12 s
-    Worst 2^28-work transaction found     0.15 s
+    Slowest full block found (2^25 work)  0.050 s (Ryzen: 0.115 s)
+    A block with no transaction           0.12 ms
 
-In a 105-second local test with 12 miners across two machines, all 12 nodes
-converged on one chain and confirmed all 80 submitted payments using roughly
-4 MB of memory per node.
+A new node fetching 2,000 blocks full of payments (6 a block) from one peer
+over TCP took 83 blocks a second from a near peer, which is as fast as it
+runs them, 20 to 26 a second from a peer as far as New York (78 ms one way,
+1% of packets lost) and 8 to 11 from one as far as Tokyo (186 ms, 2%). Four
+miners in four cities at 1-second blocks: 9.5% of blocks off the best chain
+(Section 1.5).
 
 ## 5. Status
 
-No mainnet is live. A reference C client (9,355 lines) runs local and multi-node
-test networks on macOS and Linux, including node, miner, wallet, and block
-explorer. Remaining work before launch:
+No mainnet is live. A reference C client (6,433 lines) runs local and multi-node
+test networks on macOS and Linux, including node, miner and wallet, and an
+optional block explorer. Remaining work before launch:
 
-- **Formal verification:** The protocol laws, Bend and Lean proofs, and the
-  Bend-to-NanoBend compilation pipeline are not built yet; the C client is
-  tested, not proved.
+- **Formal verification:** Ten laws of the protocol are stated in Bend over
+  the Bend client, and Bend's checker proves all ten, on macOS and Linux.
+  The one on coin says: coin is kept, or the run shows two addresses with
+  one SHA3-256 key. The C client is tested, not proved; the Lean proofs and
+  the Bend-to-NanoBend pipeline are not built.
+- **Bend client:** It holds the state in memory, about 650 bytes a cell,
+  and its memory still grows as it follows C peers. Its slowest block takes
+  2.4 s on the M4 and 4.2 s on the Ryzen, past the 4 s block there.
 - **Linear loading:** Loading code is measured linear in input size, not
   proved.
 - **Wire encoding:** Code currently travels as text; type-guided bit encoding
   is designed but not yet built.
-- **Execution and storage:** The node keeps state in memory rather than in a
-  single memory-mapped file, so it ends when its state outgrows its memory:
-  at 571 million kept cells (57 million accounts) on 16 GB, 6.5 days of full
-  blocks at the soonest. On a disk (a 28 GB state, 16 GB of memory) the
-  worst block measured took 120 s by reads and 12.5 to 15 min by writes.
-  A run's stack is 2^33 bytes; its frames are counted on what the program
-  writes and paid by the page, so a block's work opens 358 MB of it at most
-  and no run ends "out of stack".
-- **Calibration and audit:** Action work prices and mainnet launch constants
-  are provisional. No external audit or open-Internet testnet has been run.
+- **Storage:** The state's cells are written once, in order, to one mapped
+  file on disk, and a node's memory does not grow with it. A node needs a
+  disk that reads a cold 4 KiB page in 160 us or less on average, since a
+  block may read 256 pages first and must run in 0.2 s; with 67 GB of state
+  and caches emptied, the slowest of 600 such blocks took 0.035 s on a 16 GB
+  M4 and 0.024 s on the Ryzen. Cells written are never freed: past 2^37 cells
+  (2 TB) a node ends.
+- **Calibration and audit:** Each work price is derived by its rule from a
+  measure; mainnet's start is not set. No external audit or open-Internet
+  testnet has been run.
 
 ## References
 

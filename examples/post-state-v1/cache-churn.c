@@ -7,7 +7,7 @@ static Val change(Val root, u64 i, u64 coin) {
   Hash id = hash_with((Hash){{0}}, i);
   Val next = root;
   state_put(&next, id, (Entry){.kind = USER, .key = id, .coin = coin});
-  val_keep(&next, TYPE_MAP);
+  val_keep(&next, TYPE_MAP, HEAP_RUN);
   return next;
 }
 
@@ -20,10 +20,8 @@ int main(void) {
     Val next = change(root, i, k);
     if (k % 17 == 0) {
       u64 slot = k % 16;
-      if (saved[slot]) val_lose(saved[slot]);
-      saved[slot] = val_hold(root);
+      saved[slot] = root;
     }
-    val_lose(root);
     root = next;
     Hash got = state_commit(root);
     if (k % 503 == 0) {
@@ -37,7 +35,5 @@ int main(void) {
       }
     }
   }
-  for (u32 j = 0; j < 16; j++) if (saved[j]) val_lose(saved[j]);
-  val_lose(root);
   puts("32000 mutations: cached and cold roots agree at current and retained states");
 }

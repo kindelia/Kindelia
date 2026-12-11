@@ -13,12 +13,12 @@ def grow(n: Nat, +i: U32, files: List<&2, vm.Kept>) -> List<&2, vm.Kept>:
     case 0n:
       files
     case 1n+n:
-      grow(n, (i + 1 : U32), vm.Kept{"entry : U64 = 23;\n", i, False{}} <> files)
+      grow(n, (i + 1 : U32), vm.Kept{"entry : U64 = 23;\n", i} <> files)
 
 def sample.book(n: Nat, base: vm.Vm) -> vm.Vm:
   match base:
-    case vm.Vm{book, files, at, code}:
-      vm.Vm{book, grow(n, 3, files), at, code}
+    case vm.Vm{book, files, at}:
+      vm.Vm{book, grow(n, 3, files), at}
 
 def sample(+n: Nat) -> IO(Unit):
   do IO<Unit>:

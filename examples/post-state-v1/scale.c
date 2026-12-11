@@ -17,8 +17,7 @@ int main(void) {
     Hash id = hash_with((Hash){{0}}, i);
     Val next = root;
     state_put(&next, id, (Entry){.kind = USER, .key = id, .coin = i});
-    val_keep(&next, TYPE_MAP);
-    val_lose(root);
+    val_keep(&next, TYPE_MAP, HEAP_RUN);
     root = next;
     if (i == 1000 || i == 10000 || i == 100000) {
       memset(STATE_HASH, 0, sizeof STATE_HASH);
@@ -39,5 +38,4 @@ int main(void) {
              i, cold, delta, sizeof STATE_HASH);
     }
   }
-  val_lose(root);
 }

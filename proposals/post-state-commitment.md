@@ -54,6 +54,11 @@ replay at equivalent trust and practical cost before freezing the format.
   separate. Proof of absence is against one selected state; a pruned
   receipt is not evidence that no past payment occurred.
 
+On the disk-backed state in `c5e23f6`, the trie branches on the bits
+of SHA3(address), least significant bit first. The leaf still commits
+the original address. For an absence opening, the query and returned
+leaf must agree at every traversed bit of their hashed paths.
+
 ## Laws
 
 1. A valid block commits the canonical post-state produced by executing it.
@@ -463,3 +468,34 @@ native C/Bend parity on relevant workloads, account and Book costs
 measured separately, and memory and cold recovery measured for the
 retention policy actually shipped. No timing in this PR supplies a
 bound or changes the activation decision.
+
+### Integration with the disk-backed state on c5e23f6
+
+The base is `c5e23f6150450b664af017a378a8c41e0d24cab2`. Both profiles
+retain the 112-byte header. The default profile keeps the upstream block
+format. In the opt-in profile each block commits the logical account tree
+and accepted Book. Use separate data directories for the profiles.
+
+The 72-record C/Bend test crosses the 64-block C checkpoint. A separate C
+receiver restarts at height 65, then processes the remaining records
+through admission. The branch starting at height 64 wins at height 66.
+A wrong claim on a deployment and a wrong claim on a subsequent block
+both leave the previous logical state intact. A fresh C process reopens
+the disk-backed state. Bend rebuilds the same tip and roots from the
+length-prefixed block bytes. Local checkpoint metadata is outside the
+consensus commitment. The ten upstream laws and the two candidate laws
+check in both kernel profiles.
+
+Reproduce with `BEND=/path/to/bend bash examples/post-state-v1/check.sh`,
+`BEND=/path/to/bend bash examples/replicated-credit/check.sh` and
+`python3 examples/replicated-credit/light.py`. For the independent kernel
+verdict run `bend bend/PROOF.bend --verdict` with Lean 4.34.0 available,
+also on a copy with the candidate profile described above. A selected
+block authenticates the opened account state. Header selection needs a
+trusted anchor and a view of competing branches. Getting the headers and
+the witness still needs available data.
+
+The older HOLD/BACK measurements above describe the allocator at their
+recorded pins. The historical retention runners now select that C source
+explicitly. This integration exercised short disk recovery and a fork
+across a checkpoint. It did not repeat the heavy retention experiment.

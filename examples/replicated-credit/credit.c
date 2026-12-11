@@ -16,16 +16,21 @@ static void copy_out(const void *data, size_t size) {
   if (fwrite(data, 1, size, stdout) != size) die("cannot write fixture output");
 }
 
-enum { CREDIT_FEE = 2048, CREDIT_AMOUNT = 10000 };
+enum { CREDIT_FEE = 3072, CREDIT_AMOUNT = 10000 };
 
 static void pay(const char *from, const char *next, Hash to, u64 amount) {
   Bytes action = {0}, raw = {0};
   bytes_print(&action, "++-(");
-  wallet_addr(&action, hash_text(to));
+  bytes_print(&action, "(%llu, %llu, %llu, %llu)", hash_numb(to,0), hash_numb(to,1), hash_numb(to,2), hash_numb(to,3));
   bytes_print(&action, ",%llu,-$)", amount);
-  char *body = wallet_body(&action);
+  Bytes source = {0};
+  bytes_print(&source, "%s", BODY_HEAD);
+  bytes_push(&source, action.data, action.size);
+  bytes_print(&source, "%s", BODY_TAIL);
+  bytes_push(&source, "", 1);
+  char *body = (char*)source.data;
   Tx t = {.from = address(from), .next = address(next), .fees = CREDIT_FEE,
-          .size = 2048, .work = 4194304, .body = (const u8 *)body, .body_size = strlen(body)};
+          .size = 3072, .work = 4194304, .body = (const u8 *)body, .body_size = strlen(body)};
   assert(t.fees >= fee_least(&t));
   tx_sign(&t, seed(from));
   tx_push(&raw, &t);
@@ -36,7 +41,6 @@ static void mine(Node *n, u64 nonce, const char *order) {
   Chain *c = &n->chain;
   n->mine = c->best == NOWHERE ? address("issuer") : (Hash){{11}};
   n->mining = 1;
-  pthread_mutex_init(&n->job.lock, NULL);
   if (order) {
     Bytes raw = bytes_load(order);
     if (!raw.data || !node_tx(n, raw.data, raw.size, NULL)) {
@@ -48,11 +52,11 @@ static void mine(Node *n, u64 nonce, const char *order) {
   node_fill(n, c->best);
   assert(n->block_txns == (u32)(order != NULL));
   // Deterministic fixture clock and PoW; admit the full block.
-  u64 time = START + node_height(n);
+  u64 time = START + BLOCK_TIME * node_height(n);
   if (getenv("CREDIT_TIME")) time = strtoull(getenv("CREDIT_TIME"), NULL, 10);
   memcpy(n->block.data + 32, &time, 8);
   Hash core = block_core(n->block.data, n->block.size);
-  while (!diff_meets(n->job.diff, core_hash(core, nonce))) ++nonce;
+  while (!diff_meets(n->diff, hash_with(core, nonce))) ++nonce;
   memcpy(n->block.data + 40, &nonce, 8);
   assert(chain_stand(c, c->best));
   assert(chain_add(c, n->block.data, n->block.size, 1) == TOOK);

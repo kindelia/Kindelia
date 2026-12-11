@@ -14,26 +14,19 @@
 # addresses has one map, a map of n entries has n - 1 nodes, and a new
 # entry adds its leaf and one node, wherever its address falls.
 #
-# In the C the state is one value in NanoBend's heap, a Map, and its size
-# is the cells of that value. Here it is a Tree (Bend's Base has a Map of
-# its own: map_set is Tree.set), and Tree.size counts the same cells: 4
-# and its body's a leaf, 2 a node; 4 an account, 2 and its state's a
-# contract. An old tree, while held, is the old state whole: so val_hold
-# and val_lose have no twin, state_put is State.set, and an entry is
-# read (state_get) as it is (no entry_val, val_see_entry).
-#
-# A leaf and a node are old or new, as a value's pair is (nanobend.Val),
-# and as the C's cells are KEPT or not: a set makes its leaf, with its
-# address and its body, and each node above it new, and leaves the rest
-# as it was; val_keep is Tree.kept, which leaves the tree old. An old
-# leaf and an old node carry the cells of the tree at them, counted when
-# they were kept (the C's SIZE): so the state's size is read, and a Tx's
-# end walks what the Tx made new, not the state.
+# In the C the state is one value in NanoBend's heap, a Map, whose cells are
+# the state's file's (SPEC 5, Storage). Here it is a Tree whose leaves and
+# nodes are new, or old: kept, at the number of their cell in that file, as
+# the C's are (Tree.kept writes them as the C's val_keep does: a node's cell,
+# then its zero side's, then its one side's; a leaf's cell, its address's 3,
+# its body's). An old tree, while held, is the old state whole, and an entry
+# is read (state_get) as it is. What the C's walks read by hand of the old
+# cells (Tree.near.reads, Tree.set.reads) the Tx pays by their pages (SPEC 6).
 
 import Base
+import ./bytes.bend as bytes
 import ./word.bend as word
 import ./hash.bend as hash
-import ./bytes.bend as bytes
 import ./nanobend.bend as nanobend
 
 # Types
@@ -44,35 +37,25 @@ type Entry is Data:
   Cont{coin: word.U64, main: word.U64, stat: nanobend.Val}
   Busy{}
 
-# A leaf or a node is new, or old with the cells of the tree at it.
+# A leaf or a node is new, or old: kept, its cell the `at`-th of the file.
 type Age is Data:
   New{}
-  Old{cells: Nat}
+  Old{at: Nat}
+
+# A tree, or an entry, kept, and the number of the file's next cell.
+type Grown is Data:
+  Grown{tree: Tree, end: Nat}
+
+type Filled is Data:
+  Filled{entry: Entry, end: Nat}
 
 type Tree is Data:
   Void{}
   Leaf{age: Age, addr: hash.Hash, body: Entry}
   Node{age: Age, bit: Nat, zero: Tree, one: Tree}
 
-# Constants
-# ---------
-
-# A new account's cells in a tree that is not empty: its leaf's 8 (address and
-# key, 3 each, and their two pairs) and its node's 2.
-def SIZE_USER() -> Nat:
-  10n
-
 # Entry
 # -----
-
-def Entry.size(e: Entry) -> Nat:
-  match e:
-    case User{key, coin}:
-      4n
-    case Cont{coin, main, stat}:
-      2n+nanobend.Val.cells(stat)
-    case Busy{}:
-      0n
 
 # The cells a hand makes for an entry's value (the C's entry_val): an account's
 # 4 (its key's 3 and its pair), a contract's 2, a Busy's none.
@@ -85,120 +68,145 @@ def Entry.made(e: Entry) -> Nat:
     case Busy{}:
       0n
 
-def Entry.left(e: Entry, room: Nat) -> Maybe<&2, Nat>:
-  match e:
-    case User{key, coin}:
-      nanobend.Nat.left(room, 4n)
-    case Cont{coin, main, stat}:
-      do Maybe<&2, Nat>:
-        room : Nat <- nanobend.Nat.left(room, 2n)
-        nanobend.Val.left(stat, room)
-    case Busy{}:
-      Some{room}
+def Entry.cont(coin: word.U64, main: word.U64, w: nanobend.Wrote) -> Filled:
+  match w:
+    case nanobend.Wrote{stat, end}:
+      Filled{Cont{coin, main, stat}, end}
 
-def Entry.kept(e: Entry) -> Entry:
+# e's body kept from the cell `end` on: an account's pair and key (4), a
+# contract's two pairs, then its state's new cells.
+def Entry.kept(e: Entry, end: Nat) -> Filled:
   match e:
     case User{key, coin}:
-      User{key, coin}
+      Filled{User{key, coin}, 4n+end}
     case Cont{coin, main, stat}:
-      Cont{coin, main, nanobend.Val.kept(stat)}
+      Entry.cont(coin, main, nanobend.Val.kept(stat, 2n+end))
     case Busy{}:
-      Busy{}
+      Filled{Busy{}, end}
 
-def Entry.news(e: Entry, room: Nat) -> Maybe<&2, Nat>:
+# The cells that the C's val_see_entry reads of the body at the leaf's cell
+# `at`: its pair (at + 4) and an account's key (at + 5 to 7), each as a Hash
+# is read, a pair once a part.
+def Hash.reads(+at: Nat, rest: List<&2, Nat>) -> List<&2, Nat>:
+  Con{1n+at, Con{1n+at, Con{2n+at, Con{2n+at, Con{3n+at, Con{3n+at, rest}}}}}}
+
+def Entry.reads(+at: Nat, e: Entry) -> List<&2, Nat>:
   match e:
     case User{key, coin}:
-      nanobend.Nat.left(room, 4n)
+      Con{4n+at, Hash.reads(4n+at, Con{4n+at, Nil{}})}
     case Cont{coin, main, stat}:
-      do Maybe<&2, Nat>:
-        room : Nat <- nanobend.Nat.left(room, 2n)
-        nanobend.Val.news(stat, room)
+      Con{4n+at, Con{4n+at, Con{5n+at, Con{5n+at, Nil{}}}}}
     case Busy{}:
-      Some{room}
+      Nil{}
+
+def Nats.append(xs: List<&2, Nat>, ys: List<&2, Nat>) -> List<&2, Nat>:
+  match xs:
+    case Nil{}:
+      ys
+    case Con{x, xs}:
+      Con{x, Nats.append(xs, ys)}
 
 # Tree
 # ----
 
-def Tree.size(tree: Tree) -> Nat:
+def Tree.leaf.kept(+at: Nat, addr: hash.Hash, f: Filled) -> Grown:
+  match f:
+    case Filled{body, end}:
+      Grown{Leaf{Old{at}, addr, body}, end}
+
+def Tree.node.end(+at: Nat, bit: Nat, zero: Tree, g: Grown) -> Grown:
+  match g:
+    case Grown{one, end}:
+      Grown{Node{Old{at}, bit, zero, one}, end}
+
+def Tree.node.kept(+at: Nat, bit: Nat, g: Grown, rest: Nat -> Grown) -> Grown:
+  match g:
+    case Grown{zero, end}:
+      Tree.node.end(at, bit, zero, rest(end))
+
+# The tree kept from the file's cell `end` on (the C's val_keep of a map):
+# each new leaf and node is written; an old one, under which all is old,
+# stays where it is.
+def Tree.kept(tree: Tree, end: Nat) -> Grown:
   match tree:
     case Void{}:
-      0n
-    case Leaf{Old{n}, addr, body}:
-      n
+      Grown{Void{}, end}
+    case Leaf{Old{at}, addr, body}:
+      Grown{Leaf{Old{at}, addr, body}, end}
     case Leaf{New{}, addr, body}:
-      4n+Entry.size(body)
-    case Node{Old{n}, bit, zero, one}:
-      n
+      +at = end
+      Tree.leaf.kept(at, addr, Entry.kept(body, 4n+at))
+    case Node{Old{at}, bit, zero, one}:
+      Grown{Node{Old{at}, bit, zero, one}, end}
     case Node{New{}, bit, zero, one}:
-      2n+Nat.add(Tree.size(zero), Tree.size(one))
+      +at = end
+      Tree.node.kept(at, bit, Tree.kept(zero, 1n+at), e => Tree.kept(one, e))
 
-# Walks no further than the room, and enters nothing old: an old part's cells
-# are read.
-def Tree.left(tree: Tree, room: Nat) -> Maybe<&2, Nat>:
+def Age.reads(age: Age, rest: List<&2, Nat>) -> List<&2, Nat>:
+  match age:
+    case Old{at}:
+      Con{at, rest}
+    case New{}:
+      rest
+
+def Leaf.reads(+at: Nat, body: Entry, same: Bool) -> List<&2, Nat>:
+  match same:
+    case True{}:
+      Con{at, Entry.reads(at, body)}
+    case False{}:
+      Nil{}
+
+# The old cells that the C's map_near reads by hand, in order, on its way to
+# addr's nearest leaf (each node's cell), then that leaf's cell and its
+# address's; and, if `get` and that address is addr, as state_get goes on,
+# the leaf's cell again and its body's (Entry.reads).
+def Tree.near.reads(tree: Tree, +key: hash.Hash, +addr: hash.Hash, +get: Bool) -> List<&2, Nat>:
   match tree:
     case Void{}:
-      Some{room}
-    case Leaf{Old{n}, addr, body}:
-      nanobend.Nat.left(room, n)
-    case Leaf{New{}, addr, body}:
-      do Maybe<&2, Nat>:
-        room : Nat <- nanobend.Nat.left(room, 4n)
-        Entry.left(body, room)
-    case Node{Old{n}, bit, zero, one}:
-      nanobend.Nat.left(room, n)
-    case Node{New{}, bit, zero, one}:
-      do Maybe<&2, Nat>:
-        room : Nat <- nanobend.Nat.left(room, 2n)
-        room : Nat <- Tree.left(zero, room)
-        Tree.left(one, room)
+      Nil{}
+    case Leaf{Old{+at}, a, body}:
+      same = get && hash.Hash.same(a, addr)
+      Con{at, Hash.reads(at, Leaf.reads(at, body, same))}
+    case Leaf{New{}, a, body}:
+      Nil{}
+    case Node{age, +bit, zero, one}:
+      Age.reads(
+        age,
+        word.Bool.if(
+          List<&2, Nat>,
+          hash.Hash.bit(key, bit),
+          u => Tree.near.reads(one, key, addr, get),
+          u => Tree.near.reads(zero, key, addr, get)
+        )
+      )
 
-# New cells only: a new leaf 4 and its body's, a new node 2; an old part is not
-# entered.
-def Tree.news(tree: Tree, room: Nat) -> Maybe<&2, Nat>:
+# The old cells that the C's map_set reads by hand: the cell of each node of
+# addr's path whose bit is before the split, and the leaf's if it is addr's.
+def Tree.set.reads(tree: Tree, +split: Nat, +key: hash.Hash) -> List<&2, Nat>:
   match tree:
-    case Void{}:
-      Some{room}
-    case Leaf{Old{n}, addr, body}:
-      Some{room}
-    case Leaf{New{}, addr, body}:
-      do Maybe<&2, Nat>:
-        room : Nat <- nanobend.Nat.left(room, 4n)
-        Entry.news(body, room)
-    case Node{Old{n}, bit, zero, one}:
-      Some{room}
-    case Node{New{}, bit, zero, one}:
-      do Maybe<&2, Nat>:
-        room : Nat <- nanobend.Nat.left(room, 2n)
-        room : Nat <- Tree.news(zero, room)
-        Tree.news(one, room)
-
-# KEEP_WORK for each new cell, a cell reached twice counted twice (the C's
-# val_pay of a map); an old part was paid when it was kept.
-def Tree.pay(tree: Tree, work: Nat) -> Bool:
-  room = Nat.div(work, nanobend.KEEP_WORK())
-  Maybe.is_some(&2, Nat, Tree.news(tree, room))
-
-# Keeps each new leaf and node (the C's val_keep of a map) with its count of
-# cells; stops at an old one, under which all is old.
-def Tree.kept(tree: Tree) -> Tree:
-  match tree:
-    case Void{}:
-      Void{}
-    case Leaf{Old{n}, addr, body}:
-      Leaf{Old{n}, addr, body}
-    case Leaf{New{}, addr, body}:
-      +body = Entry.kept(body)
-      Leaf{Old{4n+Entry.size(body)}, addr, body}
-    case Node{Old{n}, bit, zero, one}:
-      Node{Old{n}, bit, zero, one}
-    case Node{New{}, bit, zero, one}:
-      +zero = Tree.kept(zero)
-      +one = Tree.kept(one)
-      Node{Old{2n+Nat.add(Tree.size(zero), Tree.size(one))}, bit, zero, one}
+    case Node{age, +bit, zero, one}:
+      word.Bool.if(
+        List<&2, Nat>,
+        Nat.is_lt(bit, split),
+        u => Age.reads(
+          age,
+          word.Bool.if(
+            List<&2, Nat>,
+            hash.Hash.bit(key, bit),
+            u => Tree.set.reads(one, split, key),
+            u => Tree.set.reads(zero, split, key)
+          )
+        ),
+        u => Nil{}
+      )
+    case Leaf{Old{at}, a, b}:
+      Bool.pick(List<&2, Nat>, Nat.is_eq(split, 256n), Con{at, Nil{}}, Nil{})
+    case _:
+      Nil{}
 
 # If addr is not in the tree, no address of it shares more first bits with addr
 # than the leaf given.
-def Tree.near(tree: Tree, +addr: hash.Hash) -> Tree:
+def Tree.near(tree: Tree, +key: hash.Hash) -> Tree:
   match tree:
     case Void{}:
       Void{}
@@ -207,21 +215,21 @@ def Tree.near(tree: Tree, +addr: hash.Hash) -> Tree:
     case Node{kept, bit, zero, one}:
       word.Bool.if(
         Tree,
-        hash.Hash.bit(addr, bit),
-        u => Tree.near(one, addr),
-        u => Tree.near(zero, addr)
+        hash.Hash.bit(key, bit),
+        u => Tree.near(one, key),
+        u => Tree.near(zero, key)
       )
 
 # The nodes the walk meets (the C's MET, as map_near counts): a leaf and the
 # empty map are none.
-def Tree.near.met(tree: Tree, +addr: hash.Hash) -> Nat:
+def Tree.near.met(tree: Tree, +key: hash.Hash) -> Nat:
   match tree:
     case Node{kept, bit, zero, one}:
       word.Bool.if(
         Nat,
-        hash.Hash.bit(addr, bit),
-        u => 1n+Tree.near.met(one, addr),
-        u => 1n+Tree.near.met(zero, addr)
+        hash.Hash.bit(key, bit),
+        u => 1n+Tree.near.met(one, key),
+        u => 1n+Tree.near.met(zero, key)
       )
     case _:
       0n
@@ -247,13 +255,13 @@ def Tree.set.new(whole: Tree, split: Nat, leaf: Tree, side: Bool) -> Tree:
 # In `whole`'s place if it is the same address (split 256); else beside it,
 # under a new node of the bit `split`.
 def Tree.set.end(
-  whole: Tree, +split: Nat, +addr: hash.Hash, body: Entry, same: Bool
+  whole: Tree, +split: Nat, +key: hash.Hash, +addr: hash.Hash, body: Entry, same: Bool
 ) -> Tree:
   match whole same:
     case Leaf{kept, a, b} True{}:
       Leaf{New{}, a, body}
     case whole same:
-      side = hash.Hash.bit(addr, split)
+      side = hash.Hash.bit(key, split)
       Tree.set.new(whole, split, Leaf{New{}, addr, body}, side)
 
 def Tree.set.if(
@@ -262,6 +270,7 @@ def Tree.set.if(
   zero: Tree,
   one: Tree,
   +split: Nat,
+  key: hash.Hash,
   addr: hash.Hash,
   body: Entry,
   in_zero: Unit -> Tree,
@@ -276,19 +285,19 @@ def Tree.set.if(
       Node{New{}, bit, in_zero(Unit{}), one}
     case False{} _:
       same = Nat.is_eq(split, 256n)
-      Tree.set.end(Node{kept, bit, zero, one}, split, addr, body, same)
+      Tree.set.end(Node{kept, bit, zero, one}, split, key, addr, body, same)
 
 # `split`: the first bit at which addr is not its nearest leaf's address (256:
 # it is). A new leaf goes under a new node above the first node of its path
 # whose bit comes after the split.
-def Tree.set(tree: Tree, +split: Nat, +addr: hash.Hash, +body: Entry) ->
+def Tree.set(tree: Tree, +split: Nat, +key: hash.Hash, +addr: hash.Hash, +body: Entry) ->
   Tree:
   match tree:
     case Void{}:
       Leaf{New{}, addr, body}
     case Leaf{kept, a, b}:
       same = Nat.is_eq(split, 256n)
-      Tree.set.end(Leaf{kept, a, b}, split, addr, body, same)
+      Tree.set.end(Leaf{kept, a, b}, split, key, addr, body, same)
     case Node{kept, +bit, +zero, +one}:
       Tree.set.if(
         kept,
@@ -296,12 +305,13 @@ def Tree.set(tree: Tree, +split: Nat, +addr: hash.Hash, +body: Entry) ->
         zero,
         one,
         split,
+        key,
         addr,
         body,
-        u => Tree.set(zero, split, addr, body),
-        u => Tree.set(one, split, addr, body),
+        u => Tree.set(zero, split, key, addr, body),
+        u => Tree.set(one, split, key, addr, body),
         Nat.is_lt(bit, split),
-        hash.Hash.bit(addr, bit)
+        hash.Hash.bit(key, bit)
       )
 
 def Tree.set.met.if(
@@ -317,14 +327,14 @@ def Tree.set.met.if(
 
 # The nodes met (the C's MET, as map_set counts): those of addr's path whose bit
 # is before the split.
-def Tree.set.met(tree: Tree, +split: Nat, +addr: hash.Hash) -> Nat:
+def Tree.set.met(tree: Tree, +split: Nat, +key: hash.Hash) -> Nat:
   match tree:
     case Node{kept, +bit, zero, one}:
       Tree.set.met.if(
-        u => Tree.set.met(zero, split, addr),
-        u => Tree.set.met(one, split, addr),
+        u => Tree.set.met(zero, split, key),
+        u => Tree.set.met(one, split, key),
         Nat.is_lt(bit, split),
-        hash.Hash.bit(addr, bit)
+        hash.Hash.bit(key, bit)
       )
     case _:
       0n
@@ -343,8 +353,13 @@ def Tree.get.go(leaf: Tree, addr: hash.Hash) -> Maybe<&2, Entry>:
     case _:
       None{}
 
+# The key of an address in the map: H of its 32 bytes (SPEC 5), so that a
+# deep path costs its maker hashes. A walk pays it as Hash pays 4 numbers.
+def Hash.key(h: hash.Hash) -> hash.Hash:
+  hash.Hash.again(h)
+
 def Tree.get(tree: Tree, +addr: hash.Hash) -> Maybe<&2, Entry>:
-  Tree.get.go(Tree.near(tree, addr), addr)
+  Tree.get.go(Tree.near(tree, Hash.key(addr)), addr)
 
 # State
 # -----
@@ -353,33 +368,55 @@ def State.get(root: Tree, addr: hash.Hash) -> Maybe<&2, Entry>:
   Tree.get(root, addr)
 
 def State.get.met(root: Tree, addr: hash.Hash) -> Nat:
-  Tree.near.met(root, addr)
+  Tree.near.met(root, Hash.key(addr))
 
-def State.set.go(near: Tree, addr: hash.Hash) -> Nat:
+# The first bit at which the key is not that of the nearest leaf's address
+# (256: it is that address), and the keys hashed for it beside addr's.
+def State.set.go(near: Tree, +addr: hash.Hash, +key: hash.Hash) -> Nat:
   match near:
-    case Leaf{kept, a, b}:
-      Hash.split(a, addr)
+    case Leaf{kept, +a, b}:
+      Bool.pick(Nat, hash.Hash.same(a, addr), 256n, Hash.split(Hash.key(a), key))
     case _:
       256n
 
+def State.set.keys(near: Tree, addr: hash.Hash) -> Nat:
+  match near:
+    case Leaf{kept, a, b}:
+      Bool.pick(Nat, hash.Hash.same(a, addr), 1n, 2n)
+    case _:
+      1n
+
+def State.set.hashed(+root: Tree, +addr: hash.Hash) -> Nat:
+  State.set.keys(Tree.near(root, Hash.key(addr)), addr)
+
 def State.set(+root: Tree, +addr: hash.Hash, e: Entry) -> Tree:
-  split = State.set.go(Tree.near(root, addr), addr)
-  Tree.set(root, split, addr, e)
+  +key = Hash.key(addr)
+  split = State.set.go(Tree.near(root, key), addr, key)
+  Tree.set(root, split, key, addr, e)
 
 def State.set.met(+root: Tree, +addr: hash.Hash) -> Nat:
-  split = State.set.go(Tree.near(root, addr), addr)
-  Nat.add(Tree.near.met(root, addr), Tree.set.met(root, split, addr))
+  +key = Hash.key(addr)
+  split = State.set.go(Tree.near(root, key), addr, key)
+  Nat.add(Tree.near.met(root, key), Tree.set.met(root, split, key))
 
 # The cells that State.set's hand makes (the C's state_set), each born as a
-# run's: the entry's, the leaf's 4, 2 a node met, 2 for a new node. No run reads
-# them, but what is born after them is that many cells later.
+# run's: the entry's, the leaf's 4, 1 a node met, 1 for a new node.
 def State.set.cells(+root: Tree, +addr: hash.Hash, e: Entry) -> Nat:
-  +split = State.set.go(Tree.near(root, addr), addr)
+  +key = Hash.key(addr)
+  +split = State.set.go(Tree.near(root, key), addr, key)
   node = Bool.pick(Nat, Nat.is_eq(split, 256n), 0n, 1n)
-  path = Nat.add(Tree.set.met(root, split, addr), node)
-  Nat.add(Entry.made(e), 4n+Nat.mul(2n, path))
+  path = Nat.add(Tree.set.met(root, split, key), node)
+  Nat.add(Entry.made(e), 4n+path)
 
-# Canonical hashes of logical values, ignoring kept/new and sharing.
+# The old cells that the C's state_get reads, and state_set.
+def State.get.reads(root: Tree, +addr: hash.Hash) -> List<&2, Nat>:
+  Tree.near.reads(root, Hash.key(addr), addr, True{})
+
+def State.set.reads(+root: Tree, +addr: hash.Hash) -> List<&2, Nat>:
+  +key = Hash.key(addr)
+  +split = State.set.go(Tree.near(root, key), addr, key)
+  Nats.append(Tree.near.reads(root, key, addr, False{}), Tree.set.reads(root, split, key))
+
 def Commit.tag(domain: U32, tag: U32) -> bytes.Bytes:
   bytes.BCon{word.Byte.from_u32(domain),
     bytes.BCon{word.Byte.from_u32(tag), bytes.BNil{}}}
@@ -387,8 +424,19 @@ def Commit.tag(domain: U32, tag: U32) -> bytes.Bytes:
 def Commit.hash(domain: U32, tag: U32, data: bytes.Bytes) -> hash.Hash:
   hash.Hash.of(bytes.Bytes.push(Commit.tag(domain, tag), data))
 
+def Commit.signs(n: Nat, +bits: U32, h: hash.Hash) -> hash.Hash:
+  match n:
+    case 0n:
+      h
+    case 1n+m:
+      +k = m
+      tag = Bool.pick(U32, nanobend.Val.bit(bits, k), 4, 3)
+      Commit.signs(k, bits, Commit.hash(86, tag, hash.Bytes.push_hash(bytes.BNil{}, h)))
+
 def Commit.value(v: nanobend.Val) -> hash.Hash:
   match v:
+    case nanobend.VRow{n, bits, a}:
+      Commit.signs(n, bits, Commit.value(a))
     case nanobend.VOne{}:
       Commit.hash(86, 0, bytes.BNil{})
     case nanobend.VNum{n}:

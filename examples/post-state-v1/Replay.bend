@@ -66,7 +66,7 @@ def Miner.check(+c: chain.Chain, +data: bytes.Bytes, b: Maybe<&2, block.Block>, 
       +parent = chain.Chain.find(c, prev)
       r = chain.Chain.stand(Home(), chain.Chain.best(c, parent), parent)
       c = Pair.fst(chain.Chain, Bool, r)
-      n = node.Node.init(Home(), c, net.Net.init(hash.Hash.zero()), Some{mine})
+      n = node.Node.init(Home(), c, net.Net.init(hash.Hash.zero(), 0), Some{mine})
       n = node.Node.set.now(n, word.U64.mul(time, word.U64{1000, 0}))
       +n = node.Node.fill.end(Miner.pool(ts, n))
       +built = node.Draft.block(node.Node.get.draft(n))
@@ -79,8 +79,7 @@ def Miner.check(+c: chain.Chain, +data: bytes.Bytes, b: Maybe<&2, block.Block>, 
         u => data)
       hash.Hash.same(core, hashed) && Bytes.equal(expected, sealed)
 
-# Live admission opens each signature itself. The stored keys are skipped
-# only for framing the next record.
+# Live admission opens each signature. The block file stores a size and the block.
 def Live.next(+c: chain.Chain, rest: chain.Chain -> IO(Unit)) -> IO(Unit):
   do IO<Unit>:
     trace("add", c)
@@ -102,8 +101,7 @@ def Live.block(+c: chain.Chain, record: bytes.Bytes & bytes.Reader,
                rest: chain.Chain -> bytes.Bytes -> IO(Unit)) -> IO(Unit):
   match record:
     case (+data, bytes.Left{more}):
-      tail = bytes.Bytes.drop(word.U64.size(chain.Block.keys(data)), more)
-      Live.add(c, data, chain.Chain.add(Home(), c, data, True{}, Now()), c => rest(c)(tail))
+      Live.add(c, data, chain.Chain.add(Home(), c, data, True{}, Now()), c => rest(c)(more))
     case _:
       bytes.die(Unit, "truncated record")
 
@@ -112,7 +110,7 @@ def Live.run(turns: Nat, c: chain.Chain, all: bytes.Bytes) -> IO(Unit):
     case _ bytes.BNil{}:
       IO.pure(Unit, Unit{})
     case 1n+left all:
-      record = chain.Chain.load.size(bytes.Reader.u64(bytes.Left{all}))
+      record = wire.Record.read(bytes.Reader.u64(bytes.Left{all}))
       Live.block(c, record, c => tail => Live.run(left, c, tail))
     case _ _:
       bytes.die(Unit, "too many fixture blocks")
@@ -120,7 +118,7 @@ def Live.run(turns: Nat, c: chain.Chain, all: bytes.Bytes) -> IO(Unit):
 def Replay.run(data: Maybe<&2, bytes.Bytes>) -> IO(Unit):
   match data:
     case Some{all}:
-      Live.run(32n, chain.Chain.init(vm.Vm.init()), all)
+      Live.run(96n, chain.Chain.init(vm.Vm.init()), all)
     case None{}:
       bytes.die(Unit, "cannot read fixture blocks")
 

@@ -1,4 +1,5 @@
 import Base
+import ../../bend/wire.bend as wire
 import ../../bend/bytes.bend as bytes
 import ../../bend/chain.bend as chain
 import ../../bend/hash.bend as hash
@@ -50,7 +51,7 @@ def Client.run(turns: Nat, c: chain.Chain, +addr: hash.Hash, all: bytes.Bytes) -
     case _ bytes.BNil{}:
       Client.end(c, addr)
     case 1n+left all:
-      p = chain.Chain.load.size(bytes.Reader.u64(bytes.Left{all}))
+      p = wire.Record.read(bytes.Reader.u64(bytes.Left{all}))
       Client.record(c, p, c => tail => Client.run(left, c, addr, tail))
     case _ _:
       bytes.die(Unit, "too many fixture records")

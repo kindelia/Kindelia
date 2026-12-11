@@ -9,7 +9,7 @@ import time
 from dataclasses import dataclass
 
 ROOT = Path(__file__).resolve().parents[2]
-START, LEVEL, NOW = 1000, 3, 4000
+START, LEVEL, NOW = 1000, 3, 10000
 MODES = ("compact", "header", "body", "target")
 
 
@@ -30,7 +30,7 @@ def block_id(head):
 
 
 def difficulty(height, parent_time):
-    q, r = divmod(height - (parent_time - START), 1024)
+    q, r = divmod(height - ((parent_time - START) // 4), 1024)
     exp = LEVEL + q - 10
     m = 1024 + r
     d = m << exp if exp >= 0 else max(1, m >> -exp)
@@ -80,11 +80,11 @@ def account(tree, addr, witness):
     for _ in range(n):
         bit = num(take(8))
         assert bit < 256 and (not hops or bit > hops[-1][0])
-        assert ((num(addr) ^ num(other)) >> bit) & 1 == 0
+        assert ((num(sha(addr)) ^ num(sha(other))) >> bit) & 1 == 0
         hops.append((bit, take(32)))
     at = sha(b"S\1" + other + entry)
     for bit, sibling in reversed(hops):
-        pair = sibling + at if (num(addr) >> bit) & 1 else at + sibling
+        pair = sibling + at if (num(sha(addr)) >> bit) & 1 else at + sibling
         at = sha(b"S\2" + u64(bit) + pair)
     assert at == tree
     value = None
@@ -223,7 +223,7 @@ def build(tmp):
     snapshot(a, "A2", 1002, spend)
     snapshot(a, "A3", 1003, receipt)
     for i in range(1, 5):
-        snapshot(b, "B" + str(i), 3047 + i)
+        snapshot(b, "B" + str(i), 9191 + i)
     return blocks, openings, who, {"A1": voucher, "A2": spend, "A3": receipt}
 
 
@@ -298,7 +298,7 @@ def experiment(mode, args):
 
     # Optional application check: the wallet holds each signed single-Tx order.
     # Compare the complete list commitment, then check the intended account effect.
-    for label, name, amount in (("A1", "claimant", 10000), ("A2", "payout", 7952),
+    for label, name, amount in (("A1", "claimant", 10000), ("A2", "payout", 6928),
                                 ("A3", "marker", 1)):
         ident, addr = ids[label], who[name]
         proof = current[2][ident, addr]
@@ -315,7 +315,7 @@ def experiment(mode, args):
         assert txroot == sha(u64(1) + orders[label])
 
     assert c.points[ids["B4"]].work == 22 and c.best.work == 32
-    assert c.query(resume, ids["A2"], who["payout"])[:2] == ("historical", (7952, who["payout"]))
+    assert c.query(resume, ids["A2"], who["payout"])[:2] == ("historical", (6928, who["payout"]))
     assert c.query(resume, ids["A3"], who["claimant"])[1] == (0, who["claimant/1"])
     assert c.query(resume, ids["B4"], who["claimant"])[:2] == ("historical", None)
     assert c.query(boot, ids["A1"], who["claimant"])[0] == "historical"

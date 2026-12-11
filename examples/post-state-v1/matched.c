@@ -20,7 +20,7 @@ int main(int argc,char **argv) {
   START = 1000;
   LEVEL = 0;
   vm_init();
-  Chain c;
+  static Chain c;
   chain_init(&c,NULL);
   u8 head[8];
   while (fread(head,1,8,f)==8) {
@@ -29,7 +29,7 @@ int main(int argc,char **argv) {
     u8 *p=malloc(n);
     assert(p && fread(p,1,n,f)==n);
     u64 count=read_le(p+112);
-    assert(count<=512 && fseek(f,32*count,SEEK_CUR)==0);
+    assert(count <= BLOCK_WORK / LEAST_WORK);
     u64 a=tick();
     u32 rc=chain_add(&c,p,n,1);
     u64 b=tick();

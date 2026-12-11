@@ -8,7 +8,7 @@ import ./vm.bend as vm
 # Files are newest first. The oldest is the fixed genesis file.
 def Book.files(files: List<&2, vm.Kept>) -> hash.Hash:
   match files:
-    case vm.Kept{text, start, made} <> +tail <> +rest:
+    case vm.Kept{text, start} <> +tail <> +rest:
       prev = Book.files(tail <> rest)
       data = hash.Bytes.push_hash(bytes.BNil{}, prev)
       data = bytes.Bytes.push_u64(data, word.U64.from_u32(start))
@@ -19,7 +19,7 @@ def Book.files(files: List<&2, vm.Kept>) -> hash.Hash:
 
 def Book.commit(book: vm.Vm) -> hash.Hash:
   match book:
-    case vm.Vm{_, files, _, _}:
+    case vm.Vm{_, files, _}:
       Book.files(files)
 
 def State.commit(root: state.Tree, book: vm.Vm) -> hash.Hash:

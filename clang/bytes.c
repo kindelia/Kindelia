@@ -79,20 +79,6 @@ static void bytes_print(Bytes* b, const char* fmt, ...) {
   bytes_push(b, text, (u64)(n < (int)sizeof text ? n : (int)sizeof text - 1));
 }
 
-// Pushes text as the inside of a JSON string.
-static void bytes_quote(Bytes* b, const char* text, u64 size) {
-  for (u64 i = 0; i < size; i++) {
-    u8 c = (u8)text[i];
-    if (c == '"' || c == '\\') {
-      bytes_print(b, "\\%c", c);
-    } else if (c < 32) {
-      bytes_print(b, "\\u%04x", c);
-    } else {
-      bytes_push(b, &c, 1);
-    }
-  }
-}
-
 static void bytes_free(Bytes* b) {
   free(b->data);
   *b = (Bytes){0};

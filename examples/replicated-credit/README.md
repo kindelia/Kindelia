@@ -26,9 +26,9 @@ the genesis body and order, and its own synthetic wallet identity.
 1. The client fetches the order by content ID over loopback HTTP, checks
    its digest and submits the same bytes. The replica's C node admits the
    signature to its pool, constructs A1 and validates it. A second
-   submission must be refused. The issuer pays the pool fee of 2,048.
-2. The claimant signs a second transaction paying 7,952 to the payout address.
-   A2 credits the payout, charges 2,048 to the claimant and rotates its signing
+   submission must be refused. The issuer pays the pool fee of 3,072.
+2. The claimant signs a second transaction paying 6,928 to the payout address.
+   A2 credits the payout, charges 3,072 to the claimant and rotates its signing
    key. The claimant now has a *present* account with balance zero.
 3. A second C miner builds B1, B2 and B3 from the common genesis. A1/A2
    remain selected through the tie at B2. B3 has more cumulative work.

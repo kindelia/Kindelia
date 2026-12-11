@@ -71,7 +71,7 @@ type Diff is Data:
 # ---------
 
 def BLOCK_WORK() -> word.U64:
-  word.U64{268435456, 0}
+  word.U64{33554432, 0}
 
 # The most bytes of a block's Txs, as a count; BLOCK_SIZE is the same as a
 # 64-bit word.
@@ -113,10 +113,20 @@ def Diff.at.q(x: word.U64, under: Bool) -> word.U64:
     case False{}:
       word.U64.shrn(x, 10n)
 
+# The seconds since the start, in blocks: a quarter of them (BLOCK_TIME 4), cut
+# toward zero as the C's signed division.
+def Diff.since(+s: word.U64) -> word.U64:
+  word.Bool.if(
+    word.U64,
+    word.U64.is_neg(s),
+    u => word.U64.neg(word.U64.shrn(word.U64.neg(s), 2n)),
+    u => word.U64.shrn(s, 2n)
+  )
+
 def Diff.at(net: tx.Net, height: word.U64, time: word.U64) -> Diff:
   match net:
     case tx.Net{start, level}:
-      +x = word.U64.sub(height, word.U64.sub(time, start))
+      +x = word.U64.sub(height, Diff.since(word.U64.sub(time, start)))
       +q = Diff.at.q(x, word.U64.is_neg(x))
       # The C writes x - (q << 10): the same number; this form is the one that a
       # proof can read.

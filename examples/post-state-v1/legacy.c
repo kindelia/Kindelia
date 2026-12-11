@@ -13,8 +13,7 @@ int main(int argc, char **argv) {
   chain_init(&n.chain, argv[1]);
   n.mining = 1;
   n.mine = (Hash){{11}};
-  pthread_mutex_init(&n.job.lock, NULL);
-  node_job(&n);
+  node_fill(&n, n.chain.best);
   assert(n.block.size == 88 && HEAD_BYTES == 112);
   // Pin the clock, then pass the miner's bytes to the normal admission path.
   Bytes time = {0};

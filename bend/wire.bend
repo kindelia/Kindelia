@@ -34,3 +34,9 @@ def Block.head(+data: bytes.Bytes) -> bytes.Bytes:
     u => hash.Bytes.push_hash(bytes.Bytes.take(80n, data),
       Pack.commit(hash.Hash.of(bytes.Bytes.drop(112n, data)), Block.claim(data))),
     u => block.Block.head(data))
+
+# A disk record contains its byte length followed by the block.
+def Record.read(p: word.U64 & bytes.Reader) -> bytes.Bytes & bytes.Reader:
+  match p:
+    case (size, r):
+      bytes.Reader.take_many(r, size)

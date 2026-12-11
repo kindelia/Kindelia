@@ -5,6 +5,16 @@
 #include <assert.h>
 
 static int parity;
+static char last_why[160];
+
+static char *action_body(Bytes *action) {
+  Bytes body = {0};
+  bytes_print(&body, "%s", BODY_HEAD);
+  bytes_push(&body, action->data, action->size);
+  bytes_print(&body, "%s", BODY_TAIL);
+  bytes_push(&body, "", 1);
+  return (char*)body.data;
+}
 
 static void trace(Chain *chain, const char *phase) {
   u32 index = chain->size - 1;
@@ -17,20 +27,21 @@ static void trace(Chain *chain, const char *phase) {
 static Hash append_claim(Chain *chain, Hash parent, u64 height, u64 nonce, Hash miner, Tx *tx, int wrong) {
   Bytes body = {0};
   bytes_push_hash(&body, parent);
-  bytes_push_u64(&body, START + height);
+  bytes_push_u64(&body, START + BLOCK_TIME * height);
   bytes_push_u64(&body, nonce);
   bytes_push_hash(&body, miner);
   u32 at = hash_zero(parent) ? NOWHERE : chain_find(chain, parent);
   assert(chain_stand(chain, at));
-  Val prior = val_hold(chain->root);
+  Val prior = chain->root;
   Mark mark = book_mark();
   u64 fees = tx ? tx->fees : 0;
-  char why[sizeof ((Near*)0)->why[0]];
-  if (tx) assert(tx_apply(&chain->root, tx, tx_key(tx), height, why));
+  char why[160];
+  Hash key;
+  if (tx) assert(tx_open(tx, &key) && tx_apply(&chain->root, tx, key, height, why));
+  if (tx) snprintf(last_why, sizeof last_why, "%s", why);
   Val rewarded = chain_credit_miner(chain->root, miner, height, fees);
   Hash post = state_commit(rewarded);
   heap_back();
-  val_lose(chain->root);
   chain->root = prior;
   vm_undo(mark);
   if (wrong) post.byte[0] ^= 1;
@@ -67,49 +78,50 @@ static Tx deployment(Hash payer, Hash secret, Hash next, const char *source) {
   }
   bytes_print(&action, "-$");
   for (size_t i = 0; i < words; ++i) bytes_print(&action, ")");
-  char *body = wallet_body(&action);
+  char *body = action_body(&action);
   bytes_free(&action);
-  Tx tx = {.from = payer, .next = next, .fees = 9, .size = 4096, .work = 4194304,
+  Tx tx = {.from = payer, .next = next, .fees = 8192, .size = 8192, .work = 4194304,
            .body = (const u8 *)body, .body_size = strlen(body)};
   tx_sign(&tx, secret);
   return tx;
 }
 
-// Call the JSON handlers offline; no socket listener or peer.
-static void receipt(Node* node, Tx* tx, const char* phase) {
-  Bytes answer = {0};
-  if (!http_tx(node, &answer, hash_text(tx->hash))) {
-    printf("receipt %s null\n", phase);
-  } else {
-    printf("receipt %s %.*s\n", phase, (int)answer.size, answer.data);
-  }
-  bytes_free(&answer);
-}
-
-static void block_receipt(Node* node, Hash hash, const char* phase) {
-  Bytes answer = {0};
-  assert(http_block(node, &answer, hash_text(hash)));
-  printf("block %s %.*s\n", phase, (int)answer.size, answer.data);
-  bytes_free(&answer);
-}
-
-static void offline_window(Node* node, Hash tip, u64 first, Hash producer, Tx* tx) {
-  Bytes answer = {0};
-  for (u64 h = first; h < first + KEEP + 1; h++) {
+// Return after an offline window longer than a checkpoint interval.
+static void offline_window(Node* node, Hash tip, u64 first, Hash producer) {
+  for (u64 h = first; h < first + SEAL + 1; h++)
     tip = append(&node->chain, tip, h, 2, producer, NULL);
-  }
-  assert(!http_tx(node, &answer, hash_text(tx->hash)));
-  bytes_free(&answer);
 }
 int main(int argc, char **argv) {
   parity = argc == 3 && !strcmp(argv[1], "parity");
   int restart = argc == 3 && !strcmp(argv[1], "restart");
+  int follow = argc == 4 && !strcmp(argv[1], "follow");
   static Node node;
 #define chain node.chain
   START = 1000;
   LEVEL = 0;
   vm_init();
-  chain_init(&chain, parity || restart ? argv[2] : NULL);
+  chain_init(&chain, parity || restart || follow ? argv[2] : NULL);
+  if (follow) {
+    FILE *input = fopen(argv[3], "rb");
+    assert(input && fseeko(input, chain.end, SEEK_SET) == 0);
+    int first = chain.best == NOWHERE;
+    if (!first) {
+      assert(chain.links[chain.best].height == SEAL + 1 && head_at(1)->height == SEAL);
+    }
+    u64 size;
+    while (fread(&size, sizeof size, 1, input) == 1) {
+      assert(size >= BLOCK_BYTES && size <= BLOCK_BYTES + BLOCK_SIZE);
+      u8 *raw = malloc(size);
+      assert(raw && fread(raw, 1, size, input) == size);
+      assert(chain_add(&chain, raw, size, 1) == TOOK);
+      free(raw);
+      trace(&chain, "add");
+      if (first && chain.links[chain.best].height == SEAL + 1) break;
+    }
+    assert(!ferror(input));
+    fclose(input);
+    return 0;
+  }
   if (restart) {
     assert(chain.best != NOWHERE);
     trace(&chain, "restart");
@@ -132,7 +144,7 @@ int main(int argc, char **argv) {
     "-: λ$ λ! λ-from. λ! λ-coin. λ! λh. λ-arg. second([h < 3]);\n"
     "+: λ$ λ-rest. -(-$,-$)\n"
     "}};\n";
-  Tx tx = {.from = payer, .next = sign_key(next_secret), .fees = 7, .size = 2048,
+  Tx tx = {.from = payer, .next = sign_key(next_secret), .fees = 8192, .size = 8192,
            .work = 4194304, .body = (const u8 *)program, .body_size = strlen(program)};
   tx_sign(&tx, secret);
   Bytes raw = {0}; tx_push(&raw, &tx); tx.hash = hash_of(raw.data, raw.size); bytes_free(&raw);
@@ -143,32 +155,30 @@ int main(int argc, char **argv) {
   StateProof paid_proof = state_prove(chain.root, a);
   assert(paid_proof.leaf && hash_same(paid_proof.addr, a));
   assert(state_verify(paid_root, a, &paid_proof));
-  Val paid_leaf = map_near(chain.root, a);
+  Val paid_leaf = map_near(chain.root, map_key(a));
   assert(paid_leaf && hash_same(val_see_hash(val_fst(paid_leaf)), a));
   assert(hash_same(paid_proof.entry, state_hash_entry(val_snd(paid_leaf))));
-  const char *why = chain.near[1 % KEEP].why[0];
+  const char *why = last_why;
   if (*why) fprintf(stderr, "A1: %s\n", why);
   assert(!*why);
   assert(state_get(chain.root, a).coin == 10 && state_get(chain.root, b).coin == 20);
-  assert(state_get(chain.root, payer).coin == block_reward(0) - 37);
-  printf("A1 tx_bytes=%llu size=%llu work_limit=%llu legs=10,20 fee=7 rotated=%u\n",
+  assert(state_get(chain.root, payer).coin == block_reward(0) - tx.fees - 30);
+  printf("A1 tx_bytes=%llu size=%llu work_limit=%llu legs=10,20 fee=8192 rotated=%u\n",
          tx_bytes(&tx), tx.size, tx.work, hash_same(state_get(chain.root, payer).key, tx.next));
   assert(hash_same(state_get(chain.root, payer).key, tx.next));
-  receipt(&node, &tx, "A1");
-  block_receipt(&node, live, "A1");
   if (argc > 1 && !parity) {
-    offline_window(&node, live, 2, producer, &tx);
+    offline_window(&node, live, 2, producer);
     assert(state_get(chain.root, a).coin == 10 && state_get(chain.root, b).coin == 20);
     assert(hash_same(state_get(chain.root, payer).key, tx.next));
     StateProof proof = state_prove(chain.root, a);
     assert(proof.leaf && hash_same(proof.addr, a));
-    const Block* last = &chain.near[chain.links[chain.best].height % KEEP].block;
+    Reader last = chain_bytes(&chain, chain.links[chain.best].lies);
     u8 accepted_head[HEAD_BYTES];
-    block_head(last->data, last->size, accepted_head);
+    block_head(last.data, last.size, accepted_head);
     assert(hash_same(head_hash(accepted_head), chain.links[chain.best].hash));
-    assert(block_verify_state(accepted_head, block_tx_root(last->data, last->size),
+    assert(block_verify_state(accepted_head, block_tx_root(last.data, last.size),
                              state_root_hash(chain.root), state_book_hash(), a, &proof));
-    printf("return_paid head=%llu recent_tx=missing recipient_coins=10,20 rotated=1\n",chain.links[chain.best].height);
+    printf("return_paid head=%llu recipient_coins=10,20 rotated=1\n",chain.links[chain.best].height);
     return 0;
   }
   Hash rival = append(&chain, common, 1, 2, producer, NULL);
@@ -177,16 +187,15 @@ int main(int argc, char **argv) {
   assert(state_get(chain.root, a).kind == NONE && state_get(chain.root, b).kind == NONE);
   assert(state_get(chain.root, payer).coin == block_reward(0));
   assert(hash_same(state_get(chain.root, payer).key, payer));
-  puts("B2 reorg depth=1 legs=0,0 original_fee_restored=7 original_key_restored=1");
-  receipt(&node, &tx, "B2");
-  Hash late = tip = append(&chain, tip, 3, 2, producer, &tx); // byte-identical signed body
+  puts("B2 reorg depth=1 legs=0,0 original_fee_restored=8192 original_key_restored=1");
+  tip = append(&chain, tip, 3, 2, producer, &tx); // byte-identical signed body
   assert(hash_same(chain.links[chain.best].hash, tip));
-  why = chain.near[3 % KEEP].why[0];
-  assert(*why && chain.near[3 % KEEP].block.count == 1);
+  why = last_why;
+  assert(*why);
   assert(state_get(chain.root, a).kind == NONE && state_get(chain.root, b).kind == NONE);
-  assert(state_get(chain.root, payer).coin == block_reward(0) - 7);
+  assert(state_get(chain.root, payer).coin == block_reward(0) - tx.fees);
   assert(hash_same(state_get(chain.root, payer).key, tx.next));
-  printf("B3 same_tx_included=1 execution_failed=1 legs=0,0 fee=7 rotated=1 why=%s\n", why);
+  printf("B3 same_tx_included=1 execution_failed=1 legs=0,0 fee=8192 rotated=1 why=%s\n", why);
   if (parity) {
     Hash third = hash_of((const u8 *)"fixture/2", 9);
     Tx deploy = deployment(payer, next_secret, sign_key(third), "first : U64 = 7;\n");
@@ -199,19 +208,23 @@ int main(int argc, char **argv) {
     tip = append(&chain, tip, 4, 2, producer, &deploy);
     assert(FILES_LEN == files + 1);
     free((void *)deploy.body);
+    for (u64 h = 5; h < SEAL; ++h) tip = append(&chain, tip, h, 2, producer, NULL);
     Hash fork = tip;
+    tip = append(&chain, tip, SEAL, 2, producer, NULL);
+    assert(head_at(1)->height == SEAL);
     Hash one_file = state_book_hash();
     deploy = deployment(payer, third, payer, "second_file : U64 = 12;\n");
-    tip = append(&chain, tip, 5, 2, producer, &deploy);
+    tip = append(&chain, tip, SEAL + 1, 2, producer, &deploy);
     assert(FILES_LEN == files + 2 && hash_same(tip, chain.links[chain.best].hash));
     free((void *)deploy.body);
-    Hash side = append(&chain, fork, 5, 3, producer, NULL);
-    tip = append(&chain, side, 6, 3, producer, NULL);
+    Hash side = append(&chain, fork, SEAL, 3, producer, NULL);
+    side = append(&chain, side, SEAL + 1, 3, producer, NULL);
+    tip = append(&chain, side, SEAL + 2, 3, producer, NULL);
     assert(hash_same(chain.links[chain.best].hash, tip));
     assert(FILES_LEN == files + 1 && hash_same(one_file, state_book_hash()));
     // The longest stored path now ends in a wrong claim. Restart must
     // execute it, discard it and recover the same best valid parent.
-    wrong = append_claim(&chain, tip, 7, 3, producer, NULL, 1);
+    wrong = append_claim(&chain, tip, SEAL + 3, 3, producer, NULL, 1);
     assert(chain.links[chain_find(&chain, wrong)].bad);
     assert(hash_same(chain.links[chain.best].hash, tip));
     return 0;
@@ -220,20 +233,17 @@ int main(int argc, char **argv) {
   assert(hash_same(chain.links[chain.best].hash, tip));
   assert(chain.links[chain.best].height == 5 && state_get(chain.root, a).kind == NONE);
   puts("B5 two_descendants=1 canonical_effect=failed");
-  receipt(&node, &tx, "B5");
-  block_receipt(&node, late, "B5");
-  block_receipt(&node, live, "orphan");
-  offline_window(&node, tip, 6, producer, &tx);
+  offline_window(&node, tip, 6, producer);
   assert(state_get(chain.root, a).kind == NONE && state_get(chain.root, b).kind == NONE);
   assert(hash_same(state_get(chain.root, payer).key, tx.next));
   Hash live_root = state_root_hash(chain.root);
   StateProof unpaid_proof = state_prove(chain.root, a);
   assert(!hash_same(unpaid_proof.addr, a));
   assert(state_verify(live_root, a, &unpaid_proof));
-  const Block* last = &chain.near[chain.links[chain.best].height % KEEP].block;
+  Reader last = chain_bytes(&chain, chain.links[chain.best].lies);
   u8 accepted_head[HEAD_BYTES];
-  block_head(last->data, last->size, accepted_head);
-  Hash tx_root = block_tx_root(last->data, last->size);
+  block_head(last.data, last.size, accepted_head);
+  Hash tx_root = block_tx_root(last.data, last.size);
   Hash book_root = state_book_hash();
   assert(hash_same(head_hash(accepted_head), chain.links[chain.best].hash));
   assert(block_verify_state(accepted_head, tx_root, live_root, book_root, a, &unpaid_proof));
@@ -242,11 +252,11 @@ int main(int argc, char **argv) {
   assert(!state_verify(live_root, a, &paid_proof));
   assert(state_verify(paid_root, a, &paid_proof));
   puts("proof=paid_and_absent stale_proof_rejected_on_current_root=1");
-  printf("return_failed head=%llu recent_tx=missing recipient_coins=0,0 rotated=1\n",chain.links[chain.best].height);
+  printf("return_failed head=%llu recipient_coins=0,0 rotated=1\n",chain.links[chain.best].height);
   // Encode an otherwise valid next block with a wrong claimed state.
   Bytes wrong = {0};
   bytes_push_hash(&wrong, chain.links[chain.best].hash);
-  bytes_push_u64(&wrong, START + chain.links[chain.best].height + 1);
+  bytes_push_u64(&wrong, START + BLOCK_TIME * (chain.links[chain.best].height + 1));
   bytes_push_u64(&wrong, 0);
   bytes_push_hash(&wrong, producer);
   bytes_push_hash(&wrong, zero);

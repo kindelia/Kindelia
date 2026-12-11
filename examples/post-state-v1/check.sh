@@ -33,6 +33,10 @@ diff -u "$temp/legacy.c.trace" "$temp/legacy.bend.trace"
 
 "$temp/fixture" parity "$temp/db" >"$temp/live.log"
 grep '^trace ' "$temp/live.log" >"$temp/c.trace"
+mkdir "$temp/receiver"
+"$temp/fixture" follow "$temp/receiver" "$temp/db/blocks" >"$temp/receiver.trace"
+"$temp/fixture" follow "$temp/receiver" "$temp/db/blocks" >>"$temp/receiver.trace"
+diff -u "$temp/c.trace" "$temp/receiver.trace"
 "$temp/fixture" restart "$temp/db" >>"$temp/c.trace"
 replay=$temp/candidate/$example/Replay.bend
 (cd "$temp/db" && "$bend_bin" "$replay" && "$bend_bin" "$replay" restart) >"$temp/bend.trace"

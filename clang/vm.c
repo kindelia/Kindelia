@@ -42,30 +42,26 @@ static u32   TYPE_CONT; // U64 & Open
 static u32   TYPE_USER; // Hash & U64
 static u32   TYPE_BODY; // User | Cont | ⊤
 static u32   TYPE_LEAF; // Hash & Body
-static u32   TYPE_NODE; // U64 & Map & Map
+static u32   TYPE_NODE[9]; // Map & Map, then under 1 to 8 signs
 static u32   TYPE_MAP;  // ⊤ | Leaf | Node
 
 // Book
 // ----
 
-// Loads a file and adds its definitions to the Book, which then owns a
-// copy of the text (FILES, NanoBend's, has it). Returns as book_load does.
+// Loads a file and adds its definitions to the Book, whose copy of the
+// text is in the texts' file (Keep). Returns as book_load does.
 // A file that adds no entry is not kept: the Book holds nothing of it.
 static u32 vm_keep(const char* text) {
-  u32   from = BOOK_LEN;
-  char* copy = strdup(text);
-  u32   ok   = book_load(copy);
-  if (BOOK_LEN == from) {
-    free(copy);
+  Mark was = book_mark();
+  u32  ok  = book_load(keep_text(text));
+  if (BOOK_LEN == was.book) {
+    TEXT_END = was.text;
   }
   return ok;
 }
 
 // Goes back to a mark of the Book: the files kept since are forgotten.
 static void vm_undo(Mark m) {
-  for (u32 i = FILES_LEN; i && FILES[i - 1].book >= m.book; i--) {
-    free((char*)FILES[i - 1].text);
-  }
   book_undo(m);
 }
 
@@ -92,7 +88,7 @@ static u32 type_stat(u64 main) {
 // the state.
 static void vm_init(void) {
   book_init();
-  if (!vm_keep(GENESIS)) {
+  if (!book_load(GENESIS)) {
     die("genesis: %s", WHY);
   }
   TYPE_HASH = BOOK[0].type;
@@ -106,8 +102,11 @@ static void vm_init(void) {
   TYPE_BODY = type_new(SUM, TYPE_USER, type_new(SUM, TYPE_CONT, TYPE_UNIT));
   TYPE_LEAF = type_new(AND, TYPE_HASH, TYPE_BODY);
   TYPE_MAP  = type_new(SUM, TYPE_UNIT, 0);
-  TYPE_NODE = type_new(AND, TYPE_NUMB, type_new(AND, TYPE_MAP, TYPE_MAP));
-  TYPES[TYPE_MAP].b = type_new(SUM, TYPE_LEAF, TYPE_NODE);
+  TYPE_NODE[0] = type_new(AND, TYPE_MAP, TYPE_MAP);
+  for (u32 i = 1; i < 9; i++) {
+    TYPE_NODE[i] = type_new(SUM, TYPE_NODE[i - 1], TYPE_NODE[i - 1]);
+  }
+  TYPES[TYPE_MAP].b = type_new(SUM, TYPE_LEAF, TYPE_NODE[8]);
   OPEN_PAIR = TYPE_OPEN;
   OPEN_TYPE = type_stat;
 }

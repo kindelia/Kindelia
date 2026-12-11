@@ -16,8 +16,7 @@ int main(void) {
       Hash id = hash_with((Hash){{0}}, i);
       Val next = root;
       state_put(&next, id, (Entry){.kind = USER, .key = id, .coin = i});
-      val_keep(&next, TYPE_MAP);
-      val_lose(root);
+      val_keep(&next, TYPE_MAP, HEAP_RUN);
       root = next;
     }
     memset(STATE_HASH, 0, sizeof STATE_HASH);
@@ -25,6 +24,5 @@ int main(void) {
     Hash h = state_root_hash(root);
     double took = ms() - t;
     printf("root %llu %s\nms %.6f\n", n, hash_text(h), took);
-    val_lose(root);
   }
 }

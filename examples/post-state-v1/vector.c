@@ -8,7 +8,7 @@ int main(void) {
   Val root = map_none();
   state_put(&root, addr, (Entry){.kind = USER, .key = addr, .coin = 21});
   puts(hash_text(state_root_hash(root)));
-  val_keep(&root, TYPE_MAP);
+  val_keep(&root, TYPE_MAP, HEAP_RUN);
   puts(hash_text(state_root_hash(root)));
   return 0;
 }

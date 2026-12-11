@@ -300,11 +300,9 @@ def Json.entry.kind(e: Maybe<&2, state.Entry>) -> String:
     case Some{state.User{key, coin}}:
       String.append("\"kind\":\"account\",", Json.hash("key", key))
     case Some{state.Cont{coin, main, +stat}}:
-      cells = word.U64.from_nat(nanobend.Val.cells(stat))
       String.concat([
         "\"kind\":\"contract\",",
         Json.numb("main", main),
-        Json.numb("cells", cells),
         Json.text("stat", String.take(nanobend.Val.show(stat), 65535n))
       ])
     case _:
@@ -574,7 +572,7 @@ def Http.entry(+n: node.Node, +name: String) -> Maybe<&2, String>:
 
 def Http.book.file(book: nanobend.Book, k: vm.Kept, end: U32) -> String:
   match k:
-    case vm.Kept{text, +from, made}:
+    case vm.Kept{text, +from}:
       +size = (end - from : U32)
       file = String.concat([
         "{",
@@ -607,7 +605,7 @@ def Http.book.go(
 
 def Http.book.of(v: vm.Vm, from: word.U64) -> String:
   match v:
-    case vm.Vm{book, files, at, code}:
+    case vm.Vm{book, files, fill}:
       files = List.reverse(&2, vm.Kept, files)
       text = Http.book.go(files, book, from, HTTP_PAGE())
       Json.list(text)
@@ -695,7 +693,7 @@ def Http.check.end(
   match kept:
     case Fail{why}:
       Http.check.says(old, old, numbers, 0, why)
-    case Done{vm.Vm{book, files, at, code}}:
+    case Done{vm.Vm{book, files, fill}}:
       Http.check.says(old, book, numbers, 1, "")
 
 # Loads a file as a Defn would, says the numbers its definitions would take now

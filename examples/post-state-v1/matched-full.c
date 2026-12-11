@@ -1,4 +1,4 @@
-// Generate a valid, synthetic, byte-full payments fixture. No network I/O.
+// Generate a valid, synthetic, payments fixture reserving the full block size. No network I/O.
 #define main kindelia_command
 #include "kindelia.c"
 #undef main
@@ -38,31 +38,31 @@ static void make_block(Hash reward, Tx *orders, u32 count) {
   u64 height = chain.size;
   Hash prev = height ? chain.links[chain.best].hash : (Hash){{0}};
   bytes_push_hash(&wire,prev);
-  bytes_push_u64(&wire, START+height);
+  bytes_push_u64(&wire, START+BLOCK_TIME*height);
   bytes_push_u64(&wire, 0);
   bytes_push_hash(&wire, reward);
-#ifdef KIND_POST_STATE_V1
-  Val original = val_hold(chain.root);
+  Val original = chain.root;
   Mark mark = book_mark();
   u64 fees = 0;
   for (u32 i = 0; i < count; i++) {
     char why[160];
-    if (!tx_apply(&chain.root,orders+i,tx_key(orders+i),height,why) || *why)
+    Hash key;
+    assert(tx_open(orders+i,&key));
+    if (!tx_apply(&chain.root,orders+i,key,height,why) || *why)
       die("candidate at %llu: %s",height,why);
     fees += orders[i].fees;
   }
+#ifdef KIND_POST_STATE_V1
   Val rewarded = chain_credit_miner(chain.root,reward,height,fees);
   bytes_push_hash(&wire,state_commit(rewarded));
   heap_back();
-  val_lose(chain.root);
+#endif
   chain.root = original;
   vm_undo(mark);
-#endif
   bytes_push_u64(&wire,count);
   for (u32 i = 0; i < count; i++) tx_push(&wire,orders+i);
   assert(chain_add(&chain,wire.data,wire.size,0) == TOOK && chain.best == height);
-  for (u32 i = 0; i < count; i++)
-    if (*chain.near[height % KEEP].why[i]) die("fixture: %s",chain.near[height % KEEP].why[i]);
+  assert(!chain.links[height].bad && chain.at == chain.best);
   bytes_free(&wire);
 }
 
@@ -80,8 +80,8 @@ int main(int argc,char **argv) {
   Bytes program = bytes_load(argv[2]);
   char *body = (char*)program.data;
   assert(body);
-  u32 count = BLOCK_SIZE / (TX_BYTES+strlen(body));
-  assert(count==8);
+  u32 count = BLOCK_SIZE / (TX_BYTES + strlen(body) + 16 * LEAST_ROOM);
+  assert(count > 0 && count <= 8);
   Tx orders[8];
   for (unsigned i=0; i<count; i++) {
     u64 size = BLOCK_SIZE / count + (i < BLOCK_SIZE % count);

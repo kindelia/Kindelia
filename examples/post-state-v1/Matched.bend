@@ -54,8 +54,7 @@ def Live.block(+c: chain.Chain, record: bytes.Bytes & bytes.Reader,
                rest: chain.Chain -> bytes.Bytes -> IO(Unit)) -> IO(Unit):
   match record:
     case (+data, bytes.Left{more}):
-      tail = bytes.Bytes.drop(word.U64.size(chain.Block.keys(data)), more)
-      Bench.add(c, data, c => rest(c)(tail))
+      Bench.add(c, data, c => rest(c)(more))
     case _:
       bytes.die(Unit, "truncated record")
 
@@ -64,7 +63,7 @@ def Live.run(turns: Nat, c: chain.Chain, all: bytes.Bytes) -> IO(Unit):
     case _ bytes.BNil{}:
       IO.pure(Unit, Unit{})
     case 1n+left all:
-      record = chain.Chain.load.size(bytes.Reader.u64(bytes.Left{all}))
+      record = wire.Record.read(bytes.Reader.u64(bytes.Left{all}))
       Live.block(c, record, c => tail => Live.run(left, c, tail))
     case _ _:
       bytes.die(Unit, "too many fixture blocks")
@@ -72,7 +71,7 @@ def Live.run(turns: Nat, c: chain.Chain, all: bytes.Bytes) -> IO(Unit):
 def Replay.run(data: Maybe<&2, bytes.Bytes>) -> IO(Unit):
   match data:
     case Some{all}:
-      Live.run(64n, chain.Chain.init(vm.Vm.init()), all)
+      Live.run(96n, chain.Chain.init(vm.Vm.init()), all)
     case None{}:
       bytes.die(Unit, "cannot read fixture blocks")
 

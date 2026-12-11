@@ -69,8 +69,8 @@ type Call is Data:
   }
 
 # One body's run. What its runs have: the work left, the cells born since the
-# Tx's start by runs and by hand (the C's BUMP), the hot pages; `met`: the map's
-# nodes that its actions' walks met since the last call of a main (the C's MET).
+# Tx's start by runs and by hand, the cells held, the pages of the state's
+# file read (nanobend's Heat).
 type Exec is Data:
   Exec{
     book: vm.Vm,
@@ -81,8 +81,7 @@ type Exec is Data:
     wait: List<&2, Call>,
     main: nanobend.Fun,
     gave: nanobend.Val,
-    sent: word.U64,
-    met: Nat
+    sent: word.U64
   }
 
 # What a valid Tx leaves; `why` is "" if its body ran. The work left is the C's
@@ -105,15 +104,23 @@ def WORK_INST() -> Nat:
   8192n
 
 def WORK_SEND() -> Nat:
-  7936n
+  16n
 
-# Each node of the map that an action's walk meets: any address can be sent to,
-# the deepest too.
+# Each node of the map that a walk of the node meets, beside its cell's read:
+# taking its bit's 8 signs (the C's NODE_WORK, SPEC 6).
 def WORK_NODE() -> Nat:
-  434n
+  512n
+
+# A Tx's least work and room, in cells (SPEC 7, valid): its account's walk and
+# its set, whatever the map is.
+def LEAST_WORK() -> Nat:
+  4194304n
+
+def LEAST_ROOM() -> Nat:
+  64n
 
 def WORK_HASH() -> Nat:
-  325n
+  16n
 
 # The cells that a hand makes for a main's argument.
 def CALL_CELLS() -> Nat:
@@ -122,25 +129,15 @@ def CALL_CELLS() -> Nat:
 # Exec
 # ----
 
-def Heat.work(h: nanobend.Heat, work: Nat) -> nanobend.Heat:
-  match h:
-    case nanobend.Heat{_, cells, hot, paid, mark}:
-      nanobend.Heat{work, cells, hot, paid, mark}
-
-def Heat.born(h: nanobend.Heat, more: Nat) -> nanobend.Heat:
-  match h:
-    case nanobend.Heat{left, cells, hot, paid, mark}:
-      nanobend.Heat{left, Nat.add(cells, more), hot, paid, mark}
-
 def Exec.heat(e: Exec) -> nanobend.Heat:
   match e:
-    case Exec{book, root, high, heat, code, wait, main, gave, sent, met}:
+    case Exec{book, root, high, heat, code, wait, main, gave, sent}:
       heat
 
 def Exec.heat.put(e: Exec, heat: nanobend.Heat) -> Exec:
   match e:
-    case Exec{book, root, high, _, code, wait, main, gave, sent, met}:
-      Exec{book, root, high, heat, code, wait, main, gave, sent, met}
+    case Exec{book, root, high, _, code, wait, main, gave, sent}:
+      Exec{book, root, high, heat, code, wait, main, gave, sent}
 
 def Exec.work(e: Exec) -> Nat:
   nanobend.Heat.left(Exec.heat(e))
@@ -149,10 +146,10 @@ def Exec.cells(e: Exec) -> Nat:
   nanobend.Heat.cells(Exec.heat(e))
 
 def Exec.born(+e: Exec, more: Nat) -> Exec:
-  Exec.heat.put(e, Heat.born(Exec.heat(e), more))
+  Exec.heat.put(e, nanobend.Heat.hand(Exec.heat(e), more))
 
 def Exec.left(+e: Exec, work: Nat) -> Exec:
-  Exec.heat.put(e, Heat.work(Exec.heat(e), work))
+  Exec.heat.put(e, nanobend.Heat.left.put(Exec.heat(e), work))
 
 def Exec.pay(+e: Exec, +work: Nat) -> Result<&2, &2, String, Exec>:
   +left = Exec.work(e)
@@ -165,13 +162,13 @@ def Exec.pay(+e: Exec, +work: Nat) -> Result<&2, &2, String, Exec>:
 
 def Exec.give(e: Exec, v: nanobend.Val) -> Exec:
   match e:
-    case Exec{book, root, high, heat, code, wait, main, _, sent, met}:
-      Exec{book, root, high, heat, code, wait, main, v, sent, met}
+    case Exec{book, root, high, heat, code, wait, main, _, sent}:
+      Exec{book, root, high, heat, code, wait, main, v, sent}
 
 def Exec.root(e: Exec, root: state.Tree) -> Exec:
   match e:
-    case Exec{book, _, high, heat, code, wait, main, gave, sent, met}:
-      Exec{book, root, high, heat, code, wait, main, gave, sent, met}
+    case Exec{book, _, high, heat, code, wait, main, gave, sent}:
+      Exec{book, root, high, heat, code, wait, main, gave, sent}
 
 def Exec.run.go(e: Exec, r: Result<&2, &2, String, nanobend.Run>) ->
   Result<&2, &2, String, Exec>:
@@ -181,29 +178,18 @@ def Exec.run.go(e: Exec, r: Result<&2, &2, String, nanobend.Run>) ->
     case Done{nanobend.Run{gave, heat}}:
       Done{Exec.give(Exec.heat.put(e, heat), gave)}
 
-def Exec.codes(e: Exec) -> word.Tab<nanobend.Coded>:
-  match e:
-    case Exec{book, root, high, heat, code, wait, main, gave, sent, met}:
-      vm.Vm.code(book)
-
-# `key`: the number of f's entry in the Book, or BODY() for the body's last
-# definition: where the Tx has its lay.
-def Exec.run(+e: Exec, f: nanobend.Fun, key: U32, arg: nanobend.Val) ->
+def Exec.run(+e: Exec, f: nanobend.Fun, arg: nanobend.Val) ->
   Result<&2, &2, String, Exec>:
-  +code = Exec.codes(e)
-  +c = word.Tab.get(nanobend.Coded, nanobend.Coded.none(), code, key)
-  lain = nanobend.Coded.lain(c)
-  lays = nanobend.Coded.lays(c)
-  Exec.run.go(e, nanobend.Fun.call(f, lain, lays, code, arg, Exec.heat(e)))
+  Exec.run.go(e, nanobend.Fun.call(f, arg, Exec.heat(e)))
 
 def Exec.book(e: Exec) -> nanobend.Book:
   match e:
-    case Exec{book, root, high, heat, code, wait, main, gave, sent, met}:
+    case Exec{book, root, high, heat, code, wait, main, gave, sent}:
       vm.Vm.book(book)
 
 def Exec.calls(e: Exec) -> List<&2, Call>:
   match e:
-    case Exec{book, root, high, heat, code, wait, main, gave, sent, met}:
+    case Exec{book, root, high, heat, code, wait, main, gave, sent}:
       wait
 
 def Call.code(wait: List<&2, Call>, book: nanobend.Book, main: nanobend.Fun) ->
@@ -214,19 +200,9 @@ def Call.code(wait: List<&2, Call>, book: nanobend.Book, main: nanobend.Fun) ->
     case _:
       main
 
-def Call.key(wait: List<&2, Call>) -> U32:
-  match wait:
-    case Call{self, from, word.U64{n, _}, coin, stat} <> _ <> _:
-      n
-    case _:
-      nanobend.BODY()
-
-def Exec.call.key(e: Exec) -> U32:
-  Call.key(Exec.calls(e))
-
 def Exec.call.code(+e: Exec) -> nanobend.Fun:
   match e:
-    case Exec{book, root, high, heat, code, wait, main, gave, sent, met}:
+    case Exec{book, root, high, heat, code, wait, main, gave, sent}:
       Call.code(wait, Exec.book(e), main)
 
 # (stat, from, coin, height, argm). Its CALL_CELLS pairs are born from `at` on
@@ -243,79 +219,23 @@ def Call.arg(wait: List<&2, Call>, +at: Nat, rest: nanobend.Val) ->
 
 def Exec.call.arg(e: Exec) -> nanobend.Val:
   match e:
-    case Exec{book, root, high, heat, code, wait, main, gave, sent, met}:
+    case Exec{book, root, high, heat, code, wait, main, gave, sent}:
       +at = nanobend.Heat.cells(heat)
       v = vm.Val.pair(3n+at, nanobend.VNum{high}, gave)
       Call.arg(wait, at, vm.Val.pair(4n+at, nanobend.VNum{sent}, v))
 
 def Exec.call.end(e: Exec) -> Exec:
   match e:
-    case Exec{book, root, high, heat, code, wait, main, gave, _, met}:
-      Exec{book, root, high, heat, code, wait, main, gave, word.U64.zero(), met}
+    case Exec{book, root, high, heat, code, wait, main, gave, _}:
+      Exec{book, root, high, heat, code, wait, main, gave, word.U64.zero()}
 
 def Exec.call.go(+e: Exec) -> Result<&2, &2, String, Exec>:
   arg = Exec.call.arg(e)
-  Exec.run(Exec.born(e, CALL_CELLS()), Exec.call.code(e), Exec.call.key(e), arg)
-
-def Exec.code.put(
-  root: state.Tree,
-  high: word.U64,
-  heat: nanobend.Heat,
-  code: Nat,
-  wait: List<&2, Call>,
-  main: nanobend.Fun,
-  gave: nanobend.Val,
-  sent: word.U64,
-  met: Nat,
-  r: vm.Reach
-) -> Result<&2, &2, String, Exec>:
-  match r:
-    case vm.Reach{book, work}:
-      heat = Heat.work(heat, work)
-      Done{Exec{book, root, high, heat, code, wait, main, gave, sent, met}}
-
-def Exec.code.end(e: Exec, r: Maybe<&2, vm.Reach>) ->
-  Result<&2, &2, String, Exec>:
-  match e r:
-    case e None{}:
-      Fail{"out of work"}
-    case Exec{_, root, high, heat, code, wait, main, gave, sent, met} Some{r}:
-      Exec.code.put(root, high, heat, code, wait, main, gave, sent, met, r)
-
-# The Tx reaches the file of the Book's entry n, paid from the work left, once a
-# Tx (vm's reach): out of work if it does not last.
-def Exec.code(+e: Exec, n: U32) -> Result<&2, &2, String, Exec>:
-  match e:
-    case Exec{book, root, high, heat, code, wait, main, gave, sent, met}:
-      work = nanobend.Heat.left(heat)
-      Exec.code.end(e, vm.Vm.reach(book, [n], work))
-
-# The body's own main was reached when the body loaded.
-def Exec.call.reach(e: Exec, wait: List<&2, Call>) ->
-  Result<&2, &2, String, Exec>:
-  match wait:
-    case Call{self, from, word.U64{n, _}, coin, stat} <> _ <> _:
-      Exec.code(e, n)
-    case _:
-      Done{e}
-
-# Its own price, and WORK_NODE for each node that the map's walks met since the
-# last call.
-def Exec.call.work(e: Exec) -> Nat:
-  match e:
-    case Exec{book, root, high, heat, code, wait, main, gave, sent, met}:
-      Nat.add(WORK_CALL(), Nat.mul(met, WORK_NODE()))
-
-def Exec.call.paid(e: Exec) -> Exec:
-  match e:
-    case Exec{book, root, high, heat, code, wait, main, gave, sent, _}:
-      Exec{book, root, high, heat, code, wait, main, gave, sent, 0n}
+  Exec.run(Exec.born(e, CALL_CELLS()), Exec.call.code(e), arg)
 
 def Exec.call(+e: Exec) -> Result<&2, &2, String, Exec>:
   do Result<&2, &2, String, Exec>:
-    e : Exec <- Exec.pay(e, Exec.call.work(e))
-    +e : Exec = Exec.call.paid(e)
-    e : Exec <- Exec.call.reach(e, Exec.calls(e))
+    e : Exec <- Exec.pay(e, WORK_CALL())
     e : Exec <- Exec.call.go(e)
     return Exec.call.end(e)
 
@@ -383,9 +303,9 @@ def Val.parts(n: Nat, v: nanobend.Val) -> List<&2, nanobend.Val>:
 
 def Exec.defn.put(e: Exec, book: vm.Vm, more: Nat) -> Exec:
   match e:
-    case Exec{_, root, high, heat, code, wait, main, gave, sent, met}:
+    case Exec{_, root, high, heat, code, wait, main, gave, sent}:
       code = Nat.add(code, more)
-      Exec{book, root, high, heat, code, wait, main, gave, sent, met}
+      Exec{book, root, high, heat, code, wait, main, gave, sent}
 
 def Exec.defn.end(
   +e: Exec, many: Nat, kept: Result<&2, &2, String, vm.Vm>
@@ -402,7 +322,7 @@ def Exec.defn.end(
 def Exec.defn.go(+e: Exec, numbs: List<&2, word.U64>, many: Nat) ->
   Result<&2, &2, String, Exec>:
   match e:
-    case Exec{book, root, high, heat, code, wait, main, gave, sent, met}:
+    case Exec{book, root, high, heat, code, wait, main, gave, sent}:
       text = Bytes.text(Data.bytes(numbs, bytes.BNil{}))
       Exec.defn.end(e, many, vm.Vm.keep(book, text))
 
@@ -419,28 +339,45 @@ def Exec.defn(e: Exec, code: nanobend.Val) -> Result<&2, &2, String, Exec>:
 
 def Exec.tree(e: Exec) -> state.Tree:
   match e:
-    case Exec{book, root, high, heat, code, wait, main, gave, sent, met}:
+    case Exec{book, root, high, heat, code, wait, main, gave, sent}:
       root
 
-def Exec.walk(e: Exec, more: Nat) -> Exec:
-  match e:
-    case Exec{book, root, high, heat, code, wait, main, gave, sent, met}:
-      met = Nat.add(met, more)
-      Exec{book, root, high, heat, code, wait, main, gave, sent, met}
+# What a walk that met `nodes` nodes and hashed `keys` keys counts beside
+# its reads: WORK_NODE a node, and a key as Hash counts 4 numbers.
+def Walk.work(nodes: Nat, keys: Nat) -> Nat:
+  Nat.add(Nat.mul(nodes, WORK_NODE()), Nat.mul(keys, Nat.mul(4n, WORK_HASH())))
+
+def Exec.walk.end(+e: Exec, more: Nat, t: nanobend.Toll) -> Result<&2, &2, String, Exec>:
+  match t:
+    case nanobend.Toll{work, seen}:
+      e = Exec.heat.put(e, nanobend.Heat.seen.put(Exec.heat(e), seen))
+      Exec.pay(e, Nat.add(work, more))
+
+# e after a walk of the map that met `nodes` nodes and read the old cells
+# `reads`, by their pages: paid at once from the work left, or out of work (the
+# C's keep_pay: no page is read that the work left does not cover).
+def Exec.walk(+e: Exec, more: Nat, reads: List<&2, Nat>) -> Result<&2, &2, String, Exec>:
+  seen = nanobend.Heat.seen(Exec.heat(e))
+  Exec.walk.end(e, more, nanobend.Seen.reads(reads, seen, 0n))
 
 # e after a read of the entry at addr (the C's state_get): one walk.
-def Exec.get(+e: Exec, addr: hash.Hash) -> Exec:
-  Exec.walk(e, state.State.get.met(Exec.tree(e), addr))
+def Exec.get(+e: Exec, +addr: hash.Hash) -> Result<&2, &2, String, Exec>:
+  +root = Exec.tree(e)
+  reads = state.State.get.reads(root, addr)
+  Exec.walk(e, Walk.work(state.State.get.met(root, addr), 1n), reads)
 
 # The C's state_put: two walks, and the cells that the put's hand made.
-def Exec.put(+e: Exec, +addr: hash.Hash, +entry: state.Entry) -> Exec:
+def Exec.put(+e: Exec, +addr: hash.Hash, +entry: state.Entry) -> Result<&2, &2, String, Exec>:
   +root = Exec.tree(e)
-  e = Exec.walk(e, state.State.set.met(root, addr))
-  e = Exec.born(e, state.State.set.cells(root, addr, entry))
-  Exec.root(e, state.State.set(root, addr, entry))
+  reads = state.State.set.reads(root, addr)
+  more = Walk.work(state.State.set.met(root, addr), state.State.set.hashed(root, addr))
+  do Result<&2, &2, String, Exec>:
+    e : Exec <- Exec.walk(e, more, reads)
+    e : Exec = Exec.born(e, state.State.set.cells(root, addr, entry))
+    return Exec.root(e, state.State.set(root, addr, entry))
 
 # The contract at addr leaves a Busy (the C's send): as a put of the Busy.
-def Exec.take(e: Exec, addr: hash.Hash) -> Exec:
+def Exec.take(e: Exec, addr: hash.Hash) -> Result<&2, &2, String, Exec>:
   Exec.put(e, addr, state.Busy{})
 
 def Call.self(wait: List<&2, Call>) -> hash.Hash:
@@ -480,13 +417,15 @@ def Exec.inst.coin(at: Maybe<&2, state.Entry>) -> word.U64:
 
 def Exec.gave(e: Exec) -> nanobend.Val:
   match e:
-    case Exec{book, root, high, heat, code, wait, main, gave, sent, met}:
+    case Exec{book, root, high, heat, code, wait, main, gave, sent}:
       gave
 
 def Exec.inst.end(+e: Exec, +addr: hash.Hash, coin: word.U64, main: word.U64) ->
-  Exec:
+  Result<&2, &2, String, Exec>:
   stat = {state.Cont{coin, main, Exec.gave(e)} : state.Entry}
-  Exec.answer(Exec.put(e, addr, stat), Hash.numbs(addr))
+  do Result<&2, &2, String, Exec>:
+    e : Exec <- Exec.put(e, addr, stat)
+    return Exec.answer(e, Hash.numbs(addr))
 
 def Exec.inst.go(
   +e: Exec, +main: word.U64, +init: word.U64, salt: word.U64, argm: nanobend.Val
@@ -503,13 +442,12 @@ def Exec.inst.go(
   fun = nanobend.Def.fun(d)
   do Result<&2, &2, String, Exec>:
     e : Exec <- Exec.pay(e, WORK_INST())
-    e : Exec = Exec.get(e, addr)
+    e : Exec <- Exec.get(e, addr)
     e : Exec <- Exec.must(e, known, "Inst: the Book has no such entry")
     e : Exec <- Exec.must(e, fits, "Inst: not a main and the init of its state")
     e : Exec <- Exec.must(e, Exec.inst.free(at), "Inst: the address is taken")
-    e : Exec <- Exec.why("Inst: ", Exec.code(e, key))
-    e : Exec <- Exec.why("Inst: ", Exec.run(e, fun, key, argm))
-    return Exec.inst.end(e, addr, Exec.inst.coin(at), main)
+    e : Exec <- Exec.why("Inst: ", Exec.run(e, fun, argm))
+    Exec.inst.end(e, addr, Exec.inst.coin(at), main)
 
 def Exec.inst.of(e: Exec, parts: List<&2, nanobend.Val>) ->
   Result<&2, &2, String, Exec>:
@@ -529,8 +467,8 @@ def Exec.inst(e: Exec, v: nanobend.Val) -> Result<&2, &2, String, Exec>:
 
 def Exec.wait(e: Exec, wait: List<&2, Call>) -> Exec:
   match e:
-    case Exec{book, root, high, heat, code, _, main, gave, sent, met}:
-      Exec{book, root, high, heat, code, wait, main, gave, sent, met}
+    case Exec{book, root, high, heat, code, _, main, gave, sent}:
+      Exec{book, root, high, heat, code, wait, main, gave, sent}
 
 def Exec.send.from(self: Maybe<&2, state.Entry>, +coin: word.U64) ->
   Maybe<&2, state.Entry>:
@@ -551,14 +489,16 @@ def Exec.send.put(+e: Exec, +self: hash.Hash, left: Maybe<&2, state.Entry>) ->
     case None{}:
       Fail{"Send: not enough coin"}
     case Some{left}:
-      Done{Exec.put(e, self, left)}
+      Exec.put(e, self, left)
 
 def Exec.send.take.go(+e: Exec, +coin: word.U64, wait: List<&2, Call>) ->
   Result<&2, &2, String, Exec>:
   match wait:
     case Call{+self, from, n, _, stat} <> Nil{}:
       at = state.State.get(Exec.tree(e), self)
-      Exec.send.put(Exec.get(e, self), self, Exec.send.from(at, coin))
+      do Result<&2, &2, String, Exec>:
+        e : Exec <- Exec.get(e, self)
+        Exec.send.put(e, self, Exec.send.from(at, coin))
     case Call{self, from, n, +have, stat} <> wait:
       left = word.U64.sub(have, coin)
       Bool.pick(
@@ -580,8 +520,8 @@ def Exec.send.take(+e: Exec, coin: word.U64) -> Result<&2, &2, String, Exec>:
 def Exec.send.into(e: Exec, coin: word.U64, argm: nanobend.Val, into: Call) ->
   Exec:
   match e:
-    case Exec{book, root, high, heat, code, wait, main, gave, sent, met}:
-      Exec{book, root, high, heat, code, into <> wait, main, argm, coin, met}
+    case Exec{book, root, high, heat, code, wait, main, gave, sent}:
+      Exec{book, root, high, heat, code, into <> wait, main, argm, coin}
 
 def Exec.send.in(
   e: Exec,
@@ -589,8 +529,10 @@ def Exec.send.in(
   coin: word.U64,
   argm: nanobend.Val,
   into: Call
-) -> Exec:
-  Exec.send.into(Exec.take(e, addr), coin, argm, into)
+) -> Result<&2, &2, String, Exec>:
+  do Result<&2, &2, String, Exec>:
+    e : Exec <- Exec.take(e, addr)
+    return Exec.send.into(e, coin, argm, into)
 
 def Exec.send.give(
   +e: Exec,
@@ -601,16 +543,18 @@ def Exec.send.give(
 ) -> Result<&2, &2, String, Exec>:
   match to:
     case None{}:
-      e = Exec.put(e, addr, state.User{addr, coin})
-      Done{Exec.answer(e, [])}
+      do Result<&2, &2, String, Exec>:
+        e : Exec <- Exec.put(e, addr, state.User{addr, coin})
+        return Exec.answer(e, [])
     case Some{state.User{key, have}}:
       have = word.U64.add(have, coin)
-      e = Exec.put(e, addr, state.User{key, have})
-      Done{Exec.answer(e, [])}
+      do Result<&2, &2, String, Exec>:
+        e : Exec <- Exec.put(e, addr, state.User{key, have})
+        return Exec.answer(e, [])
     case Some{state.Cont{have, n, stat}}:
       have = word.U64.add(have, coin)
       into = {Call{addr, Exec.self(e), n, have, stat} : Call}
-      Done{Exec.send.in(e, addr, coin, argm, into)}
+      Exec.send.in(e, addr, coin, argm, into)
     case Some{state.Busy{}}:
       Fail{"Send: the contract is waiting"}
 
@@ -618,7 +562,9 @@ def Exec.send.to(
   +e: Exec, +addr: hash.Hash, coin: word.U64, argm: nanobend.Val
 ) -> Result<&2, &2, String, Exec>:
   to = state.State.get(Exec.tree(e), addr)
-  Exec.send.give(Exec.get(e, addr), addr, coin, argm, to)
+  do Result<&2, &2, String, Exec>:
+    e : Exec <- Exec.get(e, addr)
+    Exec.send.give(e, addr, coin, argm, to)
 
 def Exec.send.go(
   e: Exec, +addr: hash.Hash, +coin: word.U64, argm: nanobend.Val
@@ -682,8 +628,9 @@ def Exec.done.go(
 ) -> Result<&2, &2, String, Exec>:
   match wait:
     case Call{self, from, n, coin, _} <> c <> wait:
-      e = Exec.put(e, self, state.Cont{coin, n, stat})
-      Exec.call(Exec.give(Exec.wait(e, c <> wait), retr))
+      do Result<&2, &2, String, Exec>:
+        e : Exec <- Exec.put(e, self, state.Cont{coin, n, stat})
+        Exec.call(Exec.give(Exec.wait(e, c <> wait), retr))
     case _:
       Done{Exec.wait(e, Nil{})}
 
@@ -717,8 +664,8 @@ def Exec.loop.go(
   match r:
     case Fail{why}:
       Fail{why}
-    case Done{Exec{book, root, high, heat, code, Nil{}, main, gave, sent, met}}:
-      Done{Exec{book, root, high, heat, code, Nil{}, main, gave, sent, met}}
+    case Done{Exec{book, root, high, heat, code, Nil{}, main, gave, sent}}:
+      Done{Exec{book, root, high, heat, code, Nil{}, main, gave, sent}}
     case Done{e}:
       rest(e)
 
@@ -750,82 +697,106 @@ def Tx.apply.main(+book: nanobend.Book, stat: Maybe<&2, U32>) -> Bool:
     case Some{stat}:
       Typ.body(book, stat)
 
-def Tx.apply.fits(root: state.Tree, room: Maybe<&2, Nat>) -> Bool:
-  match room:
-    case None{}:
-      False{}
-    case Some{room}:
-      Maybe.is_some(&2, Nat, state.Tree.left(root, room))
+# The state of a Tx whose body failed: after its fee alone, kept, and the Book
+# as it was before the Tx (the C's vm_undo).
+def Tx.apply.kept(+book: vm.Vm, why: String, g: state.Grown) -> Land:
+  match g:
+    case state.Grown{root, end}:
+      Land{vm.Vm.fill.put(book, end), root, why, 0n}
 
-# KEEP_WORK for each new cell of the state (Tree.pay).
-def Tx.apply.left(root: state.Tree, +work: Nat) -> Nat:
-  +room = Nat.div(work, nanobend.KEEP_WORK())
-  rest = Maybe.default(&2, Nat, state.Tree.news(root, room), room)
-  Nat.sub(work, Nat.mul(nanobend.KEEP_WORK(), Nat.sub(room, rest)))
+def Tx.apply.fail(
+  +book: vm.Vm, root: state.Tree, from: hash.Hash, user: state.Entry, why: String
+) -> Land:
+  paid = state.State.set(root, from, user)
+  Tx.apply.kept(book, why, state.Tree.kept(paid, vm.Vm.fill(book)))
 
-# The run's Book and state are kept if the work left pays the state's new cells
-# and they grew by no more than `room`; else `paid` stays, and why: out of work
-# first.
+# The body ran: its state is kept if the Tx's room pays the cells that it adds
+# to the Book and those that the keep writes, 16 bytes each; else "out of size".
+def Tx.apply.sized(
+  +book: vm.Vm,
+  root: state.Tree,
+  from: hash.Hash,
+  user: state.Entry,
+  next: vm.Vm,
+  +room: Nat,
+  +code: Nat,
+  work: Nat,
+  g: state.Grown
+) -> Land:
+  match g:
+    case state.Grown{tree, +end}:
+      +wrote = Nat.sub(end, vm.Vm.fill(book))
+      fits = Nat.is_le(code, room) && Nat.is_le(wrote, Nat.sub(room, code))
+      word.Bool.if(
+        Land,
+        fits,
+        u => Land{vm.Vm.fill.put(next, end), tree, "", work},
+        u => Tx.apply.fail(book, root, from, user, "out of size")
+      )
+
 def Tx.apply.end(
   +book: vm.Vm,
-  +paid: state.Tree,
+  root: state.Tree,
+  from: hash.Hash,
+  user: state.Entry,
   room: Nat,
   r: Result<&2, &2, String, Exec>
 ) -> Land:
   match r:
     case Fail{why}:
-      Land{book, paid, why, 0n}
+      Tx.apply.fail(book, root, from, user, why)
     case Done{Exec{
       +next,
-      +root,
+      +tree,
       high,
-      nanobend.Heat{+work, cells, hot, _, _},
+      heat,
       code,
       wait,
       fun,
       gave,
-      sent,
-      _
+      sent
     }}:
-      most = Nat.add(state.Tree.size(paid), room)
-      pays = state.Tree.pay(root, work)
-      fits = Tx.apply.fits(root, nanobend.Nat.left(most, code))
-      left = Tx.apply.left(root, work)
-      word.Bool.if(
-        Land,
-        pays,
-        u => Bool.pick(
-          Land,
-          fits,
-          Land{next, state.Tree.kept(root), "", left},
-          Land{book, paid, "out of size", 0n}
-        ),
-        u => Land{book, paid, "out of work", 0n}
-      )
+      g = state.Tree.kept(tree, vm.Vm.fill(next))
+      work = nanobend.Heat.left(heat)
+      Tx.apply.sized(book, root, from, user, next, room, code, work, g)
 
-def Tx.apply.run(e: Exec, turns: Nat) -> Result<&2, &2, String, Exec>:
+# The fee's put pays its walks, then the body's main is called.
+def Tx.apply.run(+e: Exec, owed: Nat, turns: Nat) -> Result<&2, &2, String, Exec>:
   do Result<&2, &2, String, Exec>:
+    e : Exec <- Exec.pay(e, owed)
     e : Exec <- Exec.call(e)
     Exec.loop(turns, e)
 
-# The run starts with no cell born (the keep of `paid` forgot the hand's) and no
-# hot page.
+# What the Tx left to do after its fee: `paid` is the state after its fee
+# (the account `user` at `from`), whose walk owes `owed` and whose hand bore
+# `born` cells, the first run's to pay by their pages; `seen`, the pages that
+# the Tx read.
+type Paid is Data:
+  Paid{
+    root: state.Tree,
+    from: hash.Hash,
+    user: state.Entry,
+    paid: state.Tree,
+    owed: Nat,
+    born: Nat,
+    seen: nanobend.Seen
+  }
+
 def Tx.apply.reached(
   +book: vm.Vm,
-  +paid: state.Tree,
-  +from: hash.Hash,
+  p: Paid,
   high: word.U64,
   +work: Nat,
-  room: Nat,
-  body: nanobend.Body,
-  reached: Maybe<&2, vm.Reach>
+  +room: Nat,
+  body: nanobend.Body
 ) -> Land:
-  match body reached:
-    case _ None{}:
-      Land{book, paid, "body: out of work", 0n}
-    case nanobend.Body{b, None{}} Some{r}:
-      Land{book, paid, "body: its last definition is not a main", 0n}
-    case nanobend.Body{+b, Some{+last}} Some{vm.Reach{next, left}}:
+  match p body:
+    case Paid{root, from, user, _, _, _, _} nanobend.Body{b, None{}}:
+      Tx.apply.fail(book, root, from, user, "body: its last definition is not a main")
+    case Paid{+root, +from, +user, paid, owed, born, seen}
+      nanobend.Body{+b, Some{+last}}:
+      next = vm.Vm.body(book, b)
+      left = work
       main = Tx.apply.main(b, vm.Def.main(b, last))
       +zero = word.U64.zero()
       stat = nanobend.Val.sign(nanobend.VOne{}, False{})
@@ -833,102 +804,136 @@ def Tx.apply.reached(
       turns = Nat.add(2n, Nat.div(work, WORK_CALL()))
       fun = nanobend.Def.fun(last)
       none = vm.Data.val([], 0n)
-      heat = Heat.work(nanobend.Heat.start(work), left)
-      e = {Exec{next, paid, high, heat, 0n, wait, fun, none, zero, 0n} : Exec}
+      heat = nanobend.Heat.hand(nanobend.Heat.new(left, seen), born)
+      e = {Exec{next, paid, high, heat, 0n, wait, fun, none, zero} : Exec}
       word.Bool.if(
         Land,
         main,
-        u => Tx.apply.end(book, paid, room, Tx.apply.run(e, turns)),
-        u => Land{book, paid, "body: its last definition is not a main", 0n}
+        u => Tx.apply.end(book, root, from, user, room, Tx.apply.run(e, owed, turns)),
+        u => Tx.apply.fail(book, root, from, user, "body: its last definition is not a main")
       )
 
-# The body's load costs no work; the Tx reaches the files its code calls into
-# before its last definition is asked to be a main.
+# The body's load costs no work.
 def Tx.apply.body(
   +book: vm.Vm,
-  +paid: state.Tree,
-  +from: hash.Hash,
+  p: Paid,
   high: word.U64,
   +work: Nat,
   room: Nat,
   body: Result<&2, &2, String, nanobend.Body>
 ) -> Land:
-  match book body:
-    case old Fail{why}:
-      Land{book, paid, "body: " ++ why, 0n}
-    case old Done{nanobend.Body{+b, +last}}:
-      +laid = nanobend.Lay.body(last)
-      next = vm.Vm.start(old, b, laid)
-      reached = vm.Vm.reach(next, nanobend.Booked.waits(laid), work)
+  match p body:
+    case Paid{root, from, user, _, _, _, _} Fail{why}:
+      Tx.apply.fail(book, root, from, user, "body: " ++ why)
+    case p Done{nanobend.Body{+b, +last}}:
       body = {nanobend.Body{b, last} : nanobend.Body}
-      Tx.apply.reached(book, paid, from, high, work, room, body, reached)
+      Tx.apply.reached(book, p, high, work, room, body)
+
+# The fee's put: its walks owe their reads with the first call of a main, and
+# the cells its hand bore are the first run's.
+def Tx.apply.put(
+  root: state.Tree,
+  from: hash.Hash,
+  user: state.Entry,
+  paid: state.Tree,
+  nodes: Nat,
+  born: Nat,
+  t: nanobend.Toll
+) -> Paid:
+  match t:
+    case nanobend.Toll{work, seen}:
+      owed = Nat.add(work, nodes)
+      Paid{root, from, user, paid, owed, born, seen}
 
 def Tx.apply.paid(
   +book: vm.Vm,
   +root: state.Tree,
   +t: tx.Tx,
   high: word.U64,
-  coin: word.U64
+  coin: word.U64,
+  +work: Nat,
+  +room: Nat,
+  seen: nanobend.Seen
 ) -> Land:
   match t:
-    case tx.Tx{+from, next, fees, work, size, salt, body, sign, name}:
-      coin = word.U64.sub(coin, fees)
-      paid = state.State.set(root, from, state.User{next, coin})
-      +paid = state.Tree.kept(paid)
-      bytes = word.U64.from_nat(tx.Tx.bytes(t))
-      room = word.U64.size(word.U64.shrn(word.U64.sub(size, bytes), 4n))
+    case tx.Tx{+from, next, fees, _, size, salt, body, sign, name}:
+      +user = {state.User{next, word.U64.sub(coin, fees)} : state.Entry}
+      paid = state.State.set(root, from, user)
+      nodes = Walk.work(state.State.set.met(root, from), state.State.set.hashed(root, from))
+      born = state.State.set.cells(root, from, user)
+      toll = nanobend.Seen.reads(state.State.set.reads(root, from), seen, 0n)
+      p = Tx.apply.put(root, from, user, paid, nodes, born, toll)
       load = nanobend.Book.body(vm.Vm.book(book), Bytes.text(body))
-      Tx.apply.body(book, paid, from, high, word.U64.size(work), room, load)
+      Tx.apply.body(book, p, high, work, room, load)
+
+# A Tx's room, in cells: what its size gives beside its bytes, 16 bytes each.
+def Tx.room(+size: word.U64, +bytes: word.U64) -> Nat:
+  +over = word.U64.is_lt(size, bytes)
+  more = word.U64.sub(Bool.pick(word.U64, over, bytes, size), bytes)
+  word.U64.size(word.U64.shrn(more, 4n))
 
 def Tx.apply.go(
   net: tx.Net,
   book: vm.Vm,
   root: state.Tree,
   +t: tx.Tx,
-  kept: hash.Hash,
   high: word.U64,
-  +fees: word.U64,
-  size: word.U64,
-  from: Maybe<&2, state.Entry>
+  from: Maybe<&2, state.Entry>,
+  nodes: Nat,
+  toll: nanobend.Toll
 ) -> Result<&2, &2, String, Land>:
-  match from:
-    case Some{state.User{key, +coin}}:
-      bytes = word.U64.from_nat(tx.Tx.bytes(t))
+  match t from toll:
+    case tx.Tx{_, _, +fees, +work, +size, _, _, _, _}
+      Some{state.User{key, +coin}}
+      nanobend.Toll{owed, seen}:
+      +bytes = word.U64.from_nat(tx.Tx.bytes(t))
+      +room = Tx.room(size, bytes)
+      +work = word.U64.size(work)
+      +owed = Nat.add(owed, Walk.work(nodes, 1n))
+      least = Nat.is_lt(work, LEAST_WORK()) || Nat.is_lt(room, LEAST_ROOM())
+      +unpaid = Nat.is_lt(work, owed)
+      left = Nat.sub(work, owed)
       word.Bool.if(
         Result<&2, &2, String, Land>,
-        word.U64.is_lt(coin, fees),
-        u => Fail{"the account cannot pay the fee"},
+        unpaid || word.U64.is_lt(coin, fees),
+        u => Fail{
+          Bool.pick(String, unpaid, "the work does not pay its account's walk",
+            "the account cannot pay the fee")
+        },
         u => word.Bool.if(
           Result<&2, &2, String, Land>,
-          word.U64.is_lt(size, bytes),
-          u => Fail{"size is less than the bytes of the transaction"},
+          least,
+          u => Fail{"the work or the size is under a Tx's least"},
           u => word.Bool.if(
             Result<&2, &2, String, Land>,
-            tx.Tx.signed(net, t, kept, key),
-            u => Done{Tx.apply.paid(book, root, t, high, coin)},
+            tx.Tx.signed(net, t, key),
+            u => Done{Tx.apply.paid(book, root, t, high, coin, left, room, seen)},
             u => Fail{"the signature is not of the account's key"}
           )
         )
       )
-    case _:
+    case _ _ _:
       Fail{"the account cannot pay the fee"}
 
-# Fail if t is not valid there (its account cannot pay the fee, its size does
-# not cover its bytes, or its signature is not of the account's key): nothing
-# changed, and a block that holds it is not valid. Else Done: the fee is paid
-# and the key is the next; the body's work stays unless it failed, or grew the
-# state and the Book by more cells than the Tx's size pays, 16 bytes each. A
-# body that is no program fails as any other: a key signs once, so what it
+# Fail if t is not valid there (its account cannot pay the fee, its work or
+# its room is under a Tx's least, or its signature is not of the account's
+# key): nothing changed, and a block that holds it is not valid. Else Done:
+# the fee is paid and the key is the next, its account's walk paid from its
+# work; the body's state is kept if it ran and its room pays the cells that
+# the Tx writes, 16 bytes each, else the state after its fee alone (SPEC 8).
+# A body that is no program fails as any other: a key signs once, so what it
 # signed must be able to land.
 def Tx.apply(
   net: tx.Net,
   book: vm.Vm,
   +root: state.Tree,
   +t: tx.Tx,
-  kept: hash.Hash,
   high: word.U64
 ) -> Result<&2, &2, String, Land>:
   match t:
-    case tx.Tx{from, next, fees, work, size, salt, body, sign, name}:
-      from = state.State.get(root, from)
-      Tx.apply.go(net, book, root, t, kept, high, fees, size, from)
+    case tx.Tx{+from, next, fees, work, size, salt, body, sign, name}:
+      nodes = state.State.get.met(root, from)
+      reads = state.State.get.reads(root, from)
+      toll = nanobend.Seen.reads(reads, nanobend.Seen.none(), 0n)
+      entry = state.State.get(root, from)
+      Tx.apply.go(net, book, root, t, high, entry, nodes, toll)
