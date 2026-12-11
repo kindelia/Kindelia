@@ -69,10 +69,10 @@ enum { FAIL, ANSWER, CALLED };
 // The least work and room of a Tx: they pay its account's walk, 32 first
 // reads of pages, and its set, 8 cells and 56 nodes, whatever the map is:
 // no Tx's validity hangs on the map's shape, which others can change.
-#define LEAST_WORK ((u64)1 << 23)
+#define LEAST_WORK ((u64)1 << 22)
 #define LEAST_ROOM 64
 #define WORK_INST ((u64)1 << 13)
-#define WORK_SEND ((u64)7936)
+#define WORK_SEND ((u64)16)
 
 // Exec
 // ----

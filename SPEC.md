@@ -25,7 +25,7 @@ A rule with no mark follows from the marked ones.
 4. **Quantum-proof, one primitive.** H = SHA3-256 is the only cryptography.
    One-wayness gives signatures, collision resistance chains blocks, "no
    shortcut" gives proof of work.
-5. **Proof of work, heaviest chain, 1 second blocks.**
+5. **Proof of work, heaviest chain, 4 second blocks.**
 6. **The VM is NanoBend with U64**, not the EVM: contracts are proved in
    the language they run in. NanoBend freezes with the chain.
 7. **No Merkle trees.** A node syncs by taking every block and running it.
@@ -48,8 +48,8 @@ A rule with no mark follows from the marked ones.
 | name | value | who |
 |---|---|---|
 | H | SHA3-256 (FIPS 202), 32 bytes | T |
-| block time | 1 s: block `n` is due `start + n` | T |
-| block work | 2^26 | M |
+| block time | 4 s: block `n` is due `start + 4n` | M |
+| block work | 2^25 | M |
 | block size | 2^14 bytes | T |
 | Ki | 10^6 units; every amount is a U64 of units | T |
 | reward | `(10 * 10^6) >> (height >> 26)` units | T |
@@ -62,7 +62,7 @@ A rule with no mark follows from the marked ones.
 | ports | TCP 42000 (this client's default) | U |
 
 A network is its two numbers, `(start : U64, level : U64)`. A test network
-picks its own (`--net START:LEVEL`); level 21 is one block a second on one
+picks its own (`--net START:LEVEL`); level 23 is one block each 4 s on one
 M4 core [U].
 
 ## 3. Bytes
@@ -160,13 +160,13 @@ one held twice written twice. A block's reward is written after its Txs.
 A page is 256 cells (n >> 8). A state of the line, taken back, takes its
 number back: the cells after it are written again.
 
-A read of a kept cell costs 2^18 if it is its Tx's first of a cell of that
-page, else 260: a run's (section 6), and the node's own (the map's walks,
+A read of a kept cell costs 2^17 if it is its Tx's first of a cell of that
+page, else 3: a run's (section 6), and the node's own (the map's walks,
 an entry), each paid before its page is read: one that the work left does
 not pay is not read, and the Tx ends out of work there. The Tx's account's
 walk is paid from its work first: a Tx whose work does not pay it is not
 valid (section 7). So the pages a valid block reads first are at most its
-work over 2^18, and its reward's walk.
+work over 2^17, and its reward's walk.
 
 ## 6. NanoBend
 
@@ -251,18 +251,19 @@ Numbers are unsigned, modulo 2^64, and total. An operation's operands are
 ### Work
 
 A run counts its work, one count before what it counts [T]. Each language
-operation has a price [M]; its ns are the worst measured on one M4 core /
-one Ryzen 9 7900X core, over the unit's (`file/kindelia/final/costs.md`).
+operation has a price [M]: the worst ns measured for one of it, on one M4
+core or one Ryzen 9 7900X core, the slower, over 1.4 ns (a plain step's),
+rounded up (`file/kindelia/final/costs.md`).
 
 | what | work |
 |---|---|
-| a `λ!`; a pair written; a number written; an operation but `/` `%` | 1 |
+| a `λ!`; a pair written; a number written; an operation but `*^` `/` `%` | 1 |
 | a row of up to 16 signs put on a value not born with them (not `$`, not a pair written there) | 1 |
-| a `λ{}`; `/`; `%`; a call that is its body's last | 2 |
-| a call that is not its body's last, with its return | 3 |
+| a `λ{}`; `*^`; a call, with its return | 2 |
+| `/`; `%` | 3 |
 | a use of a shared (`λ+x.`) pair or sum but its last | 1 |
-| an erasure of a pair or a sum (a `λ-x.`, a `λ+x.` that a body does not use); each cell it lets go | 4; 1 |
-| a read of a run's cell, by the run's peak of held cells: up to 2^13; 2^16; 2^19; 2^22; more | 0; 2; 5; 36; 53 |
+| an erasure of a pair or a sum (a `λ-x.`, a `λ+x.` that a body does not use); each cell it lets go | 7; 3 |
+| a read of a run's cell, by the run's peak of held cells: up to 2^13; 2^16; 2^19; 2^22; more | 0; 3; 7; 48; 68 |
 | a cell built past the run's peak | 2 |
 | a unit of the stack's weight past the run's deepest | 1 |
 
@@ -293,7 +294,8 @@ one Ryzen 9 7900X core, over the unit's (`file/kindelia/final/costs.md`).
 - A file is the bytes up to its first zero byte, under 2^16 of them.
 - **Kept** (Defn): each Alias and Def takes the Book's next number, in the
   file's order. The Book keeps its text, entries, types and code; a Defn
-  pays 2^12 work and 190 per byte of its text for its load.
+  pays 2^10 work and 32 per byte of its text for its load (twice the
+  24 bench texts' worst: no attacker's text was searched).
 - **Body** (a Tx's): takes no number and is forgotten after its Tx. It
   names the Book as a kept file does. Its last function is its main; its
   load costs nothing.
@@ -325,7 +327,7 @@ A Tx is **valid** after a state when [T, A3]:
 
 1. its work pays its account's walk (section 5, Storage), and `from` is an
    account there, with `coin >= fees`;
-2. `work >= 2^23` and `size >=` the Tx's bytes + 1,024: what its
+2. `work >= 2^22` and `size >=` the Tx's bytes + 1,024: what its
    account's walk (32 first pages) and set (8 + 56 nodes) cost where
    the map is as deep as hashes made it;
 3. the digest's bytes sum to 4,080, and `sign` opens to the account's key.
@@ -419,6 +421,8 @@ coin sent ahead would be burnt [M].
 
 **Send(addr, coin, argm).** Fails if the sender (the account of
 the Tx, or the contract whose main asked) has less than `coin`. Moves it.
+A Send costs 16 work, beside the walks and the cells it writes, which pay
+the state's own prices [M].
 
 - No entry at `addr`: an account is made there, `key = addr` (any 32 bytes,
   any coin, 0 too). Answer: `[]`.
@@ -430,7 +434,7 @@ the Tx, or the contract whose main asked) has less than `coin`. Moves it.
 - A busy contract: fails. So no contract runs inside itself [T].
 
 **Hash(data).** Answer: the 4 numbers of H of the
-numbers' bytes, 8 each [T].
+numbers' bytes, 8 each [T]. Hash costs 16 work a number [M].
 
 An action's work is paid before the action checks anything (Inst: before
 its Book entries; Send: before the coin). That only picks which failure a
@@ -443,8 +447,10 @@ an action fails; or it is out of size:
     cells written + cells of code added > (tx.size - bytes) / 16
 
 The Tx then writes the state after its fee alone, whatever it costs. So a Tx pays 16 bytes
-per cell it writes [T: 16 bytes a cell; M: written, not grown]. No Ki is held for space and none is refunded: every fee
-goes to the miner [T].
+per cell it writes [T: 16 bytes a cell; M: written, not grown]. A cell written has no work
+price: a block's room bounds it (2^14 bytes / 16 = 1,024 cells, at most
+0.4 ms on the slower machine) [M]. No Ki is held for space and none is
+refunded: every fee goes to the miner [T].
 
 ## 9. Block
 
@@ -461,7 +467,7 @@ bytes a try [T]. The head alone proves the work [T: the hash covers
 H(txs)].
 
     height     = 0 if prev is 32 zeros, else prev.height + 1
-    x          = height - (prev.time - start)      (signed, 64 bits)
+    x          = height - floor((prev.time - start) / 4)   (signed, 64 bits)
     q, r       = floor(x / 2^10), x - q * 2^10     (floor for x < 0 too)
     difficulty = (2^10 + r) * 2^(level + q - 10)
 
@@ -470,14 +476,14 @@ the difficulty is rounded down, and is at least 1. Nothing else is rounded
 or capped: the test below is in exact integers [T: the rule; U: the edges].
 The time read is the parent's, so a block cannot choose its own
 difficulty, and every block on one parent has one [T, A4]. The rule moves
-2x per 1,024 blocks or seconds.
+2x per 1,024 blocks or 4,096 seconds.
 
 A block is **valid** when:
 
 1. `prev` is 32 zeros, or a valid block;
 2. `time >= prev.time` (in whole seconds; the first: `time >= start`);
 3. `hash * difficulty < 2^256`;
-4. no byte follows its Txs; each `tx.work <= 2^26` and `tx.size <= 2^14`;
+4. no byte follows its Txs; each `tx.work <= 2^25` and `tx.size <= 2^14`;
    their sums are within the same two limits;
 5. each Tx is valid after the one before, in order (section 7).
 
@@ -493,7 +499,7 @@ contract there gains the coin and does not run [U].
 
     reward(height) = (10 * 10^6) >> (height >> 26)     0 from era 24 on
 
-10 Ki a block, halved every 2^26 blocks (2.13 years), 51 years, then 0:
+10 Ki a block, halved every 2^26 blocks (8.5 years), 204 years, then 0:
 no floor, only fees pay miners after [T]. Total 1,342,176,743,129,088
 units, under 2^53 [T].
 
@@ -502,7 +508,7 @@ most summed difficulty; of two that tie, the first a node saw [U]. In the
 sum, a difficulty whose exponent `level + q - 10` is over 116 counts
 2^127 [U].
 
-The chain and the state each grow at most 2^14 bytes a second, 517 GB a
+The chain and the state each grow at most 2^12 bytes a second, 129 GB a
 year, and so does their sum [T: up to 1 TB a year is acceptable].
 
 ## 10. Not consensus: how our nodes talk
@@ -606,7 +612,7 @@ only blocks that the node took: a start, with no clock, cuts it, saying
 so, at the first that is none, and rebuilds the state and the tree (three
 unnamed mapped files, 180 written bytes a block): killed at any point a
 node starts right, and its page tables alone grow, 0.14 bytes a block
-[M]. It is mapped (2^44 bytes: 34 years of full blocks) and a block is
+[M]. It is mapped (2^44 bytes: 136 years of full blocks) and a block is
 read where it lies: only the line's last 256 blocks are held read, with
 why each Tx's body failed (573,440 bytes) [M]. The state's cells are a
 file (`DIR/state`, mapped; section 5, Storage), the Book's texts another
@@ -649,8 +655,12 @@ of gap 4: no other was tried. The tests are not in the repository.
 
 ## 11. Why, for the rules that need it
 
-- **1 s blocks** [T]: first inclusion is fast. Price: about 15% of blocks
-  fork in the model, so an attacker needs 46%, not 50%.
+- **4 s blocks** [M; Taelin chose 1 s]: between four one-core miners in
+  Sao Paulo, New York, Tokyo and London (links delayed and lossy by
+  distance), empty blocks went stale 9.5% at 1 s, 4.9% at 2 s, 2.3% at
+  4 s; full ones (16 KiB of room and 2^26 work each, which every node
+  fetches and runs before it builds on) 9.6% and 14.8% at 2 s: over the
+  5% rule. Price: inclusion waits 4 s.
 - **16 KiB** [T]: 32 KiB raised forks from 17% to 22%.
 - **Two meters** [T]: work bounds time, size bounds space; no rate between a
   byte and a unit of work is frozen.
@@ -677,10 +687,12 @@ of gap 4: no other was tried. The tests are not in the repository.
   no price and no slot format to the frozen protocol, and the state is
   typed. The price: an access walks a path, where a slot is one read: a
   level of a binary trie is a cell read and, when written, 16 bytes.
-- **2^26 work** [M]: the largest power of two whose worst block stays under
-  0.2 s on both machines: at the densest program's 2.40 ns a unit on the
-  PC (1.44 on the M4), 161 ms of runs and 31 ms of 14 signatures; 2^27
-  would take 322 ms.
+- **2^25 work** [M]: the largest power of two whose worst block stays under
+  0.2 s on both machines. The PC's slowest program found (a search over
+  call depth and held cells) takes 3.34 ns a unit against a median of
+  1.0, by where its cells land in memory; no price reaches that, the cap
+  pays it: 112 ms of runs and 31 ms of 14 signatures; 2^26 would take
+  255 ms (the M4's slowest: 1.53 ns a unit).
 - **D0 = 2^32** [T]: with D0 = 1 whoever starts first mines about 1,024
   blocks per doubling of his power in the first seconds: a hidden premine.
 - **A straight line between doublings** [T]: Bitcoin Cash fits 2^x with a
@@ -721,8 +733,9 @@ of gap 4: no other was tried. The tests are not in the repository.
 
 - A payment: 1,294 bytes (166 the body's text); checked and run in 1.88
   ms before the cost table.
-- Difficulty, power x 10: one block a second again after 55 min; x 0.1:
-  1 h 49 min; x 0.001: 3 h 50 min. Steady: within 0.94 to 1.07 of power.
+- Difficulty, power x 10: on time again after 55 min; x 0.1: 1 h 49 min;
+  x 0.001: 3 h 50 min (measured at 1 s blocks; at 4 s each time is four
+  times, by the rule). Steady: within 0.94 to 1.07 of power.
 - A signature made: 1.8 ms (before it is made, about
   1,000 salts are tried: not timed).
 - A key: 8,160 hashes, 3.6 ms. A file's load: 340 us of fixed time.
@@ -751,12 +764,12 @@ What the client does not do yet, and what is not decided.
    compiler's bug can split nodes.
 5. **State on disk** [M]. A node needs a disk that reads a cold 4 KB
    page, one read after another, in 160 us on average or less: a block
-   reads at most 2^26 / 2^18 = 256 pages first, and with its
+   reads at most 2^25 / 2^17 = 256 pages first, and with its
    signatures must end in 0.2 s (measured: PC 58 us; M4s 83 to 144 us;
    the worst block on a 16 GB M4 0.089 s at 34 and 67 GB of state, 0.139
    s on the slowest disk). Its memory does not grow with the state. Both
-   files grow at most a block's 2^14 bytes, its reward's set and a head a
-   second: 0.65 TB a year. Cells written are never freed: past 2^37
+   files grow at most a block's 2^14 bytes, its reward's set and a head
+   each 4 s: 0.16 TB a year. Cells written are never freed: past 2^37
    cells (2 TB) the node ends, "out of memory".
 6. **Prices**: section 6.
 7. **Mainnet's `start` is not set.** Why: a first difficulty too low
@@ -819,7 +832,7 @@ What the client does not do yet, and what is not decided.
     none can be over is not proved.
     No cap on a Tx may cure it [T]: work must follow time, so what is
     100 times slower costs 100 times the work, a fast program pays as
-    today, and a block keeps 2^26. So a read of a run's cell is priced by
+    today, and a block keeps 2^25. So a read of a run's cell is priced by
     the run's peak of held cells (section 6): a shuffled walk of many
     cells misses the cache at each step, and pays for it.
 23. **A teller names whom it likes.** Why: an attack on joiners: who

@@ -195,14 +195,14 @@ typedef u64 Val;
 // What each language operation counts (SPEC "Work"): an operation that the
 // interpreter runs as one instruction counts 1, at least.
 enum {
-  W_STEP = 1, // a λ!; a pair or a number written; an operation; a row of
-              // up to 16 signs put on a value that was not born with
-              // them; a use of a shared value but its last; each cell that
-              // an erasure lets go
-  W_MAT  = 2, // a λ{}; a call that is its body's last
-  W_CAL  = 3, // a call that is not its body's last, and its return
-  W_ERA  = 4, // an erasure of a pair or a sum
-  W_DIV  = 2, // a / or a %
+  W_STEP = 1, // a λ!; a pair or a number written; an operation but *^
+              // / %; a row of up to 16 signs put on a value that was not
+              // born with them; a use of a shared value but its last
+  W_MAT  = 2, // a λ{}; a call, and its return
+  W_ERA  = 7, // an erasure of a pair or a sum
+  W_FREE = 3, // each cell that an erasure lets go
+  W_MLH  = 2, // a *^
+  W_DIV  = 3, // a / or a %
   W_PEAK = 2, // a cell built past the run's peak of held cells
   W_DEEP = 1, // a unit of the stack's weight past the run's deepest
 };
@@ -210,10 +210,10 @@ enum {
 // rung's cells, its price, more.
 static const u64 RUNGS[][2] = {
   {(u64)1 << 13, 0},
-  {(u64)1 << 16, 2},
-  {(u64)1 << 19, 5},
-  {(u64)1 << 22, 36},
-  {(u64)1 << 40, 53},
+  {(u64)1 << 16, 3},
+  {(u64)1 << 19, 7},
+  {(u64)1 << 22, 48},
+  {(u64)1 << 40, 68},
 };
 
 // A type. NIL is no type: what a constant takes.
@@ -404,7 +404,7 @@ enum {
 #define MANY  ((Val)1 << 63)
 // A run spends KEPT_WORK before it reads a kept cell (Keep), past the first
 // read of its page.
-#define KEPT_WORK 260
+#define KEPT_WORK 3
 #define ANY   2
 
 // Whether a value of type t may have a cell: a pair has, a sum may.
@@ -1452,7 +1452,7 @@ static void call_emit(Term* m, Path* p, u32 last) {
     move |= e && src[i] != (last ? i : d + i);
   }
   u32 to = FUNS[f].book ? (u32)(BOOK[FUNS[f].book - 1].code - CODE) : f;
-  p->itrs += last ? W_MAT : W_CAL;
+  p->itrs += W_MAT;
   u32 op  = (last ? OP_TCL : OP_CAL | L.size << 13) | n << 8 | move << 12;
   u64 at  = code_put(op, to, d, p->itrs);
   for (u32 i = 0; move && i <= n; i += 4) {
@@ -1471,7 +1471,8 @@ static void opr_into(Term* m, Path* p) {
   u32   d = slot_new(p);
   u32   a = term_emit(m->a, p);
   Term* b = &TERMS[m->b];
-  p->itrs += m->x == OP_DIV || m->x == OP_MOD ? W_DIV : W_STEP;
+  p->itrs += m->x == OP_MLH ? W_MLH
+           : m->x == OP_DIV || m->x == OP_MOD ? W_DIV : W_STEP;
   if (b->tag == NUM && !b->b) {
     p->itrs += W_STEP;
     code_put(m->x - OP_ADD + OP_ADD_K, d, a, b->x);
@@ -1915,7 +1916,7 @@ ERA: {
     if ((fp[pc[1]] & ~MANY) >> ROW >= HEAP_RUN) {
       gone = val_erase(fp[pc[1]], pc[2], gone, &n);
     }
-    PAY(n * W_STEP);
+    PAY(n * W_FREE);
     NEXT;
   }
 RET: {
@@ -2144,8 +2145,8 @@ static int book_load(const char* text) {
 }
 
 // What a Defn's load pays: REACH_WORK, and REACH_BYTE a byte of its text.
-#define REACH_WORK ((u64)1 << 12)
-#define REACH_BYTE 190
+#define REACH_WORK ((u64)1 << 10)
+#define REACH_BYTE 32
 
 // Loads the file `text` as the body, in place of the one before: the one
 // file that is not kept, and takes no number. Returns 1, with *entry and

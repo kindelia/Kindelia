@@ -11,8 +11,8 @@
 //
 // So a miner hashes the Txs once, then 40 bytes a try, and the head alone
 // proves the work: what a line is worth is known from 112 bytes a block.
-// With x = height - (prev.time - START), how far the chain is ahead of its
-// hour (the first block's prev.time is START), the difficulty doubles for
+// With x = height - (prev.time - START) / BLOCK_TIME, how far the chain is
+// ahead of its hour (the first block's prev.time is START), the difficulty doubles for
 // every 2^10 blocks ahead, and is linear between two doublings:
 //
 //   difficulty = max(1, floor(2^LEVEL * (2^10 + x mod 2^10) * 2^floor(x / 2^10) / 2^10))
@@ -46,12 +46,12 @@ typedef unsigned __int128 u128;
 // ---------
 
 // A block's Txs may ask for this much work and this many bytes, in all.
-#define BLOCK_WORK ((u64)1 << 26)
+#define BLOCK_WORK ((u64)1 << 25)
 #define BLOCK_SIZE ((u64)1 << 14)
 
 // The seconds between two blocks: block n is due BLOCK_TIME * n seconds
 // after the network's start.
-#define BLOCK_TIME 1
+#define BLOCK_TIME 4
 
 // The bytes of a block with no Tx, and of a head.
 #define BLOCK_BYTES 88

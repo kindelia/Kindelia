@@ -31,7 +31,7 @@
 // ---------
 
 #define PAGE_CELLS 256
-#define FIRST_WORK ((u64)1 << 18)
+#define FIRST_WORK ((u64)1 << 17)
 #define HEAD_CELLS 512
 #define GROW       ((u64)1 << 20)
 #define PAGES_ROOM 4096
