@@ -113,10 +113,11 @@ static u32 port_read(const char* text) {
   return port;
 }
 
-// Reads "host:port" (an IPv4 address or a name, then a port as port_parse
-// reads it); 0 if text is not that, or names no host.
+// Reads "a.b.c.d:port" (an IPv4 address in numbers, then a port as
+// port_parse reads it); 0 if text is not that. No name is looked up: a
+// lookup waits on the network, and the node has one thread.
 static u32 addr_read(const char* text, Addr* addr) {
-  char  host[256];
+  char  host[16];
   u32   port;
   char* colon = strrchr(text, ':');
   if (!colon || colon - text >= (long)sizeof host
@@ -125,15 +126,8 @@ static u32 addr_read(const char* text, Addr* addr) {
   }
   memcpy(host, text, (size_t)(colon - text));
   host[colon - text] = 0;
-  struct addrinfo  want = {.ai_family = AF_INET};
-  struct addrinfo* found;
-  if (getaddrinfo(host, NULL, &want, &found)) {
-    return 0;
-  }
-  memcpy(addr, found->ai_addr, sizeof *addr);
-  freeaddrinfo(found);
-  addr->sin_port = htons((uint16_t)port);
-  return 1;
+  *addr = (Addr){.sin_family = AF_INET, .sin_port = htons((uint16_t)port)};
+  return inet_pton(AF_INET, host, &addr->sin_addr) == 1;
 }
 
 // A socket that takes TCP streams on a port, of every address or of this

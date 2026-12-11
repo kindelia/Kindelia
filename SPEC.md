@@ -851,5 +851,5 @@ What the client does not do yet, and what is not decided.
     instruction, one instruction a term or two), and a Tx's body has
     under 2^16 bytes: the body's room of code (2^24 bytes) holds it; the
     Book's code grows as its paid files do [M].
-26. A number with a leading zero is read differently by macOS and Linux;
-    write addresses without one [M].
+26. An address is given in numbers (a.b.c.d:port): a name is not looked
+    up, as a lookup waits on the network and the node has one thread [M].
