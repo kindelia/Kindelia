@@ -58,26 +58,29 @@ def Claim.flip(tail: bytes.Bytes) -> bytes.Bytes:
       bytes.BNil{}
 
 # Rebuild the same job at the fixture timestamp, including on a side branch.
-def Miner.check(+c: chain.Chain, +data: bytes.Bytes, b: Maybe<&2, block.Block>, bad: Bool) -> Bool:
+def Miner.check(+c: chain.Chain, +data: bytes.Bytes, b: Maybe<&2, block.Block>, bad: Bool) -> IO(Bool):
   match b:
     case None{}:
-      False{}
-    case Some{block.Block{prev, time, nonc, mine, ts}}:
+      IO.pure(Bool, False{})
+    case Some{block.Block{prev, time, nonc, mine, claim, ts}}:
       +parent = chain.Chain.find(c, prev)
-      r = chain.Chain.stand(Home(), chain.Chain.best(c, parent), parent)
-      c = Pair.fst(chain.Chain, Bool, r)
-      n = node.Node.init(Home(), c, net.Net.init(hash.Hash.zero(), 0), Some{mine})
-      n = node.Node.set.now(n, word.U64.mul(time, word.U64{1000, 0}))
-      +n = node.Node.fill.end(Miner.pool(ts, n))
-      +built = node.Draft.block(node.Node.get.draft(n))
-      core = node.Job.core(node.Node.get.job(n))
-      hashed = block.Head.core(wire.Block.head(built))
-      prefix = bytes.Bytes.push_u64(bytes.Bytes.take(40n, built), nonc)
-      sealed = bytes.Bytes.push(prefix, bytes.Bytes.drop(48n, built))
-      expected = word.Bool.if(bytes.Bytes, bad,
-        u => bytes.Bytes.push(bytes.Bytes.take(80n, data), Claim.flip(bytes.Bytes.drop(80n, data))),
-        u => data)
-      hash.Hash.same(core, hashed) && Bytes.equal(expected, sealed)
+      path = chain.Chain.path(U32.to_nat(chain.Chain.size(c)), c, parent, Nil{})
+      plan = chain.Chain.plan.go(chain.Chain.best(c, parent), path)
+      do IO<Bool>:
+        r : chain.Chain & Bool <- kindelia.Node.run.plan("blocks", Home(), plan)
+        c : chain.Chain = Pair.fst(chain.Chain, Bool, r)
+        n : node.Node = node.Node.init(Home(), c, net.Net.init(hash.Hash.zero(), 0), Some{mine})
+        n : node.Node = node.Node.set.now(n, word.U64.mul(time, word.U64{1000, 0}))
+        +n : node.Node = node.Node.fill.end(Miner.pool(ts, n))
+        +built : bytes.Bytes = node.Draft.block(node.Node.get.draft(n))
+        core : hash.Hash = node.Job.core(node.Node.get.job(n))
+        hashed : hash.Hash = block.Head.core(wire.Block.head(built))
+        prefix : bytes.Bytes = bytes.Bytes.push_u64(bytes.Bytes.take(40n, built), nonc)
+        sealed : bytes.Bytes = bytes.Bytes.push(prefix, bytes.Bytes.drop(48n, built))
+        expected : bytes.Bytes = word.Bool.if(bytes.Bytes, bad,
+          u => bytes.Bytes.push(bytes.Bytes.take(80n, data), Claim.flip(bytes.Bytes.drop(80n, data))),
+          u => data)
+        return hash.Hash.same(core, hashed) && Bytes.equal(expected, sealed)
 
 # Live admission opens each signature. The block file stores a size and the block.
 def Live.next(+c: chain.Chain, rest: chain.Chain -> IO(Unit)) -> IO(Unit):
@@ -88,11 +91,15 @@ def Live.next(+c: chain.Chain, rest: chain.Chain -> IO(Unit)) -> IO(Unit):
 def Live.add(parent: chain.Chain, +data: bytes.Bytes, r: chain.Chain & chain.Took, rest: chain.Chain -> IO(Unit)) -> IO(Unit):
   match r:
     case (+c, chain.Took{}):
-      last = chain.Chain.link(c, (chain.Chain.size(c) - 1 : U32))
-      ok = Miner.check(parent, data, wire.Block.read(data), chain.Link.bad(last))
-      word.Bool.if(IO(Unit), ok,
-        u => Live.next(c, rest),
-        u => bytes.die(Unit, "mining job differs from fixture"))
+      do IO<Unit>:
+        +settled : chain.Chain <- word.Bool.if(IO(chain.Chain), chain.Chain.stands(c),
+          u => IO.pure(chain.Chain, c),
+          u => kindelia.Node.run.lead(1n+U32.to_nat(chain.Chain.size(c)), "blocks", Home(), c))
+        last : chain.Link = chain.Chain.link(settled, (chain.Chain.size(settled) - 1 : U32))
+        ok : Bool <- Miner.check(parent, data, wire.Block.read(data), chain.Link.bad(last))
+        word.Bool.if(IO(Unit), ok,
+          u => Live.next(settled, rest),
+          u => bytes.die(Unit, "mining job differs from fixture"))
 
     case _:
       bytes.die(Unit, "fixture block was not taken")

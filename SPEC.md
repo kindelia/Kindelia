@@ -512,8 +512,10 @@ sum, a difficulty whose exponent `level + q - 10` is over 116 counts
 2^127 [U].
 
 **Throughput.** A payment is 1,294 bytes and writes about 63 cells
-(1,003 bytes of size, on a map of 2^24 accounts): about 7 a block, 1.75 a second; its least work
-(2^22) allows 8. Full blocks of payments grow the chain and the state by
+(1,003 bytes of size, on a map of 2^24 accounts); it pays two accounts'
+walks and sets, so the wallet asks 2^23 work and its bytes + 128 cells:
+4 a block, 1 a second; 7 fit only while the state is small and the
+least is asked by hand. Full blocks of payments grow the chain and the state by
 16.7 KB a block, 131 GB a year; whatever the blocks hold, at most 2^14
 bytes a block, its reward's set and a head: 0.16 TB a year [T: up to 1 TB
 a year is acceptable]. What bounds it: a block must run in 0.2 s on the
@@ -549,6 +551,7 @@ stream.
                                       asked or that one is not the first
     'd' heads   up to 4,096 heads
     'a' blocks  blocks, each after its size (8): an answer
+    'b' block   a block's bytes       a block its maker sends unasked
     't' tx      a Tx's bytes
     'w' wallet  op 1 | bytes          a wallet's question: 'e' ADDR (the
                                       entry's kind, coin, key or main),
@@ -631,7 +634,11 @@ comes, the two heads are a walk worth more than the best, and both blocks
 are asked for.
 
 Each second, and at once when it changes, a node says its best block's
-hash ('p'); a block itself goes only in an answer. A node asks a peer
+hash ('p'); a block itself goes only in an answer, but that the node that
+makes a block sends it at once, whole ('b'), to each peer whose last tip
+is its parent, before its tip. A relay never sends a block unasked: a
+block relayed through a node that did not make it still takes three legs
+a hop (tip, ask, answer). A node asks a peer
 that names a tip it lacks, or sends a block that joins nothing it knows or
 holds: with a walk that is wanted, blocks from the last block taken of it;
 with a walk not worth enough, after a full answer of heads that were all
@@ -653,7 +660,10 @@ only when its sender, or a node that holds it, tells it again [M]. A Tx
 that comes builds no block: a miner builds at the second's tick or at a
 new best block, and no other runs a body that no block holds [M].
 
-**Storage.** Blocks go to one file (`DIR/blocks`), each after its length;
+**Storage.** A node runs the network that `--net START:LEVEL` names (no
+default: the main network's start is not set), and keeps its files in
+`DIR/START.LEVEL/` (here DIR), so no directory holds two networks' files.
+Blocks go to one file (`DIR/blocks`), each after its length;
 each signature is opened when its block is applied [M]. The file holds, in order,
 only blocks that the node took: a start, with no clock, cuts it, saying
 so, at the first that is none, and rebuilds the state and the tree (three
@@ -898,18 +908,28 @@ What the client does not do yet, and what is not decided.
     makes a stay there 48 x 64 / k s on average.
 24. **Telling and fetching.** Why: a node's bandwidth, and a slow sync.
     A Tx goes to every speaking peer but its sender, and a new best's
-    tip; its block goes to each peer that asks, once. Of all a node
-    offers a peer (a Tx, an answer) nothing is added while a block's
-    bytes (16,384) wait to go to it, its kernel holds at most 64 KiB to
-    send, and a peer asks again only once its answer came: so no block
-    goes to a peer twice; ahead of a new block's tip and of its answer
-    wait at most a block's bytes and one answer of the node, the kernel's
-    64 KiB and what the path itself holds, so a peer at the tip has the
-    block once those bytes and a round trip have crossed its link, a peer
+    tip; its block goes to each peer that asks, once, and from its maker
+    at once to each peer whose last tip is its parent (that peer asked
+    the maker nothing since it told that tip: it lacked nothing of its
+    line). Of all a node offers a peer (a Tx, an answer) nothing is added
+    while a block's bytes (16,384) wait to go to it, its kernel holds at
+    most 64 KiB to send, and a peer asks again only once its answer
+    came: so no block goes to a peer twice; ahead of a block its maker
+    sends wait at most one fill, ahead of a new block's answer at most
+    two (one ahead of its tip, one told while the peer's ask comes
+    back), of: a block's bytes and one message, the kernel's 64 KiB, and
+    what the path holds (its own queue and its flight). So a flood delays
+    a block to a peer by at most those bytes over its link: 349,386 on a
+    link that queues 64 KiB, 7.3 s at 48 KB/s, 0.35 s at 1 MB/s; a miner
+    on a link under about 350 KB/s can be held a block behind by a flood
+    [M: at 48 KB/s, the most ahead of a block 94,038 bytes under a burst
+    of 1,024 Txs, 168,745 of 2,048, 171,039 of 8,192; with the node's
+    bound on what waits removed, 3,080,371]. A peer
     behind catches up at its link's rate, a link under the chain's 4,096
     B/s cannot follow, and what waits to a peer that reads nothing is a
     block's bytes, one answer and its tips (45 bytes a second, and one
-    each new best): 4 MiB waiting closes it, after about 15 hours. A Tx the pool holds, given again, is
+    each new best), and each block the node makes on the tip it told:
+    4 MiB waiting closes it, after about 15 hours. A Tx the pool holds, given again, is
     told to nobody; each second a node tells again the one it told
     longest ago, once 30 s passed. Named costs: at worst 16,384 Tx bytes a peer a second,
     and a Tx's turn within 30 s + a second a Tx of the pool or that a

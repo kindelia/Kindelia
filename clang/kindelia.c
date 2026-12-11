@@ -78,12 +78,9 @@ static const char* USAGE =
 static const char OFF[] = "";
 static const char ON[]  = "1";
 
-// A test network's first difficulty: about one block a second for one
-// core. The real network's is 2^32, and its start a constant not yet set.
-#define TEST_LEVEL 21
-
-// The new cells that a Tx asks room for, without --size.
-#define ASK_CELLS 256
+// The new cells that a Tx asks room for, without --size: two accounts'
+// sets (a payment's payer and payee), as its least work is two walks.
+#define ASK_CELLS (2 * LEAST_ROOM)
 
 // A body's type line, and its last step: Done.
 static const char* BODY_HEAD =
@@ -158,55 +155,29 @@ static Args args_read(int argc, char** argv) {
 // Node
 // ----
 
-// Reads a network: 1 if the size bytes at text are "START:LEVEL" and then
-// `end`, byte for byte, as the two numbers print.
-static u32 network_read(const char* text, u64 size, const char* end,
-                        u64* start, u32* level) {
-  char  same[64];
-  char* colon;
-  *start = strtoull(text, &colon, 10);
-  *level = *colon == ':' ? (u32)strtoull(colon + 1, NULL, 10) : 0;
-  u64 length = snprintf(same, sizeof same, "%llu:%u%s", *start, *level, end);
-  return length == size && !memcmp(same, text, size);
-}
-
-// The network of a directory: its `net` file's; else --net's, or a new
-// test network that starts now, written to the file. A file or a --net
-// that is not a network, or a --net that is not the file's, ends the
-// process, and no message says a byte of either.
-static void node_network(void) {
-  const char* dir = opt_text("--dir");
+// The network that --net names, START:LEVEL as they print (the main
+// network's start is not set: a node runs the network it is told), and
+// the directory of its files, DIR/START.LEVEL: so no directory holds two
+// networks' files.
+static void node_network(char* dir, u64 room) {
   const char* net = opt_text("--net");
-  char  path[1024];
-  char  text[64] = "";
-  u64   start    = time_now();
-  u32   level    = TEST_LEVEL;
-  if (net && !network_read(net, strlen(net), "", &start, &level)) {
-    die("--net takes a network: START:LEVEL");
+  char        same[64] = "";
+  char*       colon    = "";
+  if (net) {
+    START = strtoull(net, &colon, 10);
+    LEVEL = *colon == ':' ? (u32)strtoull(colon + 1, NULL, 10) : 0;
+    snprintf(same, sizeof same, "%llu:%u", START, LEVEL);
   }
-  dir_path(path, dir, "net");
+  if (!net || strcmp(same, net)) {
+    die("--net takes the network: START:LEVEL");
+  }
+  // with room left for its longest file's name, "/blocks"
+  if (snprintf(dir, room, "%s/%llu.%u", opt_text("--dir"), START, LEVEL)
+      > (int)room - 8) {
+    die("--dir is too long");
+  }
+  mkdir(opt_text("--dir"), 0755);
   mkdir(dir, 0755);
-  FILE* f = fopen(path, "r");
-  if (f) {
-    u64 size = fread(text, 1, sizeof text - 1, f);
-    fclose(f);
-    if (!network_read(text, size, "\n", &START, &LEVEL)) {
-      die("the directory's net file is not a network");
-    }
-    if (net && (START != start || LEVEL != level)) {
-      die("the directory is of the network %llu:%u", START, LEVEL);
-    }
-    return;
-  }
-  int fd = open(path, O_WRONLY | O_CREAT | O_EXCL, 0644);
-  START  = start;
-  LEVEL  = level;
-  f      = fd < 0 ? NULL : fdopen(fd, "w");
-  if (!f) {
-    die("cannot read or make the directory's net file");
-  }
-  fprintf(f, "%llu:%u\n", START, LEVEL);
-  fclose(f);
 }
 
 // Runs a node: forever. Every option is read before a file opens. The loop
@@ -214,6 +185,7 @@ static void node_network(void) {
 // wait, and tries nonces between turns.
 static int node_run(Args* a) {
   static Node n;
+  char        dir[1024];
   u32 http = port_read(opt_text("--http"));
   u32 port = port_read(opt_text("--port"));
   const char* mine = opt_text("--mine");
@@ -230,9 +202,9 @@ static int node_run(Args* a) {
     die("--mine takes an address: 64 hex digits");
   }
   n.mining = mine != NULL;
-  node_network();
+  node_network(dir, sizeof dir);
   vm_init();
-  chain_init(&n.chain, opt_text("--dir"));
+  chain_init(&n.chain, dir);
   net_init(&n.net, port);
   signal(SIGPIPE, SIG_IGN);
   printf("network %llu:%u, %llu blocks, TCP %u\n", START, LEVEL,

@@ -51,6 +51,7 @@ import ./word.bend as word
 import ./bytes.bend as bytes
 import ./hash.bend as hash
 import ./tx.bend as tx
+import ./profile.bend as profile
 
 # Types
 # -----
@@ -61,6 +62,7 @@ type Block is Data:
     time: word.U64,
     nonc: word.U64,
     mine: hash.Hash,
+    claim: hash.Hash,
     txns: List<&2, tx.Tx>
   }
 
@@ -216,10 +218,12 @@ def Txns.push(txns: List<&2, tx.Tx>, b: bytes.Bytes) -> bytes.Bytes:
 
 def Block.push(b: bytes.Bytes, block: Block) -> bytes.Bytes:
   match block:
-    case Block{prev, time, nonc, mine, +txns}:
+    case Block{prev, time, nonc, mine, +claim, +txns}:
       many = word.U64.from_nat(List.length(&2, tx.Tx, txns))
       rest = Txns.put(txns, bytes.BNil{})
-      rest = bytes.Bytes.put_u64(many, rest)
+      +rest = bytes.Bytes.put_u64(many, rest)
+      rest = word.Bool.if(bytes.Bytes, profile.POST_STATE_V1(),
+        u => hash.Bytes.put_hash(claim, rest), u => rest)
       rest = hash.Bytes.put_hash(mine, rest)
       rest = bytes.Bytes.put_u64(nonc, rest)
       rest = bytes.Bytes.put_u64(time, rest)
@@ -271,12 +275,12 @@ def Block.read.if(
   block: Block, txns: Maybe<&2, List<&2, tx.Tx>>, done: Bool
 ) -> Maybe<&2, Block>:
   match block txns done:
-    case Block{prev, time, nonc, mine, _} Some{+txns} True{}:
+    case Block{prev, time, nonc, mine, claim, _} Some{+txns} True{}:
       fits = Block.fits(txns, word.U64.zero(), word.U64.zero())
       Bool.pick(
         Maybe<&2, Block>,
         fits,
-        Some{Block{prev, time, nonc, mine, txns}},
+        Some{Block{prev, time, nonc, mine, claim, txns}},
         None{}
       )
     case _ _ _:
@@ -288,11 +292,13 @@ def Block.read.all() -> bytes.Read(Maybe<&2, Block>):
     time : word.U64 <- bytes.Reader.u64
     nonc : word.U64 <- bytes.Reader.u64
     mine : hash.Hash <- hash.Reader.hash()
+    claim : hash.Hash <- word.Bool.if(bytes.Read(hash.Hash), profile.POST_STATE_V1(),
+      u => hash.Reader.hash(), u => bytes.Read.pure(hash.Hash, hash.Hash.zero()))
     many : word.U64 <- bytes.Reader.u64
     many : Nat = word.U64.size(many)
     txns : Maybe<&2, List<&2, tx.Tx>> <- Reader.txs.most(many)
     done : Bool <- bytes.Reader.done
-    block : Block = Block{prev, time, nonc, mine, Nil{}}
+    block : Block = Block{prev, time, nonc, mine, claim, Nil{}}
     return Block.read.if(block, txns, done)
 
 def Block.read(data: bytes.Bytes) -> Maybe<&2, Block>:

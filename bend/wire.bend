@@ -12,14 +12,14 @@ def Count.offset() -> Nat:
 def Block.minimum() -> Nat:
   Nat.add(Count.offset(), 8n)
 
-# The transaction decoder is shared by the two formats.
-def Block.read(+data: bytes.Bytes) -> Maybe<&2, block.Block>:
-  normalized = word.Bool.if(
-    bytes.Bytes, profile.POST_STATE_V1(),
-    u => bytes.Bytes.push(bytes.Bytes.take(80n, data), bytes.Bytes.drop(112n, data)),
-    u => data
-  )
-  block.Block.read(normalized)
+# The transaction decoder is shared by live admission and disk replay.
+def Block.read(data: bytes.Bytes) -> Maybe<&2, block.Block>:
+  block.Block.read(data)
+
+def Block.post(b: block.Block) -> hash.Hash:
+  match b:
+    case block.Block{prev, time, nonc, mine, claim, txns}:
+      claim
 
 def Block.claim(data: bytes.Bytes) -> hash.Hash:
   r = {bytes.Left{bytes.Bytes.drop(80n, data)} : bytes.Reader}

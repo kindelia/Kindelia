@@ -1,4 +1,5 @@
 import Base
+import ../../bend/kindelia.bend as kindelia
 import ../../bend/wire.bend as wire
 import ../../bend/bytes.bend as bytes
 import ../../bend/chain.bend as chain
@@ -18,11 +19,10 @@ def Client.entry(e: Maybe<&2, state.Entry>) -> IO(Unit):
       bytes.die(Unit, "expected an account")
 
 def Client.end(+c: chain.Chain, addr: hash.Hash) -> IO(Unit):
-  first = chain.Chain.link(c, chain.Chain.line(c, 0))
-  genesis = chain.Chain.bytes(c, chain.Link.lies(first))
   best = chain.Chain.link(c, chain.Chain.tip(c))
   e = state.State.get(chain.Chain.state(c), addr)
   do IO<Unit>:
+    genesis : bytes.Bytes <- chain.Chain.bytes("raw-blocks", c, chain.Chain.line(c, 0))
     IO.print(hash.Hash.text(hash.Hash.of(genesis)))
     IO.print(hash.Hash.text(chain.Link.hash(best)))
     Client.entry(e)
@@ -30,8 +30,13 @@ def Client.end(+c: chain.Chain, addr: hash.Hash) -> IO(Unit):
 def Client.next(r: chain.Chain & chain.Took,
                 rest: chain.Chain -> IO(Unit)) -> IO(Unit):
   match r:
-    case (c, chain.Took{}):
-      rest(c)
+    case (+c, chain.Took{}):
+      net = {tx.Net{word.U64{1000, 0}, word.U64.zero()} : tx.Net}
+      do IO<Unit>:
+        settled : chain.Chain <- word.Bool.if(IO(chain.Chain), chain.Chain.stands(c),
+          u => IO.pure(chain.Chain, c),
+          u => kindelia.Node.run.lead(1n+U32.to_nat(chain.Chain.size(c)), "raw-blocks", net, c))
+        rest(settled)
     case _:
       bytes.die(Unit, "did not take the fixture block")
 
