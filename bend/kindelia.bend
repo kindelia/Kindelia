@@ -1163,7 +1163,7 @@ def Node.run.start(
     level,
     ", ",
     word.U64.show(node.Node.height(n)),
-    " blocks, UDP ",
+    " blocks, TCP ",
     word.U64.show(Opt.numb(opts, "--port")),
     ", explorer http://127.0.0.1:",
     word.U64.show(Opt.numb(opts, "--http")),

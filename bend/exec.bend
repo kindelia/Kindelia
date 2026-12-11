@@ -104,7 +104,7 @@ def WORK_INST() -> Nat:
   8192n
 
 def WORK_SEND() -> Nat:
-  7936n
+  16n
 
 # Each node of the map that a walk of the node meets, beside its cell's read:
 # taking its bit's 8 signs (the C's NODE_WORK, SPEC 6).
@@ -114,13 +114,13 @@ def WORK_NODE() -> Nat:
 # A Tx's least work and room, in cells (SPEC 7, valid): its account's walk and
 # its set, whatever the map is.
 def LEAST_WORK() -> Nat:
-  8388608n
+  4194304n
 
 def LEAST_ROOM() -> Nat:
   64n
 
 def WORK_HASH() -> Nat:
-  325n
+  16n
 
 # The cells that a hand makes for a main's argument.
 def CALL_CELLS() -> Nat:

@@ -436,11 +436,6 @@ def Pend.mark(w: Pend, late: U32) -> Pend:
     case Pend{t, key, used, _, told}:
       Pend{t, key, used, late, told}
 
-def Pend.told(w: Pend) -> word.U64:
-  match w:
-    case Pend{t, key, used, late, told}:
-      told
-
 def Pend.tell(w: Pend, time: word.U64) -> Pend:
   match w:
     case Pend{t, key, used, late, _}:
@@ -1161,42 +1156,35 @@ def Pool.takes(+n: Node, +w: Pend, size: Nat) -> Maybe<&2, String>:
   from = state.State.get(root, Tx.from(Pend.tx(w)))
   Pool.takes.from(Node.get.pool(n), w, size, from)
 
-def Pool.same(pool: List<&2, Pend>, +name: hash.Hash, +at: Nat) ->
-  Maybe<&2, Nat>:
+def Pool.has(pool: List<&2, Pend>, +name: hash.Hash) -> Bool:
   match pool:
     case Nil{}:
-      None{}
+      False{}
     case w <> pool:
-      word.Bool.if(
-        Maybe<&2, Nat>,
-        hash.Hash.same(tx.Tx.hash(Pend.tx(w)), name),
-        u => Some{at},
-        u => Pool.same(pool, name, 1n+at)
-      )
+      hash.Hash.same(tx.Tx.hash(Pend.tx(w)), name) || Pool.has(pool, name)
 
-def Pend.read.not() -> Result<&2, &2, String, Pend> & Maybe<&2, Nat>:
-  (Fail{"not a transaction"}, None{})
+def Pend.read.not() -> Result<&2, &2, String, Pend>:
+  Fail{"not a transaction"}
 
-def Pend.read.end(+t: tx.Tx, digest: hash.Hash, same: Maybe<&2, Nat>) ->
-  Result<&2, &2, String, Pend> & Maybe<&2, Nat>:
+def Pend.read.end(+t: tx.Tx, digest: hash.Hash, same: Bool) ->
+  Result<&2, &2, String, Pend>:
   match same:
-    case Some{place}:
-      (Fail{"already in the pool"}, Some{place})
-    case None{}:
+    case True{}:
+      Fail{"already in the pool"}
+    case False{}:
       key = sign.Sign.open(tx.Tx.sig(t), digest)
-      (Done{Pend{t, key, 0, 0, word.U64.zero()}}, None{})
+      Done{Pend{t, key, 0, 0, word.U64.zero()}}
 
 def Pend.read.new(+n: Node, +t: tx.Tx, digest: hash.Hash, sums: Bool) ->
-  Result<&2, &2, String, Pend> & Maybe<&2, Nat>:
+  Result<&2, &2, String, Pend>:
   match sums:
     case False{}:
       Pend.read.not()
     case True{}:
-      same = Pool.same(Node.get.pool(n), tx.Tx.hash(t), 0n)
-      Pend.read.end(t, digest, same)
+      Pend.read.end(t, digest, Pool.has(Node.get.pool(n), tx.Tx.hash(t)))
 
 def Pend.read.sum(+n: Node, +t: tx.Tx, cheap: Bool) ->
-  Result<&2, &2, String, Pend> & Maybe<&2, Nat>:
+  Result<&2, &2, String, Pend>:
   match cheap:
     case False{}:
       Pend.read.not()
@@ -1206,7 +1194,7 @@ def Pend.read.sum(+n: Node, +t: tx.Tx, cheap: Bool) ->
       Pend.read.new(n, t, digest, sums)
 
 def Pend.read.tx(n: Node, small: Bool, r: Maybe<&2, tx.Tx> & bytes.Reader) ->
-  Result<&2, &2, String, Pend> & Maybe<&2, Nat>:
+  Result<&2, &2, String, Pend>:
   match r:
     case (None{}, r):
       Pend.read.not()
@@ -1220,7 +1208,7 @@ def Pend.read.tx(n: Node, small: Bool, r: Maybe<&2, tx.Tx> & bytes.Reader) ->
 
 # The cheap checks come first: the signature's is the last.
 def Pend.read(n: Node, +data: bytes.Bytes) ->
-  Result<&2, &2, String, Pend> & Maybe<&2, Nat>:
+  Result<&2, &2, String, Pend>:
   size = word.U64.from_nat(bytes.Bytes.size(data))
   small = word.U64.is_le(size, block.BLOCK_SIZE())
   Pend.read.tx(n, small, tx.Tx.read()(bytes.Left{data}))
@@ -1725,49 +1713,6 @@ def Node.tx.put(
   n = Node.set.draft(n, Draft.old(Node.get.draft(n)))
   Node.tx.tell(Node.set.pool(n, pool), data, from)
 
-def Pool.told(pool: List<&2, Pend>, place: Nat) -> word.U64:
-  match pool place:
-    case Nil{} place:
-      word.U64.zero()
-    case w <> pool 0n:
-      Pend.told(w)
-    case w <> pool 1n+place:
-      Pool.told(pool, place)
-
-def Pool.tell(pool: List<&2, Pend>, place: Nat, time: word.U64) ->
-  List<&2, Pend>:
-  match pool place:
-    case Nil{} place:
-      Nil{}
-    case w <> pool 0n:
-      Pend.tell(w, time) <> pool
-    case w <> pool 1n+place:
-      w <> Pool.tell(pool, place, time)
-
-# A Tx that a wallet gives again, in a second when it was not told, is told
-# again as the first time.
-def Node.tx.same(
-  +n: Node,
-  data: bytes.Bytes,
-  from: Maybe<&2, net.Addr>,
-  same: Maybe<&2, Nat>
-) -> Node & Bool:
-  match from same:
-    case None{} Some{+place}:
-      +pool = Node.get.pool(n)
-      +time = Node.clock(n)
-      word.Bool.if(
-        Node & Bool,
-        word.U64.is_eq(Pool.told(pool, place), time),
-        u => (n, False{}),
-        u =>
-          Node.tx.tell(
-            Node.set.pool(n, Pool.tell(pool, place, time)), data, None{}
-          )
-      )
-    case _ _:
-      (n, False{})
-
 def Node.tx.full(
   +n: Node,
   data: bytes.Bytes,
@@ -1808,18 +1753,18 @@ def Node.tx.read(
   +n: Node,
   data: bytes.Bytes,
   from: Maybe<&2, net.Addr>,
-  w: Result<&2, &2, String, Pend> & Maybe<&2, Nat>
+  w: Result<&2, &2, String, Pend>
 ) -> Node & Bool:
   match w:
-    case (Fail{why}, same):
-      Node.tx.same(Node.set.why(n, why), data, from, same)
-    case (Done{+w}, same):
+    case Fail{why}:
+      (Node.set.why(n, why), False{})
+    case Done{+w}:
       size = List.length(&2, Pend, Node.get.pool(n))
       Node.tx.takes(n, data, from, w, Pool.takes(n, w, size))
 
-# True if it joined the pool, or waits in it and a wallet gave it again in a
-# second when it was not told: then it is told to the peers. The node's `why`
-# says why not.
+# True if it joined the pool: then it is told to the peers. Else the node's
+# `why` says why, and it is told to nobody: one that the pool holds, given
+# again, too.
 def Node.tx(+n: Node, +data: bytes.Bytes, from: Maybe<&2, net.Addr>) ->
   Node & Bool:
   Node.tx.read(n, data, from, Pend.read(n, data))

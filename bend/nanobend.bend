@@ -340,10 +340,10 @@ def Sym.to() -> String:
 # What a Tx pays, of its work, for a file that it reaches for the first
 # time: REACH_WORK, and REACH_BYTE a byte of the file's text.
 def REACH_WORK() -> Nat:
-  4096n
+  1024n
 
 def REACH_BYTE() -> Nat:
-  190n
+  32n
 
 # How many bytes a file has at most, less one.
 def File.most() -> U32:
@@ -376,10 +376,10 @@ def Oper.words() -> List<&2, String>:
 # KEPT_WORK(). A page is KEEP_PAGE() cells; the C forgets the pages read when
 # it holds SEEN_MOST() of them.
 def KEPT_WORK() -> Nat:
-  260n
+  3n
 
 def FIRST_WORK() -> Nat:
-  262144n
+  131072n
 
 def KEEP_PAGE() -> Nat:
   256n
@@ -816,15 +816,6 @@ def Fun.size(f: Fun) -> Nat:
   match f:
     case Fun{name, arg, ret, tree, Form{head, size}, book, entry}:
       size
-
-def Oper.is_div(o: Oper) -> Bool:
-  match o:
-    case ODiv{}:
-      True{}
-    case OMod{}:
-      True{}
-    case _:
-      False{}
 
 # The most signs of a row (the C's term_into).
 def ROW_MOST() -> Nat:
@@ -2494,7 +2485,7 @@ def File.check(k: Nat, +x: U32) -> P(Unit):
 # owes each count of its path (a Step's o), and a call and a body's end pay
 # it. What a run pays at once: the read of a run's cell by the rung of
 # the peak (Rung.work), a cell built past the peak (W_PEAK), the cells that an
-# erasure lets go (1 each), the stack's weight past the run's deepest (1 a
+# erasure lets go (W_FREE each), the stack's weight past the run's deepest (1 a
 # unit), and a kept cell's read (Seen.read).
 #
 # Cells. A pair, a number under a sign and a box (a sign over a full word of
@@ -2518,14 +2509,17 @@ def W_STEP() -> Nat:
 def W_MAT() -> Nat:
   2n
 
-def W_CAL() -> Nat:
+def W_ERA() -> Nat:
+  7n
+
+def W_FREE() -> Nat:
   3n
 
-def W_ERA() -> Nat:
-  4n
+def W_MLH() -> Nat:
+  2n
 
 def W_DIV() -> Nat:
-  2n
+  3n
 
 def W_PEAK() -> Nat:
   2n
@@ -2538,12 +2532,24 @@ def DEEP_MOST() -> Nat:
 def CHAIN() -> Nat:
   20n
 
+# What an operation counts: W_DIV a / or a %, W_MLH a *^, else W_STEP.
+def Oper.work(o: Oper) -> Nat:
+  match o:
+    case ODiv{}:
+      W_DIV()
+    case OMod{}:
+      W_DIV()
+    case OMlh{}:
+      W_MLH()
+    case _:
+      W_STEP()
+
 # The work of a read of a run's cell, by the peak: up to 2^13 cells 0, to 2^16
-# 2, to 2^19 5, to 2^22 36, more 53 (the C's RUNGS).
+# 3, to 2^19 7, to 2^22 48, more 68 (the C's RUNGS).
 def Rung.work(+peak: Nat) -> Nat:
-  r4 = Bool.pick(Nat, Nat.is_lt(4194304n, peak), 53n, 36n)
-  r3 = Bool.pick(Nat, Nat.is_lt(524288n, peak), r4, 5n)
-  r2 = Bool.pick(Nat, Nat.is_lt(65536n, peak), r3, 2n)
+  r4 = Bool.pick(Nat, Nat.is_lt(4194304n, peak), 68n, 48n)
+  r3 = Bool.pick(Nat, Nat.is_lt(524288n, peak), r4, 7n)
+  r2 = Bool.pick(Nat, Nat.is_lt(65536n, peak), r3, 3n)
   Bool.pick(Nat, Nat.is_lt(8192n, peak), r2, 0n)
 
 # Tries
@@ -2865,10 +2871,11 @@ def Heat.use(dup: Bool, h: Heat, v: Val) -> Heat:
 
 def Heat.erase.end(+left: Nat, cells: Nat, peak: Nat, most: Nat, seen: Seen, g: Gone) -> Heat:
   match g:
-    case Gone{+n, held, many}:
-      Heat.cut(left, n, Heat{Nat.sub(left, n), cells, held, peak, many, most, seen})
+    case Gone{n, held, many}:
+      +cost = Nat.mul(n, W_FREE())
+      Heat.cut(left, cost, Heat{Nat.sub(left, cost), cells, held, peak, many, most, seen})
 
-# The values vs are erased (Vals.erase, its gas the run's): W_STEP each cell
+# The values vs are erased (Vals.erase, its gas the run's): W_FREE each cell
 # that they let go.
 def Heat.erase(+gas: Nat, h: Heat, vs: List<&2, Val>) -> Heat:
   match h:
@@ -2902,15 +2909,15 @@ def Term.run.halt(name: String, x: Bool) -> String:
   side = Bool.pick(String, x, "+", "-")
   String.append(name, String.append(" has no arm for ", side))
 
-# A call, its argument given, which pays what its path owes, o: and W_MAT if
-# it is its body's last, which runs in its caller's place; else W_CAL, and
+# A call, its argument given, which pays what its path owes, o, and W_MAT, its
+# return with it; if it is its body's last it runs in its caller's place, else
 # the weight of the calls that wait rises to d.
 def Heat.call(last: Bool, h: Heat, +o: Nat, +d: Nat) -> Heat:
   match last:
     case True{}:
       Heat.pay(h, Nat.add(o, W_MAT()))
     case False{}:
-      Heat.deep(Heat.pay(h, Nat.add(o, W_CAL())), d)
+      Heat.deep(Heat.pay(h, Nat.add(o, W_MAT())), d)
 
 # Frame
 # -----
@@ -3080,7 +3087,7 @@ def Frame.var(+x: U32, +b: Bool, f: Frame, o: Nat, h: Heat) -> Step:
       Frame.var.end(b, Slots.take(TRIE_BITS(), vars, k, Trie.odd(k), b), info, size, todo, o, h)
 
 # A body's start erases the values of its variables listed at load (Bod): of
-# each that may have a cell, W_ERA (owed), and W_STEP each cell that it lets
+# each that may have a cell, W_ERA (owed), and W_FREE each cell that it lets
 # go (Heat.erase).
 def Body.drop.end(t: Took, info: Info, size: U32, todo: Val, +vs: List<&2, Val>, +o: Nat) -> Dropped:
   match t:
@@ -3233,7 +3240,7 @@ def Term.run(+gas: Nat, s: Step, ks: List<&2, Wait>) -> Ran<Val>:
     case 1n+g Give{v, f, o, h} Nil{}:
       Has{v, h}
     case 1n+g Give{v, f, o, h} Con{WOpr{+x, b, d}, ks}:
-      +cost = Bool.pick(Nat, Oper.is_div(x), W_DIV(), W_STEP())
+      +cost = Oper.work(x)
       Term.run(g, Eval.step(b, 0n, f, d, Nat.add(o, cost), h), Con{WOpr2{x, v}, ks})
     case 1n+g Give{v, f, o, h} Con{WOpr2{x, a}, ks}:
       Term.run(g, Give{Oper.apply(x, Val.numb(a), Val.numb(v)), f, o, h}, ks)
