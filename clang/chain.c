@@ -42,10 +42,10 @@
 // the first record that the chain does not take again (a node that died
 // while it wrote left one cut short), so that the next one is written
 // where it can be read. It asks no clock: a block of the file passed it
-// when written. The tree lies in three tables (its links, their index by
-// hash, and the state's line by height): files with no name, mapped, that
-// grow as blocks are taken and that each start makes anew, so the tree is
-// no memory of the process's.
+// when written. The tree lies in two tables (its links, which hold their
+// index by hash, and the state's line by height): files with no name,
+// mapped, that grow as blocks are taken and that each start makes anew, so
+// the tree is no memory of the process's.
 
 #include <fcntl.h>
 #include <sys/file.h>
@@ -144,10 +144,10 @@ enum { TOOK, HAVE, LONE, WAIT, SOON, VOID };
 // Chain
 // -----
 
-// The path of the file NAME ("net", "table", "blocks") of the node's
-// directory DIR, the one way to make one. A DIR that leaves no room for
-// the longest is refused at its first path, before a byte is written, and
-// no message says its bytes.
+// The path of the file NAME ("table", "blocks") of the node's directory
+// DIR. A DIR that leaves no room for the longest is refused at its first
+// path, before a byte is written (the state's files, Keep, are opened
+// after, with shorter names), and no message says its bytes.
 static char* dir_path(char path[1024], const char* dir, const char* name) {
   if (strlen(dir) + sizeof "/blocks" > 1024) {
     die("--dir is too long");
