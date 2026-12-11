@@ -834,8 +834,11 @@ What the client does not do yet, and what is not decided.
     fills one keeps honest Txs or peers out.
 11. **The wallet's file** only grows. Why: disk, twice a Tx's bytes a
     line, 2.3 KB a payment.
-12. **No proofs.** Why: a rule wrong at the start is wrong for ever. The
-    laws in Bend, and `bend/`, are being written.
+12. **The C client is not proved.** Why: a rule wrong at the start is
+    wrong for ever. `bend/LAWS.bend` states ten laws of the Bend client
+    and `bend/PROOF.bend` proves them (`bend PROOF.bend --verdict`: ALL
+    PROOFS CHECK, Bend 2.0.40, macOS and Linux); the C client is tested
+    against it, not proved.
 13. **Parallel sync** is not built. Why: a new node replays the chain on
     one core. A body may send to computed addresses, so a run's targets
     are not known before it.
