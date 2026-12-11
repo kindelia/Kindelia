@@ -4,6 +4,9 @@
 #undef main
 #include <assert.h>
 
+// The Bend replay includes this allowance in its cumulative link work.
+#define REPLAY_HOLD_WORK 2304
+
 static Chain chain;
 // Keep the replay's work column independent of the C node's retention counter.
 // One transaction per fixture block; chain_add leaves its final FUEL here.
@@ -30,7 +33,7 @@ static void block_at(u32 height) {
   Bytes raw = {0};
   Hash parent = height ? chain.links[chain.best].hash : (Hash){{0}};
   bytes_push_hash(&raw, parent);
-  bytes_push_u64(&raw, START + height);
+  bytes_push_u64(&raw, START + BLOCK_TIME * height);
   bytes_push_u64(&raw, 0);
   bytes_push_hash(&raw, height == 0 ? payer : height == 9 ? b : miner);
   bytes_push_u64(&raw, height != 0);
@@ -45,7 +48,12 @@ static void block_at(u32 height) {
     if (buffer[0]=='!') {
       body = strndup(buffer+1,n-1);
     } else {
-      body = wallet_body(&action);
+      Bytes source = {0};
+      bytes_print(&source,"%s",BODY_HEAD);
+      bytes_push(&source,action.data,action.size);
+      bytes_print(&source,"%s",BODY_TAIL);
+      bytes_push(&source,"",1);
+      body = (char*)source.data;
     }
     bytes_free(&action);
     t = (Tx){.from=payer,.next=sign_key(secret(height)),.fees=9,
@@ -58,6 +66,19 @@ static void block_at(u32 height) {
   }
   char path[32]; snprintf(path,sizeof(path),"%u.raw",height);
   FILE *f=fopen(path,"wb"); assert(f && fwrite(raw.data,1,raw.size,f)==raw.size); fclose(f);
+  // The C block store does not retain per-transaction diagnostics. Observe
+  // the same signed transaction on the parent, then restore the Book and
+  // arena before admitting the block through the unmodified chain path.
+  char why[160] = "";
+  u64 work = 0;
+  if (height) {
+    Val root = chain.root;
+    Mark mark = book_mark();
+    Hash key;
+    assert(tx_open(&t, &key) && tx_apply(&root, &t, key, height, why));
+    work = t.work - FUEL;
+    vm_undo(mark);
+  }
   struct timespec start, end;
   clock_gettime(CLOCK_MONOTONIC, &start);
   assert(chain_add(&chain,raw.data,raw.size,1)==TOOK);
@@ -67,10 +88,9 @@ static void block_at(u32 height) {
     fprintf(stderr,"%.3f\n",ms);
   }
   assert(chain.best==height && !chain.links[height].bad);
-  const char *why=height ? chain.near[height%KEEP].why[0] : "";
   if (height) assert(hash_same(state_get(chain.root,payer).key,t.next));
-  trace_work += (height ? t.work - FUEL : 0)
-                + (height ? 2 : 1) * 520 * KEEP_WORK;
+  trace_work += work
+                + (height ? 2 : 1) * 520 * REPLAY_HOLD_WORK;
   printf("%u %llu",height,trace_work);
   entry(payer); entry(a); entry(b); entry(child); entry(sink);
   printf(" %s %s\n",hash_text(state_get(chain.root,payer).key),*why ? why : "ok");

@@ -135,6 +135,17 @@ static Hash reader_hash(Reader* r) {
   return h;
 }
 
+// 32 bytes of the system's randomness.
+static Hash hash_random(void) {
+  Hash  h;
+  FILE* f = fopen("/dev/urandom", "rb");
+  if (!f || fread(h.byte, 1, 32, f) != 32) {
+    die("cannot read /dev/urandom");
+  }
+  fclose(f);
+  return h;
+}
+
 // A hash as 64 hex digits, in one of a few buffers that take turns: good
 // for the arguments of one printf.
 static const char* hash_text(Hash h) {

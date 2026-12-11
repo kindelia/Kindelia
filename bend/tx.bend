@@ -180,6 +180,37 @@ def Tx.sign.if(
     case _ False{}:
       rest(Unit{})
 
+# The key of the secret that signed tx (the C's tx_open): None if its digest's
+# bytes do not sum to SIGN_SUM, as no signed digest does. The one way a Tx's
+# key is known: no key is kept beside a Tx, and none stands for a key not found.
+def Tx.sig(t: Tx) -> sign.Sign:
+  match t:
+    case Tx{from, next, fees, work, size, salt, body, s, name}:
+      s
+
+def Tx.open.if(tx: Tx, +digest: hash.Hash, fits: Bool) -> Maybe<&2, hash.Hash>:
+  match tx fits:
+    case Tx{from, next, fees, work, size, salt, body, s, name} True{}:
+      Some{sign.Sign.open(s, digest)}
+    case _ False{}:
+      None{}
+
+def Tx.open(net: Net, +tx: Tx) -> Maybe<&2, hash.Hash>:
+  +digest = Tx.digest(net, tx)
+  fits = Nat.is_eq(sign.Hash.sum(digest), sign.SIGN_SUM())
+  Tx.open.if(tx, digest, fits)
+
+def Tx.signed.by(k: Maybe<&2, hash.Hash>, key: hash.Hash) -> Bool:
+  match k:
+    case Some{k}:
+      hash.Hash.same(k, key)
+    case None{}:
+      False{}
+
+# Whether tx's signature opens to `key`.
+def Tx.signed(net: Net, +tx: Tx, key: hash.Hash) -> Bool:
+  Tx.signed.by(Tx.open(net, tx), key)
+
 # Finds the salt (about 1,000 tries); None if `tries` were not enough.
 def Tx.sign(tries: Nat, +net: Net, +tx: Tx, +secret: hash.Hash) ->
   Maybe<&2, Tx>:
@@ -197,23 +228,3 @@ def Tx.sign(tries: Nat, +net: Net, +tx: Tx, +secret: hash.Hash) ->
         fits
       )
 
-def Tx.signed.if(
-  tx: Tx, kept: hash.Hash, +key: hash.Hash, +digest: hash.Hash, fits: Bool
-) -> Bool:
-  match tx fits:
-    case Tx{from, next, fees, work, size, salt, body, s, name} True{}:
-      word.Bool.if(
-        Bool,
-        hash.Hash.same(kept, key),
-        u => True{},
-        u => hash.Hash.same(sign.Sign.open(s, digest), key)
-      )
-    case _ False{}:
-      False{}
-
-# `kept` is what the giver remembers that the signature opened to: if it is
-# `key`, nothing is opened.
-def Tx.signed(net: Net, +tx: Tx, kept: hash.Hash, key: hash.Hash) -> Bool:
-  +digest = Tx.digest(net, tx)
-  fits = Nat.is_eq(sign.Hash.sum(digest), sign.SIGN_SUM())
-  Tx.signed.if(tx, kept, key, digest, fits)

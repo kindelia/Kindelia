@@ -1,130 +1,61 @@
 // Node
 // ====
 //
-// A node: the chain, the transactions that wait for a block (the pool),
-// the block being built from them, the miners that try to place it, and
-// the peers it tells and hears. Nothing here is the chain's rule. Which
-// blocks are taken, what a peer's walk proves, what is asked (node_ask)
-// and answered (node_serve), and which Txs the pool holds: SPEC.md,
-// section 10 (Sync, Pool).
+// A node: the chain, the Txs that wait for a block (the pool), the block
+// that it mines, and the peers that it tells and hears. Nothing here is
+// the chain's rule: SPEC.md, section 10, says what is asked and answered,
+// which blocks are taken and which Txs the pool holds.
 //
-// The pool holds only Txs that can land. A key signs once, so the Txs of
-// one account are a chain, each signed by the key that the one before it
-// names; a Tx joins if its key is its account's after the pool's Txs of
-// that account, and if the account can pay their fees and its own. Its
-// signature is opened once, as it is read, and the pool keeps the key
-// (Tx). When the best block changes, each Tx is asked the same again, in
-// the order they came: one that landed, or whose chain broke, can never
-// land, and leaves. The block being built takes units: an account's Txs
-// in no block, up to one of them, bid as one, their fees against the
-// share of a block that their sums ask (the larger of their work's and of
-// their size's). The unit that pays most goes in whole or not at all,
-// while one fits: so a Tx that pays well lands its account's Txs before
-// it. A unit of several, one of which cannot pay, leaves the state as it
-// was; its share is lost to this block's units of several, one block's at
-// most, and that Tx bids alone from then on. A full pool takes a Tx only
-// if it pays more than one that is the last of its chain, which leaves.
-// When blocks leave the best line, their Txs go back to the pool, first in
-// it. A Tx that comes builds no block: the block being built is built by
-// the second's tick, or by a new best block, and only by a node that
-// mines: no other runs a body that no block holds.
-//
-// A node hears its peers alone, but for a hello and a question that says
-// its token (see Net), and spends on a block only what work pays for (see
-// Chain). What a peer says waits at that peer, its Txs apart, and is done
-// in turns: so no peer keeps a node from what the others say, and no Tx
-// from a block.
-//
-// The heads that a peer shows are that peer's walk: each is
-// checked against the one before it, from a block of the tree on, and only
-// its hash is kept, 2^16 of them at most (a longer line is proved through
-// marks, a walk at a time: peer_head). What a peer sends is of its line: a
-// head or a block that the tree has and the walk does not hold starts the
-// walk anew after it. While a walk is worth more than the best block, its
-// blocks are wanted: one that comes with the walk's next hash is taken,
-// whatever it is worth alone. So what is taken of a line is what its heads
-// proved, and nothing else. A block that is not taken (it lost a race, its
-// parent is not known, its time has not come) is held, 64 at the most, and
-// unless its time has not come its head is given to its sender's walk:
-// when the next block of that line comes, the two are a walk worth more
-// than the best, and both are taken.
-//
-// A node asks a peer that names a best block it does not know, or sends a
-// block that joins nothing it knows or holds: for blocks, or for the heads
-// of a walk not yet worth enough (node_ask), and is answered after the
-// last block that the two lines share (node_serve), by one message; a
-// peer is asked one question at a time (see Net). What a peer's place may
-// be sent this way is bounded: 16 times BLOCK_SIZE bytes a second, 64
-// times at once; and so is, as one, each 64th of the IPs with no place.
+// A node spends on a block only what work pays for (see Chain): a block
+// comes in if it is the best, or the next of a peer's walk (peer_head)
+// that is worth more than the best. What peers say is done in turns: one
+// message of each, and one Tx of one, its Txs kept apart (TXS_MOST bytes
+// a peer; more are not heard): so no peer keeps a node from what the
+// others say, and no flood of Txs keeps it from a block. A peer's message
+// is done only when what was sent to it went out, but for a message's
+// worth: so a peer is answered as fast as it reads, and no faster. Only a
+// node that mines runs a body that no block holds.
 
 // Types
 // -----
 
 // A Tx of the pool, over its own bytes, the key that its signature opened
-// to, and its place in the block being built, from 1 (0: it is not in
-// it). `late`: 2, it could not pay alone, until any Tx lands; 1, it could
-// not pay in a unit, and bids alone from then on. `told` is the clock's
-// second when it was last told to the peers. The rest is node_pack's own,
-// written anew each time before it is read: `prev`, its account's Tx
-// before it in the pool; `fees`, `work` and `room`, the sums of its unit:
-// its account's Txs in no block, up to it.
-typedef struct Wait Wait;
-struct Wait {
-  u8*   data;
-  u64   size;
-  Tx    tx;
-  Hash  key;
-  u32   used;
-  u32   late;
-  u64   told;
-  Wait* prev;
-  u64   fees;
-  u64   work;
-  u64   room;
-};
-
-// A block that is not taken yet, and its hash: its parent is not known, it
-// is not the best nor wanted, or its time has not come.
+// to, whether it is in the block being built, and the clock's second when
+// it was last told to the peers.
 typedef struct {
   u8*  data;
   u64  size;
-  Hash hash;
-} Held;
-
-// What the miners work on: the block's core hash and difficulty, under a
-// number that changes with it (`turn`); and the nonce one found, with the
-// turn it was found for.
-typedef struct {
-  pthread_mutex_t lock;
-  Hash core;
-  Diff diff;
-  u64  turn;
-  u32  done;
-  u64  done_nonc;
-  u64  done_turn;
-} Job;
+  Tx   tx;
+  Hash key;
+  u32  used;
+  u64  told;
+} Wait;
 
 // The most Txs that wait.
 #ifndef POOL_SIZE
 #define POOL_SIZE 1024
 #endif
 
+// The node. Of one that mines, the block being built: its bytes, the hash
+// of all of it but the nonce, its difficulty, the next nonce to try, its
+// sums, and whether a Tx joined the pool since (`stale`).
 typedef struct {
   Chain chain;
   Net   net;
+  Addr  fixed[64];
+  u32   fixeds;
   Wait  pool[POOL_SIZE];
   u32   pool_size;
-  u32   least[2];
-  Held  held[64];
-  u32   held_next;
   Hash  mine;
   u32   mining;
   Bytes block;
+  Hash  core;
+  Diff  diff;
+  u64   nonc;
   u64   block_work;
   u64   block_size;
   u32   block_txns;
   u32   stale;
-  Job   job;
   int   http;
   char  why[160];
 } Node;
@@ -132,22 +63,11 @@ typedef struct {
 // Constants
 // ---------
 
-// The bytes of blocks that a peer may be sent a second, on its asking, and
-// the most that it may be sent at once.
-#define SERVE_RATE (16 * BLOCK_SIZE)
-#define SERVE_MOST (64 * BLOCK_SIZE)
-
-// A peer is not asked twice within this long (ms), unless its answer came
-// and brought a head or a block: one that is lost, or brought nothing, is
-// not asked again before the peer next says its best block.
-#define ASK_WAIT 1000
-
-// While fewer of its peers than this speak, a node asks one of them each
-// second for a name, and says hello to the address named.
-#define SEEK 8
-
 // The heads that a peer is sent at once.
-#define SERVE_HEADS 256
+#define SERVE_HEADS 4096
+
+// The bytes of a peer's Txs that may wait to be done.
+#define TXS_MOST (64 * BLOCK_SIZE)
 
 // The most heads of a walk, and the most marks of a line.
 #ifndef WALK_MOST
@@ -157,8 +77,8 @@ typedef struct {
 // Peer
 // ----
 
-// Starts a peer's walk anew, after the block of the tree at `base`. The
-// marks of a line that is not proved are forgotten: this is another line.
+// Starts a peer's walk anew, after the block of the tree at `base`; the
+// marks of a line not proved are forgotten.
 static void peer_start(Chain* c, Peer* p, u32 base) {
   Link* l = base == NOWHERE ? NULL : &c->links[base];
   p->size = 0;
@@ -171,21 +91,14 @@ static void peer_start(Chain* c, Peer* p, u32 base) {
   p->full = p->goal ? p->full : 0;
 }
 
-// Takes a head into a peer's walk: TOOK if it is the walk's next, or its
-// first, come again (the blocks of a walk come after its heads). The
-// head of a block of the tree that the walk does not hold starts the walk
-// anew after that block (HAVE): the peer's line is another now. So does
-// any other head whose parent is in the tree, and is not the walk's
-// last. A head whose parent is neither is left (LONE), and so is
-// one that is no head there (VOID) and one ahead of the clock (SOON): the
-// walk stands as it was.
-//
-// A line may be longer than a walk. A full walk of a line not yet proved
-// keeps its last hash as a mark, and goes on from it. Proved, the line's
-// last head is its last mark, its worth its goal, and the walk starts anew
-// from the line's first block: each walk of it now ends at the next mark
-// (a head past it is left: WAIT), and one that is full before that is of
-// another line: the proof is void.
+// Takes a head into a peer's walk (SPEC 10, Sync): TOOK if it is the walk's
+// next (a head whose parent the tree has starts the walk anew after it, so
+// heads sent again from where the lines part rebuild the walk); HAVE if the
+// tree has it (a walk that does not hold it starts anew after it: the
+// peer's line is another); LONE if its parent is neither in the tree nor
+// the walk's last, VOID if it is no head there, SOON if it leads the clock:
+// the walk stands. Of a line with marks, a head past the next mark is left
+// (WAIT), and a walk full before it is of another line: the proof is void.
 static u32 peer_head(Chain* c, Peer* p, const u8* head) {
   Hash hash  = head_hash(head);
   u32  place = chain_find(c, hash);
@@ -198,9 +111,6 @@ static u32 peer_head(Chain* c, Peer* p, const u8* head) {
       peer_start(c, p, place);
     }
     return HAVE;
-  }
-  if (p->size && hash_same(hash, p->line[0])) {
-    return TOOK;
   }
   if (!p->size || !hash_same(prev, p->line[p->size - 1])) {
     place = chain_find(c, prev);
@@ -263,6 +173,25 @@ static u32 peer_wants(Chain* c, Peer* p) {
   return p->goal && ends && p->took < p->size;
 }
 
+// The next message of a peer, its Txs put aside: 1 if one is whole.
+static u32 peer_next(Peer* p, u8* kind, Reader* r) {
+  u32 bad = 0;
+  while (conn_message(&p->conn, kind, r, &bad)) {
+    if (*kind != 't') {
+      return 1;
+    }
+    if (p->txs.size + 8 + r->size <= TXS_MOST) {
+      bytes_push_u64(&p->txs, r->size);
+      bytes_push(&p->txs, r->data, r->size);
+    }
+    conn_take(&p->conn, 5 + r->size);
+  }
+  if (bad) {
+    conn_shut(&p->conn);
+  }
+  return 0;
+}
+
 // Node
 // ----
 
@@ -271,49 +200,27 @@ static u64 node_height(Node* n) {
   return c->best == NOWHERE ? 0 : c->links[c->best].height + 1;
 }
 
-// Builds the next block from the pool's used Txs, in the order they were
-// applied, at the clock's time, and hands it to the miners: unless a Tx
-// joined the pool since those were applied, when the miners keep the last
-// block built until the tick builds the next.
+// Gives the block being built the clock's time, its count of Txs, and
+// its hash but the nonce and its difficulty for the miner: unless a Tx
+// joined the pool since its Txs were picked, when the tick picks anew.
 static void node_job(Node* n) {
   Chain* c    = &n->chain;
-  Link*  best = c->best == NOWHERE ? NULL : &c->links[c->best];
-  u64    time = time_now();
-  u64    last = START;
-  Hash   prev = {{0}};
+  u64    last = c->best == NOWHERE ? START : c->links[c->best].time;
+  u64    time = time_now() > last ? time_now() : last;
+  u64    txns = n->block_txns;
   if (!n->mining || n->stale) {
     return;
   }
-  if (best) {
-    prev = best->hash;
-    last = best->time;
-    time = time > last ? time : last;
-  }
-  n->block.size = 0;
-  bytes_push_hash(&n->block, prev);
-  bytes_push_u64(&n->block, time);
-  bytes_push_u64(&n->block, 0);
-  bytes_push_hash(&n->block, n->mine);
-  bytes_push_u64(&n->block, n->block_txns);
-  for (u32 place = 1; place <= n->block_txns; place++) {
-    for (u32 i = 0; i < n->pool_size; i++) {
-      if (n->pool[i].used == place) {
-        bytes_push(&n->block, n->pool[i].data, n->pool[i].size);
-      }
-    }
-  }
-  pthread_mutex_lock(&n->job.lock);
-  n->job.core = block_core(n->block.data, n->block.size);
-  n->job.diff = diff_at(node_height(n), last);
-  n->job.turn++;
-  pthread_mutex_unlock(&n->job.lock);
+  memcpy(n->block.data + 32, &time, 8);
+  memcpy(n->block.data + 80, &txns, 8);
+  n->core = block_core(n->block.data, n->block.size);
+  n->diff = diff_at(node_height(n), last);
 }
 
 // Pool
 // ----
 
-// The share of a block that a work and a size ask, the larger of the two
-// (times the two limits).
+// The share of a block that a work and a size ask (times the two limits).
 static u128 wait_share(u64 work, u64 size) {
   u128 a = (u128)work * BLOCK_SIZE;
   u128 b = (u128)size * BLOCK_WORK;
@@ -327,11 +234,8 @@ static u32 wait_more(const Wait* a, const Wait* b) {
 }
 
 // The least fee that a pool takes of a Tx: FLOOR units a byte of the share
-// of a block that it asks. The pools' rule, not the chain's: a block may
-// hold a Tx that pays less.
-#ifndef FLOOR
+// of a block that it asks. The pools' rule, not the chain's.
 #define FLOOR 1
-#endif
 
 static u128 fee_least(const Tx* tx) {
   u128 asks = (u128)FLOOR * wait_share(tx->work, tx->size);
@@ -340,8 +244,8 @@ static u128 fee_least(const Tx* tx) {
 
 // Whether the Tx w pays the least fee, and can land after the best block
 // and the first `size` Txs of the pool: its account has the coin for their
-// fees and its own, and its key is the account's after them. If not,
-// n->why says.
+// fees and its own, and its key is the account's after them (a key signs
+// once: an account's Txs are a chain). If not, n->why says.
 static u32 pool_takes(Node* n, const Wait* w, u32 size) {
   Entry from = state_get(chain_root(&n->chain), w->tx.from);
   Hash  key  = from.key;
@@ -368,184 +272,181 @@ static u32 pool_takes(Node* n, const Wait* w, u32 size) {
   return 1;
 }
 
-// Reads a Tx's bytes: 1, and the Tx over a copy of them in *w; or 0, and
-// n->why says (*same: its equal in the pool). The cheap checks come first:
-// the signature's is the last.
-static u32 wait_read(Node* n, const u8* data, u64 size, Wait* w,
-                     Wait** same) {
+// Reads a Tx's bytes into *w, over a copy of them, and opens its
+// signature: 0 if they are no Tx that a block can hold.
+static u32 wait_make(Node* n, const u8* data, u64 size, Wait* w) {
   *w = (Wait){.data = malloc(size + 1), .size = size};
   memcpy(w->data, data, size);
-  Reader r = {w->data, size, 0};
-  snprintf(n->why, sizeof n->why, "not a transaction");
-  u32 ok = size <= BLOCK_SIZE && tx_read(&r, &w->tx) && !r.size;
+  Reader r  = {w->data, size, 0};
+  u32    ok = size <= BLOCK_SIZE && tx_read(&r, &w->tx) && !r.size;
   ok = ok && w->tx.work <= BLOCK_WORK && w->tx.size <= BLOCK_SIZE;
-  ok = ok && w->tx.size >= tx_bytes(&w->tx);
-  ok = ok && hash_sum(tx_digest(&w->tx)) == SIGN_SUM;
-  for (u32 i = 0; ok && i < n->pool_size; i++) {
-    if (hash_same(n->pool[i].tx.hash, w->tx.hash)) {
-      snprintf(n->why, sizeof n->why, "already in the pool");
-      *same = &n->pool[i];
-      ok    = 0;
-    }
-  }
+  ok = ok && w->tx.size >= tx_bytes(&w->tx) && tx_open(&w->tx, &w->key);
   if (!ok) {
+    snprintf(n->why, sizeof n->why, "not a transaction");
     free(w->data);
+    *w = (Wait){0};
     return 0;
   }
-  w->key = tx_key(&w->tx);
   return 1;
 }
 
-// Puts a Tx in the pool, at a place of it.
 static void pool_put(Node* n, Wait w, u32 place) {
   Wait* at = &n->pool[place];
   memmove(at + 1, at, (n->pool_size++ - place) * sizeof *at);
   *at = w;
 }
 
-// Takes the Tx at a place out of the pool.
 static void pool_drop(Node* n, u32 place) {
   Wait* at = &n->pool[place];
   free(at->data);
   memmove(at, at + 1, (--n->pool_size - place) * sizeof *at);
 }
 
-// After the pool changed, if it is full: the places of the two Txs that
-// pay least of those that are the last of their account's (the latest
-// come, of two that pay the same), least first. A Tx that pays more than
-// the first, or than the second if the first is of its account, takes its
-// place: so a refusal costs one comparison. Whatever changes the pool calls
-// this after: the Tx at the first place is read with no check of the place.
-static void pool_least(Node* n) {
-  u32* l = n->least;
-  l[0] = l[1] = POOL_SIZE;
-  for (u32 i = n->pool_size; n->pool_size == POOL_SIZE && i--;) {
+// The place of the Tx that w puts out of a full pool: of those that end
+// their account's chain, but of w's account, the one that pays least for
+// its share (the latest come, of two that pay the same), if w pays more;
+// else POOL_SIZE.
+static u32 pool_out(Node* n, const Wait* w) {
+  u32 out = POOL_SIZE;
+  for (u32 i = n->pool_size; i--;) {
     Wait* at   = &n->pool[i];
-    u32   last = 1;
+    u32   last = !hash_same(at->tx.from, w->tx.from);
     for (u32 k = i + 1; last && k < n->pool_size; k++) {
       last = !hash_same(n->pool[k].tx.from, at->tx.from);
     }
-    if (last && (l[0] == POOL_SIZE || wait_more(&n->pool[l[0]], at))) {
-      l[1] = l[0];
-      l[0] = i;
-    } else if (last && (l[1] == POOL_SIZE || wait_more(&n->pool[l[1]], at))) {
-      l[1] = i;
+    if (last && (out == POOL_SIZE || wait_more(&n->pool[out], at))) {
+      out = i;
     }
   }
+  return out < POOL_SIZE && wait_more(w, &n->pool[out]) ? out : POOL_SIZE;
 }
 
-// Puts in the block being built the units of the pool, while one fits
-// whole: the one whose sums pay most, all of it or none: a Tx that pays
-// well lands its account's Txs before it. If one of a unit of many cannot
-// pay, the state is as it was, and the unit's share is lost to this
-// block's units of many: one block's at most.
+// Puts in the block being built the units of the pool while one fits
+// whole: a unit is an account's Txs in no block up to one of them, bid as
+// one (their fees against the share of a block that their sums ask), so a
+// Tx that pays well lands its account's Txs before it. The unit that pays
+// most goes in all or none: if a Tx of it cannot pay (a body before it
+// sent the coin away), the state and the block are as they were, and its
+// Txs bid alone from then on (`alone`; one that cannot pay alone keeps its
+// account's later Txs out). Units of several that failed may spend one
+// block's work in all (`lost`): no more is run for nothing.
 static void node_pack(Node* n) {
-  static Wait none;
   Chain* c    = &n->chain;
-  Wait*  end  = n->pool + n->pool_size;
-  u128   lost = 0;
+  u64    lost = 0;
+  u32    prev[POOL_SIZE];
+  u32    out[POOL_SIZE];
+  u32    alone[POOL_SIZE];
+  u64    fees[POOL_SIZE];
+  u64    work[POOL_SIZE];
+  u64    room[POOL_SIZE];
   for (u32 i = 0; i < n->pool_size; i++) {
-    Wait* w = &n->pool[i];
-    w->prev = &none;
-    for (u32 k = i; k-- && w->prev == &none;) {
-      Wait* p = &n->pool[k];
-      w->prev = hash_same(p->tx.from, w->tx.from) ? p : &none;
+    prev[i] = POOL_SIZE;
+    out[i]  = alone[i] = 0;
+    for (u32 k = i; k-- && prev[i] == POOL_SIZE;) {
+      prev[i] = hash_same(n->pool[k].tx.from, n->pool[i].tx.from) ? k : prev[i];
     }
   }
   for (;;) {
-    Wait* best = NULL;
-    u128  most = 0;
-    for (Wait* w = n->pool; w < end; w++) {
-      Wait* p   = w->prev;
-      u32   bad = w->late & 2 || (p->room && (w->late || p->late));
-      w->fees = w->used ? 0 : w->tx.fees + p->fees;
-      w->work = w->used ? 0 : w->tx.work + p->work;
-      w->room = w->used ? 0 : bad ? BLOCK_SIZE + 1 : w->tx.size + p->room;
-      u128  asks = wait_share(w->work, w->room);
-      if (w->room && n->block_work + w->work <= BLOCK_WORK
-          && n->block_size + w->room <= BLOCK_SIZE
-          && (!p->room || lost + asks <= (u128)BLOCK_WORK * BLOCK_SIZE)
-          && (!best || (u128)w->fees * most > (u128)best->fees * asks)) {
-        best = w;
-        most = asks;
+    u32 best = POOL_SIZE;
+    for (u32 i = 0; i < n->pool_size; i++) {
+      Tx* tx  = &n->pool[i].tx;
+      u32 p   = prev[i];
+      u32 own = p == POOL_SIZE || n->pool[p].used;
+      fees[i] = tx->fees + (own ? 0 : fees[p]);
+      work[i] = tx->work + (own ? 0 : work[p]);
+      room[i] = tx->size + (own ? 0 : room[p]);
+      out[i] |= p < POOL_SIZE && out[p];
+      u32 fits = !n->pool[i].used && !out[i] && (own || !alone[i])
+              && (own || lost + work[i] <= BLOCK_WORK)
+              && n->block_work + work[i] <= BLOCK_WORK
+              && n->block_size + room[i] <= BLOCK_SIZE;
+      if (fits && (best == POOL_SIZE
+                   || (u128)fees[i] * wait_share(work[best], room[best])
+                    > (u128)fees[best] * wait_share(work[i], room[i]))) {
+        best = i;
       }
     }
-    if (!best) {
+    if (best == POOL_SIZE) {
       return;
     }
-    Mark  mark = book_mark();
-    Val   past = val_hold(c->root);
-    u32   many = best->room > best->tx.size;
-    Wait* fail = NULL;
-    for (Wait* w = n->pool; !fail && w <= best; w++) {
-      u32 of = w->room && hash_same(w->tx.from, best->tx.from);
-      if (of && !tx_apply(&c->root, &w->tx, w->key, node_height(n), n->why)) {
-        fail = w;
+    u32  unit[POOL_SIZE];
+    u32  size = 0;
+    u32  ok   = 1;
+    u64  had  = n->block.size;
+    u32  txns = n->block_txns;
+    u64  load = n->block_work;
+    u64  fill = n->block_size;
+    Mark mark = book_mark();
+    Val  past = c->root;
+    for (u32 i = 0; i <= best; i++) {
+      Wait* w = &n->pool[i];
+      if (!w->used && hash_same(w->tx.from, n->pool[best].tx.from)) {
+        unit[size++] = i;
       }
     }
-    if (fail) {
-      val_lose(c->root);
-      c->root = past;
-      vm_undo(mark);
-      fail->late |= many ? 1 : 2;
-      lost       += many ? most : 0;
+    for (u32 k = 0; k < size && ok; k++) {
+      Wait* w = &n->pool[unit[k]];
+      ok = tx_apply(&c->root, &w->tx, w->key, node_height(n), n->why);
+      if (ok) {
+        w->used        = 1;
+        n->block_txns += 1;
+        n->block_work += w->tx.work;
+        n->block_size += w->tx.size;
+        bytes_push(&n->block, w->data, w->size);
+      }
+    }
+    if (ok) {
+      c->ahead = 1;
       continue;
     }
-    val_lose(past);
-    n->block_work += best->work;
-    n->block_size += best->room;
-    c->ahead       = 1;
-    for (Wait* w = n->pool; w < end; w++) {
-      if (w <= best && w->room && hash_same(w->tx.from, best->tx.from)) {
-        w->used = ++n->block_txns;
-      }
-      w->late &= 1;
+    c->root       = past;
+    vm_undo(mark);
+    n->block.size = had;
+    n->block_txns = txns;
+    n->block_work = load;
+    n->block_size = fill;
+    lost         += size > 1 ? work[best] : 0;
+    out[best]    |= size == 1;
+    for (u32 k = 0; k < size; k++) {
+      n->pool[unit[k]].used = 0;
+      alone[unit[k]]        = 1;
     }
   }
 }
 
-// After the best block changed, from the one at `was`: the state stands
-// after it; the Txs of the blocks that left the best line go back to the
-// pool if it takes them, before the others, as they came, while it has room
-// (walked back with each `prev` turned to the block after, then forth with
-// it turned back); the Txs that can no longer land leave it; and a node
-// that mines builds its block again: no other runs a Tx that no block
-// holds.
+// After the best block changed, from the one at `was`: the Txs of the
+// blocks that left the best line go back to the pool, first, while it has
+// room; those that can no longer land leave it; the block is built anew.
 static void node_fill(Node* n, u32 was) {
   Chain* c    = &n->chain;
-  u32    left = NOWHERE;
+  u32*   left = NULL;
+  u64    size = 0;
   u32    at   = 0;
   chain_stand(c, c->best);
-  while (was != NOWHERE && !chain_leads(c, was)) {
-    u32 prev = c->links[was].prev;
-    c->links[was].prev = left;
-    left = was;
-    was  = prev;
+  for (; was != NOWHERE && !chain_leads(c, was); was = c->links[was].prev) {
+    left = realloc(left, (size + 1) * sizeof *left);
+    left[size++] = was;
   }
-  while (left != NOWHERE) {
-    Block b = chain_block(c, left);
+  while (size--) {
+    Block b = chain_block(c, left[size]);
     for (u64 i = 0; i < b.count && n->pool_size < POOL_SIZE; i++) {
       Bytes tx = {0};
+      Wait  w;
       tx_push(&tx, &b.txns[i]);
-      Wait w = {tx.data, tx.size, b.txns[i], chain_key(c, left, i)};
-      w.tx.body = tx.data + tx.size - w.tx.body_size - sizeof w.tx.sign.byte;
-      if (pool_takes(n, &w, at)) {
+      if (wait_make(n, tx.data, tx.size, &w) && pool_takes(n, &w, at)) {
         pool_put(n, w, at++);
       } else {
-        free(tx.data);
+        free(w.data);
       }
+      bytes_free(&tx);
     }
     block_free(&b);
-    u32 next = c->links[left].prev;
-    c->links[left].prev = was;
-    was  = left;
-    left = next;
   }
+  free(left);
   u32 kept = 0;
   for (u32 i = 0; i < n->pool_size; i++) {
     Wait w = n->pool[i];
-    w.used  = 0;
-    w.late &= 1;
+    w.used = 0;
     if (pool_takes(n, &w, kept)) {
       n->pool[kept++] = w;
     } else {
@@ -553,7 +454,12 @@ static void node_fill(Node* n, u32 was) {
     }
   }
   n->pool_size  = kept;
-  pool_least(n);
+  Hash prev = c->best == NOWHERE ? (Hash){{0}} : c->links[c->best].hash;
+  n->block.size = 0;
+  bytes_push_hash(&n->block, prev);
+  bytes_push(&n->block, (u8[16]){0}, 16);
+  bytes_push_hash(&n->block, n->mine);
+  bytes_push_u64(&n->block, 0);
   n->block_work = 0;
   n->block_size = 0;
   n->block_txns = 0;
@@ -565,41 +471,45 @@ static void node_fill(Node* n, u32 was) {
   node_job(n);
 }
 
-// Takes a Tx's bytes, from a peer or a wallet (from NULL): 1 if it joined
-// the pool, or waits in it and a wallet gives it again, in a second when
-// it was not told: then it is told to the peers, and waits for the next
-// block that is built; 0 if not. n->why says which.
-static u32 node_tx(Node* n, const u8* data, u64 size, Addr* from) {
-  Wait  w;
-  Wait* same = NULL;
-  if (!wait_read(n, data, size, &w, &same)) {
-    if (!same || from || same->told == time_now()) {
+// Takes a Tx's bytes, from a peer or a wallet (from NULL): 1, and it is
+// told to the peers, if it joined the pool; else 0, and it is told to
+// nobody (n->why says why): one that the pool holds, given again, too.
+static u32 node_tx(Node* n, const u8* data, u64 size, Peer* from) {
+  Wait w;
+  Hash hash = hash_of(data, size);
+  for (u32 i = 0; i < n->pool_size; i++) {
+    if (hash_same(n->pool[i].tx.hash, hash)) {
+      snprintf(n->why, sizeof n->why, "already in the pool");
       return 0;
     }
-    same->told = time_now();
-  } else {
-    u32 ok = pool_takes(n, &w, n->pool_size);
-    if (ok && n->pool_size == POOL_SIZE) {
-      u32 least = n->least[hash_same(n->pool[n->least[0]].tx.from, w.tx.from)];
-      ok = least < POOL_SIZE && wait_more(&w, &n->pool[least]);
-      if (ok) {
-        pool_drop(n, least);
-      }
-      snprintf(n->why, sizeof n->why, "the pool is full, and pays more");
-    }
-    if (!ok) {
-      free(w.data);
-      return 0;
-    }
-    w.told = time_now();
-    pool_put(n, w, n->pool_size);
-    pool_least(n);
-    n->stale = 1;
   }
+  if (!wait_make(n, data, size, &w)) {
+    return 0;
+  }
+  u32 out = POOL_SIZE;
+  u32 ok  = pool_takes(n, &w, n->pool_size);
+  if (ok && n->pool_size == POOL_SIZE) {
+    out = pool_out(n, &w);
+    ok  = out < POOL_SIZE;
+    snprintf(n->why, sizeof n->why, "the pool is full, and pays more");
+  }
+  if (!ok) {
+    free(w.data);
+    return 0;
+  }
+  if (out < POOL_SIZE) {
+    pool_drop(n, out);
+  }
+  w.told = time_now();
+  pool_put(n, w, n->pool_size);
+  n->stale = 1;
   net_tell(&n->net, from, 't', data, size);
   snprintf(n->why, sizeof n->why, "waits for the next block");
   return 1;
 }
+
+// Blocks
+// ------
 
 // Whether the block of this hash is wanted: it is the next of a walk.
 static u32 node_wants(Node* n, Hash hash) {
@@ -612,31 +522,9 @@ static u32 node_wants(Node* n, Hash hash) {
   return 0;
 }
 
-// Whether a block of this hash is held.
-static u32 node_holds(Node* n, Hash hash) {
-  for (u32 i = 0; i < 64; i++) {
-    if (n->held[i].data && hash_same(n->held[i].hash, hash)) {
-      return 1;
-    }
-  }
-  return 0;
-}
-
-// Holds a block for later, in place of the oldest one held.
-static void node_hold(Node* n, const u8* data, u64 size, Hash hash) {
-  Held* h = &n->held[n->held_next++ % 64];
-  free(h->data);
-  h->data = malloc(size);
-  h->size = size;
-  h->hash = hash;
-  memcpy(h->data, data, size);
-}
-
 // Gives a block's bytes to the chain, as wanted if it is the next of a
-// walk. Of a block that is not taken now, *head is its head. The job is
-// locked meanwhile: no miner works beside a block that is being applied.
+// walk; *head is its head.
 static u32 node_add(Node* n, const u8* data, u64 size, u8* head) {
-  pthread_mutex_lock(&n->job.lock);
   u32 took = chain_add(&n->chain, data, size, 0);
   if (took != TOOK && took != VOID) {
     block_head(data, size, head);
@@ -644,33 +532,27 @@ static u32 node_add(Node* n, const u8* data, u64 size, u8* head) {
   if (took == WAIT && node_wants(n, head_hash(head))) {
     took = chain_add(&n->chain, data, size, 1);
   }
-  pthread_mutex_unlock(&n->job.lock);
   return took;
 }
 
-// Asks a peer for what this node lacks of its line. With a walk of it that
-// is wanted, the blocks ('g') after the last block that the tree has of
-// the walk; with one that is not, the heads ('n') after its last, or after
-// its base if it has none, if the peer's last answer of heads was full (a
-// short one is the end of the peer's line: such a walk is stale) or its
-// line has a mark to reach; else the blocks after this node's best. The
-// question says the peer's token, names that block, then the best line's
-// hashes: the last one,
-// each of the first 4 one lower than the one before, then twice as far
-// each time, then 32 zeros (the hash before the first block). Not twice
-// within ASK_WAIT, unless it `must`: the last answer came.
-static void node_ask(Node* n, Peer* p, u32 must) {
+// Asks a peer ('g'), unless a question to it waits, for what this node
+// lacks of its line: the blocks of a walk that is wanted, after the last
+// that the tree has; the heads after a walk's last (the first byte: 1), if
+// the peer's last answer of heads was full or its line has a mark to
+// reach; else the blocks after the best. Then the best line's hashes: the
+// last one, each of the first 4 one lower, then twice as far each time,
+// then 32 zeros.
+static void node_ask(Node* n, Peer* p) {
   Chain* c    = &n->chain;
   Bytes  b    = {0};
-  u64    now  = time_ms();
   u64    step = 1;
   u32    want = peer_wants(c, p);
   u32    more = !want && (p->goal || p->open);
   Hash   at   = {{0}};
-  if (!must && now - p->asked < ASK_WAIT) {
+  if (p->asked || !p->known) {
     return;
   }
-  p->asked = now;
+  p->asked = 1;
   if (p->base != NOWHERE && (want || more)) {
     at = c->links[p->base].hash;
   }
@@ -679,7 +561,7 @@ static void node_ask(Node* n, Peer* p, u32 must) {
   } else if (more && p->size) {
     at = p->line[p->size - 1];
   }
-  bytes_push_u64(&b, p->token);
+  bytes_push(&b, &(u8){more}, 1);
   if (want || more) {
     bytes_push_hash(&b, at);
   }
@@ -689,37 +571,22 @@ static void node_ask(Node* n, Peer* p, u32 must) {
     bytes_push_hash(&b, c->links[c->line[h]].hash);
   }
   bytes_push_hash(&b, (Hash){{0}});
-  net_send(&n->net, p->addr, more ? 'n' : 'g', b.data, b.size);
+  net_send(p, 'g', b.data, b.size);
   bytes_free(&b);
 }
 
-// The bytes of blocks that an address may be sent now: its place's, or
-// with no place those of its IP's share, one of 64.
-static u64* node_owes(Net* net, Addr to) {
-  Peer* p = net_find(net, to);
-  to.sin_port = 0;
-  u32 i    = p ? (u32)(p - net->peers) : 64 + net_token(net, to) % 64;
-  u64 now  = time_ms();
-  u64 more = net->owed[i] + (now - net->paid[i]) * SERVE_RATE / 1000;
-  net->owed[i] = more < SERVE_MOST ? more : SERVE_MOST;
-  net->paid[i] = now;
-  return &net->owed[i];
-}
-
-// Answers an address that named blocks, after the first of them that the best
-// line holds (32 zeros name the one before the first block), with one
-// message: the line's next heads ('d'), if it asked for heads ('n'), or if
-// that block is not the first that it named (the two lines part there, and
-// the heads say what this one is worth); else the line's next blocks
-// ('a'), each after its size, as many as a message holds. If the line
-// holds none of them, or no block after, nothing.
-static void node_serve(Node* n, Addr to, u8 kind, Reader r) {
+// Answers a question with one message, after the first block named that
+// the best line holds (32 zeros: before the first block): the line's
+// next heads ('d'), if it asked for heads or that block is not the first
+// named (the lines part there); else as many of its blocks as a message
+// holds ('a'). An empty answer says that there is none.
+static void node_serve(Node* n, Peer* p, Reader r) {
   Chain* c     = &n->chain;
   u64    top   = node_height(n);
   u64    from  = top;
   u32    named = 0;
+  u32    heads = *reader_take(&r, 1);
   Bytes  all   = {0};
-  u64*   owed  = node_owes(&n->net, to);
   for (u32 held = 0; r.size >= 32 && !held; named++) {
     Hash hash  = reader_hash(&r);
     u32  place = chain_find(c, hash);
@@ -727,15 +594,14 @@ static void node_serve(Node* n, Addr to, u8 kind, Reader r) {
     held = zero || (place != NOWHERE && chain_leads(c, place));
     from = !held ? top : zero ? 0 : c->links[place].height + 1;
   }
-  kind = kind == 'n' || named > 1 ? 'd' : 'a';
+  u8 kind = heads || named > 1 ? 'd' : 'a';
   for (u64 h = from; h < top && (kind == 'a' || h < from + SERVE_HEADS); h++) {
     Link*  l    = &c->links[c->line[h]];
     Reader b    = chain_bytes(c, l->lies);
     u64    size = kind == 'd' ? HEAD_BYTES : 8 + b.size;
-    if (all.size + size > 32 * CHUNK || *owed < size) {
+    if (all.size + size >= MESSAGE_MOST) {
       break;
     }
-    *owed -= size;
     if (kind == 'd') {
       bytes_push(&all, b.data, 80);
       bytes_push_hash(&all, l->pack);
@@ -744,204 +610,180 @@ static void node_serve(Node* n, Addr to, u8 kind, Reader r) {
       bytes_push(&all, b.data, b.size);
     }
   }
-  if (all.size) {
-    net_send(&n->net, to, kind, all.data, all.size);
-  }
+  net_send(p, kind, all.data, all.size);
   bytes_free(&all);
 }
 
-// After a block's bytes were taken: if the best block is no longer the
-// one at `was`, it is said, the block is told to the peers but `not`, and
-// the pool follows.
-static void node_best(Node* n, u32 was, const u8* data, u64 size, Addr* not) {
+// If the best block is no longer the one at `was`: it is said, its tip is
+// told at once to the peers but `not` (who lacks it asks), and the pool
+// follows.
+static void node_best(Node* n, u32 was, Peer* not) {
   Chain* c = &n->chain;
   if (c->best == was) {
     return;
   }
   Link* l = &c->links[c->best];
-  printf("block %llu %s, %llu txs\n", (unsigned long long)l->height,
-         hash_text(l->hash),
-         (unsigned long long)c->near[l->height % KEEP].block.count);
+  printf("block %llu %s\n", (unsigned long long)l->height, hash_text(l->hash));
   fflush(stdout);
-  net_tell(&n->net, not, 'b', data, size);
+  Bytes b = {0};
+  bytes_push_hash(&b, l->hash);
+  bytes_push_u64(&b, 0);
+  net_tell(&n->net, not, 'p', b.data, b.size);
+  bytes_free(&b);
   node_fill(n, was);
 }
 
-// Tries the blocks held again, while any of them joins.
-static void node_held(Node* n) {
-  for (u32 again = 1; again;) {
-    again = 0;
-    for (u32 i = 0; i < 64; i++) {
-      Held h = n->held[i];
-      u8   head[HEAD_BYTES];
-      if (!h.data) {
-        continue;
-      }
-      n->held[i] = (Held){0};
-      u32 best = n->chain.best;
-      u32 took = node_add(n, h.data, h.size, head);
-      if (took == LONE || took == WAIT || took == SOON) {
-        n->held[i] = h;
-        continue;
-      }
-      again |= took == TOOK;
-      node_best(n, best, h.data, h.size, NULL);
-      free(h.data);
-    }
-  }
-}
-
-// Takes a block's bytes, from a peer or a miner (from NULL). One that is
-// not taken now is held; if its time has come, its head joins its sender's
-// walk, as does the head of one that the tree has: what a peer sends is of
-// its line. If it does not (its parent is not known, in the tree or in the
-// walk) and its parent is not held either, its sender is asked. A new best
-// block is told to the peers. After a block that joined, or made its
-// sender's walk wanted, the blocks held are tried.
+// Takes a block's bytes, from a peer or the miner (from NULL). The head
+// of one not taken, or that the tree has, joins its sender's walk (what a
+// peer sends is of its line); if the walk does not take it, or now wants
+// its block, the sender is asked.
 static u32 node_block(Node* n, const u8* data, u64 size, Peer* from) {
   Chain* c    = &n->chain;
   u32    best = c->best;
   u8     head[HEAD_BYTES];
-  Hash   prev;
   u32    took = node_add(n, data, size, head);
-  if (took == LONE || took == WAIT || took == SOON) {
-    node_hold(n, data, size, head_hash(head));
+  if (from && took >= HAVE && took <= WAIT
+      && (peer_head(c, from, head) > HAVE || peer_wants(c, from))) {
+    node_ask(n, from);
   }
-  if (from && took >= HAVE && took <= WAIT) {
-    memcpy(prev.byte, head, 32);
-    if (peer_head(c, from, head) > HAVE && !node_holds(n, prev)) {
-      node_ask(n, from, 0);
-    }
-  }
-  node_best(n, best, data, size, from ? &from->addr : NULL);
-  if (took == TOOK || (from && peer_wants(c, from))) {
-    node_held(n);
-  }
+  node_best(n, best, from);
   return took;
 }
 
-// Whether a peer speaks: it proved its address, and spoke of late.
-static u32 peer_speaks(Peer* p) {
-  return p->known && time_ms() - p->seen < QUIET;
+// Peers
+// -----
+
+// Says hello to a peer: the network's two numbers, this node's name and
+// the port it listens on.
+static void node_hello(Node* n, Peer* to) {
+  u64 hello[4] = {START, LEVEL, n->net.name, n->net.port};
+  net_send(to, 'h', (u8*)hello, sizeof hello);
 }
 
-// Says hello to addr: the network's two numbers, this node's token for the
-// address, `yours`, the token that the address gave (0: none yet),
-// whether an answer is asked, and any one peer that speaks (its IP, then
-// its port; 0: none).
-static void node_hello(Node* n, Addr addr, u64 yours, u32 ask) {
-  Net*  net = &n->net;
-  Peer* q   = &net->peers[net->size ? net->name % net->size : 0];
-  u32   say = peer_speaks(q) && !addr_same(q->addr, addr);
-  u64   ip  = ntohl(q->addr.sin_addr.s_addr);
-  u64   who = say ? ip << 16 | ntohs(q->addr.sin_port) : 0;
-  Bytes b   = {0};
-  bytes_push_u64(&b, START);
-  bytes_push_u64(&b, LEVEL);
-  bytes_push_u64(&b, net_token(&n->net, addr));
-  bytes_push_u64(&b, yours);
-  bytes_push_u64(&b, ask);
-  bytes_push_u64(&b, who);
-  net_send(net, addr, 'h', b.data, b.size);
+// The address in a tip's `who` (IP << 16 | port).
+static Addr addr_of(u64 who) {
+  Addr a = {.sin_family = AF_INET};
+  a.sin_port        = htons((uint16_t)who);
+  a.sin_addr.s_addr = htonl((uint32_t)(who >> 16));
+  return a;
+}
+
+static void node_dial(Node* n, Addr addr) {
+  Peer* p = net_peer(&n->net, conn_dial(addr), addr, 1);
+  if (p) {
+    node_hello(n, p);
+  }
+}
+
+static void node_accept(Node* n) {
+  Addr      addr;
+  socklen_t size = sizeof addr;
+  int       sock = accept(n->net.sock, (struct sockaddr*)&addr, &size);
+  Peer*     p    = sock < 0 ? NULL : net_peer(&n->net, conn_make(sock), addr, 0);
+  if (p) {
+    node_hello(n, p);
+  }
+}
+
+// Takes a hello: 0 if the stream must end (another network, this node
+// itself, or a node that is a peer already). The first makes the peer
+// known, at the port that it listens on, and asks it for its line.
+static u32 node_greet(Node* n, Peer* p, Reader r) {
+  u64 start = reader_u64(&r);
+  u64 level = reader_u64(&r);
+  u64 name  = reader_u64(&r);
+  u64 port  = reader_u64(&r);
+  u32 first = !p->known;
+  if (r.bad || start != START || level != LEVEL || name == n->net.name) {
+    return 0;
+  }
+  for (u32 i = 0; i < n->net.size; i++) {
+    Peer* q = &n->net.peers[i];
+    if (q != p && q->known && q->name == name) {
+      return 0;
+    }
+  }
+  p->known         = 1;
+  p->name          = name;
+  p->addr.sin_port = htons((uint16_t)port);
+  if (first) {
+    node_ask(n, p);
+  }
+  return 1;
+}
+
+// Answers a wallet's question ('w'), by its first byte, with lines of
+// `name value`: 'e' ADDR, the entry's kind, coin, and key (an account) or
+// main (a contract); 't' TX, whether the Tx joined the pool, its hash and
+// why. Asked one at a time, as any question; nothing is kept.
+static void node_wallet(Node* n, Peer* p, Reader r) {
+  Bytes b  = {0};
+  u8    op = *reader_take(&r, 1);
+  if (op == 'e' && r.size == 32) {
+    Entry e = state_get(chain_root(&n->chain), reader_hash(&r));
+    bytes_print(&b, "kind %s\ncoin %llu\n", e.kind == USER ? "account"
+                : e.kind == CONT ? "contract" : "none", e.coin);
+    if (e.kind == USER) {
+      bytes_print(&b, "key %s\n", hash_text(e.key));
+    } else if (e.kind == CONT) {
+      bytes_print(&b, "main %llu\n", e.main);
+    }
+  } else if (op == 't') {
+    u32 ok = node_tx(n, r.data, r.size, NULL);
+    bytes_print(&b, "ok %u\nhash %s\nwhy %s\n", ok,
+                hash_text(hash_of(r.data, r.size)), n->why);
+  }
+  net_send(p, 'w', b.data, b.size);
   bytes_free(&b);
 }
 
-// Takes a hello. One that does not say this node's token back is answered
-// with it and with the sender's own, asking for an answer: nothing more is
-// done for it. One that does takes a place if it has none and there is
-// one, and is answered if it asks; a peer that says it is asked: so a node
-// follows a peer that has no place for it. The address that it names is
-// said hello, if it has no place and the hello answers one that asked for
-// a name (node_tick): so a node finds peers, past those given by hand, at
-// its own pace. Its own hello (`mine` is its token for the sender) is
-// dropped.
-static void node_greet(Node* n, Addr from, Reader r) {
-  u64 start = reader_u64(&r);
-  u64 level = reader_u64(&r);
-  u64 mine  = reader_u64(&r);
-  u64 yours = reader_u64(&r);
-  u64 ask   = reader_u64(&r);
-  u64 who   = reader_u64(&r);
-  u64 token = net_token(&n->net, from);
-  if (r.bad || start != START || level != LEVEL || mine == token) {
-    return;
-  }
-  if (yours != token) {
-    node_hello(n, from, mine, 1);
-    return;
-  }
-  Peer* p = net_peer(&n->net, from, 0);
-  if (p) {
-    p->known = 1;
-    p->token = mine;
-  }
-  if (ask) {
-    node_hello(n, from, mine, 0);
-  }
-  if (!p) {
-    return;
-  }
-  node_ask(n, p, 0);
-  from.sin_port        = htons((uint16_t)who);
-  from.sin_addr.s_addr = htonl((uint32_t)(who >> 16));
-  if (p->sought && who && !net_find(&n->net, from)) {
-    node_hello(n, from, 0, 1);
-  }
-  p->sought = 0;
-}
-
-// Takes a message: a hello of anyone, a question of any address that says
-// its token; what else a peer says waits at its place, a Tx apart, each
-// SERVE_MOST bytes at the most: one that does not fit is as if not heard.
-static void node_hear(Node* n, u8 kind, Addr from, Reader r) {
-  Peer* p = net_find(&n->net, from);
-  if (kind == 'h') {
-    node_greet(n, from, r);
-    return;
-  }
-  if ((kind == 'n' || kind == 'g') &&
-      reader_u64(&r) == net_token(&n->net, from)) {
-    node_serve(n, from, kind, r);
-  }
-  if (!p || !p->known) {
-    return;
-  }
-  p->seen = time_ms();
-  Bytes* b = &p->waits[kind == 't'];
-  if (b->size + 8 + r.size <= SERVE_MOST) {
-    bytes_push_u64(b, r.size << 8 | kind);
-    bytes_push(b, r.data, r.size);
-  }
-}
-
-// Does a peer's message.
+// Does a peer's message. Of a peer whose hello has not come, a hello alone.
 static void node_take(Node* n, Peer* p, u8 kind, Reader r) {
   Chain* c = &n->chain;
+  if (kind == 'h') {
+    if (!node_greet(n, p, r)) {
+      conn_shut(&p->conn);
+    }
+    return;
+  }
+  if (!p->known) {
+    return;
+  }
   switch (kind) {
     case 'p': {
       Hash hash = reader_hash(&r);
-      if (!r.bad && (chain_find(c, hash) == NOWHERE || peer_wants(c, p))) {
-        node_ask(n, p, 0);
+      u64  who  = reader_u64(&r);
+      u32  new  = !hash_zero(hash) && chain_find(c, hash) == NOWHERE;
+      if (!r.bad && (new || peer_wants(c, p))) {
+        node_ask(n, p);
+      }
+      if (!r.bad && who) {
+        net_told(&n->net, p->addr, addr_of(who));
       }
       return;
     }
+    case 'g':
+      node_serve(n, p, r);
+      return;
+    case 'w':
+      node_wallet(n, p, r);
+      return;
     case 'd': {
       u32 full = r.size == SERVE_HEADS * HEAD_BYTES;
       u32 took = TOOK;
+      p->asked = 0;
       while (r.size >= HEAD_BYTES && took <= HAVE) {
         took = peer_head(c, p, reader_take(&r, HEAD_BYTES));
       }
       p->open = full && took <= HAVE;
-      if (peer_wants(c, p)) {
-        node_held(n);
-      }
       if (peer_wants(c, p) || p->open) {
-        node_ask(n, p, 1);
+        node_ask(n, p);
       }
       return;
     }
     case 'a': {
       u32 tree = c->size;
+      p->asked = 0;
       while (r.size) {
         u64       size = reader_u64(&r);
         const u8* data = reader_take(&r, size);
@@ -950,75 +792,111 @@ static void node_take(Node* n, Peer* p, u8 kind, Reader r) {
         }
       }
       if (c->size > tree) {
-        node_ask(n, p, 1);
+        node_ask(n, p);
       }
       return;
     }
-    case 'b':
-      node_block(n, r.data, r.size, p);
-      return;
-    case 't':
-      node_tx(n, r.data, r.size, &p->addr);
-      return;
   }
 }
 
-// Does the first message that waits at one peer (`txs`: the first Tx), the
-// peers in turn, and says whether one did: one waits 64 such at most. The
-// loop does a message after each reading of its socket, and a Tx if the
-// socket is empty; the tick does one Tx more.
-static u32 node_turn(Node* n, u32 txs) {
-  static u32 next[2];
-  for (u32 i = 0; i < 64; i++) {
-    Peer*  p = &n->net.peers[next[txs]++ % 64];
-    Bytes* b = &p->waits[txs];
-    if (b->size) {
-      Reader r    = {b->data, b->size, 0};
-      u64    head = reader_u64(&r);
-      u64    size = head >> 8;
-      node_take(n, p, (u8)head, (Reader){r.data, size, 0});
-      memmove(b->data, r.data + size, r.size - size);
-      b->size = r.size - size;
-      return 1;
+// Reads and writes the streams that the wait found ready, takes a new one,
+// and does a turn of what came: a peer's message only while less than a
+// block's bytes wait to go to it. A stream that ended leaves its place.
+static void node_talk(Node* n, fd_set* reads, fd_set* writes) {
+  static u32 next;
+  Net* net = &n->net;
+  for (u32 i = 0; i < net->size; i++) {
+    Conn* c  = &net->peers[i].conn;
+    u32   ok = 1;
+    if (c->sock >= 0 && FD_ISSET(c->sock, writes)) {
+      ok = conn_write(c);
+    }
+    if (ok && c->sock >= 0 && FD_ISSET(c->sock, reads)) {
+      ok = conn_read(c, MESSAGE_MOST + 5);
+    }
+    if (!ok) {
+      conn_shut(c);
     }
   }
-  return 0;
+  if (FD_ISSET(net->sock, reads)) {
+    node_accept(n);
+  }
+  for (u32 i = 0; i < net->size; i++) {
+    Peer*  p = &net->peers[i];
+    u8     kind;
+    Reader r;
+    if (p->conn.sock >= 0 && p->conn.out.size - p->conn.sent < BLOCK_SIZE
+        && peer_next(p, &kind, &r)) {
+      u64 size = r.size;
+      node_take(n, p, kind, r);
+      if (p->conn.sock >= 0) {
+        conn_take(&p->conn, 5 + size);
+      }
+    }
+  }
+  for (u32 i = 0; i < net->size; i++) {
+    Peer* p = &net->peers[next++ % net->size];
+    if (p->known && p->txs.size) {
+      Reader r    = {p->txs.data, p->txs.size, 0};
+      u64    size = reader_u64(&r);
+      node_tx(n, r.data, size, p);
+      memmove(p->txs.data, r.data + size, r.size - size);
+      p->txs.size = r.size - size;
+      break;
+    }
+  }
+  for (u32 i = net->size; i--;) {
+    if (net->peers[i].conn.sock < 0) {
+      net_drop(net, &net->peers[i]);
+    }
+  }
 }
 
-// What a node does every second: says its best block, says hello to the
-// peers that it does not know or hear (so a link that fell silent comes
-// back), and, while fewer than SEEK peers speak, asks one of them for a
-// name, each in its turn: so a peer lost is replaced. It tries the blocks
-// held, opens one Tx that waits at a peer, and builds the block again if a
-// Tx joined the pool since, or else gives the miners the new time. Then
-// the pool's Tx that was told longest ago is told again, if QUIET passed
-// since: it may have been lost. QUIET, as a peer that stops reading is told
-// that long: its lost Tx comes again when it reads, and one that lands
-// sooner is told once. One Tx a second: each within the pool's size and
-// QUIET.
+// Adds the streams to the loop's wait: to read while less than a message
+// waits, to write what waits to go.
+static void node_wait(Node* n, fd_set* reads, fd_set* writes, int* top) {
+  Net* net = &n->net;
+  FD_SET(net->sock, reads);
+  *top = *top > net->sock ? *top : net->sock;
+  for (u32 i = 0; i < net->size; i++) {
+    Conn* c = &net->peers[i].conn;
+    conn_wait(c, c->in.size < MESSAGE_MOST + 5, reads, writes, top);
+  }
+}
+
+// What a node does every second: says its best block (32 zeros: none) and
+// one of its peers, in turn; ends the streams quiet for QUIET; calls the
+// addresses given by hand that have no peer, and, while it dials fewer
+// than DIALS, a told one, of a network that it dials none of; builds the
+// block anew; and tells again the pool's Tx told longest ago, once QUIET
+// passed: it may have been lost.
 static void node_tick(Node* n) {
-  Chain* c = &n->chain;
-  if (c->best != NOWHERE) {
-    net_tell(&n->net, NULL, 'p', c->links[c->best].hash.byte, 32);
-  }
-  u32 live = 0;
-  for (u32 i = 0; i < n->net.size; i++) {
-    Peer* p = &n->net.peers[i];
-    live += peer_speaks(p);
-    if (!p->known || time_ms() - p->seen > QUIET / 3) {
-      node_hello(n, p->addr, p->token, 1);
+  static u32 turn;
+  Chain* c   = &n->chain;
+  Net*   net = &n->net;
+  Hash   tip = c->best == NOWHERE ? (Hash){{0}} : c->links[c->best].hash;
+  Addr   to  = net_draw(net);
+  Peer*  q   = &net->peers[turn++ % (net->size ? net->size : 1)];
+  u64    ip  = ntohl(q->addr.sin_addr.s_addr);
+  Bytes  b   = {0};
+  bytes_push_hash(&b, tip);
+  bytes_push_u64(&b, q->known ? ip << 16 | ntohs(q->addr.sin_port) : 0);
+  net_tell(net, NULL, 'p', b.data, b.size);
+  bytes_free(&b);
+  for (u32 i = 0; i < net->size; i++) {
+    if (time_ms() - net->peers[i].conn.seen > QUIET) {
+      conn_shut(&net->peers[i].conn);
     }
   }
-  u32 turn = live && live < SEEK ? time_now() % live + 1 : 0;
-  for (u32 i = 0; i < n->net.size && turn; i++) {
-    Peer* p = &n->net.peers[i];
-    if (peer_speaks(p) && !--turn) {
-      p->sought = 1;
-      node_hello(n, p->addr, p->token, 1);
+  for (u32 i = 0; i < n->fixeds; i++) {
+    if (!net_find(net, n->fixed[i])) {
+      node_dial(n, n->fixed[i]);
     }
   }
-  node_held(n);
-  node_turn(n, 1);
+  if (net_count(net, 1, NULL) < DIALS && to.sin_port && !net_find(net, to)
+      && !net_count(net, 1, &to)) {
+    node_dial(n, to);
+  }
   if (n->stale) {
     node_fill(n, n->chain.best);
   } else {
@@ -1033,60 +911,22 @@ static void node_tick(Node* n) {
   u64 now = time_now();
   if (old && old->told + QUIET / 1000 <= now) {
     old->told = now;
-    net_tell(&n->net, NULL, 't', old->data, old->size);
+    net_tell(net, NULL, 't', old->data, old->size);
   }
 }
 
-// Job
-// ---
-
-// A miner: tries nonces on the job of the turn, from its own start, and
-// reads the job again every few thousand. One that meets the difficulty is
-// left in the job, and the loop is woken.
-static void* job_mine(void* arg) {
-  Job* job  = arg;
-  u64  nonc = (u64)(uintptr_t)pthread_self() << 32;
-  for (;;) {
-    pthread_mutex_lock(&job->lock);
-    Hash core = job->core;
-    Diff diff = job->diff;
-    u64  turn = job->turn;
-    u32  open = turn && !job->done;
-    pthread_mutex_unlock(&job->lock);
-    if (!open) {
-      usleep(10000);
-      continue;
-    }
-    for (u32 i = 0; i < 4096; i++, nonc++) {
-      if (!diff_meets(diff, core_hash(core, nonc))) {
-        continue;
-      }
-      pthread_mutex_lock(&job->lock);
-      job->done      = 1;
-      job->done_nonc = nonc;
-      job->done_turn = turn;
-      pthread_mutex_unlock(&job->lock);
-      break;
+// Tries 4,096 nonces on the block being built. One that meets its
+// difficulty makes it a block, taken as any block is.
+static void node_mine(Node* n) {
+  for (u32 i = 0; n->block.size && i < 4096; i++) {
+    u64 nonc = n->nonc++;
+    if (diff_meets(n->diff, hash_with(n->core, nonc))) {
+      Bytes block = {0};
+      memcpy(n->block.data + 40, &nonc, 8);
+      bytes_push(&block, n->block.data, n->block.size);
+      node_block(n, block.data, block.size, NULL);
+      bytes_free(&block);
+      return;
     }
   }
-}
-
-// A miner found a nonce: if it is for the block being built, the block is
-// taken as any block is.
-static void node_mined(Node* n) {
-  Job* job = &n->job;
-  pthread_mutex_lock(&job->lock);
-  u32 done = job->done && job->done_turn == job->turn;
-  u64 nonc = job->done_nonc;
-  job->done = 0;
-  pthread_mutex_unlock(&job->lock);
-  if (!done) {
-    return;
-  }
-  memcpy(n->block.data + 40, &nonc, 8);
-  Bytes block = {0};
-  bytes_push(&block, n->block.data, n->block.size);
-  node_block(n, block.data, block.size, NULL);
-  node_job(n);
-  bytes_free(&block);
 }

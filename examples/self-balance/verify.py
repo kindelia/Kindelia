@@ -15,7 +15,7 @@ repo = lab.parents[1]
 rel = lab.relative_to(repo)
 parser = argparse.ArgumentParser(description="Verify SelfBalance against a Kindelia upstream commit.")
 parser.add_argument("output", nargs="?", type=Path, help="new directory for traces and fixtures (default: temporary)")
-parser.add_argument("--upstream-ref", default="62dbe3f1a923b122ef625798a515e7dc30d3e32a",
+parser.add_argument("--upstream-ref", default="c5e23f6150450b664af017a378a8c41e0d24cab2",
                     help="local Git commit or ref for the unmodified baseline (default: %(default)s)")
 args = parser.parse_args()
 bend = Path(shutil.which(os.environ.get("BEND", "bend")) or "").resolve()
@@ -85,8 +85,8 @@ def check(out):
             # Each one-transaction block adds twice the genesis path allowance.
             path_work = 2 * int(rows[0][1])
             work = [int(rows[h][1]) - int(rows[h-1][1]) - path_work for h in (3,4,5,6)]
-            expected = ([216451, 219041, 387331, 2971011] if family == "price"
-                        else [216451, 219047, 390275, 3007875])
+            expected = ([147675, 150280, 314395, 2815195] if family == "price"
+                        else [147675, 150289, 314971, 2824411])
             assert work == expected
             print(family,"work for 0/1/64/1024 iterations",*work,flush=True)
         if family in ["main","legacy","near"]:
@@ -101,6 +101,30 @@ def check(out):
             else:
                 assert (old/"c.trace").read_bytes()==(dest/"c.trace").read_bytes()
         print(family,last+1,"blocks verified",flush=True)
+    # At 2,048 calls the charged work exceeds the minimum declared work.
+    # Check the measured charge itself and the adjacent valid budget.
+    for family, charge in [("price",5482715), ("hash-price",5501147)]:
+        for cap in (charge, charge+1):
+            traces=[]
+            for exe, src in [(out/"new-c",repo), (out/"old-c",ref)]:
+                if exe==out/"old-c" and family=="price":
+                    continue
+                dest=out/f"{family}-{cap}-{exe.name}"
+                dest.mkdir()
+                shutil.copy(exe,dest/"fixture")
+                run([sys.executable,lab/"cases.py",dest,family,"boundary"],dest)
+                (dest/"6.work").write_text(str(cap))
+                with (dest/"c.trace").open("w") as f:
+                    run([dest/"fixture","6"],dest,stdout=f)
+                replay(dest,src)
+                rows=[r.split(maxsplit=8) for r in (dest/"c.trace").read_text().splitlines()]
+                assert all(r[8]=="ok" for r in rows)
+                assert int(rows[-1][1])-int(rows[-2][1])-2*int(rows[0][1])==charge
+                traces.append(dest)
+            if len(traces)==2:
+                for name in ["c.trace",*(f"{h}.raw" for h in range(7))]:
+                    assert (traces[0]/name).read_bytes()==(traces[1]/name).read_bytes()
+            print(family,"2048 calls, budget",cap,"charged",charge,flush=True)
     run([bend,repo/"bend/PROOF.bend","--check-only"],repo)
 if args.output is not None:
     output=args.output.resolve()

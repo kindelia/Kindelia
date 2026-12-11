@@ -26,3 +26,12 @@ python3 "$lab/cases.py" "$out" example
 With Lean 4.34.0 on `PATH`, run `bend bend/PROOF.bend --verdict` from the
 repository root. The kernel checked `balance_answer`, `balance_legacy`,
 `balance_forward` and `balance_body` on the Bend semantics.
+
+On upstream `c5e23f6150450b664af017a378a8c41e0d24cab2`, run
+`python3 examples/self-balance/verify.py` with Bend 2.0.40 on PATH.
+The example checks signed C/Bend replays, legacy controls, and valid
+budgets at the measured cost and one unit above. The 2,048-call final
+transaction costs 5,482,715 for SelfBalance and 5,501,147 for legacy
+Hash on this fixture. The ten upstream laws and four SelfBalance laws
+are checked together with `bend bend/PROOF.bend --verdict`. The figures
+in the table above belong to the earlier pin.

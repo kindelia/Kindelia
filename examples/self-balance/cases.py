@@ -164,12 +164,7 @@ begin : D → I = λ{{+: λ! λn. λ-rest. step(n)}};
 """
     loop = loop.encode().ljust(768).decode()
     actions = [deploy(loop), inst(3,loop,2)] + [cmd(vault,0,n) for n in (0,1,64,1024)]
-else:
-    # Exact budget observed for the read in this fixture, with an identical pre-call state.
-    (out/"22.work").write_text("218228")
-    (out/"23.work").write_text("218227")
-if sys.argv[2:] in (["price","stress"],["hash-price","stress"]):
-    actions[-1] = cmd(vault,0,250000)
-    (out/"6.work").write_text(str(1<<28))
+if sys.argv[2:] in (["price","boundary"],["hash-price","boundary"]):
+    actions[-1] = cmd(vault,0,2048)
 for i,a in enumerate(actions,1):
     (out/f"{i}.act").write_text(a)

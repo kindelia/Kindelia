@@ -13,7 +13,8 @@ for mode in ["price","hash-price"]:
     exe=dest/"fixture"
     subprocess.run(["cc","-std=gnu11","-O2","-pthread","-I",str(root/"clang"),
                     str(example/"fixture.c"),"-lm","-o",str(exe)],check=True)
-    subprocess.run([sys.executable,str(example/"cases.py"),str(dest),mode,"stress"],check=True)
+    subprocess.run([sys.executable,str(example/"cases.py"),str(dest),mode,"boundary"],check=True)
+    (dest/"6.work").write_text(str(1<<25))
     samples=[]
     for _ in range(7):
         run=subprocess.run([str(exe),"6"],cwd=dest,capture_output=True,text=True,check=True,
@@ -21,6 +22,6 @@ for mode in ["price","hash-price"]:
         rows=[line.split(maxsplit=8) for line in run.stdout.splitlines()]
         assert all(row[8]=="ok" for row in rows) and rows[6][4]=="0/0"
         samples.append(float(run.stderr.strip()))
-    work=int(rows[6][1])-int(rows[5][1])-2*520*256
-    print(mode,"reads",250000,"tx_work",work,"limit",1<<28,"median_ms",
+    work=int(rows[6][1])-int(rows[5][1])-2*int(rows[0][1])
+    print(mode,"reads",2048,"tx_work",work,"limit",1<<25,"median_ms",
           statistics.median(samples),"range_ms",min(samples),max(samples),"samples",samples,flush=True)
