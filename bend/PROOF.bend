@@ -20556,3 +20556,183 @@ def So.step_go(+e: exec.Exec, io: nanobend.Val) -> StopOk(exec.Exec, exec.Exec.s
 
 def So.step(+e: exec.Exec) -> StopOk(exec.Exec, exec.Exec.step(e)):
   So.step_go(e, exec.Exec.gave(e))
+
+# A wait in a step's io (PVal), in the loop
+# ----------------------------------------
+
+# A value read in twice is it read in once (the cell names not its number).
+def Vl.idem(g: nanobend.Val, +at: Nat, +v: nanobend.Val, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}) ->
+  {exec.Val.load(exec.Val.load(g, at, v), at, v) == exec.Val.load(g, at, v) : nanobend.Val}:
+  match g:
+    case nanobend.VFar{+b, +t}:
+      Bool.case(Nat.is_eq(at, b),
+        c => {exec.Val.load(Bool.pick(nanobend.Val, c, v, nanobend.VFar{b, t}), at, v) == Bool.pick(nanobend.Val, c, v, nanobend.VFar{b, t}) : nanobend.Val},
+        e => hv,
+        e => Equal.move(Bool, d => {Bool.pick(nanobend.Val, d, v, nanobend.VFar{b, t}) == nanobend.VFar{b, t} : nanobend.Val}, False{}, Nat.is_eq(at, b), e, {==}))
+    case nanobend.VTup{+k, +a, +b}:
+      Equal.move(nanobend.Val, z => {nanobend.VTup{k, exec.Val.load(exec.Val.load(a, at, v), at, v), exec.Val.load(exec.Val.load(b, at, v), at, v)} == nanobend.VTup{k, z, exec.Val.load(b, at, v)} : nanobend.Val},
+        exec.Val.load(exec.Val.load(a, at, v), at, v), exec.Val.load(a, at, v), Vl.idem(a, at, v, hv),
+        Equal.cong(nanobend.Val, nanobend.Val, z => nanobend.VTup{k, exec.Val.load(exec.Val.load(a, at, v), at, v), z},
+          exec.Val.load(exec.Val.load(b, at, v), at, v), exec.Val.load(b, at, v), Vl.idem(b, at, v, hv)))
+    case nanobend.VInj{+k, +x, +a}:
+      Equal.cong(nanobend.Val, nanobend.Val, z => nanobend.VInj{k, x, z}, exec.Val.load(exec.Val.load(a, at, v), at, v), exec.Val.load(a, at, v), Vl.idem(a, at, v, hv))
+    case nanobend.VRow{+n, +bits, +a}:
+      Equal.cong(nanobend.Val, nanobend.Val, z => nanobend.VRow{n, bits, z}, exec.Val.load(exec.Val.load(a, at, v), at, v), exec.Val.load(a, at, v), Vl.idem(a, at, v, hv))
+    case nanobend.VOne{}:
+      {==}
+    case nanobend.VNum{x}:
+      {==}
+
+# The io read in where a step waited for it, then everything read in, is
+# everything read in.
+def Vl.give(+g: nanobend.Val, +at: Nat, +v: nanobend.Val, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}) ->
+  {laws.Read.load(exec.Val.load(g, at, v), at, exec.ReadVal{v}) == laws.Read.load(g, at, exec.ReadVal{v}) : nanobend.Val}:
+  Equal.trans(nanobend.Val, laws.Read.load(exec.Val.load(g, at, v), at, exec.ReadVal{v}), exec.Val.load(exec.Val.load(g, at, v), at, v), laws.Read.load(g, at, exec.ReadVal{v}),
+    Equal.sym(nanobend.Val, exec.Val.load(exec.Val.load(g, at, v), at, v), laws.Read.load(exec.Val.load(g, at, v), at, exec.ReadVal{v}), Read.load_val(exec.Val.load(g, at, v), at, v)),
+    Equal.trans(nanobend.Val, exec.Val.load(exec.Val.load(g, at, v), at, v), exec.Val.load(g, at, v), laws.Read.load(g, at, exec.ReadVal{v}),
+      Vl.idem(g, at, v, hv), Read.load_val(g, at, v)))
+
+def Load.give_val(e: exec.Exec, +at: Nat, +v: nanobend.Val, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}) ->
+  {Exec.load(exec.Exec.give(e, exec.Val.load(exec.Exec.gave(e), at, v)), at, exec.ReadVal{v}) == Exec.load(e, at, exec.ReadVal{v}) : exec.Exec}:
+  match e:
+    case exec.Exec{book, root, high, heat, code, wait, main, +gave, sent}:
+      Equal.cong(nanobend.Val, exec.Exec, z => exec.Exec{book, laws.Tree.load_all(root, at, exec.ReadVal{v}), high, heat, code, Calls.load(wait, at, exec.ReadVal{v}), main, z, sent},
+        laws.Read.load(exec.Val.load(gave, at, v), at, exec.ReadVal{v}), laws.Read.load(gave, at, exec.ReadVal{v}), Vl.give(gave, at, v, hv))
+
+# What a body's loop that held for the value `at` in a step's io gives, once
+# resumed with v (Tx.resume.run's PVal): what the loop gives on the state with
+# v read in, if it ends. Of any other hold or end: nothing here.
+def PWait(x: Result<&2, &2, exec.Stop, exec.Exec>, -y: Result<&2, &2, exec.Stop, exec.Exec>, +at: Nat, +v: nanobend.Val) -> Type:
+  match x:
+    case Fail{exec.Hold{a, exec.PVal{a2, t, e}, tu}}:
+      {a2 == at : Nat} -> Comm(exec.Tx.resume.run(exec.PVal{a2, t, e}, exec.ReadVal{v}, tu), y, at, exec.ReadVal{v})
+    case Fail{exec.Hold{a, exec.PMap{k, e}, tu}}:
+      Unit
+    case Fail{exec.Hold{a, exec.PRun{t, ran, e, th}, tu}}:
+      Unit
+    case Fail{exec.Why{w}}:
+      Unit
+    case Fail{exec.Want{a, k}}:
+      Unit
+    case Fail{exec.Lack{a, t}}:
+      Unit
+    case Fail{exec.Stall{a, t, ran, e, th}}:
+      Unit
+    case Fail{exec.Wants{a, k}}:
+      Unit
+    case Done{e}:
+      Unit
+
+# The step that held: its loop from its start, the value read in its io.
+def PWait.lack(+e: exec.Exec, +t: Nat, +a: Nat, +tt: U32, +at: Nat, +v: nanobend.Val,
+  eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}
+) -> PWait(Fail{exec.Hold{a, exec.PVal{a, tt, e}, 1n+t}}, exec.Exec.loop(1n+t, Exec.load(e, at, exec.ReadVal{v})), at, v):
+  h => Equal.move(Nat, b => Comm(exec.Tx.resume.run(exec.PVal{b, tt, e}, exec.ReadVal{v}, 1n+t), exec.Exec.loop(1n+t, Exec.load(e, at, exec.ReadVal{v})), at, exec.ReadVal{v}), at, a,
+    Equal.sym(Nat, a, at, h),
+    Equal.move(exec.Exec, z => Comm(exec.Exec.loop(1n+t, exec.Exec.give(e, exec.Val.load(exec.Exec.gave(e), at, v))), exec.Exec.loop(1n+t, z), at, exec.ReadVal{v}),
+      Exec.load(exec.Exec.give(e, exec.Val.load(exec.Exec.gave(e), at, v)), at, exec.ReadVal{v}), Exec.load(e, at, exec.ReadVal{v}),
+      Load.give_val(e, at, v, hv),
+      Comm.loop(1n+t, exec.Exec.give(e, exec.Val.load(exec.Exec.gave(e), at, v)), at, exec.ReadVal{v}, eng, hc)))
+
+def PW.loop_done(e1: exec.Exec, +t: Nat, +at: Nat, +v: nanobend.Val,
+  hrest: @x: exec.Exec -> PWait(exec.Exec.loop(t, x), exec.Exec.loop(t, Exec.load(x, at, exec.ReadVal{v})), at, v)
+) -> PWait(exec.Exec.loop.next(Done{e1}, x => exec.Exec.loop(t, x), t), exec.Exec.loop.next(Done{Exec.load(e1, at, exec.ReadVal{v})}, x => exec.Exec.loop(t, x), t), at, v):
+  match e1:
+    case exec.Exec{book, root, high, heat, code, wait, main, gave, sent}:
+      match wait:
+        case Nil{}:
+          Unit{}
+        case exec.Call{s, f, n, c, st} <> w:
+          hrest(exec.Exec{book, root, high, heat, code, exec.Call{s, f, n, c, st} <> w, main, gave, sent})
+
+def PW.loop_go(x: Result<&2, &2, exec.Stop, exec.Exec>, +e: exec.Exec, +t: Nat, +at: Nat, +v: nanobend.Val,
+  +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val},
+  hx: Comm(x, exec.Exec.step(Exec.load(e, at, exec.ReadVal{v})), at, exec.ReadVal{v}), hs: StopOk(exec.Exec, x),
+  hrest: @y: exec.Exec -> PWait(exec.Exec.loop(t, y), exec.Exec.loop(t, Exec.load(y, at, exec.ReadVal{v})), at, v)
+) -> PWait(exec.Exec.loop.go(x, z => exec.Exec.loop(t, z), e, t), exec.Exec.loop.go(exec.Exec.step(Exec.load(e, at, exec.ReadVal{v})), z => exec.Exec.loop(t, z), Exec.load(e, at, exec.ReadVal{v}), t), at, v):
+  match x:
+    case Done{e1}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Exec>, exec.Exec.step(Exec.load(e, at, exec.ReadVal{v})), Done{Exec.load(e1, at, exec.ReadVal{v})}, hx(Unit{})) :
+        PWait(exec.Exec.loop.go(Done{e1}, z => exec.Exec.loop(t, z), e, t), exec.Exec.loop.go(_, z => exec.Exec.loop(t, z), Exec.load(e, at, exec.ReadVal{v}), t), at, v)
+      PW.loop_done(e1, t, at, v, hrest)
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Want{a, k}}:
+      Unit{}
+    case Fail{exec.Lack{+a, +tt}}:
+      PWait.lack(e, t, a, tt, at, v, eng, hc, hv)
+    case Fail{exec.Stall{a, tt, ran, e1, th}}:
+      Unit{}
+    case Fail{exec.Hold{a, w, tu}}:
+      Empty.absurd(PWait(exec.Exec.loop.go(Fail{exec.Hold{a, w, tu}}, z => exec.Exec.loop(t, z), e, t), exec.Exec.loop.go(exec.Exec.step(Exec.load(e, at, exec.ReadVal{v})), z => exec.Exec.loop(t, z), Exec.load(e, at, exec.ReadVal{v}), t), at, v), hs)
+    case Fail{exec.Wants{a, k}}:
+      Empty.absurd(PWait(exec.Exec.loop.go(Fail{exec.Wants{a, k}}, z => exec.Exec.loop(t, z), e, t), exec.Exec.loop.go(exec.Exec.step(Exec.load(e, at, exec.ReadVal{v})), z => exec.Exec.loop(t, z), Exec.load(e, at, exec.ReadVal{v}), t), at, v), hs)
+
+# A body's loop that held for a value in a step's io, resumed with it, ends as
+# the loop on the state with it read in (if it ends).
+def PW.loop(turns: Nat, +e: exec.Exec, +at: Nat, +v: nanobend.Val,
+  +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}
+) -> PWait(exec.Exec.loop(turns, e), exec.Exec.loop(turns, Exec.load(e, at, exec.ReadVal{v})), at, v):
+  match turns:
+    case 0n:
+      Unit{}
+    case 1n+(+t):
+      PW.loop_go(exec.Exec.step(e), e, t, at, v, eng, hc, hv, Comm.step(e, at, exec.ReadVal{v}, eng, hc), So.step(e), y => PW.loop(t, y, at, v, eng, hc, hv))
+
+def PW.first(x: Result<&2, &2, exec.Stop, exec.Exec>, +x0: exec.Exec, +turns: Nat, +at: Nat, +v: nanobend.Val,
+  +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val},
+  hx: Comm(x, exec.Exec.call(Exec.load(x0, at, exec.ReadVal{v}), exec.ThenFirst{}), at, exec.ReadVal{v}), hk: CallOk(x)
+) -> PWait(exec.Exec.first(x, y => exec.Exec.loop(turns, y), turns), exec.Exec.first(exec.Exec.call(Exec.load(x0, at, exec.ReadVal{v}), exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), at, v):
+  match x:
+    case Done{e1}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Exec>, exec.Exec.call(Exec.load(x0, at, exec.ReadVal{v}), exec.ThenFirst{}), Done{Exec.load(e1, at, exec.ReadVal{v})}, hx(Unit{})) :
+        PWait(exec.Exec.loop(turns, e1), exec.Exec.first(_, y => exec.Exec.loop(turns, y), turns), at, v)
+      PW.loop(turns, e1, at, v, eng, hc, hv)
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Stall{a, t, ran, e1, th}}:
+      Unit{}
+    case Fail{exec.Want{a, k}}:
+      Empty.absurd(PWait(exec.Exec.first(Fail{exec.Want{a, k}}, y => exec.Exec.loop(turns, y), turns), exec.Exec.first(exec.Exec.call(Exec.load(x0, at, exec.ReadVal{v}), exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), at, v), hk)
+    case Fail{exec.Lack{a, t}}:
+      Empty.absurd(PWait(exec.Exec.first(Fail{exec.Lack{a, t}}, y => exec.Exec.loop(turns, y), turns), exec.Exec.first(exec.Exec.call(Exec.load(x0, at, exec.ReadVal{v}), exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), at, v), hk)
+    case Fail{exec.Hold{a, w, tu}}:
+      Empty.absurd(PWait(exec.Exec.first(Fail{exec.Hold{a, w, tu}}, y => exec.Exec.loop(turns, y), turns), exec.Exec.first(exec.Exec.call(Exec.load(x0, at, exec.ReadVal{v}), exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), at, v), hk)
+    case Fail{exec.Wants{a, k}}:
+      Empty.absurd(PWait(exec.Exec.first(Fail{exec.Wants{a, k}}, y => exec.Exec.loop(turns, y), turns), exec.Exec.first(exec.Exec.call(Exec.load(x0, at, exec.ReadVal{v}), exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), at, v), hk)
+
+def PW.run_k(+x0: exec.Exec, +turns: Nat, +at: Nat, +v: nanobend.Val,
+  +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}
+) -> PWait(exec.Exec.first(exec.Exec.call(x0, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns),
+  exec.Exec.first(exec.Exec.call(Exec.load(x0, at, exec.ReadVal{v}), exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), at, v):
+  PW.first(exec.Exec.call(x0, exec.ThenFirst{}), x0, turns, at, v, eng, hc, hv, Comm.call(x0, exec.ThenFirst{}, at, exec.ReadVal{v}, eng), Ok.call_first(x0))
+
+def PW.bind_pay(p: Result<&2, &2, exec.Stop, exec.Exec>, +e: exec.Exec, +owed: Nat, +turns: Nat, +at: Nat, +v: nanobend.Val,
+  +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val},
+  hp: Comm(p, exec.Exec.pay(Exec.load(e, at, exec.ReadVal{v}), owed), at, exec.ReadVal{v}), ho: PayOk(p)
+) -> PWait(Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, p, x => exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns)), Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.pay(Exec.load(e, at, exec.ReadVal{v}), owed), x => exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns)), at, v):
+  match p:
+    case Done{x}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Exec>, exec.Exec.pay(Exec.load(e, at, exec.ReadVal{v}), owed), Done{Exec.load(x, at, exec.ReadVal{v})}, hp(Unit{})) :
+        PWait(exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, _, x => exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns)), at, v)
+      PW.run_k(x, turns, at, v, eng, hc, hv)
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Want{a, k}}:
+      Unit{}
+    case Fail{exec.Lack{a, t}}:
+      Unit{}
+    case Fail{exec.Stall{a, t, ran, e1, th}}:
+      Unit{}
+    case Fail{exec.Hold{a, w, tu}}:
+      Empty.absurd(PWait(Fail{exec.Hold{a, w, tu}}, Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.pay(Exec.load(e, at, exec.ReadVal{v}), owed), x => exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns)), at, v), ho)
+    case Fail{exec.Wants{a, k}}:
+      Unit{}
+
+# A body's run (its fee's walks paid, the first call, the loop) that held for
+# a value in a step's io, resumed with it: as the run on the state with it
+# read in, if it ends.
+def PW.tx_run(+e: exec.Exec, +owed: Nat, +turns: Nat, +at: Nat, +v: nanobend.Val,
+  +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}
+) -> PWait(exec.Tx.apply.run(e, owed, turns), exec.Tx.apply.run(Exec.load(e, at, exec.ReadVal{v}), owed, turns), at, v):
+  PW.bind_pay(exec.Exec.pay(e, owed), e, owed, turns, at, v, eng, hc, hv, Comm.pay(e, owed, at, exec.ReadVal{v}), PayOk.pay(e, owed))
