@@ -17,9 +17,9 @@ A rule with no mark follows from the marked ones.
 1. **V1 for ever.** Once started, the protocol never changes. No versions,
    no upgrade path. Every part must be right on day one.
 2. **Simplest possible.** What is not essential for the network to work is
-   left out. The client must stay small enough to read: the node and the
-   NanoBend compiler (`clang/*.c` but the explorer's page) are at most
-   96,000 ttok, for good, and unneeded complexity is cut under that.
+   left out. The client must stay small enough to read: the node and its
+   NanoBend interpreter (`clang/*.c` but the explorer, `explorer.c`) are
+   under 64,000 ttok, for good, and unneeded complexity is cut under that.
 3. **Neutral and fair.** No premine, no reward to developers, no genesis
    state. Every Ki is mined.
 4. **Quantum-proof, one primitive.** H = SHA3-256 is the only cryptography.
@@ -140,16 +140,18 @@ down.) A Hash is 3 cells; `Data` of `n` numbers is `n` cells.
     Body = Hash & U64 | U64 & U64 & S | ⊤
 
 An address lies at its key, H of its 32 bytes, so a deep path costs its
-maker hashes: about 2^d for d nodes. A node parts the keys under it at
-the first bit (section 3) where they are not all the same, its first
-side those where it is 0; its 8 signs spell that bit, the highest
-outermost. So a set of addresses has one map. A leaf holds its address,
-not its key: a walk to an address goes by its key's bits to a leaf, the
-address's only if the leaf's address is the same; a set at another
-address puts its leaf beside it, at the first bit where their keys
-differ. A walk pays its key as Hash pays 4 numbers. A set of an entry writes anew its leaf (the pair and the
-address, 4 cells), its body (an account's 4; a contract's 2 and what is
-new of its state) and each node above it (1).
+maker hashes: about 2^d for d nodes. A node parts the keys under it at the
+first bit (section 3) where they are not all the same, its first side those
+where it is 0; its 8 signs spell that bit, the highest outermost. So a set
+of addresses has one map. A leaf holds its address, not its key: a walk to
+an address goes by its key's bits to a leaf, the address's only if the
+leaf's address is the same; a set at another address puts its leaf beside
+it, at the first bit where their keys differ. A walk pays its key as Hash
+pays 4 numbers, and 512 for each node it passes (its bit's 8 signs taken),
+beside its cells' reads; a set pays 512 for each node it passes too. A
+set of an entry writes anew its leaf (the pair and the address, 4 cells),
+its body (an account's 4; a contract's 2 and what is new of its state) and
+each node above it (1).
 
 ### Storage [M]
 
@@ -293,9 +295,10 @@ rounded up (`file/kindelia/final/costs.md`).
 
 - A file is the bytes up to its first zero byte, under 2^16 of them.
 - **Kept** (Defn): each Alias and Def takes the Book's next number, in the
-  file's order. The Book keeps its text, entries, types and code; a Defn
-  pays 2^10 work and 32 per byte of its text for its load (twice the
-  24 bench texts' worst: no attacker's text was searched).
+  file's order. The Book keeps its text, entries, types and code, checked:
+  a Tx that names a kept file loads nothing of it again, and a Defn pays
+  2^10 work and 32 per byte of its text for its load, once (twice the 24 bench
+  texts' worst: no attacker's text was searched).
 - **Body** (a Tx's): takes no number and is forgotten after its Tx. It
   names the Book as a kept file does. Its last function is its main; its
   load costs nothing.
@@ -409,7 +412,7 @@ was loaded before: it cannot name them, but may pass their numbers to Inst.
 **Inst(main, init, salt, argm).** Fails unless both numbers are
 Book entries, `main` a main of some `S`, and `init : Data → S`. The address
 is `H(maker | salt)`; fails if a contract is there. Runs `init(argm)` on the
-work left. The new contract has the coin of the account that was there, if
+work left. An Inst costs 2^13 work, beside the walks and the cells it writes. The new contract has the coin of the account that was there, if
 any, and takes its place; else 0. Answer: the address, 4 numbers.
 
 Such an account is of no wallet: a contract's address is the hash of 40
@@ -446,11 +449,11 @@ an action fails; or it is out of size:
 
     cells written + cells of code added > (tx.size - bytes) / 16
 
-The Tx then writes the state after its fee alone, whatever it costs. So a Tx pays 16 bytes
-per cell it writes [T: 16 bytes a cell; M: written, not grown]. A cell written has no work
-price: a block's room bounds it (2^14 bytes / 16 = 1,024 cells, at most
-0.4 ms on the slower machine) [M]. No Ki is held for space and none is
-refunded: every fee goes to the miner [T].
+The Tx then writes the state after its fee alone, whatever it costs. So a Tx
+pays 16 bytes per cell it writes [T: 16 bytes a cell; M: written, not
+grown]. A cell written has no work price: a block's room bounds it (2^14
+bytes / 16 = 1,024 cells, at most 0.4 ms on the slower machine) [M]. No Ki
+is held for space and none is refunded: every fee goes to the miner [T].
 
 ## 9. Block
 
@@ -488,9 +491,9 @@ A block is **valid** when:
 5. each Tx is valid after the one before, in order (section 7).
 
 The Txs' ceilings, not their use, count against the block, so limits are
-checked with nothing run [T]. A block holds at most 14 Txs and 16,472
-bytes. A block whose time is over 8 s ahead of a node's clock is not
-invalid: the node waits [U]. Clocks wander; there is no median.
+checked with nothing run [T]. A block holds at most 7 Txs (each asks
+its bytes and 1,024 of size) and 15,448 bytes. A block whose time is over
+8 s ahead of a node's clock is not invalid: the node waits [U]. Clocks wander; there is no median.
 
 After all its Txs, on the state they left, `mine` gains `reward(height)`
 plus every `tx.fees`: also when those Txs made or changed the entry there.
@@ -508,8 +511,13 @@ most summed difficulty; of two that tie, the first a node saw [U]. In the
 sum, a difficulty whose exponent `level + q - 10` is over 116 counts
 2^127 [U].
 
-The chain and the state each grow at most 2^12 bytes a second, 129 GB a
-year, and so does their sum [T: up to 1 TB a year is acceptable].
+**Throughput.** A payment is 1,294 bytes and writes about 63 cells
+(1,003 bytes of size, on a map of 2^24 accounts): about 7 a block, 1.75 a second; its least work
+(2^22) allows 8. Full blocks of payments grow the chain and the state by
+16.7 KB a block, 131 GB a year; whatever the blocks hold, at most 2^14
+bytes a block, its reward's set and a head: 0.16 TB a year [T: up to 1 TB
+a year is acceptable]. What bounds it: a block must run in 0.2 s on the
+slower machine (2^25 work), and a cold page of the state costs 2^17.
 
 ## 10. Not consensus: how our nodes talk
 
@@ -558,7 +566,7 @@ closing and reopening his own streams gains an attacker nothing: of k
 networks he puts out k places in 64 s, each a given peer's with chance
 1/48, so a peer keeps an accepted place 48 x 64 / k s on average, 128 s
 against the smallest attacker that fills a node (24 networks), in which a
-peer as far as Tokyo (7.7 blocks a second) fetches about 985 blocks while
+peer as far as Tokyo (9.3 blocks a second) fetches about 1,190 blocks while
 the chain makes 32; put out, a joiner dials again and goes on. A wallet is
 an accepted stream too: it can be the one put out, and then says "the node
 hung up" and ends (exit 1); run again, it is a newcomer. What it does not
@@ -571,7 +579,9 @@ one Tx of one; a peer's Txs wait apart, 2^20 bytes at most (more are not
 heard), so no flood of Txs keeps a node from a block. A peer's message is
 done only while less than a block's bytes (16,384) wait to go to it, and a
 Tx is told to it only then: so an answer is made on a drained stream (gap
-24). One that lets 4 MiB wait is closed.
+24). So what waits to a peer that reads nothing is under a block's bytes,
+one answer (under 2^20) and its tips (45 bytes each second and at each new
+best); one that lets 4 MiB wait is closed, after about 15 hours of tips.
 
 **Sync** [U]. The law: a node spends memory or disk on a block only when
 work pays for it. The tree holds whole blocks alone. A block from the
@@ -651,7 +661,7 @@ explorer (clang/explorer.c, built in or not) adds an HTTP door: its own
 text.
 
 **Wallet** [U]. Secret `n` is `H(wallet | start | level | n)`, 56 bytes
-hashed, each number 8 [M]: its node's `/info` names the network, so one
+hashed, each number 8 [M]: its node's hello names the network, so one
 wallet file is a different account on each network, and no secret of it
 signs on two. It never signs twice with one secret, and no block is final:
 so it keeps every Tx it signed, for ever, in a file of that network's own.
@@ -677,9 +687,8 @@ of gap 4: no other was tried. The tests are not in the repository.
 - **4 s blocks** [M; Taelin chose 1 s]: between four one-core miners in
   Sao Paulo, New York, Tokyo and London (links delayed and lossy by
   distance), empty blocks went stale 9.5% at 1 s, 4.9% at 2 s, 2.3% at
-  4 s; full ones (16 KiB of room and 2^26 work each, which every node
-  fetches and runs before it builds on) 9.6% and 14.8% at 2 s: over the
-  5% rule. Price: inclusion waits 4 s.
+  4 s; full ones (all their room and work, which every node fetches and
+  runs before it builds on) 8.73% at 4 s. Price: inclusion waits 4 s.
 - **16 KiB** [T]: 32 KiB raised forks from 17% to 22%.
 - **Two meters** [T]: work bounds time, size bounds space; no rate between a
   byte and a unit of work is frozen.
@@ -707,11 +716,14 @@ of gap 4: no other was tried. The tests are not in the repository.
   typed. The price: an access walks a path, where a slot is one read: a
   level of a binary trie is a cell read and, when written, 16 bytes.
 - **2^25 work** [M]: the largest power of two whose worst block stays under
-  0.2 s on both machines. The PC's slowest program found (a search over
-  call depth and held cells) takes 3.34 ns a unit against a median of
-  1.0, by where its cells land in memory; no price reaches that, the cap
-  pays it: 112 ms of runs and 31 ms of 14 signatures; 2^26 would take
-  255 ms (the M4's slowest: 1.53 ns a unit).
+  0.2 s on both machines: under the price table the worst program found
+  runs 3.34 ns a unit on the PC, so 2^25 takes 0.112 s (measured whole, in
+  a mining node: 0.115 s on the PC, 0.050 s on the M4); 2^26 took 0.255 s
+  on the PC.
+- **The prices** [M]: a unit of work is 1.4 ns; each price is the worst ns
+  measured for what it pays, on one M4 core or one Ryzen 9 7900X core, the
+  slower, over 1.4, rounded up. A price per language operation, so a
+  second client counts the same work by counting operations.
 - **D0 = 2^32** [T]: with D0 = 1 whoever starts first mines about 1,024
   blocks per doubling of his power in the first seconds: a hidden premine.
 - **A straight line between doublings** [T]: Bitcoin Cash fits 2^x with a
@@ -762,13 +774,19 @@ of gap 4: no other was tried. The tests are not in the repository.
   1 block/s; 7,476 blocks, Dec 5): a block is at the median node 40 ms
   after its miner, at the 9th decile 75 ms; 3.9% of blocks are off the
   best chain.
+- A joiner from nothing, one peer, TCP (2,000 blocks of 6 payments, made
+  by the client, Dec 10-11): 83 blocks a second near (its own bound), 20
+  to 26 from New York (78 ms one way, 0.97% loss; mean 22.6 of five runs),
+  8 to 11 from Tokyo (186 ms, 2.05%; mean 9.3 of three). A year of full
+  blocks at 4 s: 1.1 days near, 4.0 from New York, 9.8 from Tokyo. Every peer that has blocks it lacks is asked at
+  once, so the fastest sets the pace.
 
 ## 13. Gaps and open questions
 
 What the client does not do yet, and what is not decided.
 
-1. **Code on the wire is NanoBend text.** Why: 12 payments a second
-   where bits would give 14. The type-guided bits (agreed in principle
+1. **Code on the wire is NanoBend text.** Why: a deploy's bytes. The
+   type-guided bits (agreed in principle
    [T], linear to read) are not designed to the bit, nor built. A deploy
    takes about 2.7 bytes of Tx per byte of file.
 2. **Stack.** Counted in section 6.
@@ -776,17 +794,17 @@ What the client does not do yet, and what is not decided.
    Linear by measure, not proved. A file is refused for what it says,
    never for a machine's limit (gap 25).
 4. **Engine.** Why: two nodes whose engines differ on one run split the
-   chain. The node runs NanoBend compiled, in one pass, to arm64 or
-   x86-64 code [T: the compiler alone]. Checked, not proved, under Apple
-   clang and Linux clang 14 and 19. STANDING: the machine code calls C
-   helpers, so it leans on the C compiler's calling conventions, and a C
+   chain. The node runs NanoBend on one interpreter (each definition
+   compiled once, as its file loads, to instructions that one loop runs).
+   Checked, not proved, under Apple clang and Linux clang 19: a C
    compiler's bug can split nodes.
 5. **State on disk** [M]. A node needs a disk that reads a cold 4 KB
    page, one read after another, in 160 us on average or less: a block
    reads at most 2^25 / 2^17 = 256 pages first, and with its
    signatures must end in 0.2 s (measured: PC 58 us; M4s 83 to 144 us;
-   the worst block on a 16 GB M4 0.089 s at 34 and 67 GB of state, 0.139
-   s on the slowest disk). Its memory does not grow with the state. Both
+   600 blocks each of 256 cold first pages and a block of written cells,
+   at 67 GB of state, caches emptied: the slowest 0.035 s on a 16 GB M4,
+   0.024 s on the PC in 16 GB). Its memory does not grow with the state. Both
    files grow at most a block's 2^14 bytes, its reward's set and a head
    each 4 s: 0.16 TB a year. Cells written are never freed: past 2^37
    cells (2 TB) the node ends, "out of memory".
@@ -823,9 +841,7 @@ What the client does not do yet, and what is not decided.
     first zero byte are paid and never read.
 15. **The fork choice's sum** is 128 bits. Why: a sum that wrapped would
     turn the choice over. It needs 2^127 hashes.
-16. **Code is made again for each Tx** [M]. Why: a Tx pays again for
-    the code of each file it names; stored, that code would stay for
-    ever, unpaid.
+16. (Closed: the Book keeps a file's code checked; section 6, Files.)
 17. **Runs.** Why: a memory fault in the C is an attack. The fuzz ran
     under the address and undefined sanitizers, Linux and macOS, on one
     seed; no landing reruns it yet.
@@ -834,9 +850,8 @@ What the client does not do yet, and what is not decided.
     that is not yet in a block cannot wait in a pool; after a reorg such
     Txs return only so.
 19. **Stored cells lie in no order** (a contract can scramble its
-    state's). Why: each read of the state is a miss of the cache, and is
-    priced so (the cost table): the worst Tx found takes 0.14 s (a state
-    of 8.4 GB, the Ryzen).
+    state's). Why: each read of the state may miss the cache and the
+    disk, and is priced so: a page's first read costs 2^17 (section 5).
 20. **Anyone can deepen the map over an address.** Why: an attack on one
     account's fees. Sends of 0 coin to addresses that share its first
     bits add up to 256 nodes. A Tx that changes its entry then pays
@@ -845,9 +860,9 @@ What the client does not do yet, and what is not decided.
     takes its memory, 0.4 GB at the first full-work Tx that builds 24 M
     cells, none at the second (lab).
 22. **Work bounds time by measure alone.** OPEN. Why: a block must be
-    checked in well under its second. At the cost table's prices the
-    worst block found in a mining node takes 0.152 s on the M4 and 0.131
-    on the Ryzen, and up to 0.22 s on an M4 that does not mine; that
+    checked in well under its 0.2 s. At the price table the worst block
+    found (84 programs made to be slow, each a whole 2^25 block, in a
+    mining node) takes 0.115 s on the Ryzen and 0.050 s on the M4; that
     none can be over is not proved.
     No cap on a Tx may cure it [T]: work must follow time, so what is
     100 times slower costs 100 times the work, a fast program pays as
@@ -878,8 +893,9 @@ What the client does not do yet, and what is not decided.
     longest ago, once 30 s passed. Named costs: at worst 16,384 Tx bytes a peer a second,
     and a Tx's turn within 30 s + a second a Tx of the pool or that a
     fork gave back since (17.6 min with none) [M].
-    A chain comes as fast as the joiner runs it on a near link (48.6 full
-    blocks a second, one M4), 10.5 over 78 ms with 0.97% loss.
+    A chain comes as fast as the joiner runs it on a near link (83 blocks
+    of 6 payments a second, one M4); from one far peer, one stream's pace:
+    20 to 26 over 78 ms with 0.97% loss, 8 to 11 over 186 ms with 2.05%.
 25. **One Tx could end a node.** Why: an attack on every node. A load
     compiles its file to at most 16 bytes of code a term (4 words an
     instruction, one instruction a term or two), and a Tx's body has
