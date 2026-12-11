@@ -252,6 +252,10 @@ type Out<-A: Data> is Data:
 type Signed is Data:
   Signed{v: Val, h: Heat}
 
+# The parts of a cell taken apart, and the heat after its read.
+type Parts is Data:
+  Parts{x: Val, y: Val, h: Heat}
+
 type Ran<-A: Data> is Data:
   End{why: String}
   Has{val: A, heat: Heat}
@@ -2673,13 +2677,6 @@ def Val.share.at(c: Val, +m: Trie<Nat>) -> Trie<Nat>:
 def Val.share(v: Val, m: Trie<Nat>) -> Trie<Nat>:
   Val.share.at(Val.core(v), m)
 
-def Vals.share(vs: List<&2, Val>, m: Trie<Nat>) -> Trie<Nat>:
-  match vs:
-    case Nil{}:
-      m
-    case Con{v, rest}:
-      Vals.share(rest, Val.share(v, m))
-
 # m, the cell `at` held once less if it was held more than once.
 def Holds.less(alone: Bool, m: Trie<Nat>, +at: Nat, more: Nat) -> Trie<Nat>:
   match alone:
@@ -2782,8 +2779,15 @@ def Heat.run(h: Heat) -> Heat:
 
 # The heat of a run that pays k of `left` and leaves `next`: cold, "out of
 # work", if less is left.
+def Heat.short(less: Bool, next: Heat) -> Heat:
+  match less:
+    case True{}:
+      Cold{"out of work"}
+    case False{}:
+      next
+
 def Heat.cut(+left: Nat, +k: Nat, next: Heat) -> Heat:
-  Bool.pick(Heat, Nat.is_lt(left, k), Cold{"out of work"}, next)
+  Heat.short(Nat.is_lt(left, k), next)
 
 # h, k of its work paid.
 def Heat.pay(h: Heat, +k: Nat) -> Heat:
@@ -2822,20 +2826,27 @@ def Heat.read.end(+left: Nat, cells: Nat, held: Nat, peak: Nat, many: Trie<Nat>,
     case Toll{+work, seen}:
       Heat.cut(left, work, Heat{Nat.sub(left, work), cells, held, peak, many, most, seen})
 
-# The read of a run's cell `at`, which holds `parts`, by the rung of the peak:
-# if it was held alone it is let go, else it is held once less and its parts
-# once more.
-def Heat.take.born(+at: Nat, parts: List<&2, Val>, h: Heat) -> Heat:
-  match h:
-    case Heat{+left, cells, +held, +peak, +many, most, seen}:
-      +more = Holds.get(many, at)
-      +alone = Nat.is_eq(more, 0n)
-      m = Vals.share(Bool.pick(List<&2, Val>, alone, Nil{}, parts), Holds.less(alone, many, at, more))
-      now = Bool.pick(Nat, alone, Nat.sub(held, 1n), held)
+# The read of a run's cell `at`, which holds x and y, by the rung of the
+# peak: if it was held alone it is let go, else it is held once less and its
+# parts once more.
+def Heat.take.share(+x: Val, +y: Val, m: Trie<Nat>, +left: Nat, +cost: Nat, cells: Nat, held: Nat, peak: Nat, most: Nat, seen: Seen) -> Parts:
+  Parts{x, y, Heat.cut(left, cost, Heat{Nat.sub(left, cost), cells, held, peak, Val.share(y, Val.share(x, m)), most, seen})}
+
+def Heat.take.end(alone: Bool, x: Val, y: Val, +at: Nat, +more: Nat, +left: Nat, cells: Nat, +held: Nat, +peak: Nat, many: Trie<Nat>, most: Nat, seen: Seen) -> Parts:
+  match alone:
+    case True{}:
       +cost = Rung.work(peak)
-      Heat.cut(left, cost, Heat{Nat.sub(left, cost), cells, now, peak, m, most, seen})
+      Parts{x, y, Heat.cut(left, cost, Heat{Nat.sub(left, cost), cells, Nat.sub(held, 1n), peak, many, most, seen})}
+    case False{}:
+      Heat.take.share(x, y, Holds.set(many, at, Nat.sub(more, 1n)), left, Rung.work(peak), cells, held, peak, most, seen)
+
+def Heat.take.born(+at: Nat, x: Val, y: Val, h: Heat) -> Parts:
+  match h:
+    case Heat{left, cells, held, peak, +many, most, seen}:
+      +more = Holds.get(many, at)
+      Heat.take.end(Nat.is_eq(more, 0n), x, y, at, more, left, cells, held, peak, many, most, seen)
     case h:
-      h
+      Parts{x, y, h}
 
 def Heat.take.kept(+at: Nat, h: Heat) -> Heat:
   match h:
@@ -2869,13 +2880,21 @@ def Heat.erase(+gas: Nat, h: Heat, vs: List<&2, Val>) -> Heat:
 # A call that is not its body's last: the calls that wait weigh d. Past the
 # run's deepest, it counts a unit of the weight past it; past DEEP_MOST() the
 # run ends, "out of stack".
+# The heat of a call past DEEP_MOST(): cold, "out of stack".
+def Heat.far(far: Bool, next: Heat) -> Heat:
+  match far:
+    case True{}:
+      Cold{"out of stack"}
+    case False{}:
+      next
+
 def Heat.deep(h: Heat, +d: Nat) -> Heat:
   match h:
     case Heat{+left, cells, held, peak, many, +most, seen}:
       +past = Nat.is_lt(most, d)
       +cost = Nat.sub(d, most)
       next = Heat.cut(left, cost, Heat{Nat.sub(left, cost), cells, held, peak, many, Bool.pick(Nat, past, d, most), seen})
-      Bool.pick(Heat, past && Nat.is_lt(DEEP_MOST(), d), Cold{"out of stack"}, next)
+      Heat.far(past && Nat.is_lt(DEEP_MOST(), d), next)
     case h:
       h
 
@@ -2920,10 +2939,20 @@ def Info.call(info: Info, +g: Fun) -> Info:
 # A slot's leaf, the variable `at` (hit: the one asked): its value goes, and
 # the frame keeps it only if `keep` (a shared variable that the body uses
 # again).
-def Slots.leaf(hit: Bool, keep: Bool, +at: Nat, +val: Val, +mark: U32) -> Took:
+def Slots.both(+at: Nat, +val: Val, +mark: U32) -> Took:
+  Took{Slot{val, mark}, KOne{at, Slot{val, mark}}}
+
+def Slots.keep(keep: Bool, +at: Nat, val: Val, +mark: U32) -> Took:
+  match keep:
+    case True{}:
+      Slots.both(at, val, mark)
+    case False{}:
+      Took{Slot{val, mark}, KOne{at, Slot{VOne{}, mark}}}
+
+def Slots.leaf(hit: Bool, keep: Bool, +at: Nat, val: Val, +mark: U32) -> Took:
   match hit:
     case True{}:
-      Took{Slot{val, mark}, KOne{at, Slot{Bool.pick(Val, keep, val, VOne{}), mark}}}
+      Slots.keep(keep, at, val, mark)
     case False{}:
       Took{Slot{VOne{}, 1}, KOne{at, Slot{val, mark}}}
 
@@ -2970,60 +2999,79 @@ def Frame.bind(f: Frame, b: U32) -> Frame:
     case f:
       f
 
-# The read of a cell that holds `parts`: a kept one's by its page, a run's by
-# the rung of the peak (Heat.take.born); a bare one is no cell.
-def Heat.took(c: Cell, parts: List<&2, Val>, h: Heat) -> Heat:
+# The read of a cell that holds the parts x and y (a sign's: y is $): a kept
+# one's by its page, a run's by the rung of the peak (Heat.take.born); a bare
+# one is no cell.
+def Heat.took(c: Cell, x: Val, y: Val, h: Heat) -> Parts:
   match c:
     case CKept{at}:
-      Heat.take.kept(at, h)
+      Parts{x, y, Heat.take.kept(at, h)}
     case CBorn{at}:
-      Heat.take.born(at, parts, h)
+      Heat.take.born(at, x, y, h)
     case CBare{}:
-      h
+      Parts{x, y, h}
 
 # A λ! takes the pair at the frame's top apart, W_STEP, and reads its cell:
 # its two parts come next.
+def Get.walk(a: Term, p: Parts, info: Info, vars: Trie<Slot>, size: U32, rest: Val, d: Nat, o: Nat) -> Step:
+  match p:
+    case Parts{x, y, h}:
+      Walk{a, Frame{info, vars, size, Val.pair(x, Val.pair(y, rest))}, d, o, h}
+
 def Get.step(a: Term, f: Frame, +d: Nat, +o: Nat, h: Heat) -> Step:
   match f:
-    case Frame{info, vars, size, VTup{c, VTup{cell, +x, +y}, rest}}:
-      todo = Val.pair(x, Val.pair(y, rest))
-      h = Heat.took(cell, {[x, y] : List<&2, Val>}, h)
-      Walk{a, Frame{info, vars, size, todo}, d, Nat.add(o, W_STEP()), h}
+    case Frame{info, vars, size, VTup{c, VTup{cell, x, y}, rest}}:
+      Get.walk(a, Heat.took(cell, x, y, h), info, vars, size, rest, d, Nat.add(o, W_STEP()))
     case f:
       Walk{a, f, d, Nat.add(o, W_STEP()), h}
 
 # A λ{} goes to its arm: W_MAT and the read of the sign's cell; none: the run
 # ends, the function at hand having no arm for the sign's side x.
-def Heat.arm(none: Bool, +info: Info, +x: Bool, c: Cell, v: Val, h: Heat) -> Heat:
+def Heat.arm(none: Bool, +info: Info, +x: Bool, c: Cell, v: Val, h: Heat) -> Parts:
   match none:
     case True{}:
-      Cold{Term.run.halt(Info.name(info), x)}
+      Parts{v, VOne{}, Cold{Term.run.halt(Info.name(info), x)}}
     case False{}:
-      Heat.took(c, {[v] : List<&2, Val>}, h)
+      Heat.took(c, v, VOne{}, h)
+
+def Mat.walk(arm: Term, p: Parts, info: Info, vars: Trie<Slot>, size: U32, rest: Val, d: Nat, o: Nat) -> Step:
+  match p:
+    case Parts{v, y, h}:
+      Walk{arm, Frame{info, vars, size, Val.pair(v, rest)}, d, o, h}
 
 # A λ{} takes the sign off the frame's top: what is under it comes next, and
 # the arm of its side runs.
 def Mat.step(a: Term, b: Term, f: Frame, +d: Nat, +o: Nat, h: Heat) -> Step:
   match f:
-    case Frame{+info, vars, size, VTup{c, VInj{cell, +x, +v}, rest}}:
+    case Frame{+info, vars, size, VTup{c, VInj{cell, +x, v}, rest}}:
       +arm = Bool.pick(Term, x, b, a)
-      h = Heat.arm(Term.is_non(arm), info, x, cell, v, h)
-      Walk{arm, Frame{info, vars, size, Val.pair(v, rest)}, d, Nat.add(o, W_MAT()), h}
+      p = Heat.arm(Term.is_non(arm), info, x, cell, v, h)
+      Mat.walk(arm, p, info, vars, size, rest, d, Nat.add(o, W_MAT()))
     case Frame{+info, vars, size, VTup{c, VRow{n, +bits, v}, rest}}:
       +x = Val.bit(bits, 0n)
       +arm = Bool.pick(Term, x, b, a)
-      h = Heat.arm(Term.is_non(arm), info, x, CBare{}, VOne{}, h)
-      Walk{arm, Frame{info, vars, size, Val.pair(Val.peel(n, bits, v), rest)}, d, Nat.add(o, W_MAT()), h}
+      p = Heat.arm(Term.is_non(arm), info, x, CBare{}, Val.peel(n, bits, v), h)
+      Mat.walk(arm, p, info, vars, size, rest, d, Nat.add(o, W_MAT()))
     case f:
       Walk{a, f, d, Nat.add(o, W_MAT()), h}
 
 # A variable's value, out of the frame: a shared one's use but its last (b)
 # holds its value once more, W_STEP.
-def Frame.var.end(+b: Bool, t: Took, info: Info, size: U32, todo: Val, +o: Nat, h: Heat) -> Step:
+def Var.dup(+v: Val, f: Frame, +o: Nat, h: Heat) -> Step:
+  +cells = Val.cells(v)
+  Give{v, f, Bool.pick(Nat, cells, Nat.add(o, W_STEP()), o), Heat.use(cells, h, v)}
+
+def Var.give(dup: Bool, v: Val, f: Frame, o: Nat, h: Heat) -> Step:
+  match dup:
+    case True{}:
+      Var.dup(v, f, o, h)
+    case False{}:
+      Give{v, f, o, h}
+
+def Frame.var.end(+b: Bool, t: Took, info: Info, size: U32, todo: Val, o: Nat, h: Heat) -> Step:
   match t:
-    case Took{Slot{+val, mark}, vars}:
-      +dup = U32.is_eq(mark, 2) && b && Val.cells(val)
-      Give{val, Frame{info, vars, size, todo}, Bool.pick(Nat, dup, Nat.add(o, W_STEP()), o), Heat.use(dup, h, val)}
+    case Took{Slot{val, mark}, vars}:
+      Var.give(U32.is_eq(mark, 2) && b, val, Frame{info, vars, size, todo}, o, h)
 
 def Frame.var(+x: U32, +b: Bool, f: Frame, o: Nat, h: Heat) -> Step:
   match f:
