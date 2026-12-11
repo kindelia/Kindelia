@@ -18,7 +18,7 @@ Kindelia is a proof-of-work decentralized computer rebuilt from scratch to fix
 all five flaws, designed so version 1 is its final version. It starts from an
 empty ledger with no premine, no developer reward, and no upgrade mechanism.
 Every cryptographic step uses a single primitive, SHA3-256, making accounts
-quantum-resistant from block zero. A complete full node in C is 6,435
+quantum-resistant from block zero. A complete full node in C is 6,433
 lines, roughly 83x smaller than Ethereum's. Smart contracts run in NanoBend,
 the linear core of Bend, so they can be written and formally verified in the
 same language that executes on-chain. Blocks arrive every 4 seconds with 2^25
@@ -80,7 +80,7 @@ requires both an execution client and a consensus client, spanning over half a
 million lines of code:
 
     Ethereum full node (go-ethereum + Prysm)    533,173 lines
-    Kindelia full node (C reference client)       6,435 lines
+    Kindelia full node (C reference client)       6,433 lines
 
 Almost no user can audit half a million lines, so in practice everyone trusts
 the few teams that maintain them. Complexity also hides consensus bugs and puts
@@ -504,7 +504,7 @@ miners in four cities at 1-second blocks: 9.5% of blocks off the best chain
 
 ## 5. Status
 
-No mainnet is live. A reference C client (6,435 lines) runs local and multi-node
+No mainnet is live. A reference C client (6,433 lines) runs local and multi-node
 test networks on macOS and Linux, including node, miner and wallet, and an
 optional block explorer. Remaining work before launch:
 
