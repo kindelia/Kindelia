@@ -989,7 +989,7 @@ def Run.known.go(found: Maybe<&2, exec.Read>, r: Run, again: Run -> Run) -> Run:
       r
 
 # The most waits of a block's run: BLOCK_TXNS Txs, each's account's walk 257
-# cells at the most and its work (at most a block's, 2^25) waiting at most a
+# cells at the most and its work (at most a block's, 2^24) waiting at most a
 # third as many times (a read costs KEPT_WORK, 3), and the reward's walk:
 # under 2^28.
 def Run.WAITS() -> Nat:

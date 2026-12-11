@@ -49,7 +49,7 @@ A rule with no mark follows from the marked ones.
 |---|---|---|
 | H | SHA3-256 (FIPS 202), 32 bytes | T |
 | block time | 4 s: block `n` is due `start + 4n` | M |
-| block work | 2^25 | M |
+| block work | 2^24 | M |
 | block size | 2^14 bytes | T |
 | Ki | 10^6 units; every amount is a U64 of units | T |
 | reward | `(10 * 10^6) >> (height >> 26)` units | T |
@@ -486,7 +486,7 @@ A block is **valid** when:
 1. `prev` is 32 zeros, or a valid block;
 2. `time >= prev.time` (in whole seconds; the first: `time >= start`);
 3. `hash * difficulty < 2^256`;
-4. no byte follows its Txs; each `tx.work <= 2^25` and `tx.size <= 2^14`;
+4. no byte follows its Txs; each `tx.work <= 2^24` and `tx.size <= 2^14`;
    their sums are within the same two limits;
 5. each Tx is valid after the one before, in order (section 7).
 
