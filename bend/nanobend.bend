@@ -70,14 +70,13 @@ type Oper is Data:
   OEql{}
   OLth{}
 
-# The cell of a pair or of a sign: none; a kept one, with the cells of its
-# value, its own and its parts', counted when it was kept (the C's SIZE): the
-# size of what is kept is read, not walked; or one born in a run, the `at`-th of
-# the run's cells. A sign has a cell exactly where it is over a number or over a
+# The cell of a pair or of a sign: none; a kept one, the `at`-th cell of the
+# state's file (SPEC 5, Storage); or one born in a run, the `at`-th of the
+# run's cells. A sign has a cell exactly where it is over a number or over a
 # full word (Val.boxed): so no reader walks a row to know.
 type Cell is Data:
   CBare{}
-  CKept{cells: Nat}
+  CKept{at: Nat}
   CBorn{at: Nat}
 
 # A value: $, a number, a pair, or a value under a sign ("-": False). A pair and
@@ -119,12 +118,6 @@ type Name is Data:
 type Bind is Data:
   Bind{name: U32, typ: U32, mark: U32, uses: U32, body: U32}
 
-# Which of the pairs that an argument writes its call hands (MTup: this
-# one, and of its two parts those said): the others are born (MAny).
-type Mask is Data:
-  MAny{}
-  MTup{a: Mask, b: Mask}
-
 # A function or a constant (arg = 0), under its name's id: its name, its two
 # types, its tree and its shape (Term.shape). One of another file has that
 # file's functions too, which its tree's calls name, and the number of its entry
@@ -135,7 +128,7 @@ type Fun is Data:
     arg: U32,
     ret: U32,
     tree: Term,
-    shape: Mask,
+    form: Form,
     book: Maybe<&2, word.Tab<Fun>>,
     entry: U32
   }
@@ -153,21 +146,61 @@ type Book is Data:
 type Body is Data:
   Body{book: Book, last: Maybe<&2, Def>}
 
-type Born is Data:
-  Born{val: Val, cells: Nat}
-
-# The hot pages of a transaction's cells: the last HOT() that a cold read
-# entered, the last first (R.far).
-def Hot() -> Data:
-  List<&2, Nat>
-
-# What a run has at hand, and its transaction's next run after it: the work
-# left; the cells born since the transaction's start, by its runs or by hand;
-# the hot pages; the cells born when the transaction's last run ended, whose
-# pages are paid (Fun.call); and the stack's mark, in pages of STACK_PAGE()
-# bytes over where a run's is first (R.deep).
+# What a run has at hand, and its transaction's next run after it (the C's
+# FUEL, its runs' cells, and the pages that keep.c's page_read saw): the work
+# left; the cells born since the transaction's start, by its runs or by hand,
+# which number them; how many of them are held now (Cells, below), and the
+# most held at once, the peak; the cells held more than once, and by how many
+# more; the work that the path at hand counted and has not paid yet (the C's
+# path's count, which a call and a return pay); the stack's weight at its
+# deepest in this run; the kept pages read.
 type Heat is Data:
-  Heat{left: Nat, cells: Nat, hot: Hot(), paid: Nat, mark: Nat}
+  Heat{
+    left: Nat,
+    cells: Nat,
+    held: Nat,
+    peak: Nat,
+    many: Holds,
+    owe: Nat,
+    most: Nat,
+    seen: Seen
+  }
+
+# The cells held more than once: under a cell's number, how many holders it has
+# past the first. A trie of the number, CELL_BITS() bits, its lowest first.
+type Holds is Data:
+  HNone{}
+  HHas{n: Nat}
+  HNode{zero: Holds, one: Holds}
+
+# What an erasure leaves: the cells it let go, the cells held, and those
+# held more than once.
+type Gone is Data:
+  Gone{n: Nat, held: Nat, many: Holds}
+
+# The signs of the row that a term starts with, at most 16, the innermost
+# first, and the term under them.
+type Row is Data:
+  Row{signs: List<&2, Bool>, core: Term}
+
+# The pages of the state's file that a transaction read a cell of (SPEC 6): a
+# trie of the page's number, PAGE_BITS() bits, its lowest first; and how many. As the C's
+# table (keep.c, page_read), it forgets them all when it holds SEEN_MOST().
+type Pages is Data:
+  PNone{}
+  PHas{}
+  PNode{zero: Pages, one: Pages}
+
+type Seen is Data:
+  Seen{pages: Pages, many: Nat}
+
+# A read's work, and the pages seen after it.
+type Toll is Data:
+  Toll{work: Nat, seen: Seen}
+
+# A kept value, and the number of the state's file's next cell after it.
+type Wrote is Data:
+  Wrote{val: Val, end: Nat}
 
 type Run is Data:
   Run{gave: Val, heat: Heat}
@@ -209,85 +242,27 @@ type Ran<-A: Data> is Data:
   End{why: String}
   Has{val: A, heat: Heat}
 
-# What a function's head asks of a place of its argument: nothing (an arm left
-# out), that it be erased, that it be whole, or that it be taken apart, and of
-# its two parts what is said.
-type Claim is Data:
-  KNone{}
-  KDrop{}
-  KWhole{}
-  KOpen{a: Claim, b: Claim}
+# A variable's value, and how often a body may use it (its λ's b).
+type Slot is Data:
+  Slot{val: Val, mark: U32}
 
-# What a call has at hand: its function's name, its file's functions and their
-# lays, the Book's code that the Tx reached, its variables' values and their
-# count, and the values still to take: a pair of the next one and of the rest
-# ($: none is left).
+# What a call has at hand: its function's name, its file's functions, its
+# weight (the terms of its tree: what it weighs on the stack while a call of
+# it waits), its variables and their count, and the values still to take: a
+# pair of the next one and of the rest ($: none is left).
 type Frame is Data:
   Frame{
     name: String,
     funs: word.Tab<Fun>,
-    lays: word.Tab<Lain>,
-    code: word.Tab<Coded>,
-    vars: word.Tab<Val>,
+    weight: Nat,
+    vars: word.Tab<Slot>,
     size: U32,
     todo: Val
   }
 
-# The lay of a term, of the term's own shape as a run walks it: none (LNon); one
-# part's (LOne: a λ's tree); two parts' (LTwo); a call's (LCal: the slots
-# counted before it, whether its return is far, its argument's); a λ{}'s (LMat:
-# whether its "-:" arm is far, its "+:" arm, and theirs). A row of signs has the
-# lay of what is under it.
-type Lay is Data:
-  LNon{}
-  LOne{a: Lay}
-  LTwo{a: Lay, b: Lay}
-  LCal{up: Nat, far: Bool, a: Lay}
-  LMat{fa: Bool, fb: Bool, a: Lay, b: Lay}
-
-# A function's lay: whether its entry is far, and its tree's.
-type Lain is Data:
-  Lain{far: Bool, lay: Lay}
-
-# What a Tx has of the code of a Book's entry that it reached: whether
-# the entry is far, its lay, and the lays of its file's functions.
-type Coded is Data:
-  Coded{far: Bool, lay: Lay, lays: word.Tab<Lain>}
-
-# What a walk has at hand: the slots counted on its path, the weight of
-# the Tx's code so far, and the calls into the Book written so far, the
-# last first.
-type Walk is Data:
-  Walk{most: Nat, at: Nat, waits: List<&2, U32>}
-
-type Laid<-A: Data> is Data:
-  Laid{val: A, walk: Walk}
-
-type Armed is Data:
-  Armed{far: Bool, lay: Lay}
-
-type Top is Data:
-  Top{id: U32, any: Bool}
-
-type Lays is Data:
-  Lays{tab: word.Tab<Lain>, named: Map<&2, Lain>}
-
-# What a file's lay gives: each function's, under its name's id and
-# under its name; the weight after the file's code; and the Book's
-# entries that its code calls into, in the order of the calls' code.
-type Laying is Data:
-  Laying{
-    lays: word.Tab<Lain>,
-    named: Map<&2, Lain>,
-    at: Nat,
-    waits: List<&2, U32>
-  }
-
-# What a Tx has after it reached a file: the weight after the file's
-# code, the code of the Book's entries reached so far, and the entries
-# that the file's code calls into, in the order of the calls' code.
-type Booked is Data:
-  Booked{at: Nat, code: word.Tab<Coded>, waits: List<&2, U32>}
+# A function's head (Term.head) and its weight (Term.size).
+type Form is Data:
+  Form{head: Nat, size: Nat}
 
 # Constants
 # ---------
@@ -342,60 +317,24 @@ def Typ.numb() -> U32:
 def Oper.words() -> List<&2, String>:
   ["+", "-", "*^", "*", "/", "%", "&", "|", "^", "<<", ">>", "==", "<"]
 
-# What keeping a new cell costs, in work: more than the keep's walk of
-# that cell, and the loss of it to come, take of the machine.
-def KEEP_WORK() -> Nat:
-  2304n
-
-# What a run pays before it reads a kept cell: no cache may have it.
+# What a read of a kept cell costs (SPEC 6): FIRST_WORK() if it is its Tx's
+# first of a cell of that page of the state's file (a disk's read), else
+# KEPT_WORK(). A page is KEEP_PAGE() cells; the C forgets the pages read when
+# it holds SEEN_MOST() of them.
 def KEPT_WORK() -> Nat:
   260n
 
-# The far rule's numbers (R.far): a run's cell is fresh while the cells born
-# less its number are under WINDOW; then it is of a page of CELL_PAGE cells, hot
-# while among the last HOT that entered.
-def WINDOW() -> Nat:
-  2048n
-
-def CELL_PAGE() -> Nat:
-  1024n
-
-def HOT() -> Nat:
-  256n
-
-def COLD_WORK() -> Nat:
-  1787n
-
-def MISS_WORK() -> Nat:
-  46n
-
-# A run pays the memory that its cells reach: PAGE_WORK for each
-# PAGE_CELLS cells born in its transaction, by its runs or by hand.
-def PAGE_CELLS() -> Nat:
-  256n
-
-def PAGE_WORK() -> Nat:
-  2560n
-
-# What the C's helper counts when signs are put that do not fit the
-# value's word, or when a sum is taken out of its box (SPEC.md, "Work").
-def HELP_WORK() -> Nat:
-  31n
-
-def ZONE() -> Nat:
-  131072n
-
-def FAR_WORK() -> Nat:
-  307n
-
-def STACK_HELD() -> Nat:
+def FIRST_WORK() -> Nat:
   262144n
 
-def STACK_PAGE() -> Nat:
-  4096n
+def KEEP_PAGE() -> Nat:
+  256n
 
-def STACK_WORK() -> Nat:
-  3072n
+def SEEN_MOST() -> Nat:
+  2048n
+
+def PAGE_BITS() -> Nat:
+  32n
 
 # The key, in a Tx's code, of the body's last definition: no entry of the
 # Book has that number.
@@ -571,20 +510,6 @@ def Oper.at(k: Nat) -> Oper:
     case 12n+p:
       OLth{}
 
-# What an operation counts: SPEC.md's table.
-def Oper.work(o: Oper) -> Nat:
-  match o:
-    case OMlh{}:
-      2n
-    case OMul{}:
-      2n
-    case ODiv{}:
-      6n
-    case OMod{}:
-      6n
-    case _:
-      1n
-
 def Oper.is_cmp(o: Oper) -> Bool:
   match o:
     case OEql{}:
@@ -632,46 +557,6 @@ def Oper.apply(o: Oper, x: word.U64, y: word.U64) -> Val:
       VInj{CBare{}, word.U64.is_eq(x, y), VOne{}}
     case OLth{}:
       VInj{CBare{}, word.U64.is_lt(x, y), VOne{}}
-
-# Mask, Born
-# ----------
-
-def Mask.a(m: Mask) -> Mask:
-  match m:
-    case MAny{}:
-      MAny{}
-    case MTup{a, b}:
-      a
-
-def Mask.b(m: Mask) -> Mask:
-  match m:
-    case MAny{}:
-      MAny{}
-    case MTup{a, b}:
-      b
-
-def Born.val(b: Born) -> Val:
-  match b:
-    case Born{val, cells}:
-      val
-
-def Born.cells(b: Born) -> Nat:
-  match b:
-    case Born{val, cells}:
-      cells
-
-def Heat.left(h: Heat) -> Nat:
-  match h:
-    case Heat{left, cells, hot, paid, mark}:
-      left
-
-def Heat.cells(h: Heat) -> Nat:
-  match h:
-    case Heat{left, cells, hot, paid, mark}:
-      cells
-
-def Heat.start(+work: Nat) -> Heat:
-  Heat{work, 0n, Nil{}, 0n, 0n}
 
 # Val
 # ---
@@ -735,91 +620,43 @@ def Val.size.go(v: Val, k: Nat) -> Nat:
 def Val.size(v: Val) -> Nat:
   Val.size.go(v, 0n)
 
-# The cells of v, by its cells themselves: a pair is one, a sign's cell one, a
-# bare sign none; a kept cell says its count, and is not entered: the steps grow
-# with what is new of v, not with v.
-def Val.cells(v: Val) -> Nat:
+# v, kept from the state's file's cell `end` on (SPEC 5, Storage): each new
+# pair and each new sign's cell is written there, a cell then its first
+# part's then its second's, and has its number. A bare sign stays bare (it
+# is in its value's word); the walk stops at a kept cell, whose parts are.
+def Val.kept.tup2(at: Nat, a: Val, w: Wrote) -> Wrote:
+  match w:
+    case Wrote{b, end}:
+      Wrote{VTup{CKept{at}, a, b}, end}
+
+def Val.kept.tup(at: Nat, w: Wrote, kb: Nat -> Wrote) -> Wrote:
+  match w:
+    case Wrote{a, end}:
+      Val.kept.tup2(at, a, kb(end))
+
+def Val.kept.inj(c: Cell, x: Bool, w: Wrote) -> Wrote:
+  match w:
+    case Wrote{a, end}:
+      Wrote{VInj{c, x, a}, end}
+
+def Val.kept(v: Val, end: Nat) -> Wrote:
   match v:
     case VOne{}:
-      0n
+      Wrote{VOne{}, end}
     case VNum{n}:
-      0n
-    case VTup{CKept{n}, a, b}:
-      n
+      Wrote{VNum{n}, end}
+    case VTup{CKept{at}, a, b}:
+      Wrote{VTup{CKept{at}, a, b}, end}
     case VTup{c, a, b}:
-      1n+Nat.add(Val.cells(a), Val.cells(b))
-    case VInj{CKept{n}, x, a}:
-      n
+      +at = end
+      Val.kept.tup(at, Val.kept(a, 1n+at), e => Val.kept(b, e))
+    case VInj{CKept{at}, x, a}:
+      Wrote{VInj{CKept{at}, x, a}, end}
     case VInj{CBare{}, x, a}:
-      Val.cells(a)
+      Val.kept.inj(CBare{}, x, Val.kept(a, end))
     case VInj{c, x, a}:
-      1n+Val.cells(a)
-
-def Nat.left(+room: Nat, +n: Nat) -> Maybe<&2, Nat>:
-  left = {Some{Nat.sub(room, n)} : Maybe<&2, Nat>}
-  Bool.pick(Maybe<&2, Nat>, Nat.is_le(n, room), left, None{})
-
-# The room left after v's cells (Val.cells): None if they are more than room. A
-# node weighs so a value that may share its parts without end, against what a Tx
-# paid: the walk ends where the room does, and a kept cell is not entered.
-def Val.left(v: Val, room: Nat) -> Maybe<&2, Nat>:
-  match v:
-    case VOne{}:
-      Some{room}
-    case VNum{n}:
-      Some{room}
-    case VTup{CKept{n}, a, b}:
-      Nat.left(room, n)
-    case VTup{c, a, b}:
-      do Maybe<&2, Nat>:
-        room : Nat <- Nat.left(room, 1n)
-        room : Nat <- Val.left(a, room)
-        Val.left(b, room)
-    case VInj{CKept{n}, x, a}:
-      Nat.left(room, n)
-    case VInj{CBare{}, x, a}:
-      Val.left(a, room)
-    case VInj{c, x, a}:
-      do Maybe<&2, Nat>:
-        room : Nat <- Nat.left(room, 1n)
-        Val.left(a, room)
-
-# v, old: each new pair and each new sign's cell, kept, with the count of its
-# cells: its own, after its parts'. A bare sign stays bare over what is kept
-# under it (it is in its value's word). The walk stops at an old cell, whose
-# parts are old.
-def Val.kept(v: Val) -> Val:
-  match v:
-    case VOne{}:
-      VOne{}
-    case VNum{n}:
-      VNum{n}
-    case VTup{CKept{n}, a, b}:
-      VTup{CKept{n}, a, b}
-    case VTup{c, a, b}:
-      +a = Val.kept(a)
-      +b = Val.kept(b)
-      VTup{CKept{1n+Nat.add(Val.cells(a), Val.cells(b))}, a, b}
-    case VInj{CKept{n}, x, a}:
-      VInj{CKept{n}, x, a}
-    case VInj{CBare{}, x, a}:
-      VInj{CBare{}, x, Val.kept(a)}
-    case VInj{c, x, a}:
-      +a = Val.kept(a)
-      VInj{CKept{1n+Val.cells(a)}, x, a}
-
-# What the pages cost that a hand's cells reached since the
-# transaction's last run ended: its next run pays it first.
-def Heat.owed(h: Heat) -> Nat:
-  match h:
-    case Heat{left, cells, hot, paid, mark}:
-      to = Nat.div(cells, PAGE_CELLS())
-      Nat.mul(PAGE_WORK(), Nat.sub(to, Nat.div(paid, PAGE_CELLS())))
-
-def Heat.end(h: Heat) -> Heat:
-  match h:
-    case Heat{left, +cells, hot, paid, mark}:
-      Heat{left, cells, hot, cells, mark}
+      +at = end
+      Val.kept.inj(CKept{at}, x, Val.kept(a, 1n+at))
 
 def Val.is_num(v: Val) -> Bool:
   match v:
@@ -827,140 +664,6 @@ def Val.is_num(v: Val) -> Bool:
       True{}
     case _:
       False{}
-
-# The signs that v starts with, down to and with the first that has a cell: how
-# many, and whether they end over `$` with none that has one. The C keeps a
-# row's last signs in the value's word, 20 at the most (nanobend.c, CHAIN),
-# twice that over `$` (ROW2): so the walk ends within `gas`.
-def Val.word.go(gas: Nat, v: Val, +n: Nat) -> Nat & Bool:
-  match gas v:
-    case 1n+g VInj{CBare{}, x, a}:
-      Val.word.go(g, a, 1n+n)
-    case 1n+g VInj{c, x, a}:
-      (1n+n, False{})
-    case 1n+g VOne{}:
-      (n, True{})
-    case _ _:
-      (n, False{})
-
-# The signs in a value's word, as the C has them, 0 to 20: of what the walk
-# of its signs gave (Val.word.go).
-def Val.word.end(r: Nat & Bool) -> Nat:
-  match r:
-    case (+n, True{}):
-      Bool.pick(Nat, Nat.is_lt(20n, n), Nat.sub(n, 20n), n)
-    case (n, False{}):
-      n
-
-def Val.boxed.end(r: Nat & Bool) -> Bool:
-  match r:
-    case (n, True{}):
-      Nat.is_eq(n, 40n)
-    case (n, False{}):
-      Nat.is_eq(n, 20n)
-
-# Whether the sign over v has a cell: a number's, or the box of the 20 signs
-# under it, when v's word is full. 20 signs over `$` are under no cell.
-def Val.boxed(v: Val) -> Bool:
-  match v:
-    case VNum{n}:
-      True{}
-    case v:
-      Val.boxed.end(Val.word.go(42n, v, 0n))
-
-# What a λ{} counts more to take v's sign when the sign's cell is a box:
-# the 20 signs under it come out of their cell by the C's helper, and by
-# a λ!'s read.
-def Val.box_work(v: Val) -> Nat:
-  match v:
-    case VInj{CBare{}, x, a}:
-      0n
-    case VInj{c, x, VNum{n}}:
-      0n
-    case VInj{c, x, a}:
-      Nat.add(HELP_WORK(), 2n)
-    case _:
-      0n
-
-# v as a function of the shape m finds it at its entry, and how many kept pairs
-# of the shape it read there: a function reads every pair of its shape that was
-# not handed when it is entered, before any λ{} runs, whatever the arm taken
-# does with it; its λ! reads no more. The read of one that the run bore is
-# R.enter's.
-def Val.enter(v: Val, m: Mask) -> Born:
-  match v m:
-    case VTup{CKept{_}, a, b} MTup{p, q}:
-      +l = Val.enter(a, p)
-      +r = Val.enter(b, q)
-      Born{
-        VTup{CBare{}, Born.val(l), Born.val(r)},
-        1n+Nat.add(Born.cells(l), Born.cells(r))
-      }
-    case VTup{c, a, b} MTup{p, q}:
-      +l = Val.enter(a, p)
-      +r = Val.enter(b, q)
-      Born{
-        VTup{CBare{}, Born.val(l), Born.val(r)},
-        Nat.add(Born.cells(l), Born.cells(r))
-      }
-    case v m:
-      Born{v, 0n}
-
-# The cell that a λ! reads to open v, or a λ{} to take v's sign (the
-# sign's: a number's, or a box's): CBare if it has none.
-def Val.cell(v: Val) -> Cell:
-  match v:
-    case VTup{c, a, b}:
-      c
-    case VInj{c, x, a}:
-      c
-    case _:
-      CBare{}
-
-# What a λ! pays to open v, over its own work: a kept pair's cell is
-# read.
-def Val.open_work(v: Val) -> Nat:
-  match v:
-    case VTup{CKept{_}, a, b}:
-      KEPT_WORK()
-    case _:
-      0n
-
-# What a λ{} pays to take v's sign, over its own work: the sign's cell,
-# if it has one and is kept, is read. A sign that a run put over a kept
-# value is the run's, and so is its cell.
-def Val.peel_work(v: Val) -> Nat:
-  match v:
-    case VInj{CKept{_}, x, a}:
-      KEPT_WORK()
-    case _:
-      0n
-
-# The room left after the new cells of v: None if they are more. A cell is a
-# pair's, or a sign's (over a number, or over its 20): new when the run or a
-# hand made it. An old one is not entered: new signs over old ones count their
-# own cells only.
-def Val.news(v: Val, room: Nat) -> Maybe<&2, Nat>:
-  match v:
-    case VOne{}:
-      Some{room}
-    case VNum{m}:
-      Some{room}
-    case VTup{CKept{_}, a, b}:
-      Some{room}
-    case VTup{c, a, b}:
-      do Maybe<&2, Nat>:
-        room : Nat <- Nat.left(room, 1n)
-        room : Nat <- Val.news(a, room)
-        Val.news(b, room)
-    case VInj{CKept{_}, x, a}:
-      Some{room}
-    case VInj{CBare{}, x, a}:
-      Val.news(a, room)
-    case VInj{c, x, a}:
-      do Maybe<&2, Nat>:
-        room : Nat <- Nat.left(room, 1n)
-        Val.news(a, room)
 
 # What a value of a checked program is, where its type says so: a
 # number's 64 bits (0 if it is none), a sign's side and what is under it,
@@ -1046,12 +749,6 @@ def Term.is_num(t: Term) -> Bool:
     case _:
       False{}
 
-# Whether a run has code for the expression t before the operation it is
-# an operand of: not for a variable, read when the operation runs, nor
-# for a number, counted with it.
-def Term.is_code(+t: Term) -> Bool:
-  Bool.not(Term.is_var(t) || Term.is_num(t))
-
 # Name
 # ----
 
@@ -1098,7 +795,149 @@ def Bind.fits(+b: Bind, n: U32) -> Bool:
 # ---
 
 def Fun.none() -> Fun:
-  Fun{"", 0, 0, Non{}, MAny{}, None{}, 0}
+  Fun{"", 0, 0, Non{}, Form{0n, 0n}, None{}, 0}
+
+# The head of f (Term.head): the pairs that a call hands it.
+def Fun.head(f: Fun) -> Nat:
+  match f:
+    case Fun{name, arg, ret, tree, Form{head, size}, book, entry}:
+      head
+
+# The weight of f on the stack while a call of it waits: its tree's terms.
+def Fun.size(f: Fun) -> Nat:
+  match f:
+    case Fun{name, arg, ret, tree, Form{head, size}, book, entry}:
+      size
+
+def Oper.is_div(o: Oper) -> Bool:
+  match o:
+    case ODiv{}:
+      True{}
+    case OMod{}:
+      True{}
+    case _:
+      False{}
+
+# The most signs of a row (the C's term_into).
+def ROW_MOST() -> Nat:
+  16n
+
+# The terms of the tree t: a function's weight (the C's Fun size). A constant's
+# mention holds the constant's tree, which is not of t.
+def Term.size(t: Term) -> Nat:
+  match t:
+    case Non{}:
+      0n
+    case Inj{at, x, a}:
+      1n+Term.size(a)
+    case Tup{at, a, b}:
+      1n+Nat.add(Term.size(a), Term.size(b))
+    case Cal{at, x, a, b}:
+      1n+Term.size(a)
+    case Opr{at, x, a, b}:
+      1n+Nat.add(Term.size(a), Term.size(b))
+    case Lam{at, x, a, b}:
+      1n+Term.size(a)
+    case Uni{at, a}:
+      1n+Term.size(a)
+    case Get{at, a}:
+      1n+Term.size(a)
+    case Mat{at, a, b}:
+      1n+Nat.add(Term.size(a), Term.size(b))
+    case _:
+      1n
+
+# What a λ that takes a whole value leads to: its tree (none for another).
+def Term.whole(t: Term) -> Term:
+  match t:
+    case Lam{at, x, a, b}:
+      a
+    case Uni{at, a}:
+      a
+    case _:
+      Non{}
+
+def Term.head.go(gas: Nat, t: Term) -> Nat:
+  match gas t:
+    case 1n+g Get{at, a}:
+      1n+Term.head.go(g, Term.whole(a))
+    case _ _:
+      0n
+
+# The head of a function whose tree is t: how many pairs its first λs take
+# apart along its argument's spine: a λ!, then, while a λ that takes a whole
+# value takes the first part, the λ! of the second; at most 15.
+def Term.head(t: Term) -> Nat:
+  Term.head.go(15n, t)
+
+def Term.form(+t: Term) -> Form:
+  Form{Term.head(t), Term.size(t)}
+
+# How many pairs the argument a writes on its spine, up to n.
+def Term.spine(n: Nat, a: Term) -> Nat:
+  match n a:
+    case 1n+p Tup{at, x, y}:
+      1n+Term.spine(p, y)
+    case _ _:
+      0n
+
+# How many pairs a call whose function's head is n hands: n if its argument
+# writes them all on its spine, else none.
+def Term.hands(+n: Nat, a: Term) -> Nat:
+  Bool.pick(Nat, Nat.is_eq(Term.spine(n, a), n), n, 0n)
+
+# Whether the expression t names the variable i.
+def Term.has(t: Term, +i: U32) -> Bool:
+  match t:
+    case Var{at, x, b}:
+      U32.is_eq(x, i)
+    case Inj{at, x, a}:
+      Term.has(a, i)
+    case Tup{at, a, b}:
+      Term.has(a, i) || Term.has(b, i)
+    case Cal{at, x, a, b}:
+      Term.has(a, i)
+    case Opr{at, x, a, b}:
+      Term.has(a, i) || Term.has(b, i)
+    case _:
+      False{}
+
+def Term.row.go(k: Nat, t: Term, signs: List<&2, Bool>) -> Row:
+  match k t:
+    case 1n+p Inj{at, x, a}:
+      Term.row.go(p, a, Con{x, signs})
+    case _ t:
+      Row{signs, t}
+
+# The row that the expression t starts with: its outermost 16 signs at most,
+# and what is under them.
+def Term.row(t: Term) -> Row:
+  Term.row.go(ROW_MOST(), t, Nil{})
+
+# A pair's parts (Non: t is no pair).
+def Term.a(t: Term) -> Term:
+  match t:
+    case Tup{at, a, b}:
+      a
+    case _:
+      Non{}
+
+def Term.b(t: Term) -> Term:
+  match t:
+    case Tup{at, a, b}:
+      b
+    case _:
+      Non{}
+
+def Row.signs(r: Row) -> List<&2, Bool>:
+  match r:
+    case Row{signs, core}:
+      signs
+
+def Row.core(r: Row) -> Term:
+  match r:
+    case Row{signs, core}:
+      core
 
 def Fun.name(f: Fun) -> String:
   match f:
@@ -1119,11 +958,6 @@ def Fun.tree(f: Fun) -> Term:
   match f:
     case Fun{name, arg, ret, tree, shape, book, entry}:
       tree
-
-def Fun.shape(f: Fun) -> Mask:
-  match f:
-    case Fun{name, arg, ret, tree, shape, book, entry}:
-      shape
 
 def Fun.home(f: Fun, funs: word.Tab<Fun>) -> word.Tab<Fun>:
   match f:
@@ -1539,680 +1373,6 @@ def Load.set_vars(s: Load, vars: Vars) -> Load:
     case Load{rest, book, page, old, home}:
       Load{rest, book, page, vars, home}
 
-# Hands
-# -----
-
-# What two arms ask of a place: whole if one asks so; else taken apart if one
-# does, its parts by what both ask of them, and whole if the other erases it;
-# else erased if one erases it; else nothing.
-def Claim.join(x: Claim, y: Claim) -> Claim:
-  match x y:
-    case KNone{} y:
-      y
-    case KWhole{} y:
-      KWhole{}
-    case KDrop{} KNone{}:
-      KDrop{}
-    case KDrop{} KWhole{}:
-      KWhole{}
-    case KDrop{} KDrop{}:
-      KDrop{}
-    case KDrop{} KOpen{c, d}:
-      KOpen{KWhole{}, KWhole{}}
-    case KOpen{a, b} KNone{}:
-      KOpen{a, b}
-    case KOpen{a, b} KWhole{}:
-      KWhole{}
-    case KOpen{a, b} KDrop{}:
-      KOpen{KWhole{}, KWhole{}}
-    case KOpen{a, b} KOpen{c, d}:
-      KOpen{Claim.join(a, c), Claim.join(b, d)}
-
-def Claims.join(xs: List<&2, Claim>, ys: List<&2, Claim>) -> List<&2, Claim>:
-  match xs ys:
-    case Nil{} ys:
-      ys
-    case Con{x, xs} Nil{}:
-      Con{x, xs}
-    case Con{x, xs} Con{y, ys}:
-      Con{Claim.join(x, y), Claims.join(xs, ys)}
-
-def Claims.head(cs: List<&2, Claim>) -> Claim:
-  match cs:
-    case Nil{}:
-      KNone{}
-    case Con{c, r}:
-      c
-
-def Claims.tail(cs: List<&2, Claim>) -> List<&2, Claim>:
-  match cs:
-    case Nil{}:
-      Nil{}
-    case Con{c, r}:
-      r
-
-def Claims.whole(n: Nat) -> List<&2, Claim>:
-  match n:
-    case 0n:
-      Nil{}
-    case 1n+p:
-      Con{KWhole{}, Claims.whole(p)}
-
-# What the head of a function's tree asks of the n things that it has still to
-# take, the next one first: a λ! takes the next thing apart, and its two parts
-# come next; λx., λ+x. and λ$ take it whole; λ-x. erases it; a λ{} takes it, and
-# what it uncovers is no place of the argument: what its arms ask is joined; a
-# body asks that every thing still to take be whole.
-def Head.walk(head: Term, +n: Nat) -> List<&2, Claim>:
-  match head n:
-    case head 0n:
-      Nil{}
-    case Get{at, h} 1n+p:
-      +cs = Head.walk(h, 2n+p)
-      open = {KOpen{Claims.head(cs), Claims.head(Claims.tail(cs))} : Claim}
-      Con{open, Claims.tail(Claims.tail(cs))}
-    case Lam{at, x, h, b} 1n+p:
-      Con{Bool.pick(Claim, U32.is_zero(b), KDrop{}, KWhole{}), Head.walk(h, p)}
-    case Uni{at, h} 1n+p:
-      Con{KWhole{}, Head.walk(h, p)}
-    case Mat{at, a, b} 1n+p:
-      l = Claims.tail(Head.walk(a, 1n+p))
-      r = Claims.tail(Head.walk(b, 1n+p))
-      Con{KWhole{}, Claims.join(l, r)}
-    case Non{} 1n+p:
-      Nil{}
-    case head 1n+p:
-      Claims.whole(1n+p)
-
-# A function's shape: the places of its argument that its head takes
-# apart (MTup), by what it asks of them.
-def Claim.mask(c: Claim) -> Mask:
-  match c:
-    case KOpen{a, b}:
-      MTup{Claim.mask(a), Claim.mask(b)}
-    case _:
-      MAny{}
-
-def Term.fits(a: Term, m: Mask) -> Bool:
-  match a m:
-    case a MAny{}:
-      True{}
-    case Tup{at, x, y} MTup{p, q}:
-      Term.fits(x, p) && Term.fits(y, q)
-    case a MTup{p, q}:
-      False{}
-
-def Term.shape(tree: Term) -> Mask:
-  Claim.mask(Claims.head(Head.walk(tree, 1n)))
-
-# A call of a function of the same file whose argument writes a pair at every
-# place of the function's shape hands exactly those pairs: none of them is born.
-# Else the call hands nothing; nor does a call of a Book's entry.
-def Fun.hands(g: Fun, +a: Term) -> Mask:
-  match g:
-    case Fun{name, arg, ret, tree, +shape, None{}, entry}:
-      Bool.pick(Mask, Term.fits(a, shape), shape, MAny{})
-    case Fun{name, arg, ret, tree, shape, Some{funs}, entry}:
-      MAny{}
-
-# Lay
-# ===
-#
-# Where a file's code lies in its Tx's, and the slots of its paths'
-# stacks, by SPEC.md's table of slots and weights ("Work"): what is
-# written adds slots to its path and weight to the Tx's code. A lay is
-# one walk of a file's functions, in the order that the C emits them (the
-# rising order of their names' numbers: clang/nanobend.c, file_emit),
-# from the weight of the Tx's code so far. It gives each call the slots
-# counted before it, and each entry, arm and return whether it is far: at
-# the weight ZONE or past it. The C has no such walk: its compiler knows
-# these as it emits code. This one is the walk of the kit's counter
-# (test/price_rows.c: lay, l_tree, l_term, l_call, l_hand), which counts
-# by SPEC.md's words alone.
-
-def Lay.a(l: Lay) -> Lay:
-  match l:
-    case LOne{a}:
-      a
-    case LTwo{a, b}:
-      a
-    case LCal{up, far, a}:
-      a
-    case LMat{fa, fb, a, b}:
-      a
-    case LNon{}:
-      LNon{}
-
-def Lay.b(l: Lay) -> Lay:
-  match l:
-    case LTwo{a, b}:
-      b
-    case LMat{fa, fb, a, b}:
-      b
-    case _:
-      LNon{}
-
-def Lay.up(l: Lay) -> Nat:
-  match l:
-    case LCal{up, far, a}:
-      up
-    case _:
-      0n
-
-def Lay.far(l: Lay) -> Bool:
-  match l:
-    case LCal{up, far, a}:
-      far
-    case _:
-      False{}
-
-def Lay.arm(l: Lay, x: Bool) -> Bool:
-  match l x:
-    case LMat{fa, fb, a, b} False{}:
-      fa
-    case LMat{fa, fb, a, b} True{}:
-      fb
-    case _ _:
-      False{}
-
-def Coded.none() -> Coded:
-  Coded{False{}, LNon{}, word.Tip{}}
-
-def Coded.lays(c: Coded) -> word.Tab<Lain>:
-  match c:
-    case Coded{far, lay, lays}:
-      lays
-
-def Coded.lain(c: Coded) -> Lain:
-  match c:
-    case Coded{far, lay, lays}:
-      Lain{far, lay}
-
-def Lain.none() -> Lain:
-  Lain{False{}, LNon{}}
-
-def Lain.far(n: Lain) -> Bool:
-  match n:
-    case Lain{far, lay}:
-      far
-
-def Lain.lay(n: Lain) -> Lay:
-  match n:
-    case Lain{far, lay}:
-      lay
-
-def Mask.is_tup(m: Mask) -> Bool:
-  match m:
-    case MAny{}:
-      False{}
-    case MTup{a, b}:
-      True{}
-
-def Mask.pairs(m: Mask) -> Nat:
-  match m:
-    case MAny{}:
-      0n
-    case MTup{a, b}:
-      1n+Nat.add(Mask.pairs(a), Mask.pairs(b))
-
-def Masks.head(q: List<&2, Mask>) -> Mask:
-  match q:
-    case Nil{}:
-      MAny{}
-    case Con{m, r}:
-      m
-
-def Masks.tail(q: List<&2, Mask>) -> List<&2, Mask>:
-  match q:
-    case Nil{}:
-      Nil{}
-    case Con{m, r}:
-      r
-
-def Term.is_inner(t: Term) -> Bool:
-  match t:
-    case Get{at, a}:
-      True{}
-    case Mat{at, a, b}:
-      True{}
-    case _:
-      False{}
-
-# W
-# -
-
-def W(A: Data) -> Type:
-  @+w: Walk -> Laid<A>
-
-def W.pure(-A: Data, x: A) -> W(A):
-  +w => Laid{x, w}
-
-def W.bind.go(-A: Data, -B: Data, r: Laid<A>, f: A -> W(B)) -> Laid<B>:
-  match r:
-    case Laid{x, w}:
-      f(x)(w)
-
-def W.bind(-A: Data, -B: Data, m: W(A), f: A -> W(B)) -> W(B):
-  +w => W.bind.go(A, B, m(w), f)
-
-def W.slot.go(k: Nat, w: Walk) -> Laid<Unit>:
-  match w:
-    case Walk{most, at, waits}:
-      Laid{Unit{}, Walk{Nat.add(most, k), at, waits}}
-
-def W.slot(+k: Nat) -> W(Unit):
-  +w => W.slot.go(k, w)
-
-def W.weigh.go(k: Nat, w: Walk) -> Laid<Unit>:
-  match w:
-    case Walk{most, at, waits}:
-      Laid{Unit{}, Walk{most, Nat.add(at, k), waits}}
-
-def W.weigh(+k: Nat) -> W(Unit):
-  +w => W.weigh.go(k, w)
-
-def W.most.go(w: Walk) -> Laid<Nat>:
-  match w:
-    case Walk{+most, at, waits}:
-      Laid{most, Walk{most, at, waits}}
-
-def W.most() -> W(Nat):
-  +w => W.most.go(w)
-
-def W.put.go(most: Nat, w: Walk) -> Laid<Unit>:
-  match w:
-    case Walk{_, at, waits}:
-      Laid{Unit{}, Walk{most, at, waits}}
-
-def W.put(+most: Nat) -> W(Unit):
-  +w => W.put.go(most, w)
-
-def W.far.go(w: Walk) -> Laid<Bool>:
-  match w:
-    case Walk{most, +at, waits}:
-      Laid{Nat.is_le(ZONE(), at), Walk{most, at, waits}}
-
-def W.far() -> W(Bool):
-  +w => W.far.go(w)
-
-def W.wait.go(n: U32, w: Walk) -> Laid<Unit>:
-  match w:
-    case Walk{most, at, waits}:
-      Laid{Unit{}, Walk{most, at, Con{n, waits}}}
-
-# A call into the Book's entry numbered `entry` less one is written: none
-# if `entry` is 0.
-def W.wait(+entry: U32) -> W(Unit):
-  +w => word.Bool.if(
-    Laid<Unit>,
-    U32.is_zero(entry),
-    u => Laid{Unit{}, w},
-    u => W.wait.go((entry - 1 : U32), w)
-  )
-
-# The weight of a row of `row` signs, put 16 at a time: a pair's or a
-# `$`'s innermost 16 weigh nothing.
-def W.row(row: Nat, plain: Bool) -> W(Unit):
-  groups = Nat.div(Nat.add(row, 15n), 16n)
-  W.weigh(Nat.mul(140n, Nat.sub(groups, Bool.pick(Nat, plain, 1n, 0n))))
-
-# The lay of the expression t (price_rows.c: l_term, l_call, l_hand):
-# `any` says which variables are shared, m which of its written pairs
-# the call at hand hands, `last` that it is its body's last call, and
-# `row` how many signs are over it in its row.
-def Lay.term(
-  +t: Term,
-  +any: word.Tab<Bool>,
-  +funs: word.Tab<Fun>,
-  +m: Mask,
-  +last: Bool,
-  +row: Nat
-) -> W(Lay):
-  match t:
-    case Inj{at, x, a}:
-      Lay.term(a, any, funs, MAny{}, False{}, 1n+row)
-    case Var{at, x, b}:
-      +shared = word.Tab.get(Bool, False{}, any, x)
-      do W<Lay>:
-        W.slot(Bool.pick(Nat, shared, 1n, 0n))
-        W.weigh(Bool.pick(Nat, shared, 32n, 0n))
-        W.row(row, False{})
-        return LNon{}
-    case One{at}:
-      do W<Lay>:
-        W.slot(1n)
-        W.weigh(24n)
-        W.row(row, True{})
-        return LNon{}
-    case Num{at, x}:
-      do W<Lay>:
-        W.slot(1n)
-        W.weigh(32n)
-        W.row(row, False{})
-        return LNon{}
-    case Tup{at, a, b}:
-      do W<Lay>:
-        la : Lay <- Lay.term(a, any, funs, Mask.a(m), False{}, 0n)
-        lb : Lay <- Lay.term(b, any, funs, Mask.b(m), False{}, 0n)
-        W.weigh(Bool.pick(Nat, Mask.is_tup(m), 0n, 114n))
-        W.row(row, True{})
-        return LTwo{la, lb}
-    case Opr{at, x, a, b}:
-      +litb = Term.is_num(b)
-      skipa = (Bool.not(litb) && Term.is_num(a)) || Term.is_var(a)
-      skipb = litb || Term.is_var(b)
-      wa = Lay.term(a, any, funs, MAny{}, False{}, 0n)
-      wb = Lay.term(b, any, funs, MAny{}, False{}, 0n)
-      wa = Bool.pick(W(Lay), skipa, W.pure(Lay, LNon{}), wa)
-      wb = Bool.pick(W(Lay), skipb, W.pure(Lay, LNon{}), wb)
-      do W<Lay>:
-        W.weigh(75n)
-        la : Lay <- wa
-        lb : Lay <- wb
-        W.slot(1n)
-        W.row(row, False{})
-        return LTwo{la, lb}
-    case Cal{at, x, a, b}:
-      +g = word.Tab.get(Fun, Fun.none(), funs, x)
-      +h = Fun.hands(g, a)
-      +p = Mask.pairs(h)
-      do W<Lay>:
-        up : Nat <- W.most()
-        W.slot(1n+Nat.mul(2n, p))
-        W.weigh(Nat.add(460n, Nat.mul(87n, p)))
-        la : Lay <- Lay.term(a, any, funs, h, False{}, 0n)
-        W.slot(1n+p)
-        far : Bool <- W.far()
-        W.wait(Fun.entry(g))
-        W.row(row, False{})
-        return LCal{up, Bool.not(last) && far, la}
-    case _:
-      W.pure(Lay, LNon{})
-
-# An arm of a λ{}: whether it is far; an arm left out weighs as one;
-# its path starts at the λ{}'s slots, `most`; then its own walk, w.
-def Lay.side(non: Bool, most: Nat, w: W(Lay)) -> W(Armed):
-  do W<Armed>:
-    far : Bool <- W.far()
-    W.weigh(Bool.pick(Nat, non, 88n, 0n))
-    W.put(most)
-    l : Lay <- w
-    return Armed{far, l}
-
-def Lay.mat(first: Bool, x: Armed, y: Armed) -> Lay:
-  match first x y:
-    case True{} Armed{fb, lb} Armed{fa, la}:
-      LMat{fa, fb, la, lb}
-    case False{} Armed{fa, la} Armed{fb, lb}:
-      LMat{fa, fb, la, lb}
-
-# A λ{}'s two arms, whose walks are wa and wb: the "+:" arm's code comes
-# first if `first` (it is a λ! or a λ{}: price_rows.c, l_tree; SPEC.md).
-def Lay.arms.go(
-  +first: Bool, nonx: Bool, nony: Bool, wx: W(Lay), wy: W(Lay)
-) -> W(Lay):
-  do W<Lay>:
-    W.weigh(533n)
-    m : Nat <- W.most()
-    +most : Nat = m
-    x : Armed <- Lay.side(nonx, most, wx)
-    y : Armed <- Lay.side(nony, most, wy)
-    return Lay.mat(first, x, y)
-
-def Lay.arms(
-  first: Bool, nona: Bool, nonb: Bool, wa: W(Lay), wb: W(Lay)
-) -> W(Lay):
-  match first:
-    case True{}:
-      Lay.arms.go(True{}, nonb, nona, wb, wa)
-    case False{}:
-      Lay.arms.go(False{}, nona, nonb, wa, wb)
-
-# The lay of the tree t (price_rows.c: l_tree): `size` variables are
-# named so far, and q says which of the values still to take are places
-# of the function's shape.
-def Lay.tree(
-  +t: Term,
-  +any: word.Tab<Bool>,
-  +size: U32,
-  +funs: word.Tab<Fun>,
-  +q: List<&2, Mask>
-) -> W(Lay):
-  match t:
-    case Non{}:
-      W.pure(Lay, LNon{})
-    case Lam{at, x, a, b}:
-      any = word.Tab.set(Bool, any, size, U32.is_eq(b, 2))
-      do W<Lay>:
-        l : Lay <- Lay.tree(a, any, (size + 1 : U32), funs, Masks.tail(q))
-        return LOne{l}
-    case Uni{at, a}:
-      do W<Lay>:
-        l : Lay <- Lay.tree(a, any, size, funs, Masks.tail(q))
-        return LOne{l}
-    case Get{at, a}:
-      +m = Masks.head(q)
-      +shape = Mask.is_tup(m)
-      rest = {Con{Mask.a(m), Con{Mask.b(m), Masks.tail(q)}} : List<&2, Mask>}
-      do W<Lay>:
-        W.slot(Bool.pick(Nat, shape, 0n, 2n))
-        W.weigh(Bool.pick(Nat, shape, 0n, 307n))
-        l : Lay <- Lay.tree(a, any, size, funs, rest)
-        return LOne{l}
-    case Mat{at, a, b}:
-      +rest = {Con{MAny{}, Masks.tail(q)} : List<&2, Mask>}
-      wa = Lay.tree(a, any, size, funs, rest)
-      wb = Lay.tree(b, any, size, funs, rest)
-      Lay.arms(Term.is_inner(b), Term.is_non(a), Term.is_non(b), wa, wb)
-    case Cal{at, x, a, b}:
-      Lay.term(Cal{at, x, a, b}, any, funs, MAny{}, True{}, 0n)
-    case t:
-      do W<Lay>:
-        l : Lay <- Lay.term(t, any, funs, MAny{}, False{}, 0n)
-        W.weigh(64n)
-        return l
-
-# The lay of the function g (price_rows.c: lay's loop; nanobend.c:
-# fun_emit): its entry, the pairs of its shape, then its tree.
-def Lay.fun(+g: Fun, +funs: word.Tab<Fun>) -> W(Lain):
-  +shape = Fun.shape(g)
-  +p = Mask.pairs(shape)
-  q = {[shape] : List<&2, Mask>}
-  do W<Lain>:
-    far : Bool <- W.far()
-    W.weigh(Nat.mul(307n, p))
-    W.put(Nat.add(2n, Nat.mul(2n, p)))
-    l : Lay <- Lay.tree(Fun.tree(g), word.Tip{}, 0, funs, q)
-    return Lain{far, l}
-
-def Funs.top.join(here: Bool, lo: Top, hi: Top) -> Top:
-  match lo hi:
-    case Top{a, +sa} Top{b, +sb}:
-      x = Bool.pick(U32, sa, (a * 2 : U32), 0)
-      y = Bool.pick(U32, sb, ((b * 2 : U32) + 1 : U32), 0)
-      Top{U32.max(x, y), here || sa || sb}
-
-def Funs.top(t: word.Tab<Fun>) -> Top:
-  match t:
-    case word.Tip{}:
-      Top{0, False{}}
-    case word.Bin{at, lo, hi}:
-      Funs.top.join(Maybe.is_some(&2, Fun, at), Funs.top(lo), Funs.top(hi))
-
-# Whether g is a function or a constant of the file at hand, which has
-# code there: a name of another file's has none.
-def Fun.is_code(g: Fun) -> Bool:
-  match g:
-    case Fun{name, arg, ret, tree, shape, None{}, entry}:
-      Bool.not(Term.is_non(tree))
-    case Fun{name, arg, ret, tree, shape, Some{home}, entry}:
-      False{}
-
-def Lays.put(code: Bool, lays: word.Tab<Lain>, id: U32, l: Lain) ->
-  word.Tab<Lain>:
-  match code:
-    case True{}:
-      word.Tab.set(Lain, lays, id, l)
-    case False{}:
-      lays
-
-def Named.put(code: Bool, named: Map<&2, Lain>, name: String, l: Lain) ->
-  Map<&2, Lain>:
-  match code:
-    case True{}:
-      Map.set(&2, Lain, named, name, l)
-    case False{}:
-      named
-
-def Lay.funs(
-  k: Nat,
-  +id: U32,
-  +funs: word.Tab<Fun>,
-  lays: word.Tab<Lain>,
-  named: Map<&2, Lain>
-) -> W(Lays):
-  match k:
-    case 0n:
-      W.pure(Lays, Lays{lays, named})
-    case 1n+k:
-      +g = word.Tab.get(Fun, Fun.none(), funs, id)
-      +code = Fun.is_code(g)
-      w = word.Bool.if(
-        W(Lain),
-        code,
-        u => Lay.fun(g, funs),
-        u => W.pure(Lain, Lain.none())
-      )
-      do W<Lays>:
-        n : Lain <- w
-        +l : Lain = n
-        tab : word.Tab<Lain> = Lays.put(code, lays, id, l)
-        names : Map<&2, Lain> = Named.put(code, named, Fun.name(g), l)
-        Lay.funs(k, (id + 1 : U32), funs, tab, names)
-
-def Lay.file.end(r: Laid<Lays>) -> Laying:
-  match r:
-    case Laid{Lays{lays, named}, Walk{most, at, waits}}:
-      Laying{lays, named, at, List.reverse(&2, U32, waits)}
-
-def Lay.file.go(+funs: word.Tab<Fun>, at: Nat, top: Top) -> Laying:
-  match top:
-    case Top{most, any}:
-      walk = Lay.funs(U32.to_nat(most), 1, funs, word.Tip{}, Map.new(&2, Lain))
-      Lay.file.end(walk(Walk{0n, at, Nil{}}))
-
-# The lay of the file whose functions are `funs`, its code after the
-# weight `at` of its Tx's: its functions in the rising order of their
-# names' ids, as the C emits them.
-def Lay.file(+funs: word.Tab<Fun>, at: Nat) -> Laying:
-  Lay.file.go(funs, at, Funs.top(funs))
-
-def Fun.is_closed(f: Fun) -> Bool:
-  match f:
-    case Fun{name, arg, ret, tree, shape, None{}, entry}:
-      False{}
-    case Fun{name, arg, ret, tree, shape, Some{home}, entry}:
-      True{}
-
-def Coded.of(n: Lain, lays: word.Tab<Lain>) -> Coded:
-  match n:
-    case Lain{far, lay}:
-      Coded{far, lay, lays}
-
-def Coded.put(
-  code: word.Tab<Coded>, has: Bool, n: U32, l: Lain, lays: word.Tab<Lain>
-) -> word.Tab<Coded>:
-  match has:
-    case True{}:
-      word.Tab.set(Coded, code, n, Coded.of(l, lays))
-    case False{}:
-      code
-
-def Book.home(k: Nat, +book: Book, +n: U32) -> Maybe<&2, word.Tab<Fun>>:
-  match k:
-    case 0n:
-      None{}
-    case 1n+k:
-      +f = Def.fun(Book.def(book, n))
-      word.Bool.if(
-        Maybe<&2, word.Tab<Fun>>,
-        Fun.is_closed(f),
-        u => Some{Fun.home(f, word.Tip{})},
-        u => Book.home(k, book, (n + 1 : U32))
-      )
-
-def Lay.entries(
-  k: Nat,
-  +book: Book,
-  +n: U32,
-  +lays: word.Tab<Lain>,
-  +named: Map<&2, Lain>,
-  code: word.Tab<Coded>
-) -> word.Tab<Coded>:
-  match k:
-    case 0n:
-      code
-    case 1n+k:
-      +f = Def.fun(Book.def(book, n))
-      got = Map.get(Lain, Lain.none(), named, Fun.name(f))
-      l = Pair.snd(Map<&2, Lain>, Lain, got)
-      more = Coded.put(code, Fun.is_closed(f), n, l, lays)
-      Lay.entries(k, book, (n + 1 : U32), lays, named, more)
-
-def Lay.book.end(
-  k: Nat, +book: Book, +from: U32, code: word.Tab<Coded>, l: Laying
-) -> Booked:
-  match l:
-    case Laying{+lays, named, at, waits}:
-      Booked{at, Lay.entries(k, book, from, lays, named, code), waits}
-
-def Lay.book.go(
-  +k: Nat,
-  +book: Book,
-  +from: U32,
-  at: Nat,
-  code: word.Tab<Coded>,
-  home: Maybe<&2, word.Tab<Fun>>
-) -> Booked:
-  match home:
-    case None{}:
-      Booked{at, code, Nil{}}
-    case Some{funs}:
-      Lay.book.end(k, book, from, code, Lay.file(funs, at))
-
-# A Tx reaches the file whose entries are the Book's from `from` to `upto`, less
-# one: its code weighs after `at` (nanobend.c, file_reach), and each of its
-# functions gets its lay in `code`.
-def Lay.book(
-  +book: Book, +from: U32, upto: U32, at: Nat, code: word.Tab<Coded>
-) -> Booked:
-  +k = U32.to_nat((upto - from : U32))
-  Lay.book.go(k, book, from, at, code, Book.home(k, book, from))
-
-def Lay.body.end(name: String, l: Laying) -> Booked:
-  match l:
-    case Laying{lays, named, at, waits}:
-      got = Map.get(Lain, Lain.none(), named, name)
-      n = Pair.snd(Map<&2, Lain>, Lain, got)
-      code = word.Tab.set(Coded, word.Tip{}, BODY(), Coded.of(n, lays))
-      Booked{at, code, waits}
-
-# What a Tx has after its body loaded: the body's code weighs first, from
-# 0 (the C's heap_back, then body_load), and its last definition's lay is
-# under BODY().
-def Lay.body(last: Maybe<&2, Def>) -> Booked:
-  match last:
-    case None{}:
-      Booked{0n, word.Tip{}, Nil{}}
-    case Some{d}:
-      +f = Def.fun(d)
-      Lay.body.end(Fun.name(f), Lay.file(Fun.home(f, word.Tip{}), 0n))
-
-def Booked.waits(b: Booked) -> List<&2, U32>:
-  match b:
-    case Booked{at, code, waits}:
-      waits
-
 # Frame
 # -----
 
@@ -2224,77 +1384,6 @@ def Fun.found(g: Maybe<&2, Fun>) -> Fun:
       g
     case None{}:
       Fun.none()
-
-def Lain.found(n: Maybe<&2, Lain>) -> Lain:
-  match n:
-    case Some{n}:
-      n
-    case None{}:
-      Lain.none()
-
-def Frame.fun(f: Frame, x: U32) -> Fun:
-  match f:
-    case Frame{name, funs, lays, code, vars, size, todo}:
-      Fun.found(word.Tab.find(Fun, funs, x))
-
-def Frame.coded.if(f: Frame, entry: U32, x: U32, own: Bool) -> Coded:
-  match f own:
-    case Frame{name, funs, +lays, code, vars, size, todo} True{}:
-      Coded.of(Lain.found(word.Tab.find(Lain, lays, x)), lays)
-    case Frame{name, funs, lays, code, vars, size, todo} False{}:
-      word.Tab.get(Coded, Coded.none(), code, (entry - 1 : U32))
-
-def Frame.coded(f: Frame, g: Fun, x: U32) -> Coded:
-  +entry = Fun.entry(g)
-  Frame.coded.if(f, entry, x, U32.is_zero(entry))
-
-def Frame.call(f: Frame, +g: Fun, lays: word.Tab<Lain>, todo: Val) -> Frame:
-  match f:
-    case Frame{name, funs, here, code, vars, size, rest}:
-      Frame{Fun.name(g), Fun.home(g, funs), lays, code, word.Tip{}, 0, todo}
-
-def Frame.name(f: Frame) -> String:
-  match f:
-    case Frame{name, funs, lays, code, vars, size, todo}:
-      name
-
-def Frame.var(f: Frame, x: U32) -> Val:
-  match f:
-    case Frame{name, funs, lays, code, vars, size, todo}:
-      word.Tab.get(Val, VOne{}, vars, x)
-
-def Frame.top(f: Frame) -> Val:
-  match f:
-    case Frame{name, funs, lays, code, vars, size, todo}:
-      Val.a(todo)
-
-# f less the next value: a λ$ took it.
-def Frame.pop(f: Frame) -> Frame:
-  match f:
-    case Frame{name, funs, lays, code, vars, size, todo}:
-      Frame{name, funs, lays, code, vars, size, Val.b(todo)}
-
-# f, a new variable naming the next value: a λx. took it.
-def Frame.bind(f: Frame) -> Frame:
-  match f:
-    case Frame{name, funs, lays, code, vars, +size, +todo}:
-      vars = word.Tab.set(Val, vars, size, Val.a(todo))
-      Frame{name, funs, lays, code, vars, (size + 1 : U32), Val.b(todo)}
-
-# f, the two parts of the next value coming next: a λ! took that pair.
-def Frame.open(f: Frame) -> Frame:
-  match f:
-    case Frame{name, funs, lays, code, vars, size, +todo}:
-      +v = Val.a(todo)
-      rest = Val.pair(Val.b(v), Val.b(todo))
-      Frame{name, funs, lays, code, vars, size, Val.pair(Val.a(v), rest)}
-
-# f, what is under the next value's sign coming next: a λ{} took it.
-def Frame.peel(f: Frame) -> Frame:
-  match f:
-    case Frame{name, funs, lays, code, vars, size, +todo}:
-      todo = Val.pair(Val.a(Val.a(todo)), Val.b(todo))
-      Frame{name, funs, lays, code, vars, size, todo}
 
 # P
 # -
@@ -2560,187 +1649,88 @@ def P.deep(-A: Data) -> P(A):
 # R
 # -
 
-# A step of a run: from what the run has (Heat), a value and what it
-# then has, or why the run ends.
-def R(A: Data) -> Type:
-  @+h: Heat -> Ran<A>
+# Pages
+# -----
 
-def R.pure(-A: Data, x: A) -> R(A):
-  +h => Has{x, h}
-
-def R.bind.go(-A: Data, -B: Data, r: Ran<A>, f: A -> R(B)) -> Ran<B>:
-  match r:
-    case End{why}:
-      End{why}
-    case Has{x, h}:
-      f(x)(h)
-
-def R.bind(-A: Data, -B: Data, m: R(A), f: A -> R(B)) -> R(B):
-  +h => R.bind.go(A, B, m(h), f)
-
-def R.lazy(-A: Data, f: Unit -> R(A)) -> R(A):
-  +h => f(Unit{})(h)
-
-def R.fail(-A: Data, why: String) -> R(A):
-  +h => End{why}
-
-def R.pay.if(
-  k: Nat, left: Nat, cells: Nat, hot: Hot(), paid: Nat, mark: Nat, short: Bool
-) -> Ran<Unit>:
-  match short:
+def Pages.go(-A: Data, in_zero: Unit -> A, in_one: Unit -> A, odd: Bool) -> A:
+  match odd:
     case True{}:
-      End{"out of work"}
+      in_one(Unit{})
     case False{}:
-      Has{Unit{}, Heat{Nat.sub(left, k), cells, hot, paid, mark}}
+      in_zero(Unit{})
 
-def R.pay.go(+k: Nat, h: Heat) -> Ran<Unit>:
-  match h:
-    case Heat{+left, cells, hot, paid, mark}:
-      R.pay.if(k, left, cells, hot, paid, mark, Nat.is_lt(left, k))
-
-# Counts k: the run ends if less work is left.
-def R.pay(+k: Nat) -> R(Unit):
-  +h => R.pay.go(k, h)
-
-def R.born.if(
-  left: Nat,
-  +cells: Nat,
-  hot: Hot(),
-  paid: Nat,
-  mark: Nat,
-  cost: Nat,
-  short: Bool
-) -> Ran<Nat>:
-  match short:
-    case True{}:
-      End{"out of work"}
-    case False{}:
-      Has{cells, Heat{Nat.sub(left, cost), 1n+cells, hot, paid, mark}}
-
-def R.born.go(h: Heat) -> Ran<Nat>:
-  match h:
-    case Heat{+left, +cells, hot, paid, mark}:
-      full = Nat.is_eq(Nat.mod(1n+cells, PAGE_CELLS()), 0n)
-      +cost = Bool.pick(Nat, full, PAGE_WORK(), 0n)
-      R.born.if(left, cells, hot, paid, mark, cost, Nat.is_lt(left, cost))
-
-# A cell is born: its number, the count of those born before it. The
-# cell that fills a page of PAGE_CELLS() counts PAGE_WORK(): the run ends
-# if less work is left.
-def R.born() -> R(Nat):
-  +h => R.born.go(h)
-
-def Hot.has(+n: Nat, ps: Hot()) -> Bool:
-  match ps:
-    case Nil{}:
+# Whether p has the page n, of `bits` bits.
+def Pages.has(+bits: Nat, p: Pages, +n: Nat) -> Bool:
+  match bits p:
+    case 0n PHas{}:
+      True{}
+    case 1n+b PNode{zero, one}:
+      +half = Nat.div(n, 2n)
+      Pages.go(
+        Bool,
+        u => Pages.has(b, zero, half),
+        u => Pages.has(b, one, half),
+        Nat.is_eq(Nat.mod(n, 2n), 1n)
+      )
+    case _ _:
       False{}
-    case Con{p, rest}:
-      Nat.is_eq(p, n) || Hot.has(n, rest)
 
-def Hot.first(k: Nat, ps: Hot()) -> Hot():
-  match k ps:
-    case 0n ps:
-      Nil{}
-    case 1n+k Nil{}:
-      Nil{}
-    case 1n+k Con{p, rest}:
-      Con{p, Hot.first(k, rest)}
+# p with the page n, of `bits` bits.
+def Pages.put(+bits: Nat, p: Pages, +n: Nat) -> Pages:
+  match bits p:
+    case 0n _:
+      PHas{}
+    case 1n+b PNode{+zero, +one}:
+      +half = Nat.div(n, 2n)
+      Pages.go(
+        Pages,
+        u => PNode{Pages.put(b, zero, half), one},
+        u => PNode{zero, Pages.put(b, one, half)},
+        Nat.is_eq(Nat.mod(n, 2n), 1n)
+      )
+    case 1n+b _:
+      +half = Nat.div(n, 2n)
+      Pages.go(
+        Pages,
+        u => PNode{Pages.put(b, PNone{}, half), PNone{}},
+        u => PNode{PNone{}, Pages.put(b, PNone{}, half)},
+        Nat.is_eq(Nat.mod(n, 2n), 1n)
+      )
 
-def R.far.pay(
-  +left: Nat, cells: Nat, hot: Hot(), paid: Nat, mark: Nat, +cost: Nat
-) -> Ran<Unit>:
-  R.pay.if(cost, left, cells, hot, paid, mark, Nat.is_lt(left, cost))
+def Seen.none() -> Seen:
+  Seen{PNone{}, 0n}
 
-# The read of a cell that is not fresh, of the page `page`: MISS_WORK() if the
-# page is hot; else the page enters, in the place of the one that entered HOT()
-# pages before it, and the read counts COLD_WORK() more.
-def R.far.old(
-  left: Nat,
-  cells: Nat,
-  +hot: Hot(),
-  paid: Nat,
-  mark: Nat,
-  page: Nat,
-  warm: Bool
-) -> Ran<Unit>:
-  match warm:
+def Seen.read.end(pages: Pages, many: Nat, page: Nat, has: Bool) -> Toll:
+  match has:
     case True{}:
-      R.far.pay(left, cells, hot, paid, mark, MISS_WORK())
+      Toll{KEPT_WORK(), Seen{pages, many}}
     case False{}:
-      hot = Hot.first(HOT(), Con{page, hot})
-      R.far.pay(left, cells, hot, paid, mark, Nat.add(MISS_WORK(), COLD_WORK()))
+      Toll{FIRST_WORK(), Seen{Pages.put(PAGE_BITS(), pages, page), 1n+many}}
 
-# The read of the cell numbered `at`: free if the cell is fresh.
-def R.far.new(
-  left: Nat, cells: Nat, +hot: Hot(), paid: Nat, mark: Nat, at: Nat, fresh: Bool
-) -> Ran<Unit>:
-  match fresh:
-    case True{}:
-      Has{Unit{}, Heat{left, cells, hot, paid, mark}}
-    case False{}:
-      +page = Nat.div(at, CELL_PAGE())
-      R.far.old(left, cells, hot, paid, mark, page, Hot.has(page, hot))
+def Seen.read.go(+pages: Pages, many: Nat, +page: Nat) -> Toll:
+  Seen.read.end(pages, many, page, Pages.has(PAGE_BITS(), pages, page))
 
-def R.far.go(+at: Nat, h: Heat) -> Ran<Unit>:
-  match h:
-    case Heat{left, +cells, hot, paid, mark}:
-      fresh = Nat.is_lt(Nat.sub(cells, at), WINDOW())
-      R.far.new(left, cells, hot, paid, mark, at, fresh)
+# The work of a read of the kept cell `at`, and the pages seen after it.
+def Seen.read(s: Seen, at: Nat) -> Toll:
+  match s:
+    case Seen{pages, +many}:
+      +full = Nat.is_eq(many, SEEN_MOST())
+      pages = Bool.pick(Pages, full, PNone{}, pages)
+      many = Bool.pick(Nat, full, 0n, many)
+      Seen.read.go(pages, many, Nat.div(at, KEEP_PAGE()))
 
-# The far rule: the read of the cell c, if a run bore it (a kept cell's read
-# counts KEPT_WORK, and no more). Free while the cell is fresh (the cells born
-# less its number are under WINDOW()); else by its page (R.far.old). A free read
-# moves nothing.
-def R.far(c: Cell) -> R(Unit):
-  match c:
-    case CBorn{+at}:
-      +h => R.far.go(at, h)
-    case _:
-      R.pure(Unit, Unit{})
+def Seen.step(t: Toll, work: Nat, k: Seen -> Nat -> Toll) -> Toll:
+  match t:
+    case Toll{w, s}:
+      k(s)(Nat.add(work, w))
 
-def R.deep.go(+ends: Nat, h: Heat) -> Ran<Unit>:
-  match h:
-    case Heat{+left, cells, hot, paid, +mark}:
-      +base = Nat.mul(STACK_PAGE(), mark)
-      over = Nat.sub(ends, STACK_HELD())
-      over = Nat.add(over, Nat.sub(STACK_PAGE(), 1n))
-      +up = Nat.div(over, STACK_PAGE())
-      +rise = Nat.is_lt(Nat.add(base, STACK_HELD()), ends)
-      fall = Nat.is_lt(ends, base)
-      down = Bool.pick(Nat, fall, Nat.div(ends, STACK_PAGE()), mark)
-      +to = Bool.pick(Nat, rise, up, down)
-      more = Nat.mul(STACK_WORK(), Nat.sub(to, mark))
-      +cost = Bool.pick(Nat, rise, more, 0n)
-      R.pay.if(cost, left, cells, hot, paid, to, Nat.is_lt(left, cost))
-
-# The stack's test before a call that is not its body's last (SPEC.md, "Work";
-# price_rows.c: c_deep): the frames under it and its own slots end `ends` bytes
-# over where the mark first is. While they are over STACK_HELD() bytes past the
-# mark, the run counts STACK_WORK() and the mark rises a page; while under the
-# mark, it falls a page.
-def R.deep(+ends: Nat) -> R(Unit):
-  +h => R.deep.go(ends, h)
-
-def R.mark.go(h: Heat) -> Ran<Unit>:
-  match h:
-    case Heat{left, cells, hot, paid, mark}:
-      Has{Unit{}, Heat{left, cells, hot, paid, 0n}}
-
-def R.mark() -> R(Unit):
-  +h => R.mark.go(h)
-
-# The reads, when a function of the shape m is entered on v, of the
-# pairs of the shape that the run bore (Val.enter): a pair's, then its
-# first part's, then its second's.
-def R.enter(v: Val, m: Mask) -> R(Unit):
-  match v m:
-    case VTup{c, a, b} MTup{p, q}:
-      do R<Unit>:
-        R.far(c)
-        R.enter(a, p)
-        R.enter(b, q)
-    case v m:
-      R.pure(Unit, Unit{})
+# The work of the reads of the kept cells `ats`, in order, over `work`.
+def Seen.reads(ats: List<&2, Nat>, s: Seen, work: Nat) -> Toll:
+  match ats:
+    case Nil{}:
+      Toll{work, s}
+    case Con{at, ats}:
+      Seen.step(Seen.read(s, at), work, s => w => Seen.reads(ats, s, w))
 
 # Show
 # ====
@@ -3109,21 +2099,6 @@ def Tree.parse(+gas: Nat) -> P(Term):
         node : P(Term) = Tree.parse.node(at, a, b)
         Bool.pick(P(Term), lam, node, Term.parse(p, False{}))
 
-# An operation's operands, each saying so: of the two, the walk meets
-# first the one that a run reads last, b unless they swap (s).
-def Term.uses.opr(at: U32, x: Oper, s: Bool, a: P(Term), b: P(Term)) -> P(Term):
-  match s:
-    case False{}:
-      do P<Term>:
-        b : Term <- b
-        a : Term <- a
-        return Opr{at, x, a, b}
-    case True{}:
-      do P<Term>:
-        a : Term <- a
-        b : Term <- b
-        return Opr{at, x, a, b}
-
 # The expression t, each of its variables saying whether the body uses it
 # again after it: the walk goes from the body's end, against the order of
 # a run, which is that of the text, but that an operation's operand with
@@ -3148,8 +2123,10 @@ def Term.uses(+t: Term) -> P(Term):
         a : Term <- Term.uses(a)
         return Cal{at, x, a, b}
     case Opr{at, x, a, b}:
-      swap = Bool.not(Term.is_code(a)) && Term.is_code(b)
-      Term.uses.opr(at, x, swap, Term.uses(a), Term.uses(b))
+      do P<Term>:
+        b : Term <- Term.uses(b)
+        a : Term <- Term.uses(a)
+        return Opr{at, x, a, b}
     case t:
       P.pure(Term, t)
 
@@ -3205,11 +2182,11 @@ def File.parse.def(at: U32, +x: U32, +gas: Nat) -> P(Unit):
     +to : Bool <- P.take(Sym.to())
     +r : U32 <- Bool.pick(P(U32), to, Typ.parse(gas, 0n), P.pure(U32, a))
     +arg : U32 = Bool.pick(U32, to, a, 0)
-    P.set_fun(x, Fun{text, arg, r, Non{}, MAny{}, None{}, 0})
+    P.set_fun(x, Fun{text, arg, r, Non{}, Form{0n, 0n}, None{}, 0})
     P.need("=", "=")
     t : Term <- Tree.parse(gas)
     +t : Term <- Tree.uses(t)
-    +f : Fun = Fun{text, arg, r, t, Term.shape(t), None{}, 0}
+    +f : Fun = Fun{text, arg, r, t, Term.form(t), None{}, 0}
     P.set_fun(x, f)
     P.need(";", ";")
     h : Home <- P.home()
@@ -3466,281 +2443,809 @@ def File.check(k: Nat, +x: U32) -> P(Unit):
 #   ----
 #   e[x ← w ..]
 #
-# Calls are strict: an argument is a value before its function runs. A
-# run counts its work, one by one, each count before what it counts is
-# done (SPEC.md, "Work"):
+# Calls are strict: an argument is a value before its function runs. A run
+# counts its work as clang/nanobend.c does (SPEC 6, "Work"), each language
+# operation by its price (W_*, below), and ends "out of work" past the work it
+# was given. The C compiles each function to code whose calls and returns pay
+# what their path counted since the path's last pay: here a walk of the tree
+# owes each count of its path (R.owe), and a call and a body's end pay it
+# (R.settle). What a run pays at once: the read of a run's cell by the rung of
+# the peak (Rung.work), a cell built past the peak (W_PEAK), the cells that an
+# erasure lets go (1 each), the stack's weight past the run's deepest (1 a
+# unit), and a kept cell's read (Seen.read).
 #
-#   1  a λ that takes a value: λx., λ-x., λ+x., λ$
-#   2  a λ!; 5 a λ{}, and the λ of the arm it goes to counts its own
-#   1  an operation on numbers; 2 a `*` or a `*^`; 6 a `/` or a `%`
-#   1  each pair and each number written
-#   2  each sign written; 1 if it is put on a number
-#   31  the signs put at once (a row's outermost 16, then the next 16,
-#      ..) that do not fit the value's 20; and 1 each box of 20 signs
-#      that is a cell
-#   33  a λ{} that takes a sign off 20 that are in a cell, if its arm
-#      takes them (31, and a λ!'s 2)
-#   8  a call that is not its body's last
-#   1  a constant's mention that is its body's last
-#   0  a call that is its body's last, a `$`, an erasure, a variable
-#   KEPT_WORK  each read of a kept cell: the pair that a λ! opens, the
-#      number that a λ{} takes from under its sign, the box of the 20
-#      signs that a λ{} goes on to (a copy or an erasure reads nothing,
-#      and so a λ{} whose arm taken starts with λ-x. reads no cell, nor
-#      does one whose arm is left out); a kept pair of a function's
-#      shape, not handed, is read when the function is entered, whatever
-#      the arm taken does with it
+# Cells. A pair, a number under a sign and a box (a sign over a full word of
+# 20: Val.row) are cells. A run's cell is held from its birth until no live
+# value reaches it: a λ! that takes its pair apart, a λ{} that takes its number
+# or its box's chain out, or an erasure (a λ-x., and a λ+x. that a body uses
+# not at all, at the body's start) lets it go, if no other value holds it. A
+# λ+x. used n times holds n. The most cells held at once (the peak) say the
+# price of a read; a cell born when as many are held as the peak raises it.
 #
-# Each of those reads, of a cell that the transaction's runs bore, is
-# priced by the far rule (R.far): nothing while the cell is fresh, else
-# MISS_WORK, and COLD_WORK more if its page is cold.
+# The head of a function (Term.head) is how many pairs its first λs take apart
+# along its argument's spine: a call whose argument writes that many pairs on
+# its spine hands their parts, and those pairs take no cell and no read.
 #
-# A run that would count past the work it was given ends, "out of work";
-# one whose value reaches an arm that its λ{} leaves out ends too, and
-# says which. A term counts before its parts run: a pair, a sign, an
-# operation and a call that is not last, each before what it is made
-# of, or called on. The parts run in the order they are written, each
-# whole before the next.
-#
-# A run numbers its cells by their birth, from the count of those born
-# since its transaction's start, by its runs or by hand (vm's Val.pair: the
-# same order). A pair bears a cell, born after both its parts; a
-# sign bears one if what is under it is a number, or starts with 20
-# signs in a row, or 40, .. (but not with the first 20 over a `$`, which
-# stay in the value): born after what is under it. No other term
-# bears a cell, and a kept cell has no number. A function has a shape,
-# by its own text: the places of its argument that its head takes apart
-# (Head.walk: a place is in the shape if an arm takes it apart with a
-# λ!, and every other arm that reaches it takes that very pair apart
-# too, or erases it, or is left out; not if an arm takes it whole or
-# reaches its body with it; nor is a place under a pair that an arm
-# erases, or one that a λ{} uncovers under a sign: a pair there is born,
-# and read by its own λ!). A call of a function of the same file whose
-# argument writes a pair at every place of the shape hands exactly those
-# pairs: none of them is born. If the argument fails to write one, the
-# call hands nothing; nor does a call of another file's function.
+# The parts of a term run in the order they are written, each whole before
+# the next.
+
+def W_STEP() -> Nat:
+  1n
+
+def W_MAT() -> Nat:
+  2n
+
+def W_CAL() -> Nat:
+  3n
+
+def W_ERA() -> Nat:
+  4n
+
+def W_DIV() -> Nat:
+  2n
+
+def W_PEAK() -> Nat:
+  2n
+
+# The most that the calls that wait may weigh.
+def DEEP_MOST() -> Nat:
+  67108864n
+
+# The bits of a cell's number in Holds.
+def CELL_BITS() -> Nat:
+  32n
+
+# The signs a value's word holds (the C's CHAIN).
+def CHAIN() -> Nat:
+  20n
+
+# The work of a read of a run's cell, by the peak: up to 2^13 cells 0, to 2^16
+# 2, to 2^19 5, to 2^22 36, more 53 (the C's RUNGS).
+def Rung.work(+peak: Nat) -> Nat:
+  r4 = Bool.pick(Nat, Nat.is_lt(4194304n, peak), 53n, 36n)
+  r3 = Bool.pick(Nat, Nat.is_lt(524288n, peak), r4, 5n)
+  r2 = Bool.pick(Nat, Nat.is_lt(65536n, peak), r3, 2n)
+  Bool.pick(Nat, Nat.is_lt(8192n, peak), r2, 0n)
+
+# Holds
+# ----
+
+def Holds.go(-A: Data, in_zero: Unit -> A, in_one: Unit -> A, odd: Bool) -> A:
+  match odd:
+    case True{}:
+      in_one(Unit{})
+    case False{}:
+      in_zero(Unit{})
+
+# How many holders the cell k has past the first, of `bits` bits.
+def Holds.get(+bits: Nat, m: Holds, +k: Nat) -> Nat:
+  match bits m:
+    case 0n HHas{n}:
+      n
+    case 1n+b HNode{zero, one}:
+      +half = Nat.div(k, 2n)
+      Holds.go(
+        Nat,
+        u => Holds.get(b, zero, half),
+        u => Holds.get(b, one, half),
+        Nat.is_eq(Nat.mod(k, 2n), 1n)
+      )
+    case _ _:
+      0n
+
+# m with n holders past the first for the cell k, of `bits` bits.
+def Holds.set(+bits: Nat, m: Holds, +k: Nat, +n: Nat) -> Holds:
+  match bits m:
+    case 0n _:
+      HHas{n}
+    case 1n+b HNode{+zero, +one}:
+      +half = Nat.div(k, 2n)
+      Holds.go(
+        Holds,
+        u => HNode{Holds.set(b, zero, half, n), one},
+        u => HNode{zero, Holds.set(b, one, half, n)},
+        Nat.is_eq(Nat.mod(k, 2n), 1n)
+      )
+    case 1n+b _:
+      +half = Nat.div(k, 2n)
+      Holds.go(
+        Holds,
+        u => HNode{Holds.set(b, HNone{}, half, n), HNone{}},
+        u => HNode{HNone{}, Holds.set(b, HNone{}, half, n)},
+        Nat.is_eq(Nat.mod(k, 2n), 1n)
+      )
+
+# Val, by its cells
+# -----------------
+
+# v less the signs of its word that have no cell: what holds the word's cell,
+# if it has one.
+def Val.core(v: Val) -> Val:
+  match v:
+    case VInj{CBare{}, x, a}:
+      Val.core(a)
+    case v:
+      v
+
+# The number of the run's cell that v's word names, if it names one.
+def Val.held.at(c: Val) -> Maybe<&2, Nat>:
+  match c:
+    case VTup{CBorn{at}, a, b}:
+      Some{at}
+    case VInj{CBorn{at}, x, a}:
+      Some{at}
+    case _:
+      None{}
+
+def Val.held(v: Val) -> Maybe<&2, Nat>:
+  Val.held.at(Val.core(v))
+
+# Whether a value of v's type may have a cell (the C's CELLS): a pair's and a
+# sum's may; $ and a number have none.
+def Val.cells(v: Val) -> Bool:
+  match v:
+    case VTup{c, a, b}:
+      True{}
+    case VInj{c, x, a}:
+      True{}
+    case _:
+      False{}
+
+# The signs in v's word, up to the first that has a cell (with it).
+def Val.row.go(k: Nat, v: Val, +n: Nat) -> Nat:
+  match k v:
+    case 1n+g VInj{CBare{}, x, a}:
+      Val.row.go(g, a, 1n+n)
+    case 1n+g VInj{c, x, a}:
+      1n+n
+    case _ _:
+      n
+
+def Val.row(v: Val) -> Nat:
+  Val.row.go(1n+CHAIN(), v, 0n)
+
+# m, v held once more: its word's cell has one more holder.
+def Val.share.at(c: Maybe<&2, Nat>, +m: Holds) -> Holds:
+  match c:
+    case Some{+at}:
+      Holds.set(CELL_BITS(), m, at, 1n+Holds.get(CELL_BITS(), m, at))
+    case None{}:
+      m
+
+def Val.share(v: Val, m: Holds) -> Holds:
+  Val.share.at(Val.held(v), m)
+
+def Vals.share(vs: List<&2, Val>, m: Holds) -> Holds:
+  match vs:
+    case Nil{}:
+      m
+    case Con{v, rest}:
+      Vals.share(rest, Val.share(v, m))
+
+# The parts that the cell of v's word holds: a pair's two, a sign's one.
+def Val.parts(v: Val) -> List<&2, Val>:
+  match v:
+    case VTup{c, a, b}:
+      {[a, b] : List<&2, Val>}
+    case VInj{c, x, a}:
+      {[a] : List<&2, Val>}
+    case _:
+      Nil{}
+
+# The erasure of the cell `at`, held more than once (shared) or not: held once
+# less; or let go, and then `parts` (the rest of the walk) on what is left.
+def Val.erase.at(+at: Nat, g: Gone, parts: Gone -> Gone) -> Gone:
+  match g:
+    case Gone{+n, +held, +many}:
+      +more = Holds.get(CELL_BITS(), many, at)
+      word.Bool.if(
+        Gone,
+        Nat.is_lt(0n, more),
+        _ => Gone{n, held, Holds.set(CELL_BITS(), many, at, Nat.sub(more, 1n))},
+        _ => parts(Gone{1n+n, Nat.sub(held, 1n), many})
+      )
+
+# The erasure of v: a walk of the cells that it holds alone, each let go; a
+# cell held more than once is held once less, and the walk stops there.
+def Val.erase(v: Val, g: Gone) -> Gone:
+  match v:
+    case VInj{CBare{}, x, a}:
+      Val.erase(a, g)
+    case VInj{CBorn{at}, x, a}:
+      Val.erase.at(at, g, h => Val.erase(a, h))
+    case VTup{CBorn{at}, a, b}:
+      Val.erase.at(at, g, h => Val.erase(b, Val.erase(a, h)))
+    case _:
+      g
+
+# Heat
+# ----
+
+def Heat.start(+work: Nat) -> Heat:
+  Heat{work, 0n, 0n, 0n, HNone{}, 0n, 0n, Seen.none()}
+
+def Heat.left(h: Heat) -> Nat:
+  match h:
+    case Heat{left, cells, held, peak, many, owe, most, seen}:
+      left
+
+def Heat.cells(h: Heat) -> Nat:
+  match h:
+    case Heat{left, cells, held, peak, many, owe, most, seen}:
+      cells
+
+def Heat.seen(h: Heat) -> Seen:
+  match h:
+    case Heat{left, cells, held, peak, many, owe, most, seen}:
+      seen
+
+def Heat.seen.put(h: Heat, seen: Seen) -> Heat:
+  match h:
+    case Heat{left, cells, held, peak, many, owe, most, _}:
+      Heat{left, cells, held, peak, many, owe, most, seen}
+
+# h with n cells made by hand (vm's Val.pair): they are held, as a run's.
+def Heat.hand(h: Heat, +n: Nat) -> Heat:
+  match h:
+    case Heat{left, cells, held, +peak, many, owe, most, seen}:
+      +now = Nat.add(held, n)
+      top = Bool.pick(Nat, Nat.is_lt(peak, now), now, peak)
+      Heat{left, Nat.add(cells, n), now, top, many, owe, most, seen}
+
+# h with the work left set to `work`.
+def Heat.left.put(h: Heat, work: Nat) -> Heat:
+  match h:
+    case Heat{_, cells, held, peak, many, owe, most, seen}:
+      Heat{work, cells, held, peak, many, owe, most, seen}
+
+# What a transaction's runs start with: the work left, the pages it read.
+def Heat.new(work: Nat, seen: Seen) -> Heat:
+  Heat{work, 0n, 0n, 0n, HNone{}, 0n, 0n, seen}
+
+# A run's start: no path owes, and the stack has not been deep.
+def Heat.run(h: Heat) -> Heat:
+  match h:
+    case Heat{left, cells, held, peak, many, owe, most, seen}:
+      Heat{left, cells, held, peak, many, 0n, 0n, seen}
+
+# R
+# -
+
+# A step of a run: from what the run has (Heat), a value and what it
+# then has, or why the run ends.
+def R(A: Data) -> Type:
+  @+h: Heat -> Ran<A>
+
+def R.pure(-A: Data, x: A) -> R(A):
+  +h => Has{x, h}
+
+def R.bind.go(-A: Data, -B: Data, r: Ran<A>, f: A -> R(B)) -> Ran<B>:
+  match r:
+    case End{why}:
+      End{why}
+    case Has{x, h}:
+      f(x)(h)
+
+def R.bind(-A: Data, -B: Data, m: R(A), f: A -> R(B)) -> R(B):
+  +h => R.bind.go(A, B, m(h), f)
+
+def R.lazy(-A: Data, f: Unit -> R(A)) -> R(A):
+  +h => f(Unit{})(h)
+
+def R.fail(-A: Data, why: String) -> R(A):
+  +h => End{why}
+
+# x and h, unless the run ends here, why.
+def Ran.unless(-A: Data, end: Bool, why: String, x: A, h: Heat) -> Ran<A>:
+  match end:
+    case True{}:
+      End{why}
+    case False{}:
+      Has{x, h}
+
+def R.pay.go(+k: Nat, h: Heat) -> Ran<Unit>:
+  match h:
+    case Heat{+left, cells, held, peak, many, owe, most, seen}:
+      next = {Heat{Nat.sub(left, k), cells, held, peak, many, owe, most, seen} : Heat}
+      Ran.unless(Unit, Nat.is_lt(left, k), "out of work", Unit{}, next)
+
+# Counts k at once: the run ends if less work is left.
+def R.pay(+k: Nat) -> R(Unit):
+  +h => R.pay.go(k, h)
+
+def R.owe.go(+k: Nat, h: Heat) -> Ran<Unit>:
+  match h:
+    case Heat{left, cells, held, peak, many, owe, most, seen}:
+      Has{Unit{}, Heat{left, cells, held, peak, many, Nat.add(owe, k), most, seen}}
+
+# The path at hand counts k, paid by its next call or return.
+def R.owe(+k: Nat) -> R(Unit):
+  +h => R.owe.go(k, h)
+
+def R.settle.go(+k: Nat, h: Heat) -> Ran<Unit>:
+  match h:
+    case Heat{+left, cells, held, peak, many, owe, most, seen}:
+      +all = Nat.add(owe, k)
+      next = {Heat{Nat.sub(left, all), cells, held, peak, many, 0n, most, seen} : Heat}
+      Ran.unless(Unit, Nat.is_lt(left, all), "out of work", Unit{}, next)
+
+# A call or a return, which counts k: it pays what its path owes, and k.
+def R.settle(+k: Nat) -> R(Unit):
+  +h => R.settle.go(k, h)
+
+def R.build.go(h: Heat) -> Ran<Nat>:
+  match h:
+    case Heat{+left, +cells, +held, +peak, many, owe, most, seen}:
+      +grows = Nat.is_eq(held, peak)
+      +cost = Bool.pick(Nat, grows, W_PEAK(), 0n)
+      top = Bool.pick(Nat, grows, 1n+peak, peak)
+      next = {Heat{Nat.sub(left, cost), 1n+cells, 1n+held, top, many, owe, most, seen} : Heat}
+      Ran.unless(Nat, Nat.is_lt(left, cost), "out of work", cells, next)
+
+# A cell is built: its number. Past the peak, it counts W_PEAK.
+def R.build() -> R(Nat):
+  +h => R.build.go(h)
+
+def R.take.if(
+  shared: Bool, at: Nat, more: Nat, parts: List<&2, Val>, held: Nat, many: Holds
+) -> Gone:
+  match shared:
+    case True{}:
+      m = Holds.set(CELL_BITS(), many, at, Nat.sub(more, 1n))
+      Gone{0n, held, Vals.share(parts, m)}
+    case False{}:
+      Gone{0n, Nat.sub(held, 1n), many}
+
+def R.take.end(+left: Nat, cells: Nat, peak: Nat, owe: Nat, most: Nat, seen: Seen, +cost: Nat, g: Gone) ->
+  Ran<Unit>:
+  match g:
+    case Gone{n, held, many}:
+      next = {Heat{Nat.sub(left, cost), cells, held, peak, many, owe, most, seen} : Heat}
+      Ran.unless(Unit, Nat.is_lt(left, cost), "out of work", Unit{}, next)
+
+def R.take.go(+at: Nat, parts: List<&2, Val>, h: Heat) -> Ran<Unit>:
+  match h:
+    case Heat{left, cells, held, +peak, +many, owe, most, seen}:
+      +more = Holds.get(CELL_BITS(), many, at)
+      g = R.take.if(Nat.is_lt(0n, more), at, more, parts, held, many)
+      R.take.end(left, cells, peak, owe, most, seen, Rung.work(peak), g)
+
+def R.read.end(left: Nat, cells: Nat, held: Nat, peak: Nat, many: Holds, owe: Nat, most: Nat, l: Toll) ->
+  Ran<Unit>:
+  match l:
+    case Toll{+work, seen}:
+      +left = left
+      next = {Heat{Nat.sub(left, work), cells, held, peak, many, owe, most, seen} : Heat}
+      Ran.unless(Unit, Nat.is_lt(left, work), "out of work", Unit{}, next)
+
+def R.read.go(at: Nat, h: Heat) -> Ran<Unit>:
+  match h:
+    case Heat{left, cells, held, peak, many, owe, most, seen}:
+      R.read.end(left, cells, held, peak, many, owe, most, Seen.read(seen, at))
+
+# The read of the cell c, which holds `parts`: a kept one's by its page
+# (Seen.read); a run's by the rung of the peak, and then, if it was held alone,
+# it is let go, else it is held once less and its parts once more.
+def R.take.cell(c: Cell, parts: List<&2, Val>) -> R(Unit):
+  match c:
+    case CKept{at}:
+      +h => R.read.go(at, h)
+    case CBorn{at}:
+      +h => R.take.go(at, parts, h)
+    case CBare{}:
+      R.pure(Unit, Unit{})
+
+# The read of the cell of v's word, which a λ! or a λ{} takes apart: a pair's,
+# or a sign's (a number's, a box's).
+def R.take(v: Val) -> R(Unit):
+  match v:
+    case VTup{c, a, b}:
+      R.take.cell(c, {[a, b] : List<&2, Val>})
+    case VInj{c, x, a}:
+      R.take.cell(c, {[a] : List<&2, Val>})
+    case _:
+      R.pure(Unit, Unit{})
+
+def R.share.go(v: Val, h: Heat) -> Ran<Unit>:
+  match h:
+    case Heat{left, cells, held, peak, many, owe, most, seen}:
+      Has{Unit{}, Heat{left, cells, held, peak, Val.share(v, many), owe, most, seen}}
+
+# v is held once more.
+def R.share(v: Val) -> R(Unit):
+  +h => R.share.go(v, h)
+
+def R.erase.end(+left: Nat, cells: Nat, peak: Nat, owe: Nat, most: Nat, seen: Seen, g: Gone) ->
+  Ran<Unit>:
+  match g:
+    case Gone{+n, held, many}:
+      next = {Heat{Nat.sub(left, n), cells, held, peak, many, owe, most, seen} : Heat}
+      Ran.unless(Unit, Nat.is_lt(left, n), "out of work", Unit{}, next)
+
+def R.erase.go(v: Val, h: Heat) -> Ran<Unit>:
+  match h:
+    case Heat{left, cells, held, peak, many, owe, most, seen}:
+      R.erase.end(left, cells, peak, owe, most, seen, Val.erase(v, Gone{0n, held, many}))
+
+# v is erased: W_STEP each cell that it lets go.
+def R.erase(v: Val) -> R(Unit):
+  +h => R.erase.go(v, h)
+
+def R.deep.end(+d: Nat, +cost: Nat, +left: Nat, +cells: Nat, +held: Nat, +peak: Nat, +many: Holds, +owe: Nat, +seen: Seen) ->
+  Ran<Unit>:
+  +far = Nat.is_lt(DEEP_MOST(), d)
+  next = {Heat{Nat.sub(left, cost), cells, held, peak, many, owe, d, seen} : Heat}
+  word.Bool.if(
+    Ran<Unit>,
+    far,
+    _ => End{"out of stack"},
+    _ => Ran.unless(Unit, Nat.is_lt(left, cost), "out of work", Unit{}, next)
+  )
+
+def R.deep.go(+d: Nat, h: Heat) -> Ran<Unit>:
+  match h:
+    case Heat{+left, +cells, +held, +peak, +many, +owe, +most, +seen}:
+      word.Bool.if(
+        Ran<Unit>,
+        Nat.is_lt(most, d),
+        _ => R.deep.end(d, Nat.sub(d, most), left, cells, held, peak, many, owe, seen),
+        _ => Has{Unit{}, Heat{left, cells, held, peak, many, owe, most, seen}}
+      )
+
+# A call that is not its body's last: the calls that wait weigh d. Past the
+# run's deepest, it counts a unit of the weight past it; past DEEP_MOST() the
+# run ends, "out of stack".
+def R.deep(+d: Nat) -> R(Unit):
+  +h => R.deep.go(d, h)
+
+# Frame
+# -----
+
+def Slot.val(s: Slot) -> Val:
+  match s:
+    case Slot{val, mark}:
+      val
+
+def Slot.mark(s: Slot) -> U32:
+  match s:
+    case Slot{val, mark}:
+      mark
+
+def Frame.fun(f: Frame, x: U32) -> Fun:
+  match f:
+    case Frame{name, funs, weight, vars, size, todo}:
+      Fun.found(word.Tab.find(Fun, funs, x))
+
+# The frame of a call of g from f, before its argument: g's name, file and
+# weight, no variable. A call's continuation holds it, not the caller's frame.
+def Frame.call(f: Frame, +g: Fun) -> Frame:
+  match f:
+    case Frame{name, funs, weight, vars, size, rest}:
+      Frame{Fun.name(g), Fun.home(g, funs), Fun.size(g), word.Tip{}, 0, VOne{}}
+
+# f, its argument v to take.
+def Frame.arg(f: Frame, v: Val) -> Frame:
+  match f:
+    case Frame{name, funs, weight, vars, size, _}:
+      Frame{name, funs, weight, vars, size, Val.pair(v, VOne{})}
+
+def Frame.name(f: Frame) -> String:
+  match f:
+    case Frame{name, funs, weight, vars, size, todo}:
+      name
+
+def Frame.weight(f: Frame) -> Nat:
+  match f:
+    case Frame{name, funs, weight, vars, size, todo}:
+      weight
+
+def Frame.size(f: Frame) -> U32:
+  match f:
+    case Frame{name, funs, weight, vars, size, todo}:
+      size
+
+def Frame.slot(f: Frame, x: U32) -> Slot:
+  match f:
+    case Frame{name, funs, weight, vars, size, todo}:
+      word.Tab.get(Slot, Slot{VOne{}, 1}, vars, x)
+
+def Frame.top(f: Frame) -> Val:
+  match f:
+    case Frame{name, funs, weight, vars, size, todo}:
+      Val.a(todo)
+
+# f less the next value: a λ$ took it.
+def Frame.pop(f: Frame) -> Frame:
+  match f:
+    case Frame{name, funs, weight, vars, size, todo}:
+      Frame{name, funs, weight, vars, size, Val.b(todo)}
+
+# f, a new variable naming the next value: a λx. of the mark b took it.
+def Frame.bind(f: Frame, b: U32) -> Frame:
+  match f:
+    case Frame{name, funs, weight, vars, +size, +todo}:
+      vars = word.Tab.set(Slot, vars, size, Slot{Val.a(todo), b})
+      Frame{name, funs, weight, vars, (size + 1 : U32), Val.b(todo)}
+
+# f, the two parts of the next value coming next: a λ! took that pair.
+def Frame.open(f: Frame) -> Frame:
+  match f:
+    case Frame{name, funs, weight, vars, size, +todo}:
+      +v = Val.a(todo)
+      rest = Val.pair(Val.b(v), Val.b(todo))
+      Frame{name, funs, weight, vars, size, Val.pair(Val.a(v), rest)}
+
+# f, what is under the next value's sign coming next: a λ{} took it.
+def Frame.peel(f: Frame) -> Frame:
+  match f:
+    case Frame{name, funs, weight, vars, size, +todo}:
+      todo = Val.pair(Val.a(Val.a(todo)), Val.b(todo))
+      Frame{name, funs, weight, vars, size, todo}
+
+# Run
+# ---
 
 def Term.run.halt(name: String, x: Bool) -> String:
   side = Bool.pick(String, x, "+", "-")
   String.append(name, String.append(" has no arm for ", side))
 
-def Term.run.tup(m: Mask, v: Val, w: Val) -> R(Val):
-  match m:
-    case MAny{}:
-      do R<Val>:
-        n : Nat <- R.born()
-        return VTup{CBorn{n}, v, w}
-    case MTup{a, b}:
-      R.pure(Val, VTup{CBare{}, v, w})
-
-def Term.signs(t: Term) -> Nat:
-  match t:
-    case Inj{at, x, a}:
-      1n+Term.signs(a)
-    case _:
-      0n
-
-def Term.core(t: Term) -> Term:
-  match t:
-    case Inj{at, x, a}:
-      Term.core(a)
-    case t:
-      t
-
-def Term.sides(t: Term, rest: List<&2, Bool>) -> List<&2, Bool>:
-  match t:
-    case Inj{at, x, a}:
-      Term.sides(a, Con{x, rest})
-    case _:
-      rest
-
-# How many signs are put at once with the j-th sign of a row, from its
-# innermost: a row's signs are put 16 at a time from the outermost, so
-# its innermost c0 go first; 0 if the j-th starts no such group.
-def Term.row.group(+j: Nat, +c0: Nat) -> Nat:
-  rest = Nat.sub(Nat.sub(j, c0), 1n)
-  later = Nat.is_lt(c0, j) && Nat.is_eq(Nat.mod(rest, 16n), 0n)
-  Bool.pick(Nat, Nat.is_eq(j, 1n), c0, Bool.pick(Nat, later, 16n, 0n))
-
-# v under the sign x, whose cell is born if it has one (`box`).
-def Term.run.sign.put(box: Bool, x: Bool, v: Val) -> R(Val):
-  match box:
-    case True{}:
-      do R<Val>:
-        n : Nat <- R.born()
-        return VInj{CBorn{n}, x, v}
-    case False{}:
-      R.pure(Val, VInj{CBare{}, x, v})
-
-# v under the sign x, which counted 1 before its row ran, and counts 1 more
-# unless v is a number; a box counts 1 more, as a pair does. `c` signs are put
-# at once with this one: if they do not fit v's word, the C's helper counts.
-# r is the walk of v's signs (Val.word.go), made once.
-def Term.run.sign.at(+x: Bool, +v: Val, c: Nat, r: Nat & Bool) -> R(Val):
-  match r:
-    case (+n, +end):
-      +box = Val.is_num(v) || Val.boxed.end((n, end))
-      full = Nat.is_lt(20n, Nat.add(Val.word.end((n, end)), c))
-      help = Bool.pick(Nat, full, HELP_WORK(), 0n)
-      more = Bool.pick(Nat, Val.is_num(v), 0n, Bool.pick(Nat, box, 2n, 1n))
-      do R<Val>:
-        R.pay(Nat.add(help, more))
-        Term.run.sign.put(box, x, v)
-
-def Term.run.sign(+x: Bool, +v: Val, c: Nat) -> R(Val):
-  Term.run.sign.at(x, v, c, Val.word.go(42n, v, 0n))
-
-# A call's argument v enters the function g: its kept pairs of g's shape are
-# read and counted, those that the run bore by the far rule; then the stack's
-# test, unless the call is its body's last. Gives v as g finds it.
-def Term.run.enter(+g: Fun, +v: Val, last: Bool, ends: Nat) -> R(Val):
-  +e = Val.enter(v, Fun.shape(g))
-  do R<Val>:
-    R.pay(Nat.mul(KEPT_WORK(), Born.cells(e)))
-    R.enter(v, Fun.shape(g))
-    Bool.pick(R(Unit), last, R.pure(Unit, Unit{}), R.deep(ends))
-    return Born.val(e)
-
-def Term.run.row(sides: List<&2, Bool>, +j: Nat, +c0: Nat, v: Val) ->
-  R(Val):
-  match sides:
+# v under the signs, the innermost first, k signs in v's word: a sign that
+# finds the word full (20) is put over a box, a cell that holds v.
+def R.wrap(signs: List<&2, Bool>, +v: Val, +k: Nat) -> R(Val):
+  match signs:
     case Nil{}:
       R.pure(Val, v)
-    case Con{x, rest}:
-      do R<Val>:
-        w : Val <- Term.run.sign(x, v, Term.row.group(j, c0))
-        Term.run.row(rest, 1n+j, c0, w)
+    case Con{+s, +rest}:
+      Bool.pick(
+        R(Val),
+        Nat.is_eq(k, CHAIN()),
+        R.lazy(Val, _ => R.bind(Nat, Val, R.build(), n => R.wrap(rest, VInj{CBorn{n}, s, v}, 1n))),
+        R.lazy(Val, _ => R.wrap(rest, VInj{CBare{}, s, v}, 1n+k))
+      )
 
-# Whether the tree t starts with a λ-x.: it erases the next value, and
-# reads none of it.
-def Term.drops(t: Term) -> Bool:
-  match t:
-    case Lam{at, x, a, b}:
-      U32.is_zero(b)
+# v, a value not born with them, under the signs of a row: a number under a
+# sign is in a cell.
+def R.signs.num(+n: word.U64, signs: List<&2, Bool>) -> R(Val):
+  match signs:
+    case Con{s, rest}:
+      do R<Val>:
+        c : Nat <- R.build()
+        R.wrap(rest, VInj{CBorn{c}, s, VNum{n}}, 1n)
+    case Nil{}:
+      R.pure(Val, VNum{n})
+
+def R.signs(+v: Val, signs: List<&2, Bool>) -> R(Val):
+  match v:
+    case VNum{n}:
+      R.signs.num(n, signs)
     case _:
-      False{}
+      R.wrap(signs, v, Val.row(v))
 
-# Runs the term t in the frame f: a tree's node takes the frame's next value,
-# and what it finds inside comes next; an expression gives its value, and no
-# term gives $. `last` says that t's value is its body's. A call takes one of
-# the gas, which is more than the work left (a function's first λ counts before
-# any call of its tree). `m` says which of t's written pairs the call at hand
-# hands; l is t's lay, and `deep` the bytes of the frames under the function
-# that runs: a call that is not last starts its own at the slots counted before
-# it, 8 bytes a slot, after the stack's test (R.deep); an entry, an arm and a
-# return that are far count FAR_WORK().
-def Term.run(
-  +gas: Nat, +t: Term, +l: Lay, +f: Frame, +deep: Nat, +last: Bool, +m: Mask
-) -> R(Val):
-  match gas t:
-    case 0n _:
+# What runs a term, in a frame, under the weight of the calls that wait: an
+# expression (False), or a tree (True), whose λs take the frame's values and
+# whose body gives the value. Term.run gives it, one step of its gas less, to
+# the steps below, which are not themselves recursive.
+def Go() -> Type:
+  @+t: Term -> @+f: Frame -> @+d: Nat -> @+b: Bool -> R(Val)
+
+# The value of the pair of the values that ra and rb give: a cell, born after
+# both.
+def Term.run.tup(ra: R(Val), rb: R(Val)) -> R(Val):
+  do R<Val>:
+    v : Val <- ra
+    w : Val <- rb
+    R.owe(W_STEP())
+    c : Nat <- R.build()
+    return VTup{CBorn{c}, v, w}
+
+# A row of signs over the term core, whose value rc gives (ra and rb: its
+# parts', if it is a pair): a `$` and a pair are born with their row; any other
+# value is put under it, and counts W_STEP.
+def Term.run.row(signs: List<&2, Bool>, core: Term, rc: R(Val), ra: R(Val), rb: R(Val)) -> R(Val):
+  match core:
+    case One{at}:
+      R.wrap(signs, VOne{}, 0n)
+    case Tup{at, a, b}:
+      do R<Val>:
+        v : Val <- Term.run.tup(ra, rb)
+        R.wrap(signs, v, 0n)
+    case _:
+      do R<Val>:
+        v : Val <- rc
+        R.owe(W_STEP())
+        R.signs(v, signs)
+
+def Term.run.opr(+x: Oper, ra: R(Val), rb: R(Val)) -> R(Val):
+  do R<Val>:
+    v : Val <- ra
+    R.owe(Bool.pick(Nat, Oper.is_div(x), W_DIV(), W_STEP()))
+    w : Val <- rb
+    return Oper.apply(x, Val.numb(v), Val.numb(w))
+
+# The parts of a pair that a call hands: W_STEP, and no cell.
+def Term.run.hand(ra: R(Val), rb: R(Val)) -> R(Val):
+  do R<Val>:
+    R.owe(W_STEP())
+    v : Val <- ra
+    w : Val <- rb
+    return VTup{CBare{}, v, w}
+
+# A call, its argument given by ra: W_MAT if it is its body's last, which runs
+# in its caller's place; else W_CAL, and the weight of the calls that wait
+# rises to d. Then the function runs on the argument (k).
+def Term.run.call(ra: R(Val), +last: Bool, +d: Nat, k: Val -> R(Val)) -> R(Val):
+  do R<Val>:
+    v : Val <- ra
+    R.settle(Bool.pick(Nat, last, W_MAT(), W_CAL()))
+    Bool.pick(R(Unit), last, R.pure(Unit, Unit{}), R.deep(d))
+    k(v)
+
+# A variable's value: a shared one's is held once more at each use but its
+# last (b: its body uses it again), W_STEP.
+def Term.run.var(s: Slot, b: Bool) -> R(Val):
+  match s:
+    case Slot{+val, +mark}:
+      +dup = U32.is_eq(mark, 2) && b && Val.cells(val)
+      Bool.pick(
+        R(Val),
+        dup,
+        R.lazy(Val, _ => R.bind(Unit, Val, R.owe(W_STEP()), u => R.bind(Unit, Val, R.share(val), w => R.pure(Val, val)))),
+        R.lazy(Val, _ => R.pure(Val, val))
+      )
+
+# A body's start: it erases the values of its λ-x.s, and of the λ+x.s that it
+# does not use, of the k variables from i on: W_ERA each, and W_STEP each
+# cell that one lets go.
+def Body.erase(k: Nat, +i: U32, +t: Term, +f: Frame) -> R(Unit):
+  match k:
+    case 0n:
+      R.pure(Unit, Unit{})
+    case 1n+p:
+      +q = p
+      +s = Frame.slot(f, i)
+      +mark = Slot.mark(s)
+      +val = Slot.val(s)
+      +once = U32.is_eq(mark, 1)
+      +used = U32.is_eq(mark, 2) && Term.has(t, i)
+      +drop = Bool.not(once || used) && Val.cells(val)
+      Bool.pick(
+        R(Unit),
+        drop,
+        R.lazy(Unit, _ => R.bind(Unit, Unit, R.owe(W_ERA()), u => R.bind(Unit, Unit, R.erase(val), w => Body.erase(q, (i + 1 : U32), t, f)))),
+        R.lazy(Unit, _ => Body.erase(q, (i + 1 : U32), t, f))
+      )
+
+# A body t of the frame f: its erasures, then its value (tail), whose return
+# pays what its path owes, unless a call that is its last runs in its place.
+def Tree.body(+t: Term, +f: Frame, tail: R(Val)) -> R(Val):
+  do R<Val>:
+    Body.erase(U32.to_nat(Frame.size(f)), 0, t, f)
+    tail
+
+def Tree.ret(r: R(Val)) -> R(Val):
+  do R<Val>:
+    v : Val <- r
+    R.settle(0n)
+    return v
+
+# A λ! takes the pair v apart: W_STEP, and the read of its cell.
+def Tree.get(v: Val, rest: R(Val)) -> R(Val):
+  do R<Val>:
+    R.owe(W_STEP())
+    R.take(v)
+    rest
+
+# A λ{} takes the sign off v and goes to an arm (none: the run ends): W_MAT,
+# and the read of the sign's cell, if it has one.
+def Tree.mat(none: Bool, name: String, +v: Val, arm: R(Val)) -> R(Val):
+  Bool.pick(
+    R(Val),
+    none,
+    R.lazy(Val, _ => R.fail(Val, Term.run.halt(name, Val.x(v)))),
+    R.lazy(Val, _ => R.bind(Unit, Val, R.owe(W_MAT()), u => R.bind(Unit, Val, R.take(v), w => arm)))
+  )
+
+# Runs t in the frame f, the calls that wait weighing `deep`: in `mode` 0, t is
+# a tree, whose λs take the frame's values and whose body gives the value; in
+# mode 1 + n, an expression, the argument of a call that hands n pairs. Each
+# step takes one of the gas, which is more than the steps the work left pays.
+def Term.run(+gas: Nat, +mode: Nat, +t: Term, +f: Frame, +deep: Nat) -> R(Val):
+  match gas mode t:
+    case 0n _ _:
       R.fail(Val, "out of work")
-    case 1n+p Non{}:
-      R.pure(Val, VOne{})
-    case 1n+p Var{at, x, b}:
-      R.pure(Val, Frame.var(f, x))
-    case 1n+p One{at}:
-      R.pure(Val, VOne{})
-    case 1n+p Inj{at, x, a}:
-      +k = {1n+Term.signs(a) : Nat}
-      c0 = Nat.sub(k, Nat.mul(16n, Nat.div(Nat.sub(k, 1n), 16n)))
-      sides = Term.sides(a, {[x] : List<&2, Bool>})
-      do R<Val>:
-        R.pay(k)
-        v : Val <- Term.run(p, Term.core(a), l, f, deep, False{}, MAny{})
-        Term.run.row(sides, 1n, c0, v)
-    case 1n+p Tup{at, a, b}:
-      do R<Val>:
-        R.pay(1n)
-        v : Val <- Term.run(gas, a, Lay.a(l), f, deep, False{}, Mask.a(m))
-        w : Val <- Term.run(gas, b, Lay.b(l), f, deep, False{}, Mask.b(m))
-        Term.run.tup(m, v, w)
-    case 1n+p Cal{at, x, Non{}, b}:
+    case 1n+p 0n Lam{at, x, a, b}:
+      +q = p
+      Term.run(q, 0n, a, Frame.bind(f, b), deep)
+    case 1n+p 0n Uni{at, a}:
+      +q = p
+      Term.run(q, 0n, a, Frame.pop(f), deep)
+    case 1n+p 0n Get{at, a}:
+      +q = p
+      Tree.get(Frame.top(f), Term.run(q, 0n, a, Frame.open(f), deep))
+    case 1n+p 0n Mat{at, a, b}:
+      +q = p
+      +v = Frame.top(f)
+      +arm = Bool.pick(Term, Val.x(v), b, a)
+      run = R.lazy(Val, _ => Term.run(q, 0n, arm, Frame.peel(f), deep))
+      Tree.mat(Term.is_non(arm), Frame.name(f), v, run)
+    case 1n+p 0n Cal{at, +x, +a, +b}:
+      +q = p
       +g = Frame.fun(f, x)
-      +c = Frame.coded(f, g, x)
-      +n = Coded.lain(c)
-      back = Bool.pick(Nat, Lay.far(l), FAR_WORK(), 0n)
-      self = Bool.pick(Nat, last, 1n, Nat.add(8n, back))
-      hands = Fun.hands(g, Non{})
-      slots = Nat.add(Lay.up(l), Nat.add(4n, Nat.mul(3n, Mask.pairs(hands))))
-      ends = Nat.add(deep, Nat.mul(8n, slots))
-      under = Bool.pick(Nat, last, deep, Nat.add(deep, Nat.mul(8n, Lay.up(l))))
-      do R<Val>:
-        R.pay(Nat.add(self, Bool.pick(Nat, Lain.far(n), FAR_WORK(), 0n)))
-        w : Val <- Term.run.enter(g, VOne{}, last, ends)
-        Term.run(
-          gas,
-          b,
-          Lain.lay(n),
-          Frame.call(f, g, Coded.lays(c), VOne{}),
-          under,
-          True{},
-          MAny{}
-        )
-    case 1n+p Cal{at, x, a, b}:
+      +const = Term.is_non(a)
+      +n = Term.hands(Fun.head(g), a)
+      arg = Bool.pick(R(Val), const, R.pure(Val, VOne{}), Term.run(q, 1n+n, a, f, deep))
+      +tree = Bool.pick(Term, const, b, Fun.tree(g))
+      +callee = Frame.call(f, g)
+      k = {v => Term.run(q, 0n, tree, Frame.arg(callee, v), deep) : Val -> R(Val)}
+      Tree.body(Cal{at, x, a, b}, f, Term.run.call(arg, True{}, deep, k))
+    case 1n+p 0n _:
+      +q = p
+      Tree.body(t, f, Tree.ret(Term.run(q, 1n, t, f, deep)))
+    case 1n+p 1n+m Var{at, x, b}:
+      +q = p
+      Term.run.var(Frame.slot(f, x), b)
+    case 1n+p 1n+m One{at}:
+      +q = p
+      R.pure(Val, VOne{})
+    case 1n+p 1n+m Num{at, x}:
+      +q = p
+      R.bind(Unit, Val, R.owe(W_STEP()), u => R.pure(Val, VNum{x}))
+    case 1n+p 1n+m Inj{at, x, a}:
+      +q = p
+      +row = Term.row(Inj{at, x, a})
+      +core = Row.core(row)
+      rc = Term.run(q, 1n, core, f, deep)
+      ra = Term.run(q, 1n, Term.a(core), f, deep)
+      rb = Term.run(q, 1n, Term.b(core), f, deep)
+      Term.run.row(Row.signs(row), core, rc, ra, rb)
+    case 1n+p 1n+m Tup{at, +a, +b}:
+      +q = p
+      +r = m
+      Bool.pick(
+        R(Val),
+        Nat.is_eq(r, 0n),
+        R.lazy(Val, _ => Term.run.tup(Term.run(q, 1n, a, f, deep), Term.run(q, 1n, b, f, deep))),
+        R.lazy(Val, _ => Term.run.hand(Term.run(q, 1n, a, f, deep), Term.run(q, r, b, f, deep)))
+      )
+    case 1n+p 1n+m Opr{at, x, a, b}:
+      +q = p
+      Term.run.opr(x, Term.run(q, 1n, a, f, deep), Term.run(q, 1n, b, f, deep))
+    case 1n+p 1n+m Cal{at, +x, +a, b}:
+      +q = p
       +g = Frame.fun(f, x)
-      +c = Frame.coded(f, g, x)
-      +n = Coded.lain(c)
-      +hands = Fun.hands(g, a)
-      back = Bool.pick(Nat, Lay.far(l), FAR_WORK(), 0n)
-      self = Bool.pick(Nat, last, 0n, Nat.add(8n, back))
-      slots = Nat.add(Lay.up(l), Nat.add(4n, Nat.mul(3n, Mask.pairs(hands))))
-      ends = Nat.add(deep, Nat.mul(8n, slots))
-      under = Bool.pick(Nat, last, deep, Nat.add(deep, Nat.mul(8n, Lay.up(l))))
-      do R<Val>:
-        R.pay(Nat.add(self, Bool.pick(Nat, Lain.far(n), FAR_WORK(), 0n)))
-        v : Val <- Term.run(gas, a, Lay.a(l), f, deep, False{}, hands)
-        w : Val <- Term.run.enter(g, v, last, ends)
-        Term.run(
-          p,
-          Fun.tree(g),
-          Lain.lay(n),
-          Frame.call(f, g, Coded.lays(c), Val.pair(w, VOne{})),
-          under,
-          True{},
-          MAny{}
-        )
-    case 1n+p Num{at, x}:
-      do R<Val>:
-        R.pay(1n)
-        return VNum{x}
-    case 1n+p Opr{at, +x, a, b}:
-      do R<Val>:
-        R.pay(Oper.work(x))
-        v : Val <- Term.run(gas, a, Lay.a(l), f, deep, False{}, MAny{})
-        w : Val <- Term.run(gas, b, Lay.b(l), f, deep, False{}, MAny{})
-        return Oper.apply(x, Val.numb(v), Val.numb(w))
-    case 1n+p Lam{at, x, a, b}:
-      do R<Val>:
-        R.pay(1n)
-        Term.run(gas, a, Lay.a(l), Frame.bind(f), deep, True{}, MAny{})
-    case 1n+p Uni{at, a}:
-      do R<Val>:
-        R.pay(1n)
-        Term.run(gas, a, Lay.a(l), Frame.pop(f), deep, True{}, MAny{})
-    case 1n+p Get{at, a}:
-      do R<Val>:
-        R.pay(2n+Val.open_work(Frame.top(f)))
-        R.far(Val.cell(Frame.top(f)))
-        Term.run(gas, a, Lay.a(l), Frame.open(f), deep, True{}, MAny{})
-    case 1n+p Mat{at, a, b}:
-      do R<Val>:
-        +x : Bool = Val.x(Frame.top(f))
-        +none : Bool = Term.is_non(Bool.pick(Term, x, b, a))
-        +gone : Bool = none || Term.drops(Bool.pick(Term, x, b, a))
-        +read : Nat =
-          Nat.add(Val.peel_work(Frame.top(f)), Val.box_work(Frame.top(f)))
-        +far : Nat = Bool.pick(Nat, Lay.arm(l, x), FAR_WORK(), 0n)
-        R.pay(Nat.add(5n+Bool.pick(Nat, gone, 0n, read), far))
-        R.far(Bool.pick(Cell, gone, CBare{}, Val.cell(Frame.top(f))))
-        +g : Frame = Frame.peel(f)
-        halt : R(Val) =
-          R.lazy(Val, _ => R.fail(Val, Term.run.halt(Frame.name(f), x)))
-        la : R(Val) =
-          R.lazy(Val, _ => Term.run(gas, a, Lay.a(l), g, deep, True{}, MAny{}))
-        lb : R(Val) =
-          R.lazy(Val, _ => Term.run(gas, b, Lay.b(l), g, deep, True{}, MAny{}))
-        Bool.pick(R(Val), none, halt, Bool.pick(R(Val), x, lb, la))
+      +const = Term.is_non(a)
+      +n = Term.hands(Fun.head(g), a)
+      arg = Bool.pick(R(Val), const, R.pure(Val, VOne{}), Term.run(q, 1n+n, a, f, deep))
+      +tree = Bool.pick(Term, const, b, Fun.tree(g))
+      +d = Nat.add(deep, Frame.weight(f))
+      +callee = Frame.call(f, g)
+      k = {v => Term.run(q, 0n, tree, Frame.arg(callee, v), d) : Val -> R(Val)}
+      Term.run.call(arg, False{}, d, k)
+    case 1n+p 1n+m _:
+      +q = p
+      R.pure(Val, VOne{})
+
+def Fun.call.end(r: Ran<Val>) -> Result<&2, &2, String, Run>:
+  match r:
+    case End{why}:
+      Fail{why}
+    case Has{v, h}:
+      Done{Run{v, h}}
+
+# Runs the function f (a Book's entry's code, or a body's last definition's) on
+# arg, from what its transaction has at hand (heat), while the work left lasts:
+# Done, with its value and what it leaves; or Fail (out of work, out of stack,
+# or no arm). Its stack starts empty; the cells it holds stay the
+# transaction's. The gas is the largest number Bend holds at once: no run walks so far.
+def Fun.call(
+  +f: Fun,
+  arg: Val,
+  +heat: Heat
+) -> Result<&2, &2, String, Run>:
+  funs = Fun.home(f, word.Tip{})
+  home = {Frame{Fun.name(f), funs, Fun.size(f), word.Tip{}, 0, Val.pair(arg, VOne{})} : Frame}
+  gas = Nat.sub(Nat.pow(2n, 47n), 1n)
+  Fun.call.end(Term.run(gas, 0n, Fun.tree(f), home, 0n)(Heat.run(heat)))
 
 # Library
 # =======
@@ -3856,107 +3361,3 @@ def Book.body(+book: Book, text: String) -> Result<&2, &2, String, Body>:
   load = File.load(String.length(src))
   Book.body.end(Book.types_len(book), load(Load.open(book, src, True{})))
 
-# The numbers of the Book's entries that the term t calls into, before `rest`:
-# one for each call or mention of a name of another file (what the C emits as a
-# call into the Book). A constant's mention holds its tree, which is its own
-# entry's to count.
-def Term.calls(t: Term, +funs: word.Tab<Fun>, rest: List<&2, U32>) ->
-  List<&2, U32>:
-  match t:
-    case Inj{at, x, a}:
-      Term.calls(a, funs, rest)
-    case Tup{at, a, b}:
-      Term.calls(a, funs, Term.calls(b, funs, rest))
-    case Cal{at, x, a, b}:
-      +n = Fun.entry(word.Tab.get(Fun, Fun.none(), funs, x))
-      +rest = Term.calls(a, funs, rest)
-      Bool.pick(List<&2, U32>, U32.is_zero(n), rest, (n - 1 : U32) <> rest)
-    case Opr{at, x, a, b}:
-      Term.calls(a, funs, Term.calls(b, funs, rest))
-    case Lam{at, x, a, b}:
-      Term.calls(a, funs, rest)
-    case Uni{at, a}:
-      Term.calls(a, funs, rest)
-    case Get{at, a}:
-      Term.calls(a, funs, rest)
-    case Mat{at, a, b}:
-      Term.calls(a, funs, Term.calls(b, funs, rest))
-    case t:
-      rest
-
-def Funs.calls(t: word.Tab<Fun>, +funs: word.Tab<Fun>, rest: List<&2, U32>) ->
-  List<&2, U32>:
-  match t:
-    case word.Tip{}:
-      rest
-    case word.Bin{None{}, lo, hi}:
-      Funs.calls(lo, funs, Funs.calls(hi, funs, rest))
-    case word.Bin{Some{+f}, lo, hi}:
-      +rest = Funs.calls(lo, funs, Funs.calls(hi, funs, rest))
-      own = U32.is_zero(Fun.entry(f))
-      Bool.pick(
-        List<&2, U32>, own, Term.calls(Fun.tree(f), funs, rest), rest
-      )
-
-def Book.calls.go(k: Nat, +book: Book, +n: U32, rest: List<&2, U32>) ->
-  List<&2, U32>:
-  match k:
-    case 0n:
-      rest
-    case 1n+p:
-      +f = Def.fun(Book.def(book, n))
-      rest = Book.calls.go(p, book, (n + 1 : U32), rest)
-      Term.calls(Fun.tree(f), Fun.home(f, word.Tip{}), rest)
-
-# The numbers of the Book's entries that the code of its entries from
-# `from` to `upto`, less one, calls into: a kept file's entries are its
-# functions, all of them. A number comes once for each call written.
-def Book.calls(+book: Book, +from: U32, upto: U32) -> List<&2, U32>:
-  Book.calls.go(U32.to_nat((upto - from : U32)), book, from, Nil{})
-
-# Those that a body's code calls into: the code of every function of the
-# body, which its last definition's code has (none: a body with no
-# function runs nothing).
-def Body.calls(body: Body) -> List<&2, U32>:
-  match body:
-    case Body{book, None{}}:
-      Nil{}
-    case Body{book, Some{d}}:
-      +funs = Fun.home(Def.fun(d), word.Tip{})
-      Funs.calls(funs, funs, Nil{})
-
-def Fun.call.end(r: Ran<Val>) -> Result<&2, &2, String, Run>:
-  match r:
-    case End{why}:
-      Fail{why}
-    case Has{v, h}:
-      Done{Run{v, Heat.end(h)}}
-
-# Runs the function f (a Book's entry's code, or a body's last definition's) on
-# arg, from what its transaction has at hand (heat), while the work left lasts:
-# Done, with its value and what it leaves; or Fail (out of work, or no arm). It
-# first pays the pages that a hand's cells reached since the transaction's last
-# run (Heat.owed), and its end marks its own paid. n is f's lay, `lays` its
-# file's, `code` the Book's code that the Tx reached; the stack's mark starts
-# where a run's is first.
-def Fun.call(
-  +f: Fun,
-  +n: Lain,
-  lays: word.Tab<Lain>,
-  code: word.Tab<Coded>,
-  +arg: Val,
-  +heat: Heat
-) -> Result<&2, &2, String, Run>:
-  +e = Val.enter(arg, Fun.shape(f))
-  todo = Val.pair(Born.val(e), VOne{})
-  funs = Fun.home(f, word.Tip{})
-  home = {Frame{Fun.name(f), funs, lays, code, word.Tip{}, 0, todo} : Frame}
-  gas = {1n+Heat.left(heat) : Nat}
-  run = do R<Val>:
-    R.pay(Heat.owed(heat))
-    R.pay(Nat.mul(KEPT_WORK(), Born.cells(e)))
-    R.enter(arg, Fun.shape(f))
-    R.mark()
-    R.pay(Bool.pick(Nat, Lain.far(n), FAR_WORK(), 0n))
-    Term.run(gas, Fun.tree(f), Lain.lay(n), home, 0n, True{}, MAny{})
-  Fun.call.end(run(heat))

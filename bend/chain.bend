@@ -149,6 +149,18 @@ def KEEP() -> U32:
 def HOLD() -> word.U64:
   word.U64{134217728, 0}
 
+# The work that HOLD counts a cell: the old price of a cell kept anew. Which
+# states a node holds is no consensus: a Tx's cell is written once, so the C
+# holds the line's last 2^16 blocks' states for nothing (SPEC 13).
+def HOLD_WORK() -> Nat:
+  2304n
+
+# The state that a block leaves, kept, with its Book and the file's end.
+def Kept.of(book: vm.Vm, g: state.Grown) -> Kept:
+  match g:
+    case state.Grown{root, end}:
+      Kept{root, vm.Vm.fill.put(book, end)}
+
 # Link
 # ----
 
@@ -467,23 +479,9 @@ def Chain.block(+c: Chain, place: U32) -> block.Block:
   data = Chain.bytes(c, Link.lies(Chain.link(c, place)))
   Maybe.default(&2, block.Block, block.Block.read(data), Block.none())
 
-# What each Tx's signature opened to, 32 bytes a Tx, after the block in the
-# file. (The C writes them where it opens them, in chain_add; here who writes
-# the file asks for them.)
-def Chain.keys(+c: Chain, place: U32) -> bytes.Bytes:
-  +lies = Link.lies(Chain.link(c, place))
-  size = Nat.add(8n, bytes.Bytes.size(Chain.bytes(c, lies)))
-  Chain.bytes(c, word.U64.add(lies, word.U64.from_nat(size)))
-
 def Head.at(head: bytes.Bytes, from: Nat) -> hash.Hash:
   r = {bytes.Left{bytes.Bytes.drop(from, head)} : bytes.Reader}
   Pair.fst(hash.Hash, bytes.Reader, hash.Reader.hash()(r))
-
-def Keys.at(keys: bytes.Bytes, i: Nat) -> hash.Hash:
-  Head.at(keys, Nat.mul(i, 32n))
-
-def Chain.key(c: Chain, place: U32, i: Nat) -> hash.Hash:
-  Keys.at(Chain.keys(c, place), i)
 
 def Chain.push(c: Chain, l: Link) -> Chain & U32:
   match c:
@@ -594,25 +592,8 @@ def Txns.apply.go(
       used = word.U64.sub(work, word.U64.from_nat(left))
       Some{After{book, root, sum, word.U64.add(spent, used), why <> whys}}
 
-def Tx.sign(t: tx.Tx) -> sign.Sign:
-  match t:
-    case tx.Tx{from, next, fees, work, size, salt, body, sign, name}:
-      sign
-
-def Txns.keys(txns: List<&2, tx.Tx>, +net: tx.Net, keys: bytes.Bytes) ->
-  bytes.Bytes:
-  match txns:
-    case Nil{}:
-      keys
-    case +t <> txns:
-      key = sign.Sign.open(Tx.sign(t), tx.Tx.digest(net, t))
-      Txns.keys(txns, net, hash.Bytes.push_hash(keys, key))
-
 def Txns.apply(
   txns: List<&2, tx.Tx>,
-  +c: Chain,
-  +place: U32,
-  +i: Nat,
   +net: tx.Net,
   +high: word.U64,
   d: After
@@ -621,12 +602,11 @@ def Txns.apply(
     case Nil{} d:
       Some{d}
     case +t <> txns After{+book, +root, sum, spent, whys}:
-      kept = Chain.key(c, place, i)
-      land = exec.Tx.apply(net, book, root, t, kept, high)
+      land = exec.Tx.apply(net, book, root, t, high)
       d = {After{book, root, sum, spent, whys} : After}
       do Maybe<&2, After>:
         d : After <- Txns.apply.go(d, tx.Tx.fees(t), tx.Tx.work(t), land)
-        Txns.apply(txns, c, place, 1n+i, net, high, d)
+        Txns.apply(txns, net, high, d)
 
 def Entry.gain(e: Maybe<&2, state.Entry>, addr: hash.Hash, more: word.U64) ->
   state.Entry:
@@ -703,7 +683,7 @@ def Chain.hold(
       +links = links
       +place = word.Tab.get(U32, NOWHERE(), line, old)
       +l = word.Tab.get(Link, Link.none(), links, place)
-      most = word.U64.mul(HOLD(), word.U64.from_nat(nanobend.KEEP_WORK()))
+      most = word.U64.mul(HOLD(), word.U64.from_nat(HOLD_WORK()))
       over = word.U64.is_lt(most, word.U64.sub(spent, Link.spent(l)))
       goes = U32.is_ne((old % 32768 : U32), 0)
       lost = word.Tab.set(Link, links, place, Link.keep(l, None{}))
@@ -752,16 +732,16 @@ def Chain.apply.end(
   c: Chain, +place: U32, +l: Link, +b: block.Block, d: After
 ) -> Chain:
   match d:
-    case After{book, +root, fees, spent, whys}:
+    case After{+book, +root, fees, spent, whys}:
       +mine = Block.mine(b)
       +high = Link.high(l)
       more = word.U64.add(block.Block.reward(high), fees)
       to = Entry.gain(state.State.get(root, mine), mine, more)
-      root = state.Tree.kept(state.State.set(root, mine, to))
-      +k = {Kept{root, book} : Kept}
+      g = state.Tree.kept(state.State.set(root, mine, to), vm.Vm.fill(book))
+      +k = Kept.of(book, g)
       many = Nat.add(1n, List.length(&2, tx.Tx, Block.txns(b)))
       each = word.U64.mul(
-        word.U64.from_nat(520n), word.U64.from_nat(nanobend.KEEP_WORK())
+        word.U64.from_nat(520n), word.U64.from_nat(HOLD_WORK())
       )
       path = word.U64.mul(word.U64.from_nat(many), each)
       l = Link.done(l, k, word.U64.add(spent, path))
@@ -804,7 +784,7 @@ def Chain.apply(net: tx.Net, +c: Chain, +place: U32) -> Chain & Bool:
       +l = Link.hold(l, Link.since(parent))
       spent = Link.spent(parent)
       d = {After{book, root, word.U64.zero(), spent, Nil{}} : After}
-      d = Txns.apply(Block.txns(b), c, place, 0n, net, Link.high(l), d)
+      d = Txns.apply(Block.txns(b), net, Link.high(l), d)
       Chain.apply.go(c, place, l, b, d)
 
 def Chain.bad.go(k: Nat, links: word.Tab<Link>, +i: U32) ->
@@ -995,17 +975,14 @@ def Chain.add.lead(turns: Nat, +net: tx.Net, p: Chain & Bool) -> Chain:
     case (c, False{}):
       Chain.lead(turns, net, c)
 
-def Chain.lay(c: Chain, +data: bytes.Bytes, keys: bytes.Bytes) -> Chain:
+def Chain.lay(c: Chain, +data: bytes.Bytes) -> Chain:
   match c:
     case Chain{
       links, size, index, line, best, at, ahead, root, book, origin, near,
       map, end
     }:
       +end = end
-      past = word.U64.from_nat(Nat.add(8n, bytes.Bytes.size(data)))
       map = word.Tab.set(bytes.Bytes, map, word.U64.lo(end), data)
-      there = word.U64.lo(word.U64.add(end, past))
-      map = word.Tab.set(bytes.Bytes, map, there, keys)
       Chain{
         links, size, index, line, best, at, ahead, root, book, origin, near,
         map, end
@@ -1023,8 +1000,7 @@ def Chain.past(c: Chain, size: Nat) -> Chain:
         map, end
       }
 
-# A block taken goes to the file's end, before its Txs' keys: each signature is
-# opened here, once.
+# A block taken goes to the file's end: its size, then its bytes.
 def Chain.add.file(
   p: Chain & U32, net: tx.Net, +data: bytes.Bytes, b: block.Block, file: Bool
 ) -> Chain & U32:
@@ -1032,9 +1008,8 @@ def Chain.add.file(
     case (c, place) False{}:
       (c, place)
     case (c, place) True{}:
-      +keys = Txns.keys(Block.txns(b), net, bytes.BNil{})
-      size = Nat.add(bytes.Bytes.size(data), bytes.Bytes.size(keys))
-      (Chain.past(Chain.lay(c, data, keys), size), place)
+      size = bytes.Bytes.size(data)
+      (Chain.past(Chain.lay(c, data), size), place)
 
 # The state stands after the best valid block only once the file is read: a
 # start just names it.
@@ -1200,11 +1175,6 @@ def Chain.init(+book: vm.Vm) -> Chain:
     word.Tip{},
     word.U64.zero()
   }
-
-# 32 bytes of keys for each Tx that the block says it holds.
-def Block.keys(data: bytes.Bytes) -> word.U64:
-  many = bytes.Bytes.vec(8n, bytes.Bytes.drop(80n, data))
-  word.U64.shln(word.U64.from_bytes(many), 5n)
 
 # The state stands once, after the best block of the valid: a best found not
 # valid is marked with all that follow it, and the next is tried.

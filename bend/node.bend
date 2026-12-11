@@ -117,7 +117,7 @@ type Job is Data:
 # What a node leaves to its loop: a block to write at the file's end before its
 # Txs' keys, a line to print, or a packet to send.
 type Act is Data:
-  Keep{block: bytes.Bytes, keys: bytes.Bytes}
+  Keep{block: bytes.Bytes}
   Say{line: String}
   Send{sent: net.Sent}
 
@@ -1183,7 +1183,7 @@ def Pend.read.end(+t: tx.Tx, digest: hash.Hash, same: Maybe<&2, Nat>) ->
     case Some{place}:
       (Fail{"already in the pool"}, Some{place})
     case None{}:
-      key = sign.Sign.open(chain.Tx.sign(t), digest)
+      key = sign.Sign.open(tx.Tx.sig(t), digest)
       (Done{Pend{t, key, 0, 0, word.U64.zero()}}, None{})
 
 def Pend.read.new(+n: Node, +t: tx.Tx, digest: hash.Hash, sums: Bool) ->
@@ -1456,7 +1456,7 @@ def Bid.land.one(
   match land:
     case exec.Land{book, root, why, left}:
       +t = Pend.tx(w)
-      took = exec.Tx.apply(home, book, root, t, Pend.key(w), height)
+      took = exec.Tx.apply(home, book, root, t, height)
       Bid.land.took(tx.Tx.hash(t), rest, took)
 
 def Bid.land(
@@ -1608,16 +1608,21 @@ def Node.fill.left(
       )
 
 def Node.fill.one(
-  +n: Node, +at: Nat, next: Node -> Nat -> Node, w: Pend, room: Bool
+  +n: Node,
+  +at: Nat,
+  next: Node -> Nat -> Node,
+  t: tx.Tx,
+  room: Bool,
+  key: Maybe<&2, hash.Hash>
 ) -> Node:
-  match room:
-    case True{}:
-      next(Pool.put(n, w, at), 1n+at)
-    case False{}:
+  match room key:
+    case True{} Some{key}:
+      next(Pool.put(n, Pend{t, key, 0, 0, word.U64.zero()}, at), 1n+at)
+    case _ _:
       next(n, at)
 
-# A block's Txs go back as the block has them, with the keys that the file
-# keeps: no signature is opened.
+# A block's Txs go back as the block has them, each with the key that its
+# signature opens to (one that opens to none is not put back).
 def Node.fill.txns(
   txns: List<&2, tx.Tx>,
   +place: U32,
@@ -1629,15 +1634,16 @@ def Node.fill.txns(
   match txns:
     case Nil{}:
       rest(n, at)
-    case t <> txns:
+    case +t <> txns:
       size = List.length(&2, Pend, Node.get.pool(n))
-      key = chain.Chain.key(Node.get.chain(n), place, i)
+      key = tx.Tx.open(Node.get.home(n), t)
       Node.fill.one(
         n,
         at,
         n => at => Node.fill.txns(txns, place, 1n+i, n, at, rest),
-        Pend{t, key, 0, 0, word.U64.zero()},
-        Nat.is_lt(size, POOL_SIZE())
+        t,
+        Nat.is_lt(size, POOL_SIZE()),
+        key
       )
 
 def Node.fill.back(left: List<&2, U32>, +n: Node, at: Nat) -> Node:
@@ -1852,8 +1858,8 @@ def Node.act(n: Node, a: Act) -> Node:
 def Node.say(n: Node, line: String) -> Node:
   Node.act(n, Say{line})
 
-def Node.keep(n: Node, block: bytes.Bytes, keys: bytes.Bytes) -> Node:
-  Node.act(n, Keep{block, keys})
+def Node.keep(n: Node, block: bytes.Bytes) -> Node:
+  Node.act(n, Keep{block})
 
 def Net.peers(net: net.Net) -> List<&2, net.Peer>:
   match net:
@@ -1989,8 +1995,7 @@ def Took.took(t: chain.Took) -> Bool:
       False{}
 
 def Node.add.keep(n: Node, +c: chain.Chain, data: bytes.Bytes) -> Node:
-  last = (chain.Chain.size(c) - 1 : U32)
-  Node.keep(n, data, chain.Chain.keys(c, last))
+  Node.keep(n, data)
 
 def Node.add.took(+n: Node, data: bytes.Bytes, r: chain.Chain & chain.Took) ->
   Node & chain.Took:

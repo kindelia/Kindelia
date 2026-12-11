@@ -143,7 +143,7 @@ def OPTS() -> List<&2, Opt>:
     Opt{"--wallet", Some{"wallet.key"}},
     Opt{"--node", Some{"127.0.0.1:8420"}},
     Opt{"--fee", Some{"1000"}},
-    Opt{"--work", Some{"4194304"}},
+    Opt{"--work", Some{"8388608"}},
     Opt{"--size", Some{"0"}}
   ]
 
@@ -472,25 +472,6 @@ def Node.run.chain.took(
     case (c, took):
       IO.pure(Laid(), (file, c, whole))
 
-# A record whose keys do not end in the file is none, and ends the reading.
-def Node.run.chain.keys(
-  +home: tx.Net,
-  +now: word.U64,
-  c: chain.Chain,
-  whole: Nat,
-  +data: bytes.Bytes,
-  p: File & Maybe<&2, bytes.Bytes>,
-  rest: chain.Chain -> Nat -> File -> IO(Laid())
-) -> IO(Laid()):
-  match p:
-    case (file, None{}):
-      IO.pure(Laid(), (file, c, whole))
-    case (file, Some{+keys}):
-      size = Nat.add(bytes.Bytes.size(data), bytes.Bytes.size(keys))
-      c = chain.Chain.lay(c, data, keys)
-      r = chain.Chain.take(home, c, data, True{}, now, False{})
-      Node.run.chain.took(whole, size, file, r, rest)
-
 def Node.run.chain.data(
   +home: tx.Net,
   +now: word.U64,
@@ -503,10 +484,10 @@ def Node.run.chain.data(
     case (file, None{}):
       IO.pure(Laid(), (file, c, whole))
     case (file, Some{+data}):
-      do IO<Laid()>:
-        keys : File & Maybe<&2, bytes.Bytes> <-
-          Node.run.chain.many(file, chain.Block.keys(data))
-        Node.run.chain.keys(home, now, c, whole, data, keys, rest)
+      size = bytes.Bytes.size(data)
+      c = chain.Chain.lay(c, data)
+      r = chain.Chain.take(home, c, data, True{}, now, False{})
+      Node.run.chain.took(whole, size, file, r, rest)
 
 def Node.run.chain.size(
   +home: tx.Net,
@@ -525,7 +506,7 @@ def Node.run.chain.size(
         data : File & Maybe<&2, bytes.Bytes> <- Node.run.chain.many(file, size)
         Node.run.chain.data(home, now, c, whole, data, rest)
 
-# The file's records (a length, its block, its Txs' keys) are read one at a time
+# The file's records (a length, then its block) are read one at a time
 # and added in their order, up to the first that the file cuts short or that the
 # chain does not take again. The file is never held whole.
 def Node.run.chain.next(
@@ -847,10 +828,9 @@ def Node.run.acts(acts: List<&2, node.Act>, +path: String, sock: Socket) ->
   match acts:
     case Nil{}:
       IO.pure(Socket, sock)
-    case node.Keep{+b, keys} <> acts:
+    case node.Keep{+b} <> acts:
       size = word.U64.from_nat(bytes.Bytes.size(b))
       frame = bytes.Bytes.push(bytes.Bytes.push_u64(bytes.BNil{}, size), b)
-      frame = bytes.Bytes.push(frame, keys)
       do IO<Socket>:
         ok : Bool <- bytes.Bytes.save(path, "a", frame)
         Node.run.dead("the blocks file: cannot write", ok)
@@ -1461,7 +1441,8 @@ def Wallet.size(+a: Args, body: String) -> Result<&2, &2, String, word.U64>:
   bytes = Nat.add(tx.TX_BYTES(), String.length(body))
   +bytes = word.U64.from_nat(bytes)
   +size = Opt.numb(Args.opts(a), "--size")
-  cells = word.U64.mul(word.U64{16, 0}, Args.cells(a))
+  least = word.U64.from_nat(exec.LEAST_ROOM())
+  cells = word.U64.mul(word.U64{16, 0}, word.U64.add(least, Args.cells(a)))
   fits = word.U64.add(bytes, cells)
   size = Bool.pick(word.U64, word.U64.is_zero(size), fits, size)
   Wallet.size.end(bytes, size, Args.work(a))
@@ -1761,7 +1742,7 @@ def Wallet.send(+a: Args, body: String) -> IO(U32):
 # None to an account; a new account's where there is none; any call's to a
 # contract.
 def Wallet.room.of(a: Args, +kind: String) -> word.U64:
-  user = word.U64.from_nat(state.SIZE_USER())
+  user = word.U64.from_nat(exec.LEAST_ROOM())
   cells = Bool.pick(word.U64, String.eq(kind, "none"), user, Args.cells(a))
   Bool.pick(word.U64, String.eq(kind, "account"), word.U64.zero(), cells)
 
