@@ -91,13 +91,14 @@ static void peer_start(Chain* c, Peer* p, u32 base) {
   p->full = p->goal ? p->full : 0;
 }
 
-// Takes a head into a peer's walk (SPEC 10, Sync): TOOK if it is the
-// walk's next, or its first come again; HAVE if the tree has it (a walk
-// that does not hold it starts anew after it: the peer's line is another);
-// LONE if its parent is neither in the tree nor the walk's last, VOID if
-// it is no head there, SOON if it leads the clock: the walk stands. Of a
-// line with marks, a head past the next mark is left (WAIT), and a walk
-// full before it is of another line: the proof is void.
+// Takes a head into a peer's walk (SPEC 10, Sync): TOOK if it is the walk's
+// next (a head whose parent the tree has starts the walk anew after it, so
+// heads sent again from where the lines part rebuild the walk); HAVE if the
+// tree has it (a walk that does not hold it starts anew after it: the
+// peer's line is another); LONE if its parent is neither in the tree nor
+// the walk's last, VOID if it is no head there, SOON if it leads the clock:
+// the walk stands. Of a line with marks, a head past the next mark is left
+// (WAIT), and a walk full before it is of another line: the proof is void.
 static u32 peer_head(Chain* c, Peer* p, const u8* head) {
   Hash hash  = head_hash(head);
   u32  place = chain_find(c, hash);
@@ -110,9 +111,6 @@ static u32 peer_head(Chain* c, Peer* p, const u8* head) {
       peer_start(c, p, place);
     }
     return HAVE;
-  }
-  if (p->size && hash_same(hash, p->line[0])) {
-    return TOOK;
   }
   if (!p->size || !hash_same(prev, p->line[p->size - 1])) {
     place = chain_find(c, prev);
