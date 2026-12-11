@@ -395,7 +395,6 @@ enum {
 // is over them.
 #define CHAIN 20
 #define ROW   (CHAIN + 1)
-#define FULL  ((u64)1 << CHAIN)
 #define HIGH  (~(u64)0 << ROW)
 #define UNIT  ((Val)1)
 // A value whose cell others may hold (Cells).
@@ -1781,9 +1780,15 @@ GET: {
 MAT: {
     u32 s = pc[1];
     Val v = fp[s];
-    u32 t = pc[2 + (v & 1)];
-    v = val_peel(v);
     for (;;) {
+      // the arm by a branch, which the core foresees: a select would wait
+      // for v (the asm forbids one)
+      u32 t = pc[2];
+      if (v & 1) {
+        t = pc[3];
+        __asm__("" : "+r"(t));
+      }
+      v = val_peel(v);
       if (UNLIKELY(t >> 30) && (t >> 31 || val_boxed(v))) {
         u64 w = (v & ~MANY) >> ROW;
         Val x = heap[w];
@@ -1799,8 +1804,6 @@ MAT: {
         OPEN(v);
         NEXT;
       }
-      t = pc[2 + (v & 1)];
-      v = val_peel(v);
     }
     fp[s] = v;
     GO;
