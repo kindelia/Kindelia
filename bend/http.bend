@@ -596,6 +596,16 @@ def Http.txs(+n: node.Node, +name: String, +got: List<&2, chain.Near>) ->
   text = Http.txs.go(U32.to_nat(chain.KEEP()), c, top, HTTP_PAGE())
   Some{Json.list(text)}
 
+# An entry on a part of the state not in memory is not read here (the
+# explorer reads no file): it says so.
+def Http.entry.far(far: Maybe<&2, exec.Stop>, +root: state.Tree, +addr: hash.Hash) ->
+  Maybe<&2, String>:
+  match far:
+    case Some{s}:
+      Some{"not in memory: on the disk"}
+    case None{}:
+      Some{Json.entry(addr, state.State.get(root, addr))}
+
 def Http.entry.go(+n: node.Node, addr: Maybe<&2, hash.Hash>) ->
   Maybe<&2, String>:
   match addr:
@@ -603,7 +613,7 @@ def Http.entry.go(+n: node.Node, addr: Maybe<&2, hash.Hash>) ->
       None{}
     case Some{+addr}:
       root = chain.Chain.root(node.Node.get.chain(n))
-      Some{Json.entry(addr, state.State.get(root, addr))}
+      Http.entry.far(node.Node.far(n, addr), root, addr)
 
 def Http.entry(+n: node.Node, +name: String, +got: List<&2, chain.Near>) ->
   Maybe<&2, String>:

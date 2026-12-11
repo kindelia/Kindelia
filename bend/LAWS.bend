@@ -22,6 +22,16 @@
 # only a secret's holder signs, that a Tx or a block is not swapped for
 # another of the same name, and that no one makes the path to an account
 # deeper than its least room pays.
+#
+# The state may be partly on disk: a part of the map not in memory is a
+# Far (state.bend), and a Tx whose walk meets one waits (exec.Stop: Want,
+# Wants) and lands nothing; the driver reads the cell and the Tx goes on
+# (Tx.resume). What carries the ten to the disk state is far_done, below,
+# PROVED from engine_far, the engine's part, PROVED too (a run whose
+# argument has a far part, a kept cell read in there, ends as it did with
+# it on disk unless it stopped for that cell). A Tx that waits for a cell
+# decides nothing: Tx.resume serves only to find the cells a block reads
+# before the chain's step runs, and decides nothing.
 
 import Base
 import ./word.bend as word
@@ -92,7 +102,7 @@ law tx_failed:
   -Got: Type = Maybe<&2, state.Entry>
   -user: state.Entry = state.User{key, coin}
   -payer: Type = {state.State.get(root, from) == Some{user} : Got}
-  -Out: Type = Result<&2, &2, String, exec.Land>
+  -Out: Type = Result<&2, &2, exec.Stop, exec.Land>
   -land: exec.Land = exec.Land{left, after, why, rest}
   -ran: Out = exec.Tx.apply(net, book, root, t, high)
   -lands: Type = {ran == Done{land} : Out}
@@ -131,7 +141,7 @@ law tx_signed:
   -Got: Type = Maybe<&2, state.Entry>
   -user: state.Entry = state.User{key, coin}
   -payer: Type = {state.State.get(root, from) == Some{user} : Got}
-  -Out: Type = Result<&2, &2, String, exec.Land>
+  -Out: Type = Result<&2, &2, exec.Stop, exec.Land>
   -land: exec.Land = exec.Land{left, after, why, rest}
   -digest: hash.Hash = tx.Tx.digest(net, t)
   -fits: Bool = Nat.is_eq(sign.Hash.sum(digest), sign.SIGN_SUM())
@@ -164,7 +174,7 @@ law tx_bound:
   for +rest: Nat
   -s: sign.Sign = sign.Sign{link}
   -t: tx.Tx = tx.Tx{from, next, fees, work, size, salt, body, s, name}
-  -Out: Type = Result<&2, &2, String, exec.Land>
+  -Out: Type = Result<&2, &2, exec.Stop, exec.Land>
   -land: exec.Land = exec.Land{left, after, why, rest}
   -ran: Out = exec.Tx.apply(net, book, root, t, high)
   -lands: Type = {ran == Done{land} : Out}
@@ -189,6 +199,8 @@ def Tree.coin(tree: state.Tree) -> word.U64:
       Entry.coin(body)
     case state.Node{age, bit, zero, one}:
       word.U64.add(Tree.coin(zero), Tree.coin(one))
+    case state.Far{at}:
+      word.U64.zero()
 
 # Two addresses, not the same, of one key in the map (Hash.key: SHA3-256 of
 # the address): a collision of SHA3-256.
@@ -229,7 +241,7 @@ law tx_coin:
   -Got: Type = Maybe<&2, state.Entry>
   -user: state.Entry = state.User{key, coin}
   -payer: Type = {state.State.get(root, from) == Some{user} : Got}
-  -Out: Type = Result<&2, &2, String, exec.Land>
+  -Out: Type = Result<&2, &2, exec.Stop, exec.Land>
   -land: exec.Land = exec.Land{left, after, why, rest}
   -ran: Out = exec.Tx.apply(net, book, root, t, high)
   -lands: Type = {ran == Done{land} : Out}
@@ -237,6 +249,185 @@ law tx_coin:
   -paid: state.Tree = state.State.set(root, from, to)
   -held: word.U64 = word.U64.add(Tree.coin(after), fees)
   (payer -> lands -> Or(Keys.clash, {held == Tree.coin(root) : word.U64}))
+
+# The state on disk
+# -----------------
+
+def Read.tree(r: exec.Read) -> state.Tree:
+  match r:
+    case exec.ReadMap{node}:
+      node
+    case exec.ReadVal{v}:
+      state.Void{}
+
+def Read.val(r: exec.Read) -> nanobend.Val:
+  match r:
+    case exec.ReadVal{v}:
+      v
+    case exec.ReadMap{node}:
+      nanobend.VOne{}
+
+# A cell as the state file holds it: kept, no top part new (a map's cell Old,
+# a value's pair or sum under its kept cell, its signs bare; never a number,
+# which has no cell), so the keep of a state writes nothing for it and leaves
+# it as it is. disk.bend reads no other.
+def Tree.top_kept(t: state.Tree) -> Bool:
+  match t:
+    case state.Node{state.New{}, bit, z, o}:
+      False{}
+    case state.Leaf{state.New{}, addr, b}:
+      False{}
+    case _:
+      True{}
+
+def Val.top_kept(v: nanobend.Val) -> Bool:
+  match v:
+    case nanobend.VTup{nanobend.CKept{at}, a, b}:
+      True{}
+    case nanobend.VTup{c, a, b}:
+      False{}
+    case nanobend.VInj{nanobend.CKept{at}, x, a}:
+      True{}
+    case nanobend.VInj{nanobend.CBare{}, x, a}:
+      Val.top_kept(a)
+    case nanobend.VInj{c, x, a}:
+      False{}
+    case nanobend.VRow{n, bits, a}:
+      False{}
+    case nanobend.VNum{x}:
+      False{}
+    case _:
+      True{}
+
+# A kept cell: a pair or a sign under a cell of the state's file, what
+# disk.bend reads for a value (Disk.value) at every far part the client
+# makes (Disk.part: a pair's or an owning sign's cell).
+def Val.cell(c: nanobend.Val) -> Bool:
+  match c:
+    case nanobend.VTup{nanobend.CKept{k}, a, b}:
+      True{}
+    case nanobend.VInj{nanobend.CKept{k}, x, a}:
+      True{}
+    case _:
+      False{}
+
+def Read.kept(r: exec.Read) -> Bool:
+  match r:
+    case exec.ReadMap{t}:
+      Tree.top_kept(t)
+    case exec.ReadVal{v}:
+      Val.cell(v)
+
+# v with the read r in its far parts at the cell `at`, as the client reads a
+# cell in (exec.bend: Val.fill takes a value's read, Tree.fill a map's): a
+# value's read in place of each VFar{at}; a map's read leaves v as it is.
+def Read.far(r: exec.Read, +at: Nat, +b: Nat, t: U32) -> nanobend.Val:
+  match r:
+    case exec.ReadVal{c}:
+      Bool.pick(nanobend.Val, Nat.is_eq(at, b), c, nanobend.VFar{b, t})
+    case exec.ReadMap{node}:
+      nanobend.VFar{b, t}
+
+def Read.load(v: nanobend.Val, +at: Nat, +r: exec.Read) -> nanobend.Val:
+  match v:
+    case nanobend.VFar{+b, t}:
+      Read.far(r, at, b, t)
+    case nanobend.VTup{c, a, b}:
+      nanobend.VTup{c, Read.load(a, at, r), Read.load(b, at, r)}
+    case nanobend.VInj{c, x, a}:
+      nanobend.VInj{c, x, Read.load(a, at, r)}
+    case nanobend.VRow{n, bits, a}:
+      nanobend.VRow{n, bits, Read.load(a, at, r)}
+    case v:
+      v
+
+# What a run ended as, as a step uses it: the value it gave and its heat; a
+# failure's words; or a stop for a far cell.
+type RanView is Data:
+  RDone{gave: nanobend.Val, heat: nanobend.Heat}
+  RFail{why: String}
+  RMiss{}
+
+def Ran.view(x: Result<&2, &2, nanobend.Ran, nanobend.Run>) -> RanView:
+  match x:
+    case Done{nanobend.Run{gave, heat}}:
+      RDone{gave, heat}
+    case Fail{nanobend.Miss{b, t, s, ks}}:
+      RMiss{}
+    case Fail{ran}:
+      RFail{nanobend.Ran.why(ran)}
+
+# x, the cell `at` read in (c) in what it gave.
+def Ran.load(x: Result<&2, &2, nanobend.Ran, nanobend.Run>, +at: Nat, +c: nanobend.Val) -> Result<&2, &2, nanobend.Ran, nanobend.Run>:
+  match x:
+    case Done{nanobend.Run{gave, heat}}:
+      Done{nanobend.Run{exec.Val.load(gave, at, c), heat}}
+    case Fail{ran}:
+      Fail{ran}
+
+# y, unless x stopped for a far cell (then x).
+def Ran.pick(x: Result<&2, &2, nanobend.Ran, nanobend.Run>, y: Result<&2, &2, nanobend.Ran, nanobend.Run>) -> Result<&2, &2, nanobend.Ran, nanobend.Run>:
+  match x:
+    case Fail{nanobend.Miss{b, t, s, ks}}:
+      Fail{nanobend.Miss{b, t, s, ks}}
+    case _:
+      y
+
+# engine_far (PROVED): the engine's part of far_done. For every cell number
+# at, every kept cell c (Val.cell), every f, a and heat h: the run of f on a
+# with c read in at `at` ends as the run on a did, the value it gave with c
+# in place and the same heat, or a failure in the same words, unless that
+# run stopped for a far cell. The cell decides nothing but where a run stops
+# for it. (Not for any c: with c = $, a run that erases a far value pays for
+# a cell, and one that erases $ does not.)
+def Laws.engine_far() -> Type:
+  @at: Nat -> @c: nanobend.Val -> @f: nanobend.Fun -> @a: nanobend.Val -> @h: nanobend.Heat ->
+  {Val.cell(c) == True{} : Bool} ->
+  {Ran.view(Ran.pick(nanobend.Fun.call(f, a, h), nanobend.Fun.call(f, exec.Val.load(a, at, c), h))) == Ran.view(Ran.load(nanobend.Fun.call(f, a, h), at, c)) : RanView}
+
+# A state with the cell `at` read in (r): every part of it on disk at that
+# cell, the cell read in its place (a map's part, the tree read; a value's,
+# the value read); and what a Tx leaves, so.
+def Entry.load(e: state.Entry, +at: Nat, +r: exec.Read) -> state.Entry:
+  match e:
+    case state.Cont{coin, main, stat}:
+      state.Cont{coin, main, Read.load(stat, at, r)}
+    case e:
+      e
+
+def Tree.load_all(t: state.Tree, +at: Nat, +r: exec.Read) -> state.Tree:
+  match t:
+    case state.Far{+b}:
+      Bool.pick(state.Tree, Nat.is_eq(at, b), Read.tree(r), state.Far{b})
+    case state.Node{age, bit, z, o}:
+      state.Node{age, bit, Tree.load_all(z, at, r), Tree.load_all(o, at, r)}
+    case state.Leaf{age, addr, body}:
+      state.Leaf{age, addr, Entry.load(body, at, r)}
+    case t:
+      t
+
+def Land.load(l: exec.Land, +at: Nat, +r: exec.Read) -> exec.Land:
+  match l:
+    case exec.Land{book, root, why, left}:
+      exec.Land{book, Tree.load_all(root, at, r), why, left}
+
+# far_done (PROVED from engine_far): a Tx that lands on a state partly on disk
+# lands on that state with one of its cells read in (as the state file holds
+# it: a map's cell in the map; a value's, a kept cell, in the values), with
+# the same Book, failure words and work left, and leaves the state
+# it left with that cell read in; a Tx that fails in words w there fails in w
+# on it. Cells read in one at a time, so for any of them: the ten carry to the
+# disk state. (A Tx that waits decides nothing: a node then reads the cell
+# and runs the step again.)
+def Laws.far_done() -> Type:
+  -R = Result<&2, &2, exec.Stop, exec.Land>
+  @net: tx.Net -> @book: vm.Vm -> @root: state.Tree -> @t: tx.Tx -> @high: word.U64 -> @at: Nat -> @r: exec.Read ->
+  @land: exec.Land -> @why: String ->
+  {Read.kept(r) == True{} : Bool} ->
+  ({exec.Tx.apply(net, book, root, t, high) == Done{land} : R} ->
+    {exec.Tx.apply(net, book, Tree.load_all(root, at, r), t, high) == Done{Land.load(land, at, r)} : R}) &
+  ({exec.Tx.apply(net, book, root, t, high) == Fail{exec.Why{why}} : R} ->
+    {exec.Tx.apply(net, book, Tree.load_all(root, at, r), t, high) == Fail{exec.Why{why}} : R})
 
 # NanoBend
 # --------
@@ -248,18 +439,35 @@ law tx_coin:
 def Nat.le(a: Nat, b: Nat) -> Type:
   &d: Nat -> {Nat.add(d, a) == b : Nat}
 
+# What a step has left at hand: its heat's work (a step that waits for a
+# far cell: the step that runs again once it is read).
+def Step.left(s: nanobend.Step) -> Nat:
+  match s:
+    case nanobend.Walk{t, f, d, o, h}:
+      nanobend.Heat.left(h)
+    case nanobend.Eval{t, n, f, d, o, h}:
+      nanobend.Heat.left(h)
+    case nanobend.Give{v, f, o, h}:
+      nanobend.Heat.left(h)
+    case nanobend.Need{at, t, s, w}:
+      Step.left(s)
+
 # What a run's end says of the work it was given: a run that ends has
-# left no more than it had.
-def Run.within(r: Result<&2, &2, String, nanobend.Run>, fuel: Nat) -> Type:
+# left no more than it had; one that stopped for a far cell, no more at the
+# step that it stopped at.
+def Run.within(r: Result<&2, &2, nanobend.Ran, nanobend.Run>, fuel: Nat) -> Type:
   match r:
-    case Fail{why}:
+    case Fail{nanobend.Miss{at, t, s, ks}}:
+      Nat.le(Step.left(s), fuel)
+    case Fail{ran}:
       Unit
     case Done{nanobend.Run{gave, heat}}:
       Nat.le(nanobend.Heat.left(heat), fuel)
 
-# What a run gives: its value and what it has left at hand, or why it failed.
+# What a run gives: its value and what it has left at hand, or how it
+# stopped (End: why it failed; Miss: the far cell it waits for).
 def Ran() -> Type:
-  Result<&2, &2, String, nanobend.Run>
+  Result<&2, &2, nanobend.Ran, nanobend.Run>
 
 # A Tx pays the cells that it writes: the file's end moves by no more than its
 # room (16 bytes of its size beyond its own bytes each: the code that its body
@@ -294,7 +502,7 @@ law chain_pays:
   -Got: Type = Maybe<&2, state.Entry>
   -user: state.Entry = state.User{key, coin}
   -payer: Type = {state.State.get(root, from) == Some{user} : Got}
-  -Out: Type = Result<&2, &2, String, exec.Land>
+  -Out: Type = Result<&2, &2, exec.Stop, exec.Land>
   -land: exec.Land = exec.Land{left, after, why, rest}
   -ran: Out = exec.Tx.apply(net, book, root, t, high)
   -lands: Type = {ran == Done{land} : Out}
@@ -306,14 +514,22 @@ law chain_pays:
   -fee: Type = {land == Grown.land(book, why, paid) : exec.Land}
   (payer -> lands -> Or(wrote, fee))
 
-# A run ends within its work: one that ends has left no more work than
-# it was given. Else a body could run past what its Tx paid.
+# A run ends within its work: one that ends, or stops for a far cell, has
+# left no more work than it was given; one that goes on from such a stop,
+# with the cell read, no more than it had there. Else a body could run past
+# what its Tx paid.
 law work_bound:
   for +f: nanobend.Fun
   for +arg: nanobend.Val
   for +heat: nanobend.Heat
+  for +at: Nat
+  for +t: U32
+  for +s: nanobend.Step
+  for +ks: List<&2, nanobend.Wait>
+  for +v: nanobend.Val
   -call: Ran() = nanobend.Fun.call(f, arg, heat)
-  Run.within(call, nanobend.Heat.left(heat))
+  -went: Ran() = nanobend.Fun.resume(nanobend.Miss{at, t, s, ks}, v)
+  Run.within(call, nanobend.Heat.left(heat)) & Run.within(went, Step.left(s))
 
 # What a run has at hand, with `more` more work to spend: that much more
 # work left; the rest as it is. A run that has stopped stays stopped.
@@ -324,23 +540,66 @@ def Heat.more(h: nanobend.Heat, +more: Nat) -> nanobend.Heat:
     case nanobend.Cold{why}:
       nanobend.Cold{why}
 
+# A step with `more` more work at hand.
+def Step.more(s: nanobend.Step, +more: Nat) -> nanobend.Step:
+  match s:
+    case nanobend.Walk{t, f, d, o, h}:
+      nanobend.Walk{t, f, d, o, Heat.more(h, more)}
+    case nanobend.Eval{t, n, f, d, o, h}:
+      nanobend.Eval{t, n, f, d, o, Heat.more(h, more)}
+    case nanobend.Give{v, f, o, h}:
+      nanobend.Give{v, f, o, Heat.more(h, more)}
+    case nanobend.Need{at, t, s, w}:
+      nanobend.Need{at, t, Step.more(s, more), w}
+
+# A run's end with `more` more work at hand: one that ended has that much
+# more left; one that stopped for a far cell stops at the same step with
+# that much more; a failure stays.
+def Res.more(r: Ran(), +more: Nat) -> Ran():
+  match r:
+    case Done{nanobend.Run{gave, last}}:
+      Done{nanobend.Run{gave, Heat.more(last, more)}}
+    case Fail{nanobend.Miss{at, t, s, ks}}:
+      Fail{nanobend.Miss{at, t, Step.more(s, more), ks}}
+    case Fail{ran}:
+      Fail{ran}
+
+# Whether a run's end is not a failure: it ended (Done), or it stopped for
+# a far cell (Miss).
+def Res.goes(r: Ran()) -> Type:
+  match r:
+    case Done{run}:
+      Unit
+    case Fail{nanobend.Miss{at, t, s, ks}}:
+      Unit
+    case Fail{ran}:
+      Empty
+
 # The work a run counts is its own: with more work to spend, a run that
-# ended ends with the same value, and has that much more left. So "out of
-# work" has one threshold, and what a run reports is what it did; else
-# the limit that a sender writes would change what a body answers.
+# ended ends with the same value, and has that much more left; one that
+# stopped for a far cell stops at the same step, with that much more; and
+# so does a run that goes on from such a stop. So "out of work" has one
+# threshold, and what a run reports is what it did; else the limit that a
+# sender writes would change what a body answers, or which cells it reads.
 law work_own:
   for +f: nanobend.Fun
   for +arg: nanobend.Val
   for +heat: nanobend.Heat
   for +more: Nat
-  for gave: nanobend.Val
-  for last: nanobend.Heat
-  -ran: Ran() = Done{nanobend.Run{gave, last}}
-  -got: Ran() = Done{nanobend.Run{gave, Heat.more(last, more)}}
-  -ends: Type = {nanobend.Fun.call(f, arg, heat) == ran : Ran()}
-  -heat: nanobend.Heat = Heat.more(heat, more)
+  for +at: Nat
+  for +t: U32
+  for +s: nanobend.Step
+  for +ks: List<&2, nanobend.Wait>
+  for +v: nanobend.Val
+  for r: Ran()
+  for q: Ran()
   -call: Ran() = nanobend.Fun.call(f, arg, heat)
-  ends -> {call == got : Ran()}
+  -call2: Ran() = nanobend.Fun.call(f, arg, Heat.more(heat, more))
+  -went: Ran() = nanobend.Fun.resume(nanobend.Miss{at, t, s, ks}, v)
+  -went2: Ran() = nanobend.Fun.resume(nanobend.Miss{at, t, Step.more(s, more), ks}, v)
+  -calls: Type = {call == r : Ran()} -> Res.goes(r) -> {call2 == Res.more(r, more) : Ran()}
+  -goes: Type = {went == q : Ran()} -> Res.goes(q) -> {went2 == Res.more(q, more) : Ran()}
+  calls & goes
 
 # The file of a chain: its map and its end.
 def Laws.file(c: chain.Chain) -> word.U64:
@@ -368,11 +627,12 @@ def Laws.file(c: chain.Chain) -> word.U64:
 # lies, the size: Chain.built and a stand write neither, by reading and
 # by the lemmas `_file` and `_sizes`, under no law of a node); that
 # node.bend gives its node a chain by these steps alone (read:
-# Node.set.chain, in Node.add.took, Node.pack.took and Node.fill.go);
+# Node.set.chain, in Node.add.took, Node.pack.took and Node.fill);
 # and the chain that kindelia.bend reads from a file at a start
-# (Chain.past, Chain.take with `file` False, and the walk that reads
-# the file, Chain.plan and Chain.step): no law reads kindelia.bend, and what a node does at
-# its start is on trust, as the file's keys are.
+# (Chain.past, Chain.take with `file` False, a head it trusts set by
+# Chain.start, and the walk that reads the file, Chain.plan and
+# Chain.step): no law reads kindelia.bend, and what a node does at its
+# start is on trust, as the file's keys are.
 law node_files:
   for +n: node.Node
   for +was: U32
@@ -400,12 +660,12 @@ def Laws.user_signed(net: tx.Net, t: tx.Tx, e: Maybe<&2, state.Entry>) -> Type:
     case e:
       Empty
 
-# What `rest` says of what a Maybe holds; Unit of none.
-def Maybe.or_unit(m: Maybe<&2, chain.After>, rest: chain.After -> Type) -> Type:
+# What `rest` says of what a Done holds; Unit of a Fail.
+def Maybe.or_unit(m: Result<&2, &2, exec.Stop, chain.After>, rest: chain.After -> Type) -> Type:
   match m:
-    case None{}:
+    case Fail{s}:
       Unit
-    case Some{d}:
+    case Done{d}:
       rest(d)
 
 # One Tx of Laws.signed, r what Tx.apply gave it (e: its sender's entry, d: what
@@ -415,7 +675,7 @@ def Laws.signed.go(
   +t: tx.Tx,
   d: chain.After,
   e: Maybe<&2, state.Entry>,
-  r: Result<&2, &2, String, exec.Land>,
+  r: Result<&2, &2, exec.Stop, exec.Land>,
   rest: chain.After -> Type
 ) -> Type:
   match r:
@@ -429,7 +689,8 @@ def Laws.signed.go(
 # Tx.apply'd to the Book and the state that those before it left), say of the
 # signatures: of each Tx that landed, its sender's entry in the state that it
 # was applied to is an account whose key its signature opens to; after one
-# that is not valid nothing (the block is not taken).
+# that is not valid, or that waits for a cell, nothing (the block is not
+# taken).
 def Laws.signed(
   txns: List<&2, tx.Tx>, +net: tx.Net, +high: word.U64, d: chain.After
 ) -> Type:
@@ -451,7 +712,7 @@ def Laws.first(+c: chain.Chain, parent: chain.Link) -> chain.After:
   }
 
 # Every block that a chain applies holds only payments signed by their
-# accounts: when Chain.apply takes a block b at `place` (True; b as read from
+# accounts: when Chain.apply takes a block b at `place` (Went; b as read from
 # the file, whatever its bytes), each of its
 # Txs, applied in order from the Book and the state that the chain stood on
 # at the block's height, was signed by the key of the account that paid for
@@ -466,14 +727,15 @@ law made_signed:
   -own: chain.Link = chain.Chain.link(c, place)
   -parent: chain.Link = chain.Chain.link(c, chain.Link.prev(own))
   -l: chain.Link = chain.Link.hold(own, chain.Link.since(parent))
-  -took: Bool = Pair.snd(chain.Chain, Bool, chain.Chain.apply(net, c, place, b))
+  -took: chain.Applied = Pair.snd(chain.Chain, chain.Applied, chain.Chain.apply(net, c, place, b))
   -txns: List<&2, tx.Tx> = chain.Block.txns(b)
-  {took == True{} : Bool} -> Laws.signed(txns, net, chain.Link.high(l), Laws.first(c, parent))
+  {took == chain.Went{} : chain.Applied} -> Laws.signed(txns, net, chain.Link.high(l), Laws.first(c, parent))
 
 # A stranger's payment makes its block refused: if, when a block's Txs are
 # applied in order, the Txs before one Tx land and leave its sender an account
-# whose key its signature does not open to, Chain.apply does not take the
-# block (False). Else a block could carry a stranger's payment.
+# whose key its signature does not open to, Chain.apply refuses the block
+# (Bad): a refusal, never a wait for a cell (Waits), whatever of the state is
+# on disk. Else a block could carry a stranger's payment.
 law made_refuses:
   for +net: tx.Net
   for +c: chain.Chain
@@ -495,10 +757,10 @@ law made_refuses:
   -high: word.U64 = chain.Link.high(l)
   -holds: Type = {chain.Block.txns(b) == List.append(&2, tx.Tx, before, t <> rest) : List<&2, tx.Tx>}
   -d: chain.After = chain.After{book1, root1, sum, spent, whys}
-  -A: Type = Maybe<&2, chain.After>
-  -led: Type = {chain.Txns.apply(before, net, high, Laws.first(c, parent)) == Some{d} : A}
+  -A: Type = Result<&2, &2, exec.Stop, chain.After>
+  -led: Type = {chain.Txns.apply(before, net, high, Laws.first(c, parent)) == Done{d} : A}
   -Got: Type = Maybe<&2, state.Entry>
   -payer: Type = {state.State.get(root1, Laws.from(t)) == Some{state.User{key, coin}} : Got}
   -stranger: Type = {tx.Tx.signed(net, t, key) == False{} : Bool}
-  -took: Bool = Pair.snd(chain.Chain, Bool, chain.Chain.apply(net, c, place, b))
-  holds -> led -> payer -> stranger -> {took == False{} : Bool}
+  -took: chain.Applied = Pair.snd(chain.Chain, chain.Applied, chain.Chain.apply(net, c, place, b))
+  holds -> led -> payer -> stranger -> {took == chain.Bad{} : chain.Applied}

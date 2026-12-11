@@ -519,9 +519,13 @@ optional block explorer. Remaining work before launch:
   The one on coin says: coin is kept, or the run shows two addresses with
   one SHA3-256 key. The C client is tested, not proved; the Lean proofs and
   the Bend-to-NanoBend pipeline are not built.
-- **Bend client:** It holds the state in memory, about 650 bytes a cell,
-  and its memory still grows as it follows C peers. Its slowest block takes
-  2.4 s on the M4 and 4.2 s on the Ryzen, past the 4 s block there.
+- **Bend client:** Its state is on disk as the C's is (its own files, the
+  same cell numbers), read when a run needs a cell: each block is first dry
+  run to read what it will, then run. Every 16th block it lets go of the state
+  and writes a head, so its memory holds what 16 blocks read and a restart
+  stands on the last head (1.1 s at 2,000 blocks; 70 s by replay). Its
+  slowest block in memory takes 2.4 s on the M4 and 4.2 s on the Ryzen,
+  past the 4 s block there.
 - **Linear loading:** Loading code is measured linear in input size, not
   proved.
 - **Wire encoding:** Code currently travels as text; type-guided bit encoding

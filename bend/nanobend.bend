@@ -85,12 +85,16 @@ type Cell is Data:
 # signs of a word that have no cell as one VRow: n signs over a, the outermost
 # at bits' lowest bit, as n VInj{CBare{}} would be; none leaves the run
 # (Val.flat).
+# A kept value's part may be far (VFar): not in memory, the state file's
+# cell `at`, a value of the Book's type t; a step that must look into it
+# stops the run (Need) until the cell is read.
 type Val is Data:
   VOne{}
   VNum{numb: word.U64}
   VTup{cell: Cell, a: Val, b: Val}
   VInj{cell: Cell, x: Bool, a: Val}
   VRow{n: Nat, bits: U32, a: Val}
+  VFar{at: Nat, t: U32}
 
 # A term, which starts at line `at` of the file. An expression: x is a Var's
 # variable, an Inj's side, a Cal's function, a Num's number, an Opr's operation;
@@ -260,11 +264,14 @@ type Parts is Data:
 # (Walk); an expression to run, the argument of a call that hands n pairs
 # (Eval); or a value given to what waits for it (Give); each with the frame
 # of its function, the work that its path owes (o: the C's path's count, which a call and a return pay)
-# and the heat.
+# and the heat. Or a step s that must look into a far value, the cell `at`
+# of type t, first (Need): it runs again from its start, nothing paid, with
+# w back on the stack, once the cell is read (Step.fill).
 type Step is Data:
   Walk{t: Term, f: Frame, d: Nat, o: Nat, h: Heat}
   Eval{t: Term, n: Nat, f: Frame, d: Nat, o: Nat, h: Heat}
   Give{v: Val, f: Frame, o: Nat, h: Heat}
+  Need{at: Nat, t: U32, s: Step, w: List<&2, Wait>}
 
 # What waits, on a run's stack, for the value of the term at hand: an
 # operation, its second operand (WOpr) or the operation (WOpr2); a pair, its
@@ -287,11 +294,14 @@ type Wait is Data:
   WBack{f: Frame}
 
 # How a run's round of steps ended: with no value (why), with a value and its
-# heat, or tired: its gas spent, at the step s with the stack ks.
+# heat, tired: its gas spent, at the step s with the stack ks; or stopped at
+# the step s, which needs the state file's cell `at`, of type t (Miss: a plain
+# value, which Fun.resume goes on from).
 type Ran is Data:
   End{why: String}
   Has{val: Val, heat: Heat}
   Tired{s: Step, ks: List<&2, Wait>}
+  Miss{at: Nat, t: U32, s: Step, ks: List<&2, Wait>}
 
 # A slot taken out of a frame's slots, and the slots after it.
 type Took is Data:
@@ -691,6 +701,8 @@ def Val.kept(v: Val, end: Nat) -> Wrote:
       Val.kept.tup(at, Val.kept(a, 1n+at), e => Val.kept(b, e))
     case VInj{CKept{at}, x, a}:
       Wrote{VInj{CKept{at}, x, a}, end}
+    case VFar{at, t}:
+      Wrote{VFar{at, t}, end}
     case VInj{CBare{}, x, a}:
       Val.kept.inj(CBare{}, x, Val.kept(a, end))
     case VInj{c, x, a}:
@@ -1730,6 +1742,8 @@ def Val.show.go(v: Val, s: String) -> String:
       SCon{'+', Val.show.go(a, s)}
     case VRow{n, bits, a}:
       Val.show.signs(n, bits, Val.show.go(a, s))
+    case VFar{at, t}:
+      SCon{'@', String.append(word.U64.show(word.U64.from_nat(at)), s)}
 
 def Val.show(v: Val) -> String:
   Val.show.go(v, "")
@@ -2646,7 +2660,7 @@ def Val.core(v: Val) -> Val:
       v
 
 # Whether a value of v's type may have a cell (the C's CELLS): a pair's and a
-# sum's may; $ and a number have none.
+# sum's may (a far one is a cell); $ and a number have none.
 def Val.cells(v: Val) -> Bool:
   match v:
     case VTup{c, a, b}:
@@ -2654,6 +2668,8 @@ def Val.cells(v: Val) -> Bool:
     case VInj{c, x, a}:
       True{}
     case VRow{n, bits, a}:
+      True{}
+    case VFar{at, t}:
       True{}
     case _:
       False{}
@@ -3028,10 +3044,12 @@ def Get.walk(a: Term, p: Parts, info: Info, vars: Trie<Slot>, size: U32, rest: V
     case Parts{x, y, h}:
       Walk{a, Frame{info, vars, size, Val.pair(x, Val.pair(y, rest))}, d, o, h}
 
-def Get.step(a: Term, f: Frame, +d: Nat, +o: Nat, h: Heat) -> Step:
+def Get.step(+at: U32, a: Term, f: Frame, +d: Nat, +o: Nat, h: Heat) -> Step:
   match f:
     case Frame{info, vars, size, VTup{c, VTup{cell, x, y}, rest}}:
       Get.walk(a, Heat.took(cell, x, y, h), info, vars, size, rest, d, Nat.add(o, W_STEP()))
+    case Frame{info, vars, size, VTup{c, VFar{+k, +t}, rest}}:
+      Need{k, t, Walk{Get{at, a}, Frame{info, vars, size, VTup{c, VFar{k, t}, rest}}, d, o, h}, Nil{}}
     case f:
       Walk{a, f, d, Nat.add(o, W_STEP()), h}
 
@@ -3051,8 +3069,10 @@ def Mat.walk(arm: Term, p: Parts, info: Info, vars: Trie<Slot>, size: U32, rest:
 
 # A λ{} takes the sign off the frame's top: what is under it comes next, and
 # the arm of its side runs.
-def Mat.step(a: Term, b: Term, f: Frame, +d: Nat, +o: Nat, h: Heat) -> Step:
+def Mat.step(+at: U32, a: Term, b: Term, f: Frame, +d: Nat, +o: Nat, h: Heat) -> Step:
   match f:
+    case Frame{info, vars, size, VTup{c, VFar{+k, +t}, rest}}:
+      Need{k, t, Walk{Mat{at, a, b}, Frame{info, vars, size, VTup{c, VFar{k, t}, rest}}, d, o, h}, Nil{}}
     case Frame{+info, vars, size, VTup{c, VInj{cell, +x, v}, rest}}:
       +arm = Bool.pick(Term, x, b, a)
       p = Heat.arm(Term.is_non(arm), info, x, cell, v, h)
@@ -3136,18 +3156,29 @@ def Val.wrap(+gas: Nat, +n: Nat, +room: Nat, s: Signed, +bits: U32, f: Frame, +o
     case _ _ _ Signed{v, h}:
       Give{v, f, o, h}
 
-# v, a value not born with them, under the n signs of a row: a number under a
-# sign is in a cell. A word of more than 20 signs, which no run makes, takes
-# all of them bare.
+# Val.signs past a number under signs: c is v's core. A far core is read
+# first (Need: the step that gives v to the row runs again); else the signs
+# of v's word, to its first cell, leave the room for the row's.
+def Val.signs.row(c: Val, +v: Val, +n: Nat, +bits: U32, f: Frame, +o: Nat, h: Heat) -> Step:
+  match c:
+    case VFar{at, t}:
+      Need{at, t, Give{v, f, o, h}, Con{WRow{n, bits}, Nil{}}}
+    case _:
+      +k = Val.row(v)
+      +room = Bool.pick(Nat, Nat.is_lt(CHAIN(), k), 64n, Nat.sub(CHAIN(), k))
+      Val.wrap(64n, n, room, Signed{v, h}, bits, f, Nat.add(o, W_STEP()))
+
+# v, a value not born with them, under the n signs of a row, W_STEP: a number
+# under a sign is in a cell. A word of more than 20 signs, which no run makes,
+# takes all of them bare. The signs that v's word holds are counted to its
+# first cell: a far one is read first.
 def Val.signs(+v: Val, +n: Nat, +bits: U32, f: Frame, +o: Nat, h: Heat) -> Step:
   match v n:
     case VNum{x} 1n+m:
       +k = m
-      Val.wrap(64n, k, 19n, Val.box(Val.bit(bits, k), VNum{x}, h), Val.low(bits, k), f, o)
+      Val.wrap(64n, k, 19n, Val.box(Val.bit(bits, k), VNum{x}, h), Val.low(bits, k), f, Nat.add(o, W_STEP()))
     case _ _:
-      +k = Val.row(v)
-      +room = Bool.pick(Nat, Nat.is_lt(CHAIN(), k), 64n, Nat.sub(CHAIN(), k))
-      Val.wrap(64n, n, room, Signed{v, h}, bits, f, o)
+      Val.signs.row(Val.core(v), v, n, bits, f, o, h)
 
 # v with each VRow as the VInjs it stands for: what a run gives.
 def Val.flat(v: Val) -> Val:
@@ -3187,6 +3218,14 @@ def Wait.back(last: Bool, f: Frame, ks: List<&2, Wait>) -> List<&2, Wait>:
     case False{}:
       Con{WBack{f}, ks}
 
+# What waits under a step that runs again: w, then ks.
+def Wait.onto(w: List<&2, Wait>, ks: List<&2, Wait>) -> List<&2, Wait>:
+  match w:
+    case Con{k, rest}:
+      Con{k, Wait.onto(rest, ks)}
+    case Nil{}:
+      ks
+
 # Runs a run's steps (Step) while its gas lasts, which is more than the steps
 # its work pays: a tree to walk (Walk), an expression to run (Eval), or a value
 # given to what waits for it (Wait), each with the frame of its function, the
@@ -3204,14 +3243,16 @@ def Term.run(+gas: Nat, s: Step, ks: List<&2, Wait>) -> Ran:
       End{why}
     case _ Give{v, f, o, Cold{why}} _:
       End{why}
+    case _ Need{at, t, s, w} ks:
+      Miss{at, t, s, Wait.onto(w, ks)}
     case 1n+g Walk{Lam{at, x, a, b}, f, d, o, h} ks:
       Term.run(g, Walk{a, Frame.bind(f, b), d, o, h}, ks)
     case 1n+g Walk{Uni{at, a}, f, d, o, h} ks:
       Term.run(g, Walk{a, Frame.pop(f), d, o, h}, ks)
     case 1n+g Walk{Get{at, a}, f, d, o, h} ks:
-      Term.run(g, Get.step(a, f, d, o, h), ks)
+      Term.run(g, Get.step(at, a, f, d, o, h), ks)
     case 1n+g Walk{Mat{at, a, b}, f, d, o, h} ks:
-      Term.run(g, Mat.step(a, b, f, d, o, h), ks)
+      Term.run(g, Mat.step(at, a, b, f, d, o, h), ks)
     case 1n+g Walk{Bod{at, drop, a}, f, d, o, h} ks:
       +q = g
       Term.run(q, Body.erase(q, drop, Dropped{f, Nil{}, o}, a, d, h), ks)
@@ -3256,7 +3297,7 @@ def Term.run(+gas: Nat, s: Step, ks: List<&2, Wait>) -> Ran:
     case 1n+g Give{v, f, o, h} Con{WHand2{a}, ks}:
       Term.run(g, Give{VTup{CBare{}, a, v}, f, o, h}, ks)
     case 1n+g Give{v, f, o, h} Con{WRow{n, bits}, ks}:
-      Term.run(g, Val.signs(v, n, bits, f, Nat.add(o, W_STEP()), h), ks)
+      Term.run(g, Val.signs(v, n, bits, f, o, h), ks)
     case 1n+g Give{v, f, o, h} Con{WWrap{n, bits}, ks}:
       Term.run(g, Val.wrap(64n, n, CHAIN(), Signed{v, h}, bits, f, o), ks)
     case 1n+g Give{v, f, o, h} Con{WCall{+last, t, info, +d}, ks}:
@@ -3267,18 +3308,55 @@ def Term.run(+gas: Nat, s: Step, ks: List<&2, Wait>) -> Ran:
     case 1n+g Give{v, f, o, h} Con{WBack{caller}, ks}:
       Term.run(g, Give{v, caller, o, h}, ks)
 
-def Fun.call.end(r: Ran) -> Result<&2, &2, String, Run>:
+# x with v in place of its core: the signs of x's word stay.
+def Val.fill(x: Val, v: Val) -> Val:
+  match x:
+    case VInj{CBare{}, s, a}:
+      VInj{CBare{}, s, Val.fill(a, v)}
+    case VRow{n, bits, a}:
+      VRow{n, bits, Val.fill(a, v)}
+    case x:
+      v
+
+# The step s that stopped at a far value, with v (that value read: one cell,
+# its parts far) in its place: the frame's top for a λ! or a λ{}, the value
+# given for a row's signs.
+def Step.fill(s: Step, v: Val) -> Step:
+  match s:
+    case Walk{t, Frame{info, vars, size, VTup{c, x, rest}}, d, o, h}:
+      Walk{t, Frame{info, vars, size, VTup{c, Val.fill(x, v), rest}}, d, o, h}
+    case Give{x, f, o, h}:
+      Give{Val.fill(x, v), f, o, h}
+    case s:
+      s
+
+# How a run ended: Done, with its value and heat; else Fail with its Ran: End
+# (why), or Miss (the cell it needs; Fun.resume goes on). Tired after its
+# last round is End{"out of work"}.
+def Fun.call.end(r: Ran) -> Result<&2, &2, Ran, Run>:
   match r:
-    case End{why}:
-      Fail{why}
     case Has{v, h}:
       Done{Run{Val.flat(v), h}}
     case Tired{s, ks}:
-      Fail{"out of work"}
+      Fail{End{"out of work"}}
+    case r:
+      Fail{r}
+
+# Why a run failed, in words (a Miss: the cell it waits for; Tired: out of
+# work).
+def Ran.why(r: Ran) -> String:
+  match r:
+    case End{why}:
+      why
+    case Miss{at, t, s, ks}:
+      String.append("wants cell ", word.U64.show(word.U64.from_nat(at)))
+    case _:
+      "out of work"
 
 # The steps of a round of a run (Term.run), and the rounds after the first
 # (Fun.run): each number is at most 2^32 - 1, the largest that the laws'
-# checker writes; a run takes at most 2^47 steps, and none walks so far.
+# checker writes; a run takes at most 2^47 steps between two reads of far
+# cells, and none walks so far.
 def GAS() -> Nat:
   4294967295n
 
@@ -3302,7 +3380,7 @@ def Fun.call.go(
   +f: Fun,
   arg: Val,
   +heat: Heat
-) -> Result<&2, &2, String, Run>:
+) -> Result<&2, &2, Ran, Run>:
   info = {Info{Fun.name(f), Fun.home(f, word.Tip{}), Fun.size(f)} : Info}
   home = {Frame{info, KNone{}, 0, Val.pair(arg, VOne{})} : Frame}
   first = Term.run(GAS(), Walk{Fun.tree(f), home, 0n, 0n, Heat.run(heat)}, Nil{})
@@ -3314,10 +3392,19 @@ def Fun.call(
   f: Fun,
   arg: Val,
   +heat: Heat
-) -> Result<&2, &2, String, Run>:
+) -> Result<&2, &2, Ran, Run>:
   match f:
     case Fun{+name, +a, +r, +tree, +form, +book, +entry}:
       Fun.call.go(Fun{name, a, r, tree, form, book, entry}, arg, heat)
+
+# A run that stopped at a far value (Miss) goes on from its step with v, that
+# value's cell read, in its place (its rounds anew); any other end stays.
+def Fun.resume(r: Ran, v: Val) -> Result<&2, &2, Ran, Run>:
+  match r:
+    case Miss{at, t, s, ks}:
+      Fun.call.end(Fun.run(FAR(), Term.run(GAS(), Step.fill(s, v), ks)))
+    case r:
+      Fun.call.end(r)
 
 # Library
 # =======

@@ -120,6 +120,7 @@ type Act is Data:
   Keep{block: bytes.Bytes}
   Say{line: String}
   Send{sent: net.Sent}
+  Unread{s: exec.Stop}
 
 # In the C's order (the last first here): a block is written before it is said,
 # and said before it is told. `why`: why the process must end ("": it need not).
@@ -321,6 +322,28 @@ def Node.set.todo(n: Node, x: Todo) -> Node:
   match n:
     case Node{c, net, pool, held, next, mine, draft, job, why, home, now, _}:
       Node{c, net, pool, held, next, mine, draft, job, why, home, now, x}
+
+# A step that met a part of the state not in memory says so among its acts
+# (Wait); the loop reads that cell and does the step again from the node as it
+# was.
+def Acts.wait(acts: List<&2, Act>) -> Maybe<&2, exec.Stop>:
+  match acts:
+    case Nil{}:
+      None{}
+    case Unread{s} <> acts:
+      Some{s}
+    case a <> acts:
+      Acts.wait(acts)
+
+def Node.get.wait(n: Node) -> Maybe<&2, exec.Stop>:
+  match n:
+    case Node{c, net, pool, held, next, mine, draft, job, why, home, now, Todo{acts, dead}}:
+      Acts.wait(acts)
+
+def Node.wait(n: Node, s: exec.Stop) -> Node:
+  match n:
+    case Node{c, net, pool, held, next, mine, draft, job, why, home, now, Todo{acts, dead}}:
+      Node{c, net, pool, held, next, mine, draft, job, why, home, now, Todo{Unread{s} <> acts, dead}}
 
 def Node.init(
   home: tx.Net, c: chain.Chain, net: net.Net, mine: Maybe<&2, hash.Hash>
@@ -777,9 +800,12 @@ def Peer.start(home: tx.Net, c: chain.Chain, p: net.Peer, +base: U32) ->
   Peer.start.put(p, base, high, time, chain.Link.work(l))
 
 # The place of a verdict among the C's: TOOK 0, HAVE 1, LONE 2, WAIT 3,
-# SOON 4, VOID 5.
+# SOON 4, VOID 5. A block whose step needs a cell is not judged: WAIT, and
+# the step is done again once the cell is read (Node.wait).
 def Took.rank(t: chain.Took) -> U32:
   match t:
+    case chain.Needs{s}:
+      3
     case chain.Took{}:
       0
     case chain.Have{}:
@@ -1172,6 +1198,18 @@ def Pool.takes(+n: Node, +w: Pend, size: Nat) -> Maybe<&2, String>:
   from = state.State.get(root, Tx.from(Pend.tx(w)))
   Pool.takes.from(Node.get.pool(n), w, size, from)
 
+# The first cell not in memory on the walk to addr's leaf, as a step's wait.
+def Node.far.go(w: Maybe<&2, Nat>, +key: hash.Hash) -> Maybe<&2, exec.Stop>:
+  match w:
+    case None{}:
+      None{}
+    case Some{at}:
+      Some{exec.Want{at, key}}
+
+def Node.far(+n: Node, addr: hash.Hash) -> Maybe<&2, exec.Stop>:
+  +key = state.Hash.key(addr)
+  Node.far.go(state.Tree.wants(chain.Chain.root(Node.get.chain(n)), key), key)
+
 def Pool.has(pool: List<&2, Pend>, +name: hash.Hash) -> Bool:
   match pool:
     case Nil{}:
@@ -1439,14 +1477,23 @@ def Bid.txs(pool: List<&2, Pend>, +from: hash.Hash, +last: hash.Hash) ->
       )
       Bool.pick(List<&2, Pend>, of, w <> rest, rest)
 
+# Why a bid stopped: its Tx `name` cannot land (it leaves the pool), or a
+# step of it met a part of the state not in memory (the bid stops there, the
+# block built so far; the Tx stays).
+type Halt is Data:
+  Drop{name: hash.Hash}
+  Hold{s: exec.Stop}
+
 def Bid.land.took(
   name: hash.Hash,
-  rest: exec.Land -> Result<&2, &2, hash.Hash, exec.Land>,
-  land: Result<&2, &2, String, exec.Land>
-) -> Result<&2, &2, hash.Hash, exec.Land>:
+  rest: exec.Land -> Result<&2, &2, Halt, exec.Land>,
+  land: Result<&2, &2, exec.Stop, exec.Land>
+) -> Result<&2, &2, Halt, exec.Land>:
   match land:
-    case Fail{why}:
-      Fail{name}
+    case Fail{exec.Why{why}}:
+      Fail{Drop{name}}
+    case Fail{s}:
+      Fail{Hold{s}}
     case Done{land}:
       rest(land)
 
@@ -1454,9 +1501,9 @@ def Bid.land.one(
   +w: Pend,
   home: tx.Net,
   height: word.U64,
-  rest: exec.Land -> Result<&2, &2, hash.Hash, exec.Land>,
+  rest: exec.Land -> Result<&2, &2, Halt, exec.Land>,
   land: exec.Land
-) -> Result<&2, &2, hash.Hash, exec.Land>:
+) -> Result<&2, &2, Halt, exec.Land>:
   match land:
     case exec.Land{book, root, why, left}:
       +t = Pend.tx(w)
@@ -1465,7 +1512,7 @@ def Bid.land.one(
 
 def Bid.land(
   txs: List<&2, Pend>, +home: tx.Net, +height: word.U64, land: exec.Land
-) -> Result<&2, &2, hash.Hash, exec.Land>:
+) -> Result<&2, &2, Halt, exec.Land>:
   match txs:
     case Nil{}:
       Done{land}
@@ -1532,10 +1579,12 @@ def Node.pack.took(
   +lost: word.U128,
   rest: Node -> word.U128 -> Node,
   txs: List<&2, Pend>,
-  land: Result<&2, &2, hash.Hash, exec.Land>
+  land: Result<&2, &2, Halt, exec.Land>
 ) -> Node:
   match u land:
-    case Bid{from, last, fees, work, room, +many, out, late} Fail{name}:
+    case _ Fail{Hold{s}}:
+      Node.wait(n, s)
+    case Bid{from, last, fees, work, room, +many, out, late} Fail{Drop{name}}:
       pool = Pool.late(Node.get.pool(n), name, Bool.pick(U32, many, 1, 2))
       more = word.U128.add(lost, Pool.share(work, room))
       rest(Node.set.pool(n, pool), Bool.pick(word.U128, many, more, lost))
@@ -1666,6 +1715,16 @@ def Node.fill.back(blocks: List<&2, block.Block>, +n: Node, at: Nat) -> Node:
         n => at => Node.fill.back(blocks, n, at)
       )
 
+# A Tx of the pool whose account is not in memory stays: it is asked again
+# when a block would take it.
+def Node.fill.why(far: Maybe<&2, exec.Stop>, +n: Node, +w: Pend) ->
+  Maybe<&2, String>:
+  match far:
+    case Some{s}:
+      None{}
+    case None{}:
+      Pool.takes(n, w, POOL_SIZE())
+
 def Node.fill.kept(+n: Node, +w: Pend, why: Maybe<&2, String>) -> Node:
   match why:
     case None{}:
@@ -1682,7 +1741,8 @@ def Node.fill.keep(pool: List<&2, Pend>, +n: Node) -> Node:
       n
     case +w <> pool:
       +w = Pend.mark(Pend.use(w, 0), (Pend.late(w) .&. 1 : U32))
-      n = Node.fill.kept(n, w, Pool.takes(n, w, POOL_SIZE()))
+      far = Node.far(n, Tx.from(Pend.tx(w)))
+      n = Node.fill.kept(n, w, Node.fill.why(far, n, w))
       Node.fill.keep(pool, n)
 
 # A node that mines builds its block again: no other runs a Tx that no
@@ -1770,6 +1830,18 @@ def Node.tx.takes(
       full = Nat.is_eq(size, POOL_SIZE())
       Node.tx.full(n, data, from, w, Pool.least(n, w), full)
 
+# A Tx whose account is not in memory waits for its cell (Node.wait).
+def Node.tx.near(
+  far: Maybe<&2, exec.Stop>, +n: Node, data: bytes.Bytes,
+  from: Maybe<&2, net.Addr>, +w: Pend
+) -> Node & Bool:
+  match far:
+    case Some{s}:
+      (Node.wait(n, s), False{})
+    case None{}:
+      size = List.length(&2, Pend, Node.get.pool(n))
+      Node.tx.takes(n, data, from, w, Pool.takes(n, w, size))
+
 def Node.tx.read(
   +n: Node,
   data: bytes.Bytes,
@@ -1780,8 +1852,7 @@ def Node.tx.read(
     case Fail{why}:
       (Node.set.why(n, why), False{})
     case Done{+w}:
-      size = List.length(&2, Pend, Node.get.pool(n))
-      Node.tx.takes(n, data, from, w, Pool.takes(n, w, size))
+      Node.tx.near(Node.far(n, Tx.from(Pend.tx(w))), n, data, from, w)
 
 # True if it joined the pool: then it is told to the peers. Else the node's
 # `why` says why, and it is told to nobody: one that the pool holds, given
@@ -1966,6 +2037,8 @@ def Node.add.keep(n: Node, +c: chain.Chain, data: bytes.Bytes) -> Node:
 def Node.add.took(+n: Node, data: bytes.Bytes, r: chain.Chain & chain.Took) ->
   Node & chain.Took:
   match r:
+    case (c, chain.Needs{+s}):
+      (Node.wait(n, s), chain.Needs{s})
     case (+c, +t):
       +n = Node.set.chain(n, c)
       took = Took.took(t)
@@ -2806,6 +2879,17 @@ def Wallet.tx(+data: bytes.Bytes, +to: net.Addr, r: Node & Bool) -> Node:
       ])
       Wallet.said(n, to, text)
 
+# An entry asked of a far part of the state waits for its cell (Node.wait).
+def Wallet.look(
+  far: Maybe<&2, exec.Stop>, +n: Node, from: net.Addr, root: state.Tree,
+  addr: hash.Hash
+) -> Node:
+  match far:
+    case Some{s}:
+      Node.wait(n, s)
+    case None{}:
+      Wallet.said(n, from, Wallet.entry(state.State.get(root, addr)))
+
 # A wallet's question ('w', SPEC 10), by its first byte, answered with lines of
 # `name value`: 'e' ADDR, the entry's kind, coin, and key (an account) or main
 # (a contract); 't' TX, whether the Tx joined the pool, its hash and why.
@@ -2814,12 +2898,12 @@ def Node.wallet(+n: Node, +from: net.Addr, +r: bytes.Bytes) -> Node:
   +op = Wallet.op(r)
   +q = bytes.Bytes.drop(1n, r)
   +entry = U32.is_eq(op, 101) && Nat.is_eq(bytes.Bytes.size(q), 32n)
-  addr = Pair.fst(hash.Hash, bytes.Reader, hash.Reader.hash()(bytes.Left{q}))
+  +addr = Pair.fst(hash.Hash, bytes.Reader, hash.Reader.hash()(bytes.Left{q}))
   root = chain.Chain.root(Node.get.chain(n))
   word.Bool.if(
     Node,
     entry,
-    u => Wallet.said(n, from, Wallet.entry(state.State.get(root, addr))),
+    u => Wallet.look(Node.far(n, addr), n, from, root, addr),
     u => word.Bool.if(
       Node,
       U32.is_eq(op, 116),

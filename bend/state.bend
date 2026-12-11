@@ -48,10 +48,16 @@ type Grown is Data:
 type Filled is Data:
   Filled{entry: Entry, end: Nat}
 
+# Far: a part of the map that is not in memory, whose root is the state file's
+# cell `at` (kept, as Old{at}). No walk enters it: who walks to a key asks
+# Tree.wants first, and Tree.load puts the cell, read, in its place. The walks
+# (Tree.near, Tree.set) read it as the empty map: a walk that met it would
+# have waited.
 type Tree is Data:
   Void{}
   Leaf{age: Age, addr: hash.Hash, body: Entry}
   Node{age: Age, bit: Nat, zero: Tree, one: Tree}
+  Far{at: Nat}
 
 # Entry
 # -----
@@ -137,6 +143,8 @@ def Tree.kept(tree: Tree, end: Nat) -> Grown:
       Tree.leaf.kept(at, addr, Entry.kept(body, 4n+at))
     case Node{Old{at}, bit, zero, one}:
       Grown{Node{Old{at}, bit, zero, one}, end}
+    case Far{at}:
+      Grown{Far{at}, end}
     case Node{New{}, bit, zero, one}:
       +at = end
       Tree.node.kept(at, bit, Tree.kept(zero, 1n+at), e => Tree.kept(one, e))
@@ -168,6 +176,8 @@ def Tree.near.reads(tree: Tree, +key: hash.Hash, +addr: hash.Hash, +get: Bool) -
       Con{at, Hash.reads(at, Leaf.reads(at, body, same))}
     case Leaf{New{}, a, body}:
       Nil{}
+    case Far{at}:
+      Con{at, Nil{}}
     case Node{age, +bit, zero, one}:
       Age.reads(
         age,
@@ -211,6 +221,8 @@ def Tree.near(tree: Tree, +key: hash.Hash) -> Tree:
       Void{}
     case Leaf{kept, a, b}:
       Leaf{kept, a, b}
+    case Far{at}:
+      Void{}
     case Node{kept, bit, zero, one}:
       word.Bool.if(
         Tree,
@@ -297,6 +309,8 @@ def Tree.set(tree: Tree, +split: Nat, +key: hash.Hash, +addr: hash.Hash, +body: 
     case Leaf{kept, a, b}:
       same = Nat.is_eq(split, 256n)
       Tree.set.end(Leaf{kept, a, b}, split, key, addr, body, same)
+    case Far{at}:
+      Leaf{New{}, addr, body}
     case Node{kept, +bit, +zero, +one}:
       Tree.set.if(
         kept,
@@ -359,6 +373,49 @@ def Hash.key(h: hash.Hash) -> hash.Hash:
 
 def Tree.get(tree: Tree, +addr: hash.Hash) -> Maybe<&2, Entry>:
   Tree.get.go(Tree.near(tree, Hash.key(addr)), addr)
+
+# The cell of the first Far that the walk of `key` meets (Tree.near's path and
+# its leaf): none if that walk is all in memory.
+def Tree.wants(tree: Tree, +key: hash.Hash) -> Maybe<&2, Nat>:
+  match tree:
+    case Far{at}:
+      Some{at}
+    case Node{kept, bit, zero, one}:
+      word.Bool.if(
+        Maybe<&2, Nat>,
+        hash.Hash.bit(key, bit),
+        u => Tree.wants(one, key),
+        u => Tree.wants(zero, key)
+      )
+    case _:
+      None{}
+
+# The first Far on the walk of `key` replaced by `cell` (as read: a Node whose
+# sides may be Far, or a Leaf).
+def Tree.load(tree: Tree, +key: hash.Hash, +cell: Tree) -> Tree:
+  match tree:
+    case Far{at}:
+      cell
+    case Node{+kept, +bit, +zero, +one}:
+      word.Bool.if(
+        Tree,
+        hash.Hash.bit(key, bit),
+        u => Node{kept, bit, zero, Tree.load(one, key, cell)},
+        u => Node{kept, bit, Tree.load(zero, key, cell), one}
+      )
+    case tree:
+      tree
+
+# The tree as the state file holds it once kept: its root cell Far, nothing
+# in memory (a block's driver cuts the state so after the block's keep).
+def Tree.cut(tree: Tree) -> Tree:
+  match tree:
+    case Node{Old{at}, bit, zero, one}:
+      Far{at}
+    case Leaf{Old{at}, addr, body}:
+      Far{at}
+    case tree:
+      tree
 
 # State
 # -----

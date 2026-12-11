@@ -90,6 +90,57 @@ type Exec is Data:
 type Land is Data:
   Land{book: vm.Vm, root: state.Tree, why: String, left: Nat}
 
+# Why a run stops before its end: it failed (Why); a walk of `key` would meet
+# a part of the map not in memory, the state file's cell `at` (Want); a value
+# that a step reads is not in memory, the cell `at` of the Book's type t
+# (Lack); the engine's run met one (Stall: its Ran, the Exec it ran from, what
+# the step does after it). The loop makes each a Hold: the cell, what goes on
+# once it is read (Pause), the turns; the Tx makes that Wants (Tx.resume).
+type Stop is Data:
+  Why{text: String}
+  Want{at: Nat, key: hash.Hash}
+  Lack{at: Nat, t: U32}
+  Stall{at: Nat, t: U32, ran: nanobend.Ran, e: Exec, then: Then}
+  Hold{at: Nat, w: Pause, turns: Nat}
+  Wants{at: Nat, k: Rest}
+
+# What a step does after an engine's run: a call's end (of a step, or of the
+# Tx's first call, before its loop), or an Inst's end (then the step calls the
+# main that asked).
+type Then is Data:
+  ThenCall{}
+  ThenFirst{}
+  ThenInst{addr: hash.Hash, coin: word.U64, main: word.U64}
+
+# What goes on once the cell is read: the step again from its start e, the cell
+# a map's on the walk of `key` (PMap) or a value in the step's io (PVal); or
+# the engine's run, then the rest of its step (PRun).
+type Pause is Data:
+  PMap{key: hash.Hash, e: Exec}
+  PVal{at: Nat, t: U32, e: Exec}
+  PRun{t: U32, ran: nanobend.Ran, e: Exec, then: Then}
+
+# The cell read: a map's (a Node whose sides may be Far, or a Leaf), or a
+# value of the type asked (one level, its parts VFar).
+type Read is Data:
+  ReadMap{node: state.Tree}
+  ReadVal{v: nanobend.Val}
+
+# A Tx that waits for a cell: what Tx.resume goes on with. Anew: its
+# account's path met the cell, before it did anything: it is applied anew
+# with the cell loaded (by its account's key).
+type Rest is Data:
+  Anew{net: tx.Net, book: vm.Vm, root: state.Tree, t: tx.Tx, high: word.U64, key: hash.Hash}
+  Rest{
+    book: vm.Vm,
+    root: state.Tree,
+    from: hash.Hash,
+    user: state.Entry,
+    room: Nat,
+    w: Pause,
+    turns: Nat
+  }
+
 # Constants
 # ---------
 
@@ -151,13 +202,13 @@ def Exec.born(+e: Exec, more: Nat) -> Exec:
 def Exec.left(+e: Exec, work: Nat) -> Exec:
   Exec.heat.put(e, nanobend.Heat.left.put(Exec.heat(e), work))
 
-def Exec.pay(+e: Exec, +work: Nat) -> Result<&2, &2, String, Exec>:
+def Exec.pay(+e: Exec, +work: Nat) -> Result<&2, &2, Stop, Exec>:
   +left = Exec.work(e)
   Bool.pick(
-    Result<&2, &2, String, Exec>,
+    Result<&2, &2, Stop, Exec>,
     Nat.is_le(work, left),
     Done{Exec.left(e, Nat.sub(left, work))},
-    Fail{"out of work"}
+    Fail{Why{"out of work"}}
   )
 
 def Exec.give(e: Exec, v: nanobend.Val) -> Exec:
@@ -170,17 +221,20 @@ def Exec.root(e: Exec, root: state.Tree) -> Exec:
     case Exec{book, _, high, heat, code, wait, main, gave, sent}:
       Exec{book, root, high, heat, code, wait, main, gave, sent}
 
-def Exec.run.go(e: Exec, r: Result<&2, &2, String, nanobend.Run>) ->
-  Result<&2, &2, String, Exec>:
+# A run that met a far value stops (Halt) with what it goes on from.
+def Exec.run.go(e: Exec, r: Result<&2, &2, nanobend.Ran, nanobend.Run>, then: Then) ->
+  Result<&2, &2, Stop, Exec>:
   match r:
-    case Fail{why}:
-      Fail{why}
+    case Fail{nanobend.Miss{+at, +t, s, ks}}:
+      Fail{Stall{at, t, nanobend.Miss{at, t, s, ks}, e, then}}
+    case Fail{ran}:
+      Fail{Why{nanobend.Ran.why(ran)}}
     case Done{nanobend.Run{gave, heat}}:
       Done{Exec.give(Exec.heat.put(e, heat), gave)}
 
-def Exec.run(+e: Exec, f: nanobend.Fun, arg: nanobend.Val) ->
-  Result<&2, &2, String, Exec>:
-  Exec.run.go(e, nanobend.Fun.call(f, arg, Exec.heat(e)))
+def Exec.run(+e: Exec, f: nanobend.Fun, arg: nanobend.Val, then: Then) ->
+  Result<&2, &2, Stop, Exec>:
+  Exec.run.go(e, nanobend.Fun.call(f, arg, Exec.heat(e)), then)
 
 def Exec.book(e: Exec) -> nanobend.Book:
   match e:
@@ -229,34 +283,30 @@ def Exec.call.end(e: Exec) -> Exec:
     case Exec{book, root, high, heat, code, wait, main, gave, _}:
       Exec{book, root, high, heat, code, wait, main, gave, word.U64.zero()}
 
-def Exec.call.go(+e: Exec) -> Result<&2, &2, String, Exec>:
+def Exec.call.go(+e: Exec, then: Then) -> Result<&2, &2, Stop, Exec>:
   arg = Exec.call.arg(e)
-  Exec.run(Exec.born(e, CALL_CELLS()), Exec.call.code(e), arg)
+  Exec.run(Exec.born(e, CALL_CELLS()), Exec.call.code(e), arg, then)
 
-def Exec.call(+e: Exec) -> Result<&2, &2, String, Exec>:
-  do Result<&2, &2, String, Exec>:
-    e : Exec <- Exec.pay(e, WORK_CALL())
-    e : Exec <- Exec.call.go(e)
-    return Exec.call.end(e)
+def Exec.must(e: Exec, ok: Bool, why: String) -> Result<&2, &2, Stop, Exec>:
+  Bool.pick(Result<&2, &2, Stop, Exec>, ok, Done{e}, Fail{Why{why}})
 
-def Exec.must(e: Exec, ok: Bool, why: String) -> Result<&2, &2, String, Exec>:
-  Bool.pick(Result<&2, &2, String, Exec>, ok, Done{e}, Fail{why})
-
-def Exec.why(what: String, r: Result<&2, &2, String, Exec>) ->
-  Result<&2, &2, String, Exec>:
+def Exec.why(what: String, r: Result<&2, &2, Stop, Exec>) ->
+  Result<&2, &2, Stop, Exec>:
   match r:
-    case Fail{why}:
-      Fail{what ++ why}
+    case Fail{Why{why}}:
+      Fail{Why{what ++ why}}
+    case Fail{stop}:
+      Fail{stop}
     case Done{e}:
       Done{e}
 
 def Exec.pay.many(+e: Exec, +price: Nat, +many: Nat) ->
-  Result<&2, &2, String, Exec>:
+  Result<&2, &2, Stop, Exec>:
   word.Bool.if(
-    Result<&2, &2, String, Exec>,
+    Result<&2, &2, Stop, Exec>,
     Nat.is_le(many, Nat.div(Exec.work(e), price)),
     u => Exec.pay(e, Nat.mul(many, price)),
-    u => Fail{"out of work"}
+    u => Fail{Why{"out of work"}}
   )
 
 def Data.numbs(v: nanobend.Val) -> List<&2, word.U64>:
@@ -294,12 +344,45 @@ def Exec.answer(+e: Exec, +numbs: List<&2, word.U64>) -> Exec:
   v = vm.Data.val(numbs, Exec.cells(e))
   Exec.give(Exec.born(e, List.length(&2, word.U64, numbs)), v)
 
-def Val.parts(n: Nat, v: nanobend.Val) -> List<&2, nanobend.Val>:
+# Whether all of v is in memory; else Lack at its first far part.
+def Val.near(v: nanobend.Val) -> Result<&2, &2, Stop, Unit>:
+  match v:
+    case nanobend.VFar{at, t}:
+      Fail{Lack{at, t}}
+    case nanobend.VTup{c, a, b}:
+      Result.bind(&2, &2, Stop, Unit, Unit, Val.near(a), u => Val.near(b))
+    case nanobend.VInj{c, x, a}:
+      Val.near(a)
+    case nanobend.VRow{n, bits, a}:
+      Val.near(a)
+    case _:
+      Done{Unit{}}
+
+# The first n parts of v's pairs, and the rest; Lack at a far pair.
+def Val.parts(n: Nat, v: nanobend.Val) -> Result<&2, &2, Stop, List<&2, nanobend.Val>>:
   match n v:
     case 1n+n nanobend.VTup{_, a, v}:
-      a <> Val.parts(n, v)
+      do Result<&2, &2, Stop, List<&2, nanobend.Val>>:
+        vs : List<&2, nanobend.Val> <- Val.parts(n, v)
+        return a <> vs
+    case 1n+n nanobend.VFar{at, t}:
+      Fail{Lack{at, t}}
     case _ v:
-      [v]
+      Done{[v]}
+
+# Every VFar{at} in v replaced by `cell`, that cell read.
+def Val.load(v: nanobend.Val, +at: Nat, +cell: nanobend.Val) -> nanobend.Val:
+  match v:
+    case nanobend.VFar{+b, t}:
+      Bool.pick(nanobend.Val, Nat.is_eq(at, b), cell, nanobend.VFar{b, t})
+    case nanobend.VTup{c, a, b}:
+      nanobend.VTup{c, Val.load(a, at, cell), Val.load(b, at, cell)}
+    case nanobend.VInj{c, x, a}:
+      nanobend.VInj{c, x, Val.load(a, at, cell)}
+    case nanobend.VRow{n, bits, a}:
+      nanobend.VRow{n, bits, Val.load(a, at, cell)}
+    case v:
+      v
 
 def Exec.defn.put(e: Exec, book: vm.Vm, more: Nat) -> Exec:
   match e:
@@ -309,10 +392,10 @@ def Exec.defn.put(e: Exec, book: vm.Vm, more: Nat) -> Exec:
 
 def Exec.defn.end(
   +e: Exec, many: Nat, kept: Result<&2, &2, String, vm.Vm>
-) -> Result<&2, &2, String, Exec>:
+) -> Result<&2, &2, Stop, Exec>:
   match kept:
     case Fail{why}:
-      Fail{"Defn: " ++ why}
+      Fail{Why{"Defn: " ++ why}}
     case Done{+book}:
       +was = Exec.book(e)
       more = vm.Defn.cells(many, was, vm.Vm.book(book))
@@ -320,7 +403,7 @@ def Exec.defn.end(
       Done{Exec.answer(Exec.defn.put(e, book, more), [from])}
 
 def Exec.defn.go(+e: Exec, numbs: List<&2, word.U64>, many: Nat) ->
-  Result<&2, &2, String, Exec>:
+  Result<&2, &2, Stop, Exec>:
   match e:
     case Exec{book, root, high, heat, code, wait, main, gave, sent}:
       text = Bytes.text(Data.bytes(numbs, bytes.BNil{}))
@@ -328,14 +411,19 @@ def Exec.defn.go(+e: Exec, numbs: List<&2, word.U64>, many: Nat) ->
 
 # Defn pays what reaching its file costs: REACH_WORK, then 8 times REACH_BYTE a
 # number.
-def Exec.defn(e: Exec, code: nanobend.Val) -> Result<&2, &2, String, Exec>:
+def Exec.defn.near(e: Exec, code: nanobend.Val) -> Result<&2, &2, Stop, Exec>:
   +numbs = Data.numbs(code)
   +many = List.length(&2, word.U64, numbs)
   each = Nat.mul(8n, nanobend.REACH_BYTE())
-  do Result<&2, &2, String, Exec>:
+  do Result<&2, &2, Stop, Exec>:
     e : Exec <- Exec.pay(e, nanobend.REACH_WORK())
     e : Exec <- Exec.pay.many(e, each, many)
     Exec.defn.go(e, numbs, many)
+
+def Exec.defn(e: Exec, +code: nanobend.Val) -> Result<&2, &2, Stop, Exec>:
+  do Result<&2, &2, Stop, Exec>:
+    u : Unit <- Val.near(code)
+    Exec.defn.near(e, code)
 
 def Exec.tree(e: Exec) -> state.Tree:
   match e:
@@ -347,7 +435,7 @@ def Exec.tree(e: Exec) -> state.Tree:
 def Walk.work(nodes: Nat, keys: Nat) -> Nat:
   Nat.add(Nat.mul(nodes, WORK_NODE()), Nat.mul(keys, Nat.mul(4n, WORK_HASH())))
 
-def Exec.walk.end(+e: Exec, more: Nat, t: nanobend.Toll) -> Result<&2, &2, String, Exec>:
+def Exec.walk.end(+e: Exec, more: Nat, t: nanobend.Toll) -> Result<&2, &2, Stop, Exec>:
   match t:
     case nanobend.Toll{work, seen}:
       e = Exec.heat.put(e, nanobend.Heat.seen.put(Exec.heat(e), seen))
@@ -356,28 +444,45 @@ def Exec.walk.end(+e: Exec, more: Nat, t: nanobend.Toll) -> Result<&2, &2, Strin
 # e after a walk of the map that met `nodes` nodes and read the old cells
 # `reads`, by their pages: paid at once from the work left, or out of work (the
 # C's keep_pay: no page is read that the work left does not cover).
-def Exec.walk(+e: Exec, more: Nat, reads: List<&2, Nat>) -> Result<&2, &2, String, Exec>:
+def Exec.walk(+e: Exec, more: Nat, reads: List<&2, Nat>) -> Result<&2, &2, Stop, Exec>:
   seen = nanobend.Heat.seen(Exec.heat(e))
   Exec.walk.end(e, more, nanobend.Seen.reads(reads, seen, 0n))
 
+def Exec.near.if(
+  key: hash.Hash, far: Maybe<&2, Nat>, go: Unit -> Result<&2, &2, Stop, Exec>
+) -> Result<&2, &2, Stop, Exec>:
+  match far:
+    case None{}:
+      go(Unit{})
+    case Some{at}:
+      Fail{Want{at, key}}
+
+# The walk of addr's key, if all of it is in memory; else Want, nothing done.
+def Exec.near(+e: Exec, +addr: hash.Hash, go: Unit -> Result<&2, &2, Stop, Exec>) ->
+  Result<&2, &2, Stop, Exec>:
+  +key = state.Hash.key(addr)
+  Exec.near.if(key, state.Tree.wants(Exec.tree(e), key), go)
+
 # e after a read of the entry at addr (the C's state_get): one walk.
-def Exec.get(+e: Exec, +addr: hash.Hash) -> Result<&2, &2, String, Exec>:
+def Exec.get(+e: Exec, +addr: hash.Hash) -> Result<&2, &2, Stop, Exec>:
   +root = Exec.tree(e)
   reads = state.State.get.reads(root, addr)
-  Exec.walk(e, Walk.work(state.State.get.met(root, addr), 1n), reads)
+  Exec.near(e, addr, u => Exec.walk(e, Walk.work(state.State.get.met(root, addr), 1n), reads))
 
 # The C's state_put: two walks, and the cells that the put's hand made.
-def Exec.put(+e: Exec, +addr: hash.Hash, +entry: state.Entry) -> Result<&2, &2, String, Exec>:
+def Exec.put(+e: Exec, +addr: hash.Hash, +entry: state.Entry) -> Result<&2, &2, Stop, Exec>:
   +root = Exec.tree(e)
   reads = state.State.set.reads(root, addr)
   more = Walk.work(state.State.set.met(root, addr), state.State.set.hashed(root, addr))
-  do Result<&2, &2, String, Exec>:
-    e : Exec <- Exec.walk(e, more, reads)
-    e : Exec = Exec.born(e, state.State.set.cells(root, addr, entry))
-    return Exec.root(e, state.State.set(root, addr, entry))
+  Exec.near(e, addr, u =>
+    do Result<&2, &2, Stop, Exec>:
+      e : Exec <- Exec.walk(e, more, reads)
+      e : Exec = Exec.born(e, state.State.set.cells(root, addr, entry))
+      return Exec.root(e, state.State.set(root, addr, entry))
+  )
 
 # The contract at addr leaves a Busy (the C's send): as a put of the Busy.
-def Exec.take(e: Exec, addr: hash.Hash) -> Result<&2, &2, String, Exec>:
+def Exec.take(e: Exec, addr: hash.Hash) -> Result<&2, &2, Stop, Exec>:
   Exec.put(e, addr, state.Busy{})
 
 def Call.self(wait: List<&2, Call>) -> hash.Hash:
@@ -421,15 +526,43 @@ def Exec.gave(e: Exec) -> nanobend.Val:
       gave
 
 def Exec.inst.end(+e: Exec, +addr: hash.Hash, coin: word.U64, main: word.U64) ->
-  Result<&2, &2, String, Exec>:
+  Result<&2, &2, Stop, Exec>:
   stat = {state.Cont{coin, main, Exec.gave(e)} : state.Entry}
-  do Result<&2, &2, String, Exec>:
+  do Result<&2, &2, Stop, Exec>:
     e : Exec <- Exec.put(e, addr, stat)
     return Exec.answer(e, Hash.numbs(addr))
 
+# What a step does after an engine's run that gave r.
+def Exec.after(r: Result<&2, &2, Stop, Exec>, then: Then) -> Result<&2, &2, Stop, Exec>:
+  match then:
+    case ThenInst{+addr, coin, main}:
+      do Result<&2, &2, Stop, Exec>:
+        e : Exec <- Exec.why("Inst: ", r)
+        Exec.inst.end(e, addr, coin, main)
+    case _:
+      do Result<&2, &2, Stop, Exec>:
+        e : Exec <- r
+        return Exec.call.end(e)
+
+def Exec.call(+e: Exec, +then: Then) -> Result<&2, &2, Stop, Exec>:
+  do Result<&2, &2, Stop, Exec>:
+    e : Exec <- Exec.pay(e, WORK_CALL())
+    Exec.after(Exec.call.go(e, then), then)
+
+# The rest of a step after a run that gave r: after an Inst's, the main that
+# asked is called.
+def Exec.finish(r: Result<&2, &2, Stop, Exec>, +then: Then) -> Result<&2, &2, Stop, Exec>:
+  match then:
+    case ThenInst{addr, coin, main}:
+      do Result<&2, &2, Stop, Exec>:
+        e : Exec <- Exec.after(r, ThenInst{addr, coin, main})
+        Exec.call(e, ThenCall{})
+    case then:
+      Exec.after(r, then)
+
 def Exec.inst.go(
   +e: Exec, +main: word.U64, +init: word.U64, salt: word.U64, argm: nanobend.Val
-) -> Result<&2, &2, String, Exec>:
+) -> Result<&2, &2, Stop, Exec>:
   +book = Exec.book(e)
   +size = word.U64.from_u32(nanobend.Book.size(book))
   known = word.U64.is_lt(main, size) && word.U64.is_lt(init, size)
@@ -440,29 +573,31 @@ def Exec.inst.go(
   +at = state.State.get(Exec.tree(e), addr)
   +key = word.U64.lo(init)
   fun = nanobend.Def.fun(d)
-  do Result<&2, &2, String, Exec>:
+  +then = {ThenInst{addr, Exec.inst.coin(at), main} : Then}
+  do Result<&2, &2, Stop, Exec>:
     e : Exec <- Exec.pay(e, WORK_INST())
     e : Exec <- Exec.get(e, addr)
     e : Exec <- Exec.must(e, known, "Inst: the Book has no such entry")
     e : Exec <- Exec.must(e, fits, "Inst: not a main and the init of its state")
     e : Exec <- Exec.must(e, Exec.inst.free(at), "Inst: the address is taken")
-    e : Exec <- Exec.why("Inst: ", Exec.run(e, fun, argm))
-    Exec.inst.end(e, addr, Exec.inst.coin(at), main)
+    Exec.after(Exec.run(e, fun, argm, then), then)
 
-def Exec.inst.of(e: Exec, parts: List<&2, nanobend.Val>) ->
-  Result<&2, &2, String, Exec>:
+def Exec.inst.of(e: Exec, parts: Result<&2, &2, Stop, List<&2, nanobend.Val>>) ->
+  Result<&2, &2, Stop, Exec>:
   match parts:
-    case main <> init <> salt <> argm <> Nil{}:
+    case Fail{s}:
+      Fail{s}
+    case Done{main <> init <> salt <> argm <> Nil{}}:
       main = nanobend.Val.numb(main)
       init = nanobend.Val.numb(init)
       salt = nanobend.Val.numb(salt)
       Exec.inst.go(e, main, init, salt, argm)
     case _:
-      Fail{"Inst: no such action"}
+      Fail{Why{"Inst: no such action"}}
 
 # Inst: (main, init, salt, argm). An account already at the address came of
 # Sends to it: the contract takes its coin.
-def Exec.inst(e: Exec, v: nanobend.Val) -> Result<&2, &2, String, Exec>:
+def Exec.inst(e: Exec, v: nanobend.Val) -> Result<&2, &2, Stop, Exec>:
   Exec.inst.of(e, Val.parts(3n, v))
 
 def Exec.wait(e: Exec, wait: List<&2, Call>) -> Exec:
@@ -484,35 +619,35 @@ def Exec.send.from(self: Maybe<&2, state.Entry>, +coin: word.U64) ->
       None{}
 
 def Exec.send.put(+e: Exec, +self: hash.Hash, left: Maybe<&2, state.Entry>) ->
-  Result<&2, &2, String, Exec>:
+  Result<&2, &2, Stop, Exec>:
   match left:
     case None{}:
-      Fail{"Send: not enough coin"}
+      Fail{Why{"Send: not enough coin"}}
     case Some{left}:
       Exec.put(e, self, left)
 
 def Exec.send.take.go(+e: Exec, +coin: word.U64, wait: List<&2, Call>) ->
-  Result<&2, &2, String, Exec>:
+  Result<&2, &2, Stop, Exec>:
   match wait:
     case Call{+self, from, n, _, stat} <> Nil{}:
       at = state.State.get(Exec.tree(e), self)
-      do Result<&2, &2, String, Exec>:
+      do Result<&2, &2, Stop, Exec>:
         e : Exec <- Exec.get(e, self)
         Exec.send.put(e, self, Exec.send.from(at, coin))
     case Call{self, from, n, +have, stat} <> wait:
       left = word.U64.sub(have, coin)
       Bool.pick(
-        Result<&2, &2, String, Exec>,
+        Result<&2, &2, Stop, Exec>,
         word.U64.is_lt(have, coin),
-        Fail{"Send: not enough coin"},
+        Fail{Why{"Send: not enough coin"}},
         Done{Exec.wait(e, Call{self, from, n, left, stat} <> wait)}
       )
     case _:
-      Fail{"Send: not enough coin"}
+      Fail{Why{"Send: not enough coin"}}
 
 # The sender: the Tx's account if its main is the only one waiting, else the
 # contract whose main waits last.
-def Exec.send.take(+e: Exec, coin: word.U64) -> Result<&2, &2, String, Exec>:
+def Exec.send.take(+e: Exec, coin: word.U64) -> Result<&2, &2, Stop, Exec>:
   Exec.send.take.go(e, coin, Exec.calls(e))
 
 # The contract entered is Busy; its main waits last, and is called next with the
@@ -529,8 +664,8 @@ def Exec.send.in(
   coin: word.U64,
   argm: nanobend.Val,
   into: Call
-) -> Result<&2, &2, String, Exec>:
-  do Result<&2, &2, String, Exec>:
+) -> Result<&2, &2, Stop, Exec>:
+  do Result<&2, &2, Stop, Exec>:
     e : Exec <- Exec.take(e, addr)
     return Exec.send.into(e, coin, argm, into)
 
@@ -540,15 +675,15 @@ def Exec.send.give(
   +coin: word.U64,
   argm: nanobend.Val,
   to: Maybe<&2, state.Entry>
-) -> Result<&2, &2, String, Exec>:
+) -> Result<&2, &2, Stop, Exec>:
   match to:
     case None{}:
-      do Result<&2, &2, String, Exec>:
+      do Result<&2, &2, Stop, Exec>:
         e : Exec <- Exec.put(e, addr, state.User{addr, coin})
         return Exec.answer(e, [])
     case Some{state.User{key, have}}:
       have = word.U64.add(have, coin)
-      do Result<&2, &2, String, Exec>:
+      do Result<&2, &2, Stop, Exec>:
         e : Exec <- Exec.put(e, addr, state.User{key, have})
         return Exec.answer(e, [])
     case Some{state.Cont{have, n, stat}}:
@@ -556,49 +691,58 @@ def Exec.send.give(
       into = {Call{addr, Exec.self(e), n, have, stat} : Call}
       Exec.send.in(e, addr, coin, argm, into)
     case Some{state.Busy{}}:
-      Fail{"Send: the contract is waiting"}
+      Fail{Why{"Send: the contract is waiting"}}
 
 def Exec.send.to(
   +e: Exec, +addr: hash.Hash, coin: word.U64, argm: nanobend.Val
-) -> Result<&2, &2, String, Exec>:
+) -> Result<&2, &2, Stop, Exec>:
   to = state.State.get(Exec.tree(e), addr)
-  do Result<&2, &2, String, Exec>:
+  do Result<&2, &2, Stop, Exec>:
     e : Exec <- Exec.get(e, addr)
     Exec.send.give(e, addr, coin, argm, to)
 
 def Exec.send.go(
   e: Exec, +addr: hash.Hash, +coin: word.U64, argm: nanobend.Val
-) -> Result<&2, &2, String, Exec>:
-  do Result<&2, &2, String, Exec>:
+) -> Result<&2, &2, Stop, Exec>:
+  do Result<&2, &2, Stop, Exec>:
     e : Exec <- Exec.pay(e, WORK_SEND())
     e : Exec <- Exec.send.take(e, coin)
     Exec.send.to(e, addr, coin, argm)
 
-def Exec.send.of(e: Exec, parts: List<&2, nanobend.Val>) ->
-  Result<&2, &2, String, Exec>:
+def Exec.send.of(e: Exec, parts: Result<&2, &2, Stop, List<&2, nanobend.Val>>) ->
+  Result<&2, &2, Stop, Exec>:
   match parts:
-    case addr <> coin <> argm <> Nil{}:
-      Exec.send.go(e, vm.Val.hash(addr), nanobend.Val.numb(coin), argm)
+    case Fail{s}:
+      Fail{s}
+    case Done{+addr <> coin <> argm <> Nil{}}:
+      do Result<&2, &2, Stop, Exec>:
+        u : Unit <- Val.near(addr)
+        Exec.send.go(e, vm.Val.hash(addr), nanobend.Val.numb(coin), argm)
     case _:
-      Fail{"Send: no such action"}
+      Fail{Why{"Send: no such action"}}
 
 # Send: (addr, coin, argm). To a contract: its main is called next, and the
 # answer comes when it is Done.
-def Exec.send(e: Exec, v: nanobend.Val) -> Result<&2, &2, String, Exec>:
+def Exec.send(e: Exec, v: nanobend.Val) -> Result<&2, &2, Stop, Exec>:
   Exec.send.of(e, Val.parts(2n, v))
 
-def Exec.hash(e: Exec, data: nanobend.Val) -> Result<&2, &2, String, Exec>:
+def Exec.hash.near(e: Exec, data: nanobend.Val) -> Result<&2, &2, Stop, Exec>:
   +numbs = Data.numbs(data)
   many = List.length(&2, word.U64, numbs)
   h = hash.Hash.of(Data.bytes(numbs, bytes.BNil{}))
-  do Result<&2, &2, String, Exec>:
+  do Result<&2, &2, Stop, Exec>:
     e : Exec <- Exec.pay.many(e, WORK_HASH(), many)
     return Exec.answer(e, Hash.numbs(h))
+
+def Exec.hash(e: Exec, +data: nanobend.Val) -> Result<&2, &2, Stop, Exec>:
+  do Result<&2, &2, Stop, Exec>:
+    u : Unit <- Val.near(data)
+    Exec.hash.near(e, data)
 
 # `way`: the signs + that the action is under. What the step gave is its answer,
 # or the argm of the main to call.
 def Exec.actn(actn: nanobend.Val, e: Exec, way: Nat) ->
-  Result<&2, &2, String, Exec>:
+  Result<&2, &2, Stop, Exec>:
   match actn way:
     case nanobend.VInj{_, False{}, v} 0n:
       Exec.defn(e, v)
@@ -610,8 +754,10 @@ def Exec.actn(actn: nanobend.Val, e: Exec, way: Nat) ->
       Exec.hash(e, v)
     case nanobend.VInj{_, True{}, v} way:
       Exec.actn(v, e, 1n+way)
+    case nanobend.VFar{at, t} way:
+      Fail{Lack{at, t}}
     case _ _:
-      Fail{"no such action"}
+      Fail{Why{"no such action"}}
 
 def Call.keep(wait: List<&2, Call>, stat: nanobend.Val) -> List<&2, Call>:
   match wait:
@@ -625,43 +771,53 @@ def Exec.keep(+e: Exec, stat: nanobend.Val) -> Exec:
 
 def Exec.done.go(
   +e: Exec, stat: nanobend.Val, retr: nanobend.Val, wait: List<&2, Call>
-) -> Result<&2, &2, String, Exec>:
+) -> Result<&2, &2, Stop, Exec>:
   match wait:
     case Call{self, from, n, coin, _} <> c <> wait:
-      do Result<&2, &2, String, Exec>:
+      do Result<&2, &2, Stop, Exec>:
         e : Exec <- Exec.put(e, self, state.Cont{coin, n, stat})
-        Exec.call(Exec.give(Exec.wait(e, c <> wait), retr))
+        Exec.call(Exec.give(Exec.wait(e, c <> wait), retr), ThenCall{})
     case _:
       Done{Exec.wait(e, Nil{})}
 
 # Done: the body's own main ends the run; a contract's leaves its state, and the
 # answer goes to the main that waited.
 def Exec.done(+e: Exec, stat: nanobend.Val, retr: nanobend.Val) ->
-  Result<&2, &2, String, Exec>:
+  Result<&2, &2, Stop, Exec>:
   Exec.done.go(e, stat, retr, Exec.calls(e))
 
 def Exec.step.exec(e: Exec, actn: nanobend.Val, stat: nanobend.Val) ->
-  Result<&2, &2, String, Exec>:
-  do Result<&2, &2, String, Exec>:
+  Result<&2, &2, Stop, Exec>:
+  do Result<&2, &2, Stop, Exec>:
     e : Exec <- Exec.actn(actn, Exec.keep(e, stat), 0n)
-    Exec.call(e)
+    Exec.call(e, ThenCall{})
 
-def Exec.step.go(e: Exec, io: nanobend.Val) -> Result<&2, &2, String, Exec>:
+def Exec.step.go(e: Exec, io: nanobend.Val) -> Result<&2, &2, Stop, Exec>:
   match io:
     case nanobend.VInj{_, True{}, nanobend.VTup{_, actn, stat}}:
       Exec.step.exec(e, actn, stat)
     case nanobend.VInj{_, False{}, nanobend.VTup{_, stat, retr}}:
       Exec.done(e, stat, retr)
+    case nanobend.VInj{_, x, nanobend.VFar{at, t}}:
+      Fail{Lack{at, t}}
+    case nanobend.VFar{at, t}:
+      Fail{Lack{at, t}}
     case _:
-      Fail{"no such IO"}
+      Fail{Why{"no such IO"}}
 
-def Exec.step(+e: Exec) -> Result<&2, &2, String, Exec>:
+def Exec.step(+e: Exec) -> Result<&2, &2, Stop, Exec>:
   Exec.step.go(e, Exec.gave(e))
 
-def Exec.loop.go(
-  r: Result<&2, &2, String, Exec>, rest: Exec -> Result<&2, &2, String, Exec>
-) -> Result<&2, &2, String, Exec>:
+# After a step that gave r, `left` turns left: Done if no main waits, else the
+# steps after it (rest); a run that met a far value holds there.
+def Exec.loop.next(
+  r: Result<&2, &2, Stop, Exec>,
+  rest: Exec -> Result<&2, &2, Stop, Exec>,
+  left: Nat
+) -> Result<&2, &2, Stop, Exec>:
   match r:
+    case Fail{Stall{at, t, ran, e, then}}:
+      Fail{Hold{at, PRun{t, ran, e, then}, left}}
     case Fail{why}:
       Fail{why}
     case Done{Exec{book, root, high, heat, code, Nil{}, main, gave, sent}}:
@@ -669,12 +825,43 @@ def Exec.loop.go(
     case Done{e}:
       rest(e)
 
-def Exec.loop(turns: Nat, e: Exec) -> Result<&2, &2, String, Exec>:
+# A step from `from` that met a far cell before any run holds at its start, to
+# run again once the cell is read.
+def Exec.loop.go(
+  r: Result<&2, &2, Stop, Exec>,
+  rest: Exec -> Result<&2, &2, Stop, Exec>,
+  from: Exec,
+  left: Nat
+) -> Result<&2, &2, Stop, Exec>:
+  match r:
+    case Fail{Want{at, key}}:
+      Fail{Hold{at, PMap{key, from}, 1n+left}}
+    case Fail{Lack{+at, t}}:
+      Fail{Hold{at, PVal{at, t, from}, 1n+left}}
+    case r:
+      Exec.loop.next(r, rest, left)
+
+def Exec.loop(turns: Nat, +e: Exec) -> Result<&2, &2, Stop, Exec>:
   match turns:
     case 0n:
-      Fail{"out of work"}
-    case 1n+turns:
-      Exec.loop.go(Exec.step(e), e => Exec.loop(turns, e))
+      Fail{Why{"out of work"}}
+    case 1n+(+turns):
+      Exec.loop.go(Exec.step(e), e => Exec.loop(turns, e), e, turns)
+
+# After the Tx's first call: its loop, `turns` turns; a run that met a far value
+# holds there.
+def Exec.first(
+  r: Result<&2, &2, Stop, Exec>,
+  rest: Exec -> Result<&2, &2, Stop, Exec>,
+  turns: Nat
+) -> Result<&2, &2, Stop, Exec>:
+  match r:
+    case Fail{Stall{at, t, ran, e, then}}:
+      Fail{Hold{at, PRun{t, ran, e, then}, turns}}
+    case Fail{why}:
+      Fail{why}
+    case Done{e}:
+      rest(e)
 
 # Tx
 # --
@@ -740,11 +927,17 @@ def Tx.apply.end(
   from: hash.Hash,
   user: state.Entry,
   room: Nat,
-  r: Result<&2, &2, String, Exec>
-) -> Land:
+  r: Result<&2, &2, Stop, Exec>
+) -> Result<&2, &2, Stop, Land>:
   match r:
-    case Fail{why}:
-      Tx.apply.fail(book, root, from, user, why)
+    case Fail{Why{why}}:
+      Done{Tx.apply.fail(book, root, from, user, why)}
+    case Fail{Hold{at, w, turns}}:
+      Fail{Wants{at, Rest{book, root, from, user, room, w, turns}}}
+    case Fail{Wants{at, k}}:
+      Fail{Wants{at, k}}
+    case Fail{_}:
+      Done{Tx.apply.fail(book, root, from, user, "a read met the file outside a step")}
     case Done{Exec{
       +next,
       +tree,
@@ -758,14 +951,42 @@ def Tx.apply.end(
     }}:
       g = state.Tree.kept(tree, vm.Vm.fill(next))
       work = nanobend.Heat.left(heat)
-      Tx.apply.sized(book, root, from, user, next, room, code, work, g)
+      Done{Tx.apply.sized(book, root, from, user, next, room, code, work, g)}
+
+# The run of a Tx that waited, the cell read: the step again from its start,
+# with the map's cell loaded (Tree.load) or the io's value (Val.load); or the
+# engine's run, from where it stopped (Fun.resume), and the rest of its step.
+def Tx.resume.run(w: Pause, read: Read, +turns: Nat) -> Result<&2, &2, Stop, Exec>:
+  match w read:
+    case PMap{+key, +e} ReadMap{node}:
+      Exec.loop(turns, Exec.root(e, state.Tree.load(Exec.tree(e), key, node)))
+    case PVal{+at, t, +e} ReadVal{v}:
+      Exec.loop(turns, Exec.give(e, Val.load(Exec.gave(e), at, v)))
+    case PRun{t, ran, e, ThenFirst{}} ReadVal{v}:
+      rest = {x => Exec.loop(turns, x) : Exec -> Result<&2, &2, Stop, Exec>}
+      r = Exec.finish(Exec.run.go(e, nanobend.Fun.resume(ran, v), ThenFirst{}), ThenFirst{})
+      Exec.first(r, rest, turns)
+    case PRun{t, ran, e, +then} ReadVal{v}:
+      rest = {x => Exec.loop(turns, x) : Exec -> Result<&2, &2, Stop, Exec>}
+      Exec.loop.next(Exec.finish(Exec.run.go(e, nanobend.Fun.resume(ran, v), then), then), rest, turns)
+    case _ _:
+      Fail{Why{"the cell read is not of the kind the Tx waits for"}}
+
+# The state the Tx started from, with the map's cell loaded if it waited for
+# one, so that what it gives is what it gives from its start on that state.
+def Tx.resume.root(w: Pause, read: Read, root: state.Tree) -> state.Tree:
+  match w read:
+    case PMap{key, e} ReadMap{node}:
+      state.Tree.load(root, key, node)
+    case _ _:
+      root
 
 # The fee's put pays its walks, then the body's main is called.
-def Tx.apply.run(+e: Exec, owed: Nat, turns: Nat) -> Result<&2, &2, String, Exec>:
-  do Result<&2, &2, String, Exec>:
+def Tx.apply.run(+e: Exec, owed: Nat, +turns: Nat) -> Result<&2, &2, Stop, Exec>:
+  rest = {x => Exec.loop(turns, x) : Exec -> Result<&2, &2, Stop, Exec>}
+  do Result<&2, &2, Stop, Exec>:
     e : Exec <- Exec.pay(e, owed)
-    e : Exec <- Exec.call(e)
-    Exec.loop(turns, e)
+    Exec.first(Exec.call(e, ThenFirst{}), rest, turns)
 
 # What the Tx left to do after its fee: `paid` is the state after its fee
 # (the account `user` at `from`), whose walk owes `owed` and whose hand bore
@@ -789,10 +1010,10 @@ def Tx.apply.reached(
   +work: Nat,
   +room: Nat,
   body: nanobend.Body
-) -> Land:
+) -> Result<&2, &2, Stop, Land>:
   match p body:
     case Paid{root, from, user, _, _, _, _} nanobend.Body{b, None{}}:
-      Tx.apply.fail(book, root, from, user, "body: its last definition is not a main")
+      Done{Tx.apply.fail(book, root, from, user, "body: its last definition is not a main")}
     case Paid{+root, +from, +user, paid, owed, born, seen}
       nanobend.Body{+b, Some{+last}}:
       next = vm.Vm.body(book, b)
@@ -807,10 +1028,10 @@ def Tx.apply.reached(
       heat = nanobend.Heat.hand(nanobend.Heat.new(left, seen), born)
       e = {Exec{next, paid, high, heat, 0n, wait, fun, none, zero} : Exec}
       word.Bool.if(
-        Land,
+        Result<&2, &2, Stop, Land>,
         main,
         u => Tx.apply.end(book, root, from, user, room, Tx.apply.run(e, owed, turns)),
-        u => Tx.apply.fail(book, root, from, user, "body: its last definition is not a main")
+        u => Done{Tx.apply.fail(book, root, from, user, "body: its last definition is not a main")}
       )
 
 # The body's load costs no work.
@@ -821,10 +1042,10 @@ def Tx.apply.body(
   +work: Nat,
   room: Nat,
   body: Result<&2, &2, String, nanobend.Body>
-) -> Land:
+) -> Result<&2, &2, Stop, Land>:
   match p body:
     case Paid{root, from, user, _, _, _, _} Fail{why}:
-      Tx.apply.fail(book, root, from, user, "body: " ++ why)
+      Done{Tx.apply.fail(book, root, from, user, "body: " ++ why)}
     case p Done{nanobend.Body{+b, +last}}:
       body = {nanobend.Body{b, last} : nanobend.Body}
       Tx.apply.reached(book, p, high, work, room, body)
@@ -854,7 +1075,7 @@ def Tx.apply.paid(
   +work: Nat,
   +room: Nat,
   seen: nanobend.Seen
-) -> Land:
+) -> Result<&2, &2, Stop, Land>:
   match t:
     case tx.Tx{+from, next, fees, _, size, salt, body, sign, name}:
       +user = {state.User{next, word.U64.sub(coin, fees)} : state.Entry}
@@ -881,7 +1102,7 @@ def Tx.apply.go(
   from: Maybe<&2, state.Entry>,
   nodes: Nat,
   toll: nanobend.Toll
-) -> Result<&2, &2, String, Land>:
+) -> Result<&2, &2, Stop, Land>:
   match t from toll:
     case tx.Tx{_, _, +fees, +work, +size, _, _, _, _}
       Some{state.User{key, +coin}}
@@ -894,26 +1115,48 @@ def Tx.apply.go(
       +unpaid = Nat.is_lt(work, owed)
       left = Nat.sub(work, owed)
       word.Bool.if(
-        Result<&2, &2, String, Land>,
+        Result<&2, &2, Stop, Land>,
         unpaid || word.U64.is_lt(coin, fees),
-        u => Fail{
+        u => Fail{Why{
           Bool.pick(String, unpaid, "the work does not pay its account's walk",
             "the account cannot pay the fee")
-        },
+        }},
         u => word.Bool.if(
-          Result<&2, &2, String, Land>,
+          Result<&2, &2, Stop, Land>,
           least,
-          u => Fail{"the work or the size is under a Tx's least"},
+          u => Fail{Why{"the work or the size is under a Tx's least"}},
           u => word.Bool.if(
-            Result<&2, &2, String, Land>,
+            Result<&2, &2, Stop, Land>,
             tx.Tx.signed(net, t, key),
-            u => Done{Tx.apply.paid(book, root, t, high, coin, left, room, seen)},
-            u => Fail{"the signature is not of the account's key"}
+            u => Tx.apply.paid(book, root, t, high, coin, left, room, seen),
+            u => Fail{Why{"the signature is not of the account's key"}}
           )
         )
       )
     case _ _ _:
-      Fail{"the account cannot pay the fee"}
+      Fail{Why{"the account cannot pay the fee"}}
+
+# If the walk of its account meets a part of the map that is not in memory, the
+# Tx waits for it before it does anything (Anew: applied again, the cell read).
+def Tx.apply.at(
+  net: tx.Net,
+  book: vm.Vm,
+  +root: state.Tree,
+  +t: tx.Tx,
+  high: word.U64,
+  +from: hash.Hash,
+  key: hash.Hash,
+  far: Maybe<&2, Nat>
+) -> Result<&2, &2, Stop, Land>:
+  match far:
+    case Some{at}:
+      Fail{Wants{at, Anew{net, book, root, t, high, key}}}
+    case None{}:
+      nodes = state.State.get.met(root, from)
+      reads = state.State.get.reads(root, from)
+      toll = nanobend.Seen.reads(reads, nanobend.Seen.none(), 0n)
+      entry = state.State.get(root, from)
+      Tx.apply.go(net, book, root, t, high, entry, nodes, toll)
 
 # Fail if t is not valid there (its account cannot pay the fee, its work or
 # its room is under a Tx's least, or its signature is not of the account's
@@ -929,11 +1172,76 @@ def Tx.apply(
   +root: state.Tree,
   +t: tx.Tx,
   high: word.U64
-) -> Result<&2, &2, String, Land>:
+) -> Result<&2, &2, Stop, Land>:
   match t:
     case tx.Tx{+from, next, fees, work, size, salt, body, sign, name}:
-      nodes = state.State.get.met(root, from)
-      reads = state.State.get.reads(root, from)
-      toll = nanobend.Seen.reads(reads, nanobend.Seen.none(), 0n)
-      entry = state.State.get(root, from)
-      Tx.apply.go(net, book, root, t, high, entry, nodes, toll)
+      +key = state.Hash.key(from)
+      Tx.apply.at(net, book, root, t, high, from, key, state.Tree.wants(root, key))
+
+# The Tx that waited for the cell `at` goes on with it read: the one form a
+# driver needs (while Fail{Wants{at, k}}: read the cell at, Tx.resume(k, it)).
+def Tx.resume(k: Rest, +read: Read) -> Result<&2, &2, Stop, Land>:
+  match k read:
+    case Anew{net, book, root, t, high, +key} ReadMap{node}:
+      Tx.apply(net, book, state.Tree.load(root, key, node), t, high)
+    case Anew{net, book, root, t, high, key} ReadVal{v}:
+      Fail{Why{"the cell read is not of the kind the Tx waits for"}}
+    case Rest{+book, root, from, user, room, +w, turns} read:
+      root = Tx.resume.root(w, read, root)
+      Tx.apply.end(book, root, from, user, room, Tx.resume.run(w, read, turns))
+
+# The cells read: the state file's cells that a step waited for, by number
+# (each a map's or a value's, as Tx.resume's Rest says it is).
+def Cells() -> Data:
+  word.Tab<Read>
+
+def Val.fill.read(r: Maybe<&2, Read>, +at: Nat, +t: U32, go: nanobend.Val -> nanobend.Val) -> nanobend.Val:
+  match r:
+    case Some{ReadVal{v}}:
+      go(v)
+    case _:
+      nanobend.VFar{at, t}
+
+# v with each far part whose cell was read in its place, and so on in what was
+# read, `depth` reads deep at most.
+def Val.fill(depth: Nat, v: nanobend.Val, +cells: word.Tab<Read>) -> nanobend.Val:
+  match depth v:
+    case 1n+(+d) nanobend.VFar{+at, +t}:
+      Val.fill.read(word.Tab.find(Read, cells, U32.from_nat(at)), at, t, x => Val.fill(d, x, cells))
+    case +depth nanobend.VTup{c, a, b}:
+      nanobend.VTup{c, Val.fill(depth, a, cells), Val.fill(depth, b, cells)}
+    case depth nanobend.VInj{c, x, a}:
+      nanobend.VInj{c, x, Val.fill(depth, a, cells)}
+    case depth nanobend.VRow{n, bits, a}:
+      nanobend.VRow{n, bits, Val.fill(depth, a, cells)}
+    case depth v:
+      v
+
+def Entry.fill(+depth: Nat, e: state.Entry, +cells: word.Tab<Read>) -> state.Entry:
+  match e:
+    case state.Cont{coin, main, stat}:
+      state.Cont{coin, main, Val.fill(depth, stat, cells)}
+    case e:
+      e
+
+def Tree.fill.read(r: Maybe<&2, Read>, +at: Nat, go: state.Tree -> state.Tree) -> state.Tree:
+  match r:
+    case Some{ReadMap{node}}:
+      go(node)
+    case _:
+      state.Far{at}
+
+# The state with each part on disk whose cell was read in its place, its own
+# far parts so too, and each contract's state likewise, `depth` reads deep at
+# most: what a driver hands the chain's step once it has read the cells that
+# the step waited for.
+def Tree.fill(depth: Nat, tree: state.Tree, +cells: word.Tab<Read>) -> state.Tree:
+  match depth tree:
+    case 1n+(+d) state.Far{+at}:
+      Tree.fill.read(word.Tab.find(Read, cells, U32.from_nat(at)), at, x => Tree.fill(d, x, cells))
+    case +depth state.Node{age, bit, zero, one}:
+      state.Node{age, bit, Tree.fill(depth, zero, cells), Tree.fill(depth, one, cells)}
+    case +depth state.Leaf{age, addr, body}:
+      state.Leaf{age, addr, Entry.fill(depth, body, cells)}
+    case depth tree:
+      tree
