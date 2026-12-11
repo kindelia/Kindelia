@@ -1,9 +1,8 @@
 # Net
 # ===
 #
-# How nodes talk: messages over UDP, cut in packets of 1,024 bytes at
-# most, to a few peers. None of this is the chain's rule: a node may talk
-# any way it likes.
+# How nodes talk: messages over TCP, one stream a peer, each `kind 1 |
+# size 4 | bytes` (SPEC 10). None of this is the chain's rule.
 #
 #   packet = kind 1 | name 4 | index 1 | count 1 | up to 1,017 bytes
 #
@@ -69,16 +68,6 @@ import ./hash.bend as hash
 type Addr is Data:
   Addr{host: U32, port: U32}
 
-type Part is Data:
-  Part{
-    name: U32,
-    count: U32,
-    have: U32,
-    last: Nat,
-    seen: word.U64,
-    data: bytes.Bytes
-  }
-
 # A peer given by hand is never forgotten. Of its parts, the least lately seen
 # goes for one more: no peer's packets put out another's. Its walk (Node): the
 # heads it showed after the block of the tree at `base`, how many of them the
@@ -92,11 +81,11 @@ type Peer is Data:
     seen: word.U64,
     fixed: Bool,
     known: Bool,
-    token: word.U64,
+    name: word.U64,
     sought: Bool,
     waits: bytes.Bytes,
     asked: word.U64,
-    parts: List<&2, Part>,
+    came: bytes.Bytes,
     line: word.Tab<hash.Hash>,
     size: U32,
     took: U32,
@@ -111,9 +100,6 @@ type Peer is Data:
     goal: word.U128
   }
 
-type Sent is Data:
-  Sent{addr: Addr, data: bytes.Bytes}
-
 # `seen` counts the packets put in parts. `owed`: the bytes of blocks that a
 # place, or one share of the IPs past the places, may still be sent, as of
 # `paid` (ms): a table of 128 counts, a place's by its number, a share's by 64
@@ -121,7 +107,7 @@ type Sent is Data:
 type Net is Data:
   Net{
     sent: List<&2, Sent>,
-    name: U32,
+    port: U32,
     secret: hash.Hash,
     peers: List<&2, Peer>,
     seen: word.U64,
@@ -129,14 +115,28 @@ type Net is Data:
     paid: word.Tab<word.U64>
   }
 
+# What a node leaves its loop to do on the wire: a message's bytes to send to
+# addr's stream, or that stream to close.
+type Sent is Data:
+  Sent{addr: Addr, data: bytes.Bytes}
+  Shut{addr: Addr}
+
+# A peer's stream: the address that names it (one taken: 0 and the wire's
+# count of streams taken, until its hello names its port), and its socket,
+# with what waits to go to it.
+type Stream is Type:
+  Stream{addr: Addr, sock: Socket, out: List<&2, U32>}
+
+# The door that takes streams, the open streams, and the count of those taken.
+type Wire is Type:
+  Wire{door: Listener, open: List<&1, Stream>, taken: U32}
+
+# A message that came: its kind and bytes.
+type Came is Data:
+  Came{kind: Char, data: bytes.Bytes}
+
 # Constants
 # ---------
-
-def PACKET() -> Nat:
-  1024n
-
-def CHUNK() -> Nat:
-  1017n
 
 # A peer that said nothing for this long (ms) is not spoken to.
 def QUIET() -> word.U64:
@@ -144,6 +144,60 @@ def QUIET() -> word.U64:
 
 # Net
 # ---
+
+# The most bytes of a message: a bigger one ends its stream (SPEC 10).
+def MESSAGE_MOST() -> Nat:
+  1048576n
+
+# A message to addr's stream: its kind 1, its size 4 (the low byte first),
+# its bytes.
+def Net.send(net: Net, addr: Addr, kind: Char, +data: bytes.Bytes) -> Net:
+  match net:
+    case Net{sent, name, secret, peers, seen, owed, paid}:
+      size = U32.from_nat(bytes.Bytes.size(data))
+      head = bytes.Bytes.from_vec(4n, word.U32.bytes(size))
+      k = word.Byte.from_u32(Char.to_u32(kind))
+      frame = {bytes.BCon{k, bytes.Bytes.push(head, data)} : bytes.Bytes}
+      Net{Sent{addr, frame} <> sent, name, secret, peers, seen, owed, paid}
+
+# addr's stream is closed.
+def Net.shut(net: Net, addr: Addr) -> Net:
+  match net:
+    case Net{sent, name, secret, peers, seen, owed, paid}:
+      Net{Shut{addr} <> sent, name, secret, peers, seen, owed, paid}
+
+def Frames.size(b: bytes.Bytes) -> Nat:
+  U32.to_nat(word.U32.from_bytes(bytes.Bytes.vec(4n, bytes.Bytes.drop(1n, b))))
+
+def Frames.kind(b: bytes.Bytes) -> Char:
+  match b:
+    case bytes.BCon{h, t}:
+      Chr{word.Byte.to_u32(h)}
+    case bytes.BNil{}:
+      Chr{0}
+
+# The whole messages at the front of `came`, the first first, and the bytes
+# after them; `bad` if one is too big (its stream ends).
+def Frames.cut(gas: Nat, +came: bytes.Bytes, +got: List<&2, Came>) ->
+  (bytes.Bytes & List<&2, Came>) & Bool:
+  match gas:
+    case 0n:
+      ((came, List.reverse(&2, Came, got)), False{})
+    case 1n+g:
+      +head = bytes.Bytes.has(5n, came)
+      +size = Bool.pick(Nat, head, Frames.size(came), 0n)
+      +big = Nat.is_ge(size, MESSAGE_MOST())
+      +whole = head && Bool.not(big) && bytes.Bytes.has(Nat.add(5n, size), came)
+      word.Bool.if(
+        (bytes.Bytes & List<&2, Came>) & Bool,
+        whole,
+        u => Frames.cut(
+          g,
+          bytes.Bytes.drop(Nat.add(5n, size), came),
+          Came{Frames.kind(came), bytes.Bytes.take(size, bytes.Bytes.drop(5n, came))} <> got
+        ),
+        u => ((came, List.reverse(&2, Came, got)), big)
+      )
 
 def Addr.same(x: Addr, y: Addr) -> Bool:
   match x y:
@@ -225,22 +279,25 @@ def Addr.host(addr: Addr) -> String:
       d = U32.show((host >> 24n : U32))
       String.join([a, b, c, d], ".")
 
-def Part.zero() -> Part:
-  Part{0, 0, 0, 0n, word.U64.zero(), bytes.BNil{}}
+def Net.init(secret: hash.Hash, port: U32) -> Net:
+  Net{Nil{}, port, secret, Nil{}, word.U64.zero(), word.Tip{}, word.Tip{}}
 
-def Net.init(secret: hash.Hash) -> Net:
-  Net{Nil{}, 0, secret, Nil{}, word.U64.zero(), word.Tip{}, word.Tip{}}
+# This node's name, drawn at its start (its secret's first number), and the
+# port that it takes streams on.
+def Net.me(net: Net) -> word.U64:
+  match net:
+    case Net{sent, port, secret, peers, seen, owed, paid}:
+      hash.Hash.numb(secret, 0n)
 
-def Net.token(net: Net, addr: Addr) -> word.U64:
-  match net addr:
-    case Net{sent, name, secret, peers, seen, owed, paid} Addr{host, +port}:
-      host = bytes.Bytes.from_vec(4n, word.U32.bytes(host))
-      high = word.Byte.from_u32((port >> 8n : U32))
-      low = word.Byte.from_u32(port)
-      port = {bytes.BCon{high, bytes.BCon{low, bytes.BNil{}}} : bytes.Bytes}
-      seed = hash.Bytes.push_hash(bytes.BNil{}, secret)
-      seed = bytes.Bytes.push(seed, bytes.Bytes.push(host, port))
-      hash.Hash.numb(hash.Hash.of(seed), 0n)
+def Net.port(net: Net) -> U32:
+  match net:
+    case Net{sent, port, secret, peers, seen, owed, paid}:
+      port
+
+def Peer.name(p: Peer) -> word.U64:
+  match p:
+    case Peer{_, _, _, _, name, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
+      name
 
 def Peer.addr(p: Peer) -> Addr:
   match p:
@@ -326,7 +383,7 @@ def Peer.new(addr: Addr, now: word.U64, fixed: Bool) -> Peer:
     False{},
     bytes.BNil{},
     word.U64.zero(),
-    List.replicate(Part, 8n, Part.zero()),
+    bytes.BNil{},
     word.Tip{},
     0,
     0,
@@ -412,45 +469,6 @@ def Net.peer(+net: Net, now: word.U64, +addr: Addr, fixed: Bool) ->
   Net & Maybe<&2, Peer>:
   Net.peer.go(net, now, addr, fixed, Net.find(net, addr))
 
-def Sent.make(
-  addr: Addr, kind: Char, name: U32, i: U32, count: U32, part: bytes.Bytes
-) -> Sent:
-  kind = word.Byte.from_u32(Char.to_u32(kind))
-  i = word.Byte.from_u32(i)
-  count = word.Byte.from_u32(count)
-  part = {bytes.BCon{i, bytes.BCon{count, part}} : bytes.Bytes}
-  name = bytes.Bytes.from_vec(4n, word.U32.bytes(name))
-  Sent{addr, bytes.BCon{kind, bytes.Bytes.push(name, part)}}
-
-def Net.send.go(
-  left: Nat,
-  +addr: Addr,
-  +kind: Char,
-  +name: U32,
-  +i: U32,
-  +count: U32,
-  +data: bytes.Bytes,
-  sent: List<&2, Sent>
-) -> List<&2, Sent>:
-  match left:
-    case 0n:
-      sent
-    case 1n+left:
-      part = bytes.Bytes.take(CHUNK(), data)
-      rest = bytes.Bytes.drop(CHUNK(), data)
-      packet = Sent.make(addr, kind, name, i, count, part)
-      next = (i + 1 : U32)
-      Net.send.go(left, addr, kind, name, next, count, rest, packet <> sent)
-
-def Net.send(net: Net, addr: Addr, kind: Char, +data: bytes.Bytes) -> Net:
-  match net:
-    case Net{sent, +name, secret, peers, seen, owed, paid}:
-      size = Nat.add(bytes.Bytes.size(data), Nat.sub(CHUNK(), 1n))
-      +count = Nat.max(Nat.div(size, CHUNK()), 1n)
-      many = U32.from_nat(count)
-      sent = Net.send.go(count, addr, kind, name, 0, many, data, sent)
-      Net{sent, (name + 1 : U32), secret, peers, seen, owed, paid}
-
 # Whether a peer is spoken to: it proved its address, and spoke of late.
 def Peer.live(p: Peer, now: word.U64) -> Bool:
   match p:
@@ -470,25 +488,6 @@ def Peer.calls(p: Peer, now: word.U64) -> Bool:
       third = word.U64.div(QUIET(), word.U64{3, 0})
       late = word.U64.is_lt(third, word.U64.sub(now, s))
       f && (Bool.not(k) || late)
-
-def Peer.parts(p: Peer) -> List<&2, Part>:
-  match p:
-    case Peer{
-      _, _, _, _, _, _, _, _, parts, _, _, _, _, _, _, _, _, _, _, _, _
-    }:
-      parts
-
-def Peer.hold(p: Peer, at: Nat, part: Part) -> Peer:
-  match p:
-    case Peer{
-      addr, seen, fixed, known, token, sought, waits, asked, parts, line, size,
-      took, base, high, time, work, open, marks, full, mark, goal
-    }:
-      parts = List.set(&2, Part, parts, at, part)
-      Peer{
-        addr, seen, fixed, known, token, sought, waits, asked, parts, line,
-        size, took, base, high, time, work, open, marks, full, mark, goal
-      }
 
 def Peer.proved(p: Peer) -> Peer:
   match p:
@@ -558,281 +557,62 @@ def Net.tell(
     case Net{sent, name, secret, peers, seen, owed, paid}:
       Net.tell.go(peers, net, now, not, kind, data)
 
-def Bytes.at(b: bytes.Bytes, i: Nat) -> U32:
-  match b i:
-    case bytes.BNil{} _:
-      0
-    case bytes.BCon{h, t} 0n:
-      word.Byte.to_u32(h)
-    case bytes.BCon{h, t} 1n+i:
-      Bytes.at(t, i)
-
-def Bytes.fill(n: Nat, b: bytes.Bytes) -> bytes.Bytes:
-  match n b:
-    case 0n _:
-      bytes.BNil{}
-    case 1n+n bytes.BNil{}:
-      bytes.BCon{word.Byte.zero(), Bytes.fill(n, bytes.BNil{})}
-    case 1n+n bytes.BCon{h, t}:
-      bytes.BCon{h, Bytes.fill(n, t)}
-
-def Bytes.copy(at: Nat, b: bytes.Bytes, +data: bytes.Bytes) -> bytes.Bytes:
-  match at b:
-    case 0n b:
-      rest = bytes.Bytes.drop(bytes.Bytes.size(data), b)
-      bytes.Bytes.push(data, rest)
-    case 1n+at bytes.BNil{}:
-      bytes.BCon{word.Byte.zero(), Bytes.copy(at, bytes.BNil{}, data)}
-    case 1n+at bytes.BCon{h, t}:
-      bytes.BCon{h, Bytes.copy(at, t, data)}
-
-def Part.same(p: Part, name: U32) -> Bool:
-  match p:
-    case Part{n, count, have, last, seen, data}:
-      U32.is_ne(count, 0) && U32.is_eq(n, name)
-
-def Part.find.go(parts: List<&2, Part>, +name: U32, +i: Nat) -> Maybe<&2, Nat>:
-  match parts:
-    case Nil{}:
-      None{}
-    case p <> parts:
-      word.Bool.if(
-        Maybe<&2, Nat>,
-        Part.same(p, name),
-        u => Some{i},
-        u => Part.find.go(parts, name, 1n+i)
-      )
-
-def Part.seen(p: Part) -> word.U64:
-  match p:
-    case Part{name, count, have, last, seen, data}:
-      seen
-
-def Part.old(parts: List<&2, Part>, +i: Nat, at: Nat, +least: word.U64) -> Nat:
-  match parts:
-    case Nil{}:
-      at
-    case p <> parts:
-      +seen = Part.seen(p)
-      +less = word.U64.is_lt(seen, least)
-      at = Bool.pick(Nat, less, i, at)
-      least = Bool.pick(word.U64, less, seen, least)
-      Part.old(parts, 1n+i, at, least)
-
-def Part.find.end(+parts: List<&2, Part>, found: Maybe<&2, Nat>) -> Nat:
-  match found:
-    case Some{at}:
-      at
-    case None{}:
-      most = {word.U64{4294967295, 4294967295} : word.U64}
-      Part.old(parts, 0n, 0n, most)
-
-def Part.find(+parts: List<&2, Part>, name: U32) -> Nat:
-  Part.find.end(parts, Part.find.go(parts, name, 0n))
-
-def Part.take.end(p: Part, count: U32, whole: Bool) ->
-  Part & Maybe<&1, bytes.Bytes>:
-  match p whole:
-    case p False{}:
-      (p, None{})
-    case Part{name, _, have, +last, _, +data} True{}:
-      size = Nat.mul(Nat.sub(U32.to_nat(count), 1n), CHUNK())
-      whole = Bytes.fill(Nat.add(size, last), data)
-      (Part{name, 0, have, last, word.U64.zero(), data}, Some{whole})
-
-def Part.take.go(
-  p: Part, seen: word.U64, +index: U32, +count: U32, +body: bytes.Bytes
-) -> Part & Maybe<&1, bytes.Bytes>:
-  match p:
-    case Part{name, +c, have, last, _, data}:
-      +have = (have .|. (1 << U32.to_nat(index) : U32) : U32)
-      data = Bytes.copy(Nat.mul(U32.to_nat(index), CHUNK()), data, body)
-      ends = U32.is_eq(index, (count - 1 : U32))
-      last = Bool.pick(Nat, ends, bytes.Bytes.size(body), last)
-      full = ((1 << U32.to_nat(count) : U32) - 1 : U32)
-      whole = U32.is_eq(c, count) && U32.is_eq(have, full)
-      p = {Part{name, c, have, last, seen, data} : Part}
-      Part.take.end(p, count, whole)
-
-# A part that is not of the packet's message becomes its.
-def Part.take(
-  p: Part,
-  seen: word.U64,
-  name: U32,
-  index: U32,
-  +count: U32,
-  body: bytes.Bytes,
-  same: Bool
-) -> Part & Maybe<&1, bytes.Bytes>:
-  match p same:
-    case p True{}:
-      Part.take.go(p, seen, index, count, body)
-    case Part{_, _, _, last, was, data} False{}:
-      p = {Part{name, count, 0, last, was, data} : Part}
-      Part.take.go(p, seen, index, count, body)
-
-def Net.recv.end(
-  net: Net, p: Peer, at: Nat, kind: Char, took: Part & Maybe<&1, bytes.Bytes>
-) -> Net & Maybe<&1, Char & bytes.Bytes>:
-  match took:
-    case (part, None{}):
-      (Net.put(net, Peer.hold(p, at, part)), None{})
-    case (part, Some{data}):
-      (Net.put(net, Peer.hold(p, at, part)), Some{(kind, data)})
-
-# A packet of a message of several goes to the peer's part of that message, or
-# else to its part least lately seen.
-def Net.recv.part(
-  net: Net,
-  +name: U32,
-  index: U32,
-  count: U32,
-  kind: Char,
-  body: bytes.Bytes,
-  +p: Peer
-) -> Net & Maybe<&1, Char & bytes.Bytes>:
-  match net:
-    case Net{sent, n, secret, peers, seen, owed, paid}:
-      +parts = Peer.parts(p)
-      +at = Part.find(parts, name)
-      part = List.get(&2, Part, parts, at)
-      +part = Maybe.default(&2, Part, part, Part.zero())
-      same = Part.same(part, name)
-      +seen = word.U64.add(seen, word.U64{1, 0})
-      took = Part.take(part, seen, name, index, count, body, same)
-      net = {Net{sent, n, secret, peers, seen, owed, paid} : Net}
-      Net.recv.end(net, p, at, kind, took)
-
-# A packet that is a message alone takes no part; one of several is taken only
-# from a peer that proved its address.
-def Net.recv.one(
-  +net: Net,
-  name: U32,
-  index: U32,
-  count: U32,
-  +kind: U32,
-  body: bytes.Bytes,
-  one: Bool,
-  peer: Maybe<&2, Peer>
-) -> Net & Maybe<&1, Char & bytes.Bytes>:
-  match one peer:
-    case True{} _:
-      (net, Some{(Chr{kind}, body)})
-    case False{} None{}:
-      (net, None{})
-    case False{} Some{+p}:
-      word.Bool.if(
-        Net & Maybe<&1, Char & bytes.Bytes>,
-        Peer.known(p),
-        u => Net.recv.part(net, name, index, count, Chr{kind}, body, p),
-        u => (net, None{})
-      )
-
-def Net.recv.go(
-  +net: Net,
-  from: Addr,
-  +packet: bytes.Bytes,
-  name: U32,
-  index: U32,
-  +count: U32,
-  ok: Bool
-) -> Net & Maybe<&1, Char & bytes.Bytes>:
-  match ok:
-    case False{}:
-      (net, None{})
-    case True{}:
-      Net.recv.one(
-        net,
-        name,
-        index,
-        count,
-        Bytes.at(packet, 0n),
-        bytes.Bytes.drop(7n, packet),
-        U32.is_eq(count, 1),
-        Net.find(net, from)
-      )
-
-def Net.recv(net: Net, from: Addr, packet: bytes.Bytes) ->
-  Net & Maybe<&1, Char & bytes.Bytes>:
-  +packet = bytes.Bytes.take(PACKET(), packet)
-  name = bytes.Bytes.vec(4n, bytes.Bytes.drop(1n, packet))
-  +index = Bytes.at(packet, 5n)
-  +count = Bytes.at(packet, 6n)
-  whole = bytes.Bytes.has(7n, packet)
-  some = U32.is_ne(count, 0) && U32.is_le(count, 32)
-  last = U32.is_ge((index + 1 : U32), count)
-  full = last || bytes.Bytes.has(PACKET(), packet)
-  ok = whole && some && U32.is_lt(index, count) && full
-  name = word.U32.from_bytes(name)
-  Net.recv.go(net, from, packet, name, index, count, ok)
-
 # The socket
 # ----------
 
-def Net.open.bind(
-  port: U32, secret: hash.Hash, sock: Result<&1, &1, U32 & String, Socket>
-) -> IO(Socket & Net):
-  match sock:
-    case Fail{why}:
-      why = String.append("cannot listen on UDP port ", U32.show(port))
-      bytes.die(Socket & Net, why)
-    case Done{sock}:
-      IO.pure(Socket & Net, (sock, Net.init(secret)))
+def Peer.came(p: Peer) -> bytes.Bytes:
+  match p:
+    case Peer{_, _, _, _, _, _, _, _, came, _, _, _, _, _, _, _, _, _, _, _, _}:
+      came
 
-def Net.open.go(+port: U32, drawn: Maybe<&2, bytes.Bytes>) -> IO(Socket & Net):
-  match drawn:
+def Peer.came.set(p: Peer, came: bytes.Bytes) -> Peer:
+  match p:
+    case Peer{
+      addr, seen, fixed, known, name, sought, waits, asked, _, line, size,
+      took, base, high, time, work, open, marks, full, mark, goal
+    }:
+      Peer{
+        addr, seen, fixed, known, name, sought, waits, asked, came, line,
+        size, took, base, high, time, work, open, marks, full, mark, goal
+      }
+
+def Net.came.end(
+  +net: Net, p: Peer, r: (bytes.Bytes & List<&2, Came>) & Bool
+) -> (Net & List<&2, Came>) & Bool:
+  match r:
+    case ((rest, got), bad):
+      ((Net.put(net, Peer.came.set(p, rest)), got), bad)
+
+def Net.came.go(+net: Net, +data: bytes.Bytes, p: Maybe<&2, Peer>) ->
+  (Net & List<&2, Came>) & Bool:
+  match p:
     case None{}:
-      bytes.die(Socket & Net, "cannot read /dev/urandom")
-    case Some{drawn}:
-      secret = hash.Reader.hash()(bytes.Left{drawn})
-      secret = Pair.fst(hash.Hash, bytes.Reader, secret)
-      do IO<Socket & Net>:
-        sock : Result<&1, &1, U32 & String, Socket> <- UDP.bind("0.0.0.0", port)
-        Net.open.bind(port, secret, sock)
+      ((net, Nil{}), False{})
+    case Some{+p}:
+      +came = bytes.Bytes.push(Peer.came(p), data)
+      Net.came.end(net, p, Frames.cut(1n+bytes.Bytes.size(came), came, Nil{}))
 
-def Net.open(port: U32) -> IO(Socket & Net):
-  do IO<Socket & Net>:
-    drawn : Maybe<&2, bytes.Bytes> <- bytes.Bytes.random(32)
-    Net.open.go(port, drawn)
+# Bytes that came on addr's stream: the messages that they make whole, and
+# `bad` if one is too big.
+def Net.came(+net: Net, +addr: Addr, +data: bytes.Bytes) ->
+  (Net & List<&2, Came>) & Bool:
+  Net.came.go(net, data, Net.find(net, addr))
 
-def Net.post.end(
-  sent: Socket & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>
-) -> Socket:
-  match sent:
-    case (sock, r):
-      sock
+def Addr.port(a: Addr) -> U32:
+  match a:
+    case Addr{host, port}:
+      port
 
-# A packet that the socket does not take is lost, as any packet may be.
-def Net.post(sent: List<&2, Sent>, sock: Socket) -> IO(Socket):
-  match sent:
+def Net.drop.go(peers: List<&2, Peer>, +addr: Addr) -> List<&2, Peer>:
+  match peers:
     case Nil{}:
-      IO.pure(Socket, sock)
-    case Sent{Addr{host, port}, data} <> sent:
-      host = Addr.host(Addr{host, 0})
-      do IO<Socket>:
-        r : Socket & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit> <-
-          UDP.send_bytes_to(sock, host, port, bytes.Bytes.list(data))
-        Net.post(sent, Net.post.end(r))
+      Nil{}
+    case +p <> peers:
+      +rest = Net.drop.go(peers, addr)
+      Bool.pick(List<&2, Peer>, Addr.same(Peer.addr(p), addr), rest, p <> rest)
 
-def Net.Came() -> Type:
-  Result<&1, &1, U32 & String, String & U32 & List<&2, U32>>
-
-def Net.Got() -> Type:
-  Socket & Poll<&1, &1, Net.Came(), Unit>
-
-def Net.take.end(got: Net.Got()) -> Socket & Maybe<&1, Addr & bytes.Bytes>:
-  match got:
-    case (sock, Ready{Done{(host, (port, data))}}):
-      host = Addr.read.host(String.split(host, '.'))
-      from = {Addr{Maybe.default(&2, U32, host, 0), port} : Addr}
-      (sock, Some{(from, bytes.Bytes.from_list(data))})
-    case (sock, Ready{Fail{why}}):
-      (sock, None{})
-    case (sock, Wait{rest}):
-      (sock, None{})
-
-def Net.take(sock: Socket, ms: U32) ->
-  IO(Socket & Maybe<&1, Addr & bytes.Bytes>):
-  do IO<Socket & Maybe<&1, Addr & bytes.Bytes>>:
-    got : Net.Got() <- UDP.try_recv_bytes_from(sock, 1024, ms)
-    return Net.take.end(got)
+# The net less the peer at addr: its stream is gone.
+def Net.drop(net: Net, +addr: Addr) -> Net:
+  match net:
+    case Net{sent, port, secret, peers, seen, owed, paid}:
+      Net{sent, port, secret, Net.drop.go(peers, addr), seen, owed, paid}

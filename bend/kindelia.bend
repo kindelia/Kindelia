@@ -715,83 +715,243 @@ def Node.run.mine(mine: Maybe<&2, String>) -> IO(Maybe<&2, hash.Hash>):
     case Some{mine}:
       Node.run.mine.of(hash.Hash.read(mine))
 
-def Node.run.peer.put(
-  n: node.Node,
-  text: String,
-  addr: net.Addr,
-  put: net.Net & Maybe<&2, net.Peer>
-) -> IO(node.Node):
-  match put:
-    case (nets, None{}):
-      bytes.die(node.Node, String.append("no place for the peer ", text))
-    case (nets, Some{p}):
-      n = node.Node.set.net(n, nets)
-      IO.pure(node.Node, node.Node.hello(n, addr, word.U64.zero(), True{}))
+# The wire (SPEC 10): the door that takes streams, and each open stream,
+# read and written without waiting on any one. A stream that ends, errs or
+# sends a message too big is closed, and its peer forgotten.
 
-def Node.run.peer(
-  +n: node.Node, text: String, addr: Result<&2, &2, String, Maybe<&2, net.Addr>>
-) -> IO(node.Node):
+# More than the streams that are ever open (16 dialed, 48 taken: SPEC 10).
+def STREAMS_MOST() -> Nat:
+  65536n
+
+def Wire.hears(msgs: List<&2, net.Came>, +n: node.Node, +from: net.Addr) -> node.Node:
+  match msgs:
+    case Nil{}:
+      n
+    case net.Came{kind, data} <> msgs:
+      Wire.hears(msgs, node.Node.hear(n, kind, from, data), from)
+
+def Wire.drop(+n: node.Node, addr: net.Addr) -> node.Node:
+  node.Node.set.net(n, net.Net.drop(node.Node.get.net(n), addr))
+
+# A stream that came: a peer of no place yet (its hello gives it one), said
+# hello.
+def Wire.met(+n: node.Node, +addr: net.Addr, fixed: Bool) -> node.Node:
+  r = net.Net.peer(node.Node.get.net(n), node.Node.get.now(n), addr, fixed)
+  node.Node.hello(node.Node.set.net(n, Pair.fst(net.Net, Maybe<&2, net.Peer>, r)), addr)
+
+def Wire.came(
+  +n: node.Node, +addr: net.Addr, r: (net.Net & List<&2, net.Came>) & Bool
+) -> node.Node & Bool:
+  match r:
+    case ((nets, msgs), bad):
+      (Wire.hears(msgs, node.Node.set.net(n, nets), addr), bad)
+
+# What a stream's read left: its stream kept (if it is) before `done`, and the
+# node that heard it.
+def Wire.Acc() -> Type:
+  List<&1, net.Stream> & node.Node
+
+def Wire.read.end(
+  done: List<&1, net.Stream>, +addr: net.Addr, sock: Socket, out: List<&2, U32>, heard: node.Node & Bool
+) -> IO(Wire.Acc()):
+  match heard:
+    case (n2, True{}):
+      do IO<Wire.Acc()>:
+        Socket.close(sock)
+        return (done, Wire.drop(n2, addr))
+    case (n2, False{}):
+      IO.pure(Wire.Acc(), (net.Stream{addr, sock, out} <> done, n2))
+
+def Wire.read(done: List<&1, net.Stream>, +n: node.Node, +addr: net.Addr, out: List<&2, U32>, got: http.Http.Read()) ->
+  IO(Wire.Acc()):
+  match got:
+    case (sock, Ready{Done{Some{data}}}):
+      r = net.Net.came(node.Node.get.net(n), addr, bytes.Bytes.from_list(data))
+      Wire.read.end(done, addr, sock, out, Wire.came(n, addr, r))
+    case (sock, Wait{u}):
+      IO.pure(Wire.Acc(), (net.Stream{addr, sock, out} <> done, n))
+    case (sock, _):
+      do IO<Wire.Acc()>:
+        Socket.close(sock)
+        return (done, Wire.drop(n, addr))
+
+def Wire.read.acc(acc: Wire.Acc(), +addr: net.Addr, out: List<&2, U32>, got: http.Http.Read()) -> IO(Wire.Acc()):
+  match acc:
+    case (done, n):
+      Wire.read(done, n, addr, out, got)
+
+def Wire.keep(r: Maybe<&1, net.Stream>, rest: List<&1, net.Stream>) -> List<&1, net.Stream>:
+  match r:
+    case None{}:
+      rest
+    case Some{s}:
+      s <> rest
+
+def Wire.done(door: Listener, +taken: U32, open: List<&1, net.Stream>, acc: Wire.Acc()) -> net.Wire & node.Node:
+  match acc:
+    case (done, n):
+      (net.Wire{door, List.append(&1, net.Stream, List.reverse(&1, net.Stream, done), open), taken}, n)
+
+def Wire.reads(gas: Nat, door: Listener, +taken: U32, open: List<&1, net.Stream>, acc: Wire.Acc()) ->
+  IO(net.Wire & node.Node):
+  match gas open:
+    case 1n+g net.Stream{+addr, sock, out} <> open:
+      do IO<net.Wire & node.Node>:
+        got : http.Http.Read() <- TCP.try_recv_bytes(sock, 65536, 0)
+        acc : Wire.Acc() <- Wire.read.acc(acc, addr, out, got)
+        Wire.reads(g, door, taken, open, acc)
+    case _ open:
+      IO.pure(net.Wire & node.Node, Wire.done(door, taken, open, acc))
+
+def Wire.took(
+  +n: node.Node, open: List<&1, net.Stream>, +taken: U32, took: http.Http.Took()
+) -> IO(net.Wire & node.Node):
+  match took:
+    case (door, Ready{Done{sock}}):
+      +addr = {net.Addr{0, (taken + 1 : U32)} : net.Addr}
+      +n = Wire.met(n, addr, False{})
+      open = List.append(&1, net.Stream, open, {[net.Stream{addr, sock, Nil{}}] : List<&1, net.Stream>})
+      Wire.reads(STREAMS_MOST(), door, (taken + 1 : U32), open, (Nil{}, n))
+    case (door, _):
+      Wire.reads(STREAMS_MOST(), door, taken, open, (Nil{}, n))
+
+# A turn of the wire: a stream taken, if one waits (up to ms), then what came
+# on each stream, heard.
+def Node.run.pump(w: net.Wire, +n: node.Node, ms: U32) -> IO(net.Wire & node.Node):
+  match w:
+    case net.Wire{door, open, taken}:
+      do IO<net.Wire & node.Node>:
+        took : http.Http.Took() <- TCP.try_accept(door, ms)
+        Wire.took(n, open, taken, took)
+
+def Wire.post.at(
+  same: Bool, +addr: net.Addr, sock: Socket, +out: List<&2, U32>, open: List<&1, net.Stream>, s: net.Sent,
+  rest: List<&1, net.Stream> -> net.Sent -> IO(List<&1, net.Stream>)
+) -> IO(List<&1, net.Stream>):
+  match same s:
+    case True{} net.Sent{to, data}:
+      out = List.append(&2, U32, out, bytes.Bytes.list(data))
+      IO.pure(List<&1, net.Stream>, net.Stream{addr, sock, out} <> open)
+    case True{} net.Shut{to}:
+      do IO<List<&1, net.Stream>>:
+        Socket.close(sock)
+        return open
+    case False{} s:
+      do IO<List<&1, net.Stream>>:
+        open : List<&1, net.Stream> <- rest(open)(s)
+        return net.Stream{addr, sock, out} <> open
+
+def Wire.to(s: net.Sent) -> net.Addr:
+  match s:
+    case net.Sent{to, data}:
+      to
+    case net.Shut{to}:
+      to
+
+def Wire.post.go(gas: Nat, open: List<&1, net.Stream>, +s: net.Sent) -> IO(List<&1, net.Stream>):
+  match gas open:
+    case 1n+g net.Stream{+addr, sock, out} <> open:
+      same = net.Addr.same(addr, Wire.to(s))
+      Wire.post.at(same, addr, sock, out, open, s, o => q => Wire.post.go(g, o, q))
+    case _ open:
+      IO.pure(List<&1, net.Stream>, open)
+
+# A message goes after what waits to go on its stream; a stream to shut is
+# closed.
+def Wire.post(s: net.Sent, w: net.Wire) -> IO(net.Wire):
+  match w:
+    case net.Wire{door, open, taken}:
+      do IO<net.Wire>:
+        open : List<&1, net.Stream> <- Wire.post.go(STREAMS_MOST(), open, s)
+        return net.Wire{door, open, taken}
+
+def Wire.sent(+addr: net.Addr, r: http.Http.Sent()) -> IO(Maybe<&1, net.Stream>):
+  match r:
+    case (sock, Ready{Done{u}}):
+      IO.pure(Maybe<&1, net.Stream>, Some{net.Stream{addr, sock, Nil{}}})
+    case (sock, Wait{rest}):
+      IO.pure(Maybe<&1, net.Stream>, Some{net.Stream{addr, sock, rest}})
+    case (sock, Ready{Fail{why}}):
+      do IO<Maybe<&1, net.Stream>>:
+        Socket.close(sock)
+        return None{}
+
+def Wire.send.go(open: List<&1, net.Stream>) -> IO(List<&1, net.Stream>):
+  match open:
+    case Nil{}:
+      IO.pure(List<&1, net.Stream>, Nil{})
+    case net.Stream{+addr, sock, Nil{}} <> open:
+      do IO<List<&1, net.Stream>>:
+        rest : List<&1, net.Stream> <- Wire.send.go(open)
+        return net.Stream{addr, sock, Nil{}} <> rest
+    case net.Stream{+addr, sock, out} <> open:
+      do IO<List<&1, net.Stream>>:
+        r : http.Http.Sent() <- TCP.try_send_bytes(sock, out, 0)
+        s : Maybe<&1, net.Stream> <- Wire.sent(addr, r)
+        rest : List<&1, net.Stream> <- Wire.send.go(open)
+        return Wire.keep(s, rest)
+
+# What waits to go on each stream goes, as much as the stream takes now.
+def Wire.send(w: net.Wire) -> IO(net.Wire):
+  match w:
+    case net.Wire{door, open, taken}:
+      do IO<net.Wire>:
+        open : List<&1, net.Stream> <- Wire.send.go(open)
+        return net.Wire{door, open, taken}
+
+def Wire.dial.end(
+  +n: node.Node, +addr: net.Addr, w: net.Wire, sock: Result<&1, &1, U32 & String, Socket>
+) -> IO(net.Wire & node.Node):
+  match w sock:
+    case net.Wire{door, open, taken} Done{sock}:
+      w = {net.Wire{door, List.append(&1, net.Stream, open, {[net.Stream{addr, sock, Nil{}}] : List<&1, net.Stream>}), taken} : net.Wire}
+      IO.pure(net.Wire & node.Node, (w, Wire.met(n, addr, True{})))
+    case w Fail{why}:
+      IO.pure(net.Wire & node.Node, (w, node.Node.say(n, "cannot dial a peer given by hand")))
+
+def Wire.dial(+n: node.Node, w: net.Wire, text: String, addr: Result<&2, &2, String, Maybe<&2, net.Addr>>) ->
+  IO(net.Wire & node.Node):
   match addr:
-    case Fail{why}:
-      bytes.die(node.Node, why)
-    case Done{None{}}:
-      bytes.die(node.Node, String.append("no such peer: ", text))
     case Done{Some{+addr}}:
-      nets = node.Node.get.net(n)
-      put = net.Net.peer(nets, node.Node.get.now(n), addr, True{})
-      Node.run.peer.put(n, text, addr, put)
+      do IO<net.Wire & node.Node>:
+        sock : Result<&1, &1, U32 & String, Socket> <- TCP.connect(net.Addr.host(addr), net.Addr.port(addr))
+        Wire.dial.end(n, addr, w, sock)
+    case _:
+      bytes.die(net.Wire & node.Node, String.append("no such peer: ", text))
 
-def Node.run.peers(peers: List<&2, String>, n: node.Node) -> IO(node.Node):
+# Each address given by hand is dialed (SPEC 10: always).
+def Node.run.dial(r: net.Wire & node.Node, +text: String) -> IO(net.Wire & node.Node):
+  match r:
+    case (w, n):
+      Wire.dial(n, w, text, net.Addr.read(text))
+
+def Node.run.peers(peers: List<&2, String>, r: net.Wire & node.Node) -> IO(net.Wire & node.Node):
   match peers:
     case Nil{}:
-      IO.pure(node.Node, n)
+      IO.pure(net.Wire & node.Node, r)
     case +text <> peers:
-      do IO<node.Node>:
-        n : node.Node <- Node.run.peer(n, text, net.Addr.read(text))
-        Node.run.peers(peers, n)
+      do IO<net.Wire & node.Node>:
+        r : net.Wire & node.Node <- Node.run.dial(r, text)
+        Node.run.peers(peers, r)
+
+def Wire.close.go(open: List<&1, net.Stream>) -> IO(Unit):
+  match open:
+    case Nil{}:
+      IO.pure(Unit, Unit{})
+    case net.Stream{addr, sock, out} <> open:
+      do IO<Unit>:
+        Socket.close(sock)
+        Wire.close.go(open)
+
+# The streams closed: the node's loop ended.
+def Wire.close(w: net.Wire) -> IO(Unit):
+  match w:
+    case net.Wire{door, open, taken}:
+      Wire.close.go(open)
 
 # The nonces a miner tries between two looks of the loop at its socket.
 def Node.run.slice() -> Nat:
   256n
-
-def Node.run.hear.go(n: node.Node, from: net.Addr, m: Char & bytes.Bytes) ->
-  node.Node:
-  match m:
-    case (kind, data):
-      node.Node.hear(n, kind, from, data)
-
-def Node.run.hear(
-  +n: node.Node, from: net.Addr, r: net.Net & Maybe<&1, Char & bytes.Bytes>
-) -> node.Node:
-  match r:
-    case (nets, None{}):
-      node.Node.set.net(n, nets)
-    case (nets, Some{m}):
-      Node.run.hear.go(node.Node.set.net(n, nets), from, m)
-
-def Node.run.pump.one(
-  +n: node.Node,
-  took: Socket & Maybe<&1, net.Addr & bytes.Bytes>,
-  rest: Socket -> node.Node -> IO(Socket & node.Node)
-) -> IO(Socket & node.Node):
-  match took:
-    case (sock, None{}):
-      IO.pure(Socket & node.Node, (sock, n))
-    case (sock, Some{(+from, packet)}):
-      nets = node.Node.get.net(n)
-      r = net.Net.recv(nets, from, packet)
-      rest(sock, Node.run.hear(n, from, r))
-
-def Node.run.pump(left: Nat, sock: Socket, n: node.Node, ms: U32) ->
-  IO(Socket & node.Node):
-  match left:
-    case 0n:
-      IO.pure(Socket & node.Node, (sock, n))
-    case 1n+left:
-      do IO<Socket & node.Node>:
-        took : Socket & Maybe<&1, net.Addr & bytes.Bytes> <-
-          net.Net.take(sock, ms)
-        Node.run.pump.one(n, took, s => n => Node.run.pump(left, s, n, 0))
 
 def Node.run.mined(+n: node.Node, found: Maybe<&2, word.U64>) -> node.Node:
   match found:
@@ -823,51 +983,52 @@ def Node.run.dead(dead: String, alive: Bool) -> IO(Unit):
       bytes.die(Unit, dead)
 
 # A block that the file did not take ends the node, with the C's word.
-def Node.run.acts(acts: List<&2, node.Act>, +path: String, sock: Socket) ->
-  IO(Socket):
+def Node.run.acts(acts: List<&2, node.Act>, +path: String, sock: net.Wire) ->
+  IO(net.Wire):
   match acts:
     case Nil{}:
-      IO.pure(Socket, sock)
+      IO.pure(net.Wire, sock)
     case node.Keep{+b} <> acts:
       size = word.U64.from_nat(bytes.Bytes.size(b))
       frame = bytes.Bytes.push(bytes.Bytes.push_u64(bytes.BNil{}, size), b)
-      do IO<Socket>:
+      do IO<net.Wire>:
         ok : Bool <- bytes.Bytes.save(path, "a", frame)
         Node.run.dead("the blocks file: cannot write", ok)
         Node.run.acts(acts, path, sock)
     case node.Say{line} <> acts:
-      do IO<Socket>:
+      do IO<net.Wire>:
         bytes.say(line)
         Node.run.acts(acts, path, sock)
     case node.Send{s} <> acts:
-      do IO<Socket>:
-        sock : Socket <- net.Net.post([s], sock)
+      do IO<net.Wire>:
+        sock : net.Wire <- Wire.post(s, sock)
         Node.run.acts(acts, path, sock)
 
 def Node.run.flush.go(
-  path: String, sock: Socket, n: node.Node, t: node.Todo
-) -> IO(Socket & node.Node):
+  path: String, sock: net.Wire, n: node.Node, t: node.Todo
+) -> IO(net.Wire & node.Node):
   match t:
     case node.Todo{acts, +dead}:
       n = node.Node.set.todo(n, node.Todo{Nil{}, ""})
-      do IO<Socket & node.Node>:
-        sock : Socket <-
+      do IO<net.Wire & node.Node>:
+        sock : net.Wire <-
           Node.run.acts(List.reverse(&2, node.Act, acts), path, sock)
+        sock : net.Wire <- Wire.send(sock)
         Node.run.dead(dead, String.is_empty(dead))
         return (sock, n)
 
 # In the C's order: a block is in the file before it is said, and said before it
 # is told.
-def Node.run.flush(path: String, sock: Socket, n: node.Node) ->
-  IO(Socket & node.Node):
+def Node.run.flush(path: String, sock: net.Wire, n: node.Node) ->
+  IO(net.Wire & node.Node):
   +n = node.Node.drain(n)
   Node.run.flush.go(path, sock, n, node.Node.get.todo(n))
 
 def Node.run.turn.end(
   web: Node.Web(),
   secs: word.U64,
-  rest: Socket -> Node.Web() -> node.Node -> word.U64 -> IO(Unit),
-  flushed: Socket & node.Node
+  rest: net.Wire -> Node.Web() -> node.Node -> word.U64 -> IO(Unit),
+  flushed: net.Wire & node.Node
 ) -> IO(Unit):
   match flushed:
     case (sock, n):
@@ -875,9 +1036,9 @@ def Node.run.turn.end(
 
 def Node.run.turn.tick(
   path: String,
-  sock: Socket,
+  sock: net.Wire,
   +last: word.U64,
-  rest: Socket -> Node.Web() -> node.Node -> word.U64 -> IO(Unit),
+  rest: net.Wire -> Node.Web() -> node.Node -> word.U64 -> IO(Unit),
   served: Node.Web() & node.Node
 ) -> IO(Unit):
   match served:
@@ -890,7 +1051,7 @@ def Node.run.turn.tick(
         u => node.Node.tick(n)
       )
       do IO<Unit>:
-        flushed : Socket & node.Node <- Node.run.flush(path, sock, n)
+        flushed : net.Wire & node.Node <- Node.run.flush(path, sock, n)
         Node.run.turn.end(web, secs, rest, flushed)
 
 def Node.run.serve.end(
@@ -918,8 +1079,8 @@ def Node.run.turn.web(
   path: String,
   web: Node.Web(),
   last: word.U64,
-  rest: Socket -> Node.Web() -> node.Node -> word.U64 -> IO(Unit),
-  pumped: Socket & node.Node
+  rest: net.Wire -> Node.Web() -> node.Node -> word.U64 -> IO(Unit),
+  pumped: net.Wire & node.Node
 ) -> IO(Unit):
   match pumped:
     case (sock, n):
@@ -935,18 +1096,18 @@ def Node.run.turn.web(
 def Node.run.turn(
   path: String,
   depth: Nat,
-  sock: Socket,
+  sock: net.Wire,
   web: Node.Web(),
   n: node.Node,
   nonc: word.U64,
   last: word.U64,
   now: word.U64,
-  rest: Socket -> Node.Web() -> node.Node -> word.U64 -> IO(Unit)
+  rest: net.Wire -> Node.Web() -> node.Node -> word.U64 -> IO(Unit)
 ) -> IO(Unit):
   +n = Node.run.mine.go(depth, node.Node.set.now(n, now), nonc)
   wait = Bool.pick(U32, Node.run.mines(n) || node.Node.left(n), 0, 20)
   do IO<Unit>:
-    pumped : Socket & node.Node <- Node.run.pump(256n, sock, n, wait)
+    pumped : net.Wire & node.Node <- Node.run.pump(sock, n, wait)
     Node.run.turn.web(path, web, last, rest, pumped)
 
 # The node's loop: `turns` turns, which no node lives through.
@@ -955,7 +1116,7 @@ def Node.run.loop(
   +zero: word.U64,
   +path: String,
   +depth: Nat,
-  sock: Socket,
+  sock: net.Wire,
   web: Node.Web(),
   n: node.Node,
   +nonc: word.U64,
@@ -963,7 +1124,7 @@ def Node.run.loop(
 ) -> IO(Unit):
   match turns:
     case 0n:
-      Socket.close(sock)
+      Wire.close(sock)
     case 1n+turns:
       tried = Nat.mul(Node.run.slice(), Nat.pow(2n, depth))
       next = word.U64.add(nonc, word.Nat.u64(tried))
@@ -987,7 +1148,7 @@ def Node.run.start(
   +a: Args,
   zero: word.U64,
   path: String,
-  sock: Socket,
+  sock: net.Wire,
   door: Listener,
   +n: node.Node
 ) -> IO(U32):
@@ -1028,6 +1189,38 @@ def Node.run.http(+port: U32, door: Result<&1, &1, U32 & String, Listener>) ->
     case Done{door}:
       IO.pure(Listener, door)
 
+def Wire.open.end(port: U32, secret: hash.Hash, door: Result<&1, &1, U32 & String, Listener>) ->
+  IO(net.Wire & net.Net):
+  match door:
+    case Fail{why}:
+      bytes.die(net.Wire & net.Net, String.append("cannot listen on TCP port ", U32.show(port)))
+    case Done{door}:
+      IO.pure(net.Wire & net.Net, (net.Wire{door, Nil{}, 0}, net.Net.init(secret, port)))
+
+def Wire.open.go(+port: U32, drawn: Maybe<&2, bytes.Bytes>) -> IO(net.Wire & net.Net):
+  match drawn:
+    case None{}:
+      bytes.die(net.Wire & net.Net, "cannot read /dev/urandom")
+    case Some{drawn}:
+      secret = Pair.fst(hash.Hash, bytes.Reader, hash.Reader.hash()(bytes.Left{drawn}))
+      do IO<net.Wire & net.Net>:
+        door : Result<&1, &1, U32 & String, Listener> <- TCP.listen("0.0.0.0", port)
+        Wire.open.end(port, secret, door)
+
+# The node's door for peers, and its secret (whose first number names it).
+def Wire.open(port: U32) -> IO(net.Wire & net.Net):
+  do IO<net.Wire & net.Net>:
+    drawn : Maybe<&2, bytes.Bytes> <- bytes.Bytes.random(32)
+    Wire.open.go(port, drawn)
+
+def Node.run.start.with(
+  turns: Nat, +a: Args, zero: word.U64, path: String, door: Listener, mine: Maybe<&2, hash.Hash>,
+  dialed: net.Wire & node.Node
+) -> IO(U32):
+  match dialed:
+    case (w, n):
+      Node.run.start(turns, a, zero, path, w, door, node.Node.set.mine(n, mine))
+
 def Node.run.open(
   turns: Nat,
   +a: Args,
@@ -1037,7 +1230,7 @@ def Node.run.open(
   now: word.U64,
   +port: U32,
   c: chain.Chain,
-  opened: Socket & net.Net
+  opened: net.Wire & net.Net
 ) -> IO(U32):
   match opened:
     case (sock, nets):
@@ -1046,13 +1239,11 @@ def Node.run.open(
       open = String.eq(Opt.word(opts, "--open"), ON())
       host = Bool.pick(String, open, "0.0.0.0", "127.0.0.1")
       do IO<U32>:
-        n : node.Node <- Node.run.peers(Args.peer(a), n)
+        dialed : net.Wire & node.Node <- Node.run.peers(Args.peer(a), (sock, n))
         door : Result<&1, &1, U32 & String, Listener> <- TCP.listen(host, port)
         door : Listener <- Node.run.http(port, door)
         mine : Maybe<&2, hash.Hash> <- Node.run.mine(Opt.text(opts, "--mine"))
-        Node.run.start(
-          turns, a, zero, path, sock, door, node.Node.set.mine(n, mine)
-        )
+        Node.run.start.with(turns, a, zero, path, door, mine, dialed)
 
 def Node.run.port.of(port: Result<&2, &2, String, U32>) -> IO(U32):
   match port:
@@ -1079,7 +1270,7 @@ def Node.run.go(turns: Nat, +a: Args) -> IO(U32):
     secs : word.U64 = word.U64.div(now, word.U64{1000, 0})
     c : chain.Chain <- Node.run.chain(home, path, secs)
     port : U32 <- Node.run.port(opts, "--port")
-    opened : Socket & net.Net <- net.Net.open(port)
+    opened : net.Wire & net.Net <- Wire.open(port)
     Node.run.open(turns, a, zero, path, home, now, http, c, opened)
 
 # The loop's turns, 2^48 less 2^32: no node lives through them.

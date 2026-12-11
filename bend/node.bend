@@ -2076,15 +2076,14 @@ def Node.ask.at(c: chain.Chain, +p: net.Peer, +want: Bool, +more: Bool) ->
 def Node.ask.send(+n: Node, p: net.Peer, +want: Bool, +more: Bool) -> Node:
   +c = Node.get.chain(n)
   +p = Peer.set.asked(p, Node.get.now(n))
-  +b = bytes.Bytes.push_u64(bytes.BNil{}, net.Peer.token(p))
+  +b = {bytes.BCon{word.Byte.from_u32(Bool.to_u32(more)), bytes.BNil{}} : bytes.Bytes}
   at = hash.Bytes.push_hash(b, Node.ask.at(c, p, want, more))
   b = Bool.pick(bytes.Bytes, want || more, at, b)
   one = word.U64.from_u32(1)
   b = Node.ask.line(29n, c, Node.height(n), one, 0, b)
   b = hash.Bytes.push_hash(b, hash.Hash.zero())
-  kind = Bool.pick(Char, more, 'n', 'g')
   net = net.Net.put(Node.get.net(n), p)
-  Node.set.net(n, net.Net.send(net, net.Peer.addr(p), kind, b))
+  Node.set.net(n, net.Net.send(net, net.Peer.addr(p), 'g', b))
 
 def Node.ask.go(+n: Node, must: Bool, r: net.Peer & Bool) -> Node:
   match r:
@@ -2129,8 +2128,7 @@ def Net.set.owed(net: net.Net, i: U32, x: word.U64) -> net.Net:
 def Node.owes.share(net: net.Net, to: net.Addr) -> U32:
   match to:
     case net.Addr{host, port}:
-      token = net.Net.token(net, net.Addr{host, 0})
-      (64 + (word.U64.lo(token) .&. 63 : U32) : U32)
+      (64 + (host .&. 63 : U32) : U32)
 
 def Node.owes.at(net: net.Net, to: net.Addr, place: Maybe<&2, U32>) -> U32:
   match place:
@@ -2282,11 +2280,11 @@ def Node.serve.owed(
       Node.serve.send(Node.set.net(n, net), to, i, heads, sent)
 
 def Node.serve.end(
-  +n: Node, +to: net.Addr, kind: Char, top: word.U64, r: word.U64 & U32
+  +n: Node, +to: net.Addr, asked: Bool, top: word.U64, r: word.U64 & U32
 ) -> Node:
   match r:
     case (from, named):
-      heads = Char.is_eq(kind, 'n') || U32.is_gt(named, 1)
+      heads = asked || U32.is_gt(named, 1)
       owed = Node.owes(Node.get.net(n), to, Node.get.now(n))
       Node.serve.owed(n, to, heads, from, top, owed)
 
@@ -2297,11 +2295,20 @@ def Node.serve.end(
 # the heads say what this one is worth); else the line's next blocks
 # ('a'), each after its size, as many as a message holds. If the line
 # holds none of them, or no block after, nothing.
-def Node.serve(+n: Node, to: net.Addr, kind: Char, +r: bytes.Bytes) -> Node:
+def Node.serve.heads(r: bytes.Bytes) -> Bool:
+  match r:
+    case bytes.BCon{h, t}:
+      Bool.not(U32.is_eq(word.Byte.to_u32(h), 0))
+    case bytes.BNil{}:
+      False{}
+
+def Node.serve(+n: Node, to: net.Addr, +q: bytes.Bytes) -> Node:
   +top = Node.height(n)
+  asked = Node.serve.heads(q)
+  +r = bytes.Bytes.drop(1n, q)
   turns = Nat.add(1n, Nat.div(bytes.Bytes.size(r), 32n))
   from = Node.serve.from(turns, Node.get.chain(n), r, top, 0)
-  Node.serve.end(n, to, kind, top, from)
+  Node.serve.end(n, to, asked, top, from)
 
 def Node.best.go(
   +n: Node, was: U32, data: bytes.Bytes, not: Maybe<&2, net.Addr>, same: Bool
@@ -2511,12 +2518,6 @@ def Addr.who(addr: net.Addr) -> word.U64:
       low = (((ip .&. 65535 : U32) << 16n : U32) .|. port : U32)
       word.U64{low, (ip >> 16n : U32)}
 
-def Addr.named(who: word.U64) -> net.Addr:
-  match who:
-    case word.U64{+low, high}:
-      ip = ((high << 16n : U32) .|. (low >> 16n : U32) : U32)
-      net.Addr{U32.swap(ip), (low .&. 65535 : U32)}
-
 def Peers.at(peers: List<&2, net.Peer>, i: Nat) -> Maybe<&2, net.Peer>:
   match peers i:
     case Nil{} i:
@@ -2526,42 +2527,16 @@ def Peers.at(peers: List<&2, net.Peer>, i: Nat) -> Maybe<&2, net.Peer>:
     case p <> peers 1n+i:
       Peers.at(peers, i)
 
-def Node.hello.said(q: Maybe<&2, net.Peer>, addr: net.Addr, now: word.U64) ->
-  word.U64:
-  match q:
-    case None{}:
-      word.U64.zero()
-    case Some{+q}:
-      +to = net.Peer.addr(q)
-      say = net.Peer.live(q, now) && Bool.not(net.Addr.same(to, addr))
-      Bool.pick(word.U64, say, Addr.who(to), word.U64.zero())
-
-# The peer that a hello names: the one whose place the next message's name
-# falls on, if it speaks and is not who is said hello; else 0.
-def Node.hello.who(+net: net.Net, addr: net.Addr, now: word.U64) -> word.U64:
-  +peers = Net.peers(net)
-  +size = U32.from_nat(List.length(&2, net.Peer, peers))
-  word.Bool.if(
-    word.U64,
-    U32.is_eq(size, 0),
-    u => word.U64.zero(),
-    u => Node.hello.said(
-      Peers.at(peers, U32.to_nat((Net.name(net) % size : U32))), addr, now
-    )
-  )
-
-# A hello: the network's two numbers, this node's token for the address, the
-# token that the address gave (0: none yet), whether an answer is asked, and one
-# peer that speaks (0: none).
-def Node.hello(+n: Node, +addr: net.Addr, yours: word.U64, ask: Bool) -> Node:
+# A hello (SPEC 10), the first message of each side of a stream: the
+# network's two numbers, this node's name (drawn at its start) and the port
+# that it takes streams on.
+def Node.hello(+n: Node, +addr: net.Addr) -> Node:
   +home = Node.get.home(n)
   +net = Node.get.net(n)
   b = bytes.Bytes.push_u64(bytes.BNil{}, Net.start(home))
   b = bytes.Bytes.push_u64(b, Net.level(home))
-  b = bytes.Bytes.push_u64(b, net.Net.token(net, addr))
-  b = bytes.Bytes.push_u64(b, yours)
-  b = bytes.Bytes.push_u64(b, word.U64.from_u32(Bool.to_u32(ask)))
-  b = bytes.Bytes.push_u64(b, Node.hello.who(net, addr, Node.get.now(n)))
+  b = bytes.Bytes.push_u64(b, net.Net.me(net))
+  b = bytes.Bytes.push_u64(b, word.U64.from_u32(net.Net.port(net)))
   Node.set.net(n, net.Net.send(net, addr, 'h', b))
 
 def Peer.met(p: net.Peer, mine: word.U64) -> net.Peer:
@@ -2593,116 +2568,56 @@ def Peer.set.sought(p: net.Peer, x: Bool) -> net.Peer:
         took, base, high, time, work, open, marks, full, mark, goal
       }
 
-# The address that a hello names is said hello, if it has no place and
-# the hello answers one that asked for a name (`sought`).
-def Node.greet.seek(+n: Node, sought: Bool, +who: word.U64) -> Node:
-  +named = Addr.named(who)
-  free = Maybe.is_none(&2, net.Peer, net.Net.find(Node.get.net(n), named))
-  word.Bool.if(
-    Node,
-    sought && Bool.not(word.U64.is_zero(who)) && free,
-    u => Node.hello(n, named, word.U64.zero(), True{}),
-    u => n
-  )
-
-def Node.greet.done(+n: Node, p: net.Peer) -> Node:
-  Node.put(n, Peer.set.sought(p, False{}))
-
-def Node.greet.peer(
-  +n: Node,
-  +from: net.Addr,
-  +mine: word.U64,
-  ask: Bool,
-  who: word.U64,
-  p: net.Net & Maybe<&2, net.Peer>
-) -> Node:
-  match p:
-    case (net, None{}):
-      +n = Node.set.net(n, net)
-      word.Bool.if(
-        Node,
-        ask,
-        u => Node.hello(n, from, mine, False{}),
-        u => n
-      )
-    case (net, Some{+p}):
-      sought = Peer.get.sought(p)
-      +p = Peer.met(p, mine)
-      +n = Node.set.net(n, net.Net.put(net, p))
-      +n = word.Bool.if(
-        Node,
-        ask,
-        u => Node.hello(n, from, mine, False{}),
-        u => n
-      )
-      n = Node.greet.seek(Node.ask(n, p, False{}), sought, who)
-      Node.with(n, from, n => p => Node.greet.done(n, p))
-
-def Node.greet.go(
-  +n: Node,
-  +from: net.Addr,
-  +mine: word.U64,
-  yours: word.U64,
-  ask: Bool,
-  who: word.U64,
-  token: word.U64,
-  ours: Bool
-) -> Node:
-  match ours:
-    case False{}:
-      n
-    case True{}:
-      +net = Node.get.net(n)
-      word.Bool.if(
-        Node,
-        word.U64.is_eq(yours, token),
-        u => Node.greet.peer(
-          n,
-          from,
-          mine,
-          ask,
-          who,
-          net.Net.peer(net, Node.get.now(n), from, False{})
-        ),
-        u => Node.hello(n, from, mine, True{})
-      )
-
 def Node.greet.read() -> bytes.Read(List<&2, word.U64> & Bool):
   do bytes.Read<List<&2, word.U64> & Bool>:
     start : word.U64 <- bytes.Reader.u64
     level : word.U64 <- bytes.Reader.u64
-    mine : word.U64 <- bytes.Reader.u64
-    yours : word.U64 <- bytes.Reader.u64
-    ask : word.U64 <- bytes.Reader.u64
-    who : word.U64 <- bytes.Reader.u64
+    name : word.U64 <- bytes.Reader.u64
+    port : word.U64 <- bytes.Reader.u64
     bad : Bool <- bytes.Reader.bad
-    return ([start, level, mine, yours, ask, who], Bool.not(bad))
+    return ([start, level, name, port], Bool.not(bad))
+
+# Whether a peer but the one at `from` has the name.
+def Peers.named(peers: List<&2, net.Peer>, +name: word.U64, +from: net.Addr) -> Bool:
+  match peers:
+    case Nil{}:
+      False{}
+    case +p <> peers:
+      +same = word.U64.is_eq(net.Peer.name(p), name) && net.Peer.known(p)
+      +other = Bool.not(net.Addr.same(net.Peer.addr(p), from))
+      (same && other) || Peers.named(peers, name, from)
+
+def Node.greet.ok(+n: Node, +from: net.Addr, +name: word.U64, r: net.Net & Maybe<&2, net.Peer>) ->
+  Node:
+  match r:
+    case (net, None{}):
+      Node.set.net(n, net.Net.shut(net, from))
+    case (net, Some{p}):
+      +p = Peer.met(p, name)
+      Node.ask(Node.set.net(n, net.Net.put(net, p)), p, False{})
 
 def Node.greet.said(
   +n: Node, +from: net.Addr, said: List<&2, word.U64> & Bool
 ) -> Node:
   match said:
-    case (a <> b <> +mine <> yours <> ask <> who <> Nil{}, whole):
+    case (a <> b <> +name <> port <> Nil{}, whole):
       +home = Node.get.home(n)
-      ours = word.U64.is_eq(a, Net.start(home))
-      ours = ours && word.U64.is_eq(b, Net.level(home))
-      ask = Bool.not(word.U64.is_zero(ask))
-      +token = net.Net.token(Node.get.net(n), from)
-      own = word.U64.is_eq(mine, token)
-      ours = whole && ours && Bool.not(own)
-      Node.greet.go(n, from, mine, yours, ask, who, token, ours)
+      +net = Node.get.net(n)
+      ours = whole && word.U64.is_eq(a, Net.start(home)) && word.U64.is_eq(b, Net.level(home))
+      self = word.U64.is_eq(name, net.Net.me(net))
+      twice = Peers.named(Net.peers(net), name, from)
+      word.Bool.if(
+        Node,
+        ours && Bool.not(self) && Bool.not(twice),
+        u => Node.greet.ok(n, from, name, net.Net.peer(net, Node.get.now(n), from, False{})),
+        u => Node.set.net(n, net.Net.shut(net, from))
+      )
     case _:
-      n
+      Node.set.net(n, net.Net.shut(Node.get.net(n), from))
 
-# Takes a hello. One that does not say this node's token back is answered
-# with it and with the sender's own, asking for an answer: nothing more is
-# done for it. One that does takes a place if it has none and there is
-# one, and is answered if it asks; a peer that says it is asked: so a node
-# follows a peer that has no place for it. The address that it names is
-# said hello, if it has no place and the hello answers one that asked for
-# a name (Node.tick): so a node finds peers, past those given by hand, at
-# its own pace. Its own hello (`mine` is its token for the sender) is
-# dropped.
+# Takes a hello: one of another network, of this node itself, or of a node
+# that is a peer already ends the stream; else its sender is a known peer,
+# under its name, and is asked where its line stands.
 def Node.greet(n: Node, from: net.Addr, r: bytes.Bytes) -> Node:
   said = Node.greet.read()(bytes.Left{r})
   said = Pair.fst(List<&2, word.U64> & Bool, bytes.Reader, said)
@@ -2909,27 +2824,13 @@ def Node.hear.peer(
         u => n
       )
 
-# A question ('n', 'g') that starts with this node's token for its sender
-# is answered, whoever asks.
-def Node.hear.said(+n: Node, kind: Char, +from: net.Addr, +r: bytes.Bytes) ->
-  Node:
-  yours = bytes.Reader.u64(bytes.Left{r})
-  yours = Pair.fst(word.U64, bytes.Reader, yours)
-  mine = net.Net.token(Node.get.net(n), from)
-  word.Bool.if(
-    Node,
-    word.U64.is_eq(yours, mine),
-    u => Node.serve(n, from, kind, bytes.Bytes.drop(8n, r)),
-    u => n
-  )
-
 def Node.hear.asks(+n: Node, +kind: Char, from: net.Addr, r: bytes.Bytes) ->
   Node:
   +k = Char.to_u32(kind)
   word.Bool.if(
     Node,
-    U32.is_eq(k, 110) || U32.is_eq(k, 103),
-    u => Node.hear.said(n, kind, from, r),
+    U32.is_eq(k, 103),
+    u => Node.serve(n, from, r),
     u => n
   )
 
@@ -2937,8 +2838,8 @@ def Node.hear.rest(+n: Node, kind: Char, +from: net.Addr, r: bytes.Bytes) ->
   Node:
   Node.hear.peer(n, kind, from, r, net.Net.find(Node.get.net(n), from))
 
-# Takes a message: a hello of anyone, a question of any address that says
-# its token, the others of a peer alone.
+# Takes a message: a hello of anyone, a question ('g') of any stream, the
+# others of a known peer alone.
 def Node.hear(+n: Node, +kind: Char, +from: net.Addr, +r: bytes.Bytes) -> Node:
   word.Bool.if(
     Node,
@@ -2947,18 +2848,11 @@ def Node.hear(+n: Node, +kind: Char, +from: net.Addr, +r: bytes.Bytes) -> Node:
     u => Node.hear.rest(Node.hear.asks(n, kind, from, r), kind, from, r)
   )
 
-def Node.tick.hello(peers: List<&2, net.Peer>, +n: Node) -> Node:
-  match peers:
-    case Nil{}:
-      n
-    case +p <> peers:
-      calls = net.Peer.calls(p, Node.get.now(n))
-      hello = Node.hello(n, net.Peer.addr(p), net.Peer.token(p), True{})
-      Node.tick.hello(peers, Bool.pick(Node, calls, hello, n))
-
+# Each second the best block's hash is told, and `who` names no peer (0: SPEC
+# 10's tip; this node tells no address).
 def Node.tick.tell(+n: Node, +best: U32) -> Node:
   hash = chain.Link.hash(chain.Chain.link(Node.get.chain(n), best))
-  tip = hash.Bytes.push_hash(bytes.BNil{}, hash)
+  tip = bytes.Bytes.push_u64(hash.Bytes.push_hash(bytes.BNil{}, hash), word.U64.zero())
   net = net.Net.tell(Node.get.net(n), Node.get.now(n), None{}, 'p', tip)
   Bool.pick(Node, U32.is_eq(best, chain.NOWHERE()), n, Node.set.net(n, net))
 
@@ -2970,44 +2864,6 @@ def Peers.speak(peers: List<&2, net.Peer>, +now: word.U64) -> Nat:
       +rest = Peers.speak(peers, now)
       Bool.pick(Nat, net.Peer.live(p, now), Nat.add(1n, rest), rest)
 
-def Node.tick.sought(+n: Node, p: net.Peer) -> Node:
-  +q = Peer.set.sought(p, True{})
-  Node.hello(Node.put(n, q), net.Peer.addr(q), net.Peer.token(q), True{})
-
-def Node.tick.seek.go(peers: List<&2, net.Peer>, +n: Node, +turn: Nat) ->
-  Node:
-  match peers:
-    case Nil{}:
-      n
-    case +p <> +peers:
-      word.Bool.if(
-        Node,
-        net.Peer.live(p, Node.get.now(n)),
-        u => word.Bool.if(
-          Node,
-          Nat.is_le(turn, 1n),
-          u => Node.tick.sought(n, p),
-          u => Node.tick.seek.go(peers, n, Nat.sub(turn, 1n))
-        ),
-        u => Node.tick.seek.go(peers, n, turn)
-      )
-
-def Node.tick.seek.turn(+n: Node, peers: List<&2, net.Peer>, live: Nat) ->
-  Node:
-  turn = word.U64.mod(Node.clock(n), word.U64.from_nat(live))
-  Node.tick.seek.go(peers, n, Nat.add(1n, word.U64.to_nat(turn)))
-
-def Node.tick.seek(+n: Node) -> Node:
-  +peers = Net.peers(Node.get.net(n))
-  +live = Peers.speak(peers, Node.get.now(n))
-  some = Bool.not(Nat.is_eq(live, 0n)) && Nat.is_lt(live, SEEK())
-  word.Bool.if(
-    Node,
-    some,
-    u => Node.tick.seek.turn(n, peers, live),
-    u => n
-  )
-
 # What a node does every second: says its best block, says hello to the
 # peers given by hand that it does not know or hear, and, while fewer than
 # SEEK peers speak, asks one of them for a name, each in its turn: so a
@@ -3016,8 +2872,7 @@ def Node.tick.seek(+n: Node) -> Node:
 # time.
 def Node.tick(+n: Node) -> Node:
   +n = Node.tick.tell(n, chain.Chain.tip(Node.get.chain(n)))
-  +n = Node.tick.hello(Net.peers(Node.get.net(n)), n)
-  +n = Node.held(Node.tick.seek(n))
+  +n = Node.held(n)
   +best = chain.Chain.tip(Node.get.chain(n))
   stale = Draft.stale(Node.get.draft(n))
   word.Bool.if(Node, stale, u => Node.fill(n, best), u => Node.job(n))
