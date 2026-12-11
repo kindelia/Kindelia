@@ -19993,3 +19993,62 @@ def far_done.at(
 # far_done (LAWS.bend), proved: from engine_far.
 def far_done.proof() -> laws.Laws.far_done():
   net => book => root => t => high => at => r => land => why => hr => far_done.at(net, book, root, t, high, at, r, land, why, hr)
+
+# A map's cell loaded on a walk that met it, then read in everywhere, is the
+# tree with it read in everywhere (the cell names not its own number).
+def Load.absorb(t: state.Tree, +key: hash.Hash, +node: state.Tree, +at: Nat,
+  +hs: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree}) -> (
+  {state.Tree.wants(t, key) == Some{at} : Maybe<&2, Nat>} ->
+  {laws.Tree.load_all(state.Tree.load(t, key, node), at, exec.ReadMap{node}) == laws.Tree.load_all(t, at, exec.ReadMap{node}) : state.Tree}
+):
+  match t:
+    case state.Far{b}:
+      h => Equal.move(Nat, x => {laws.Tree.load_all(node, at, exec.ReadMap{node}) == laws.Tree.load_all(state.Far{x}, at, exec.ReadMap{node}) : state.Tree}, at, b,
+        Equal.sym(Nat, b, at, Maybe.some_same(Nat, b, at, h)),
+        Equal.move(Bool, c => {laws.Tree.load_all(node, at, exec.ReadMap{node}) == Bool.pick(state.Tree, c, node, state.Far{at}) : state.Tree}, True{}, Nat.is_eq(at, at),
+          Equal.sym(Bool, Nat.is_eq(at, at), True{}, Ld.eqself(at)), hs))
+    case state.Node{age, +bit, z, o}:
+      Bool.case(
+        hash.Hash.bit(key, bit),
+        c => (
+          {word.Bool.if(Maybe<&2, Nat>, c, u => state.Tree.wants(o, key), u => state.Tree.wants(z, key)) == Some{at} : Maybe<&2, Nat>} ->
+          {laws.Tree.load_all(word.Bool.if(state.Tree, c, u => state.Node{age, bit, z, state.Tree.load(o, key, node)}, u => state.Node{age, bit, state.Tree.load(z, key, node), o}), at, exec.ReadMap{node})
+            == state.Node{age, bit, laws.Tree.load_all(z, at, exec.ReadMap{node}), laws.Tree.load_all(o, at, exec.ReadMap{node})} : state.Tree}
+        ),
+        e => h => Equal.cong(state.Tree, state.Tree, x => state.Node{age, bit, laws.Tree.load_all(z, at, exec.ReadMap{node}), x},
+          laws.Tree.load_all(state.Tree.load(o, key, node), at, exec.ReadMap{node}), laws.Tree.load_all(o, at, exec.ReadMap{node}), Load.absorb(o, key, node, at, hs)(h)),
+        e => h => Equal.cong(state.Tree, state.Tree, x => state.Node{age, bit, x, laws.Tree.load_all(o, at, exec.ReadMap{node})},
+          laws.Tree.load_all(state.Tree.load(z, key, node), at, exec.ReadMap{node}), laws.Tree.load_all(z, at, exec.ReadMap{node}), Load.absorb(z, key, node, at, hs)(h))
+      )
+    case state.Leaf{age, addr, body}:
+      h => Empty.absurd({laws.Tree.load_all(state.Leaf{age, addr, body}, at, exec.ReadMap{node}) == laws.Tree.load_all(state.Leaf{age, addr, body}, at, exec.ReadMap{node}) : state.Tree},
+        Bool.clash(Equal.cong(Maybe<&2, Nat>, Bool, x => Maybe.some(x), None{}, Some{at}, h)))
+    case state.Void{}:
+      h => Empty.absurd({state.Void{} == state.Void{} : state.Tree},
+        Bool.clash(Equal.cong(Maybe<&2, Nat>, Bool, x => Maybe.some(x), None{}, Some{at}, h)))
+
+# tx_resume (LAWS.bend) for a Tx that waited on its account's path (Anew): it
+# is applied again from its start on the state with that cell loaded on the
+# walk, which read in everywhere is the state with it read in (Load.absorb);
+# so far_done carries it.
+def tx_resume.anew(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: word.U64, +key: hash.Hash, +at: Nat, +node: state.Tree,
+  -land: exec.Land, -why: String,
+  +hr: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool},
+  +hs: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree},
+  +hw: {state.Tree.wants(root, key) == Some{at} : Maybe<&2, Nat>}
+) -> (
+  ({exec.Tx.resume(exec.Anew{net, book, root, t, high, key}, exec.ReadMap{node}) == Done{land} : Result<&2, &2, exec.Stop, exec.Land>} ->
+    {exec.Tx.apply(net, book, laws.Tree.load_all(root, at, exec.ReadMap{node}), t, high) == Done{laws.Land.load(land, at, exec.ReadMap{node})} : Result<&2, &2, exec.Stop, exec.Land>}) &
+  ({exec.Tx.resume(exec.Anew{net, book, root, t, high, key}, exec.ReadMap{node}) == Fail{exec.Why{why}} : Result<&2, &2, exec.Stop, exec.Land>} ->
+    {exec.Tx.apply(net, book, laws.Tree.load_all(root, at, exec.ReadMap{node}), t, high) == Fail{exec.Why{why}} : Result<&2, &2, exec.Stop, exec.Land>})
+):
+  -R = Result<&2, &2, exec.Stop, exec.Land>
+  +root2 = state.Tree.load(root, key, node)
+  Equal.move(state.Tree, x => (({exec.Tx.apply(net, book, root2, t, high) == Done{land} : R} ->
+      {exec.Tx.apply(net, book, x, t, high) == Done{laws.Land.load(land, at, exec.ReadMap{node})} : R}) &
+    ({exec.Tx.apply(net, book, root2, t, high) == Fail{exec.Why{why}} : R} ->
+      {exec.Tx.apply(net, book, x, t, high) == Fail{exec.Why{why}} : R})),
+    laws.Tree.load_all(root2, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}),
+    Load.absorb(root, key, node, at, hs)(hw),
+    far_done.at(net, book, root2, t, high, at, exec.ReadMap{node}, land, why, hr))

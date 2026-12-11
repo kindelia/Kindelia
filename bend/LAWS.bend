@@ -37,7 +37,10 @@
 # engine's half is engine_resume, PROVED (a run stopped for a cell and
 # resumed with it, as Fun.resume does, ends as the run with that cell read
 # in from its start); the Tx's half (Tx.resume ends as Tx.apply on the root
-# with that cell read in) is tested by the node's rows and NOT proved. Under
+# with that cell read in) is tx_resume, below: STATED, NOT PROVED, tested by
+# the node's rows (140 vectors, the kit's chains: 0 differing from the C);
+# proved for a Tx that waited on its account's path (PROOF.bend,
+# tx_resume.anew). Under
 # no law: that the node's driver (kindelia.bend, Node.run.drive) gives
 # Run.go the cell that the state's files hold at the number it waits for,
 # and that those files hold the state of the block's parent.
@@ -452,6 +455,50 @@ def Laws.far_done() -> Type:
   ({exec.Tx.apply(net, book, root, t, high) == Done{land} : R} ->
     {exec.Tx.apply(net, book, Tree.load_all(root, at, r), t, high) == Done{Land.load(land, at, r)} : R}) &
   ({exec.Tx.apply(net, book, root, t, high) == Fail{exec.Why{why}} : R} ->
+    {exec.Tx.apply(net, book, Tree.load_all(root, at, r), t, high) == Fail{exec.Why{why}} : R})
+
+# The read is of the kind the waiting Tx asks for: a map's cell for a wait on
+# a walk (on its account's path, Anew; in a step, PMap), a value's for one on a
+# value (in a step's io, PVal; in an engine's run, PRun).
+def Rest.fits(k: exec.Rest, r: exec.Read) -> Bool:
+  match k r:
+    case exec.Anew{net, book, root, t, high, key} exec.ReadMap{n}:
+      True{}
+    case exec.Rest{book, root, from, user, room, exec.PMap{key, e}, turns} exec.ReadMap{n}:
+      True{}
+    case exec.Rest{book, root, from, user, room, exec.PVal{a, t, e}, turns} exec.ReadVal{v}:
+      True{}
+    case exec.Rest{book, root, from, user, room, exec.PRun{t, ran, e, th}, turns} exec.ReadVal{v}:
+      True{}
+    case _ _:
+      False{}
+
+# The cell read names not its own number (a file's cell is written after
+# every cell it names).
+def Read.self(r: exec.Read, +at: Nat) -> Type:
+  match r:
+    case exec.ReadMap{n}:
+      {Tree.load_all(n, at, exec.ReadMap{n}) == n : state.Tree}
+    case exec.ReadVal{v}:
+      {exec.Val.load(v, at, v) == v : nanobend.Val}
+
+# tx_resume (STATED, NOT PROVED; the Tx's half of the run law): a Tx that
+# waited for the cell `at` (Tx.apply gave Wants) and goes on with it read
+# (Tx.resume), the cell as the state file holds it (kept, naming not its own
+# number) and of the kind the Tx waits for, lands as the Tx from its start
+# lands on the state with that cell read in: the same Book, words and work
+# left, the state it leaves with that cell read in; or fails in the same
+# words; unless it waits again. Proved for a wait on the account's path
+# (Anew): PROOF.bend, tx_resume.anew.
+def Laws.tx_resume() -> Type:
+  -R = Result<&2, &2, exec.Stop, exec.Land>
+  @net: tx.Net -> @book: vm.Vm -> @root: state.Tree -> @t: tx.Tx -> @high: word.U64 -> @at: Nat -> @r: exec.Read -> @k: exec.Rest ->
+  @land: exec.Land -> @why: String ->
+  {Read.kept(r) == True{} : Bool} -> Read.self(r, at) -> {Rest.fits(k, r) == True{} : Bool} ->
+  {exec.Tx.apply(net, book, root, t, high) == Fail{exec.Wants{at, k}} : R} ->
+  ({exec.Tx.resume(k, r) == Done{land} : R} ->
+    {exec.Tx.apply(net, book, Tree.load_all(root, at, r), t, high) == Done{Land.load(land, at, r)} : R}) &
+  ({exec.Tx.resume(k, r) == Fail{exec.Why{why}} : R} ->
     {exec.Tx.apply(net, book, Tree.load_all(root, at, r), t, high) == Fail{exec.Why{why}} : R})
 
 # NanoBend
