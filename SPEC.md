@@ -891,10 +891,16 @@ What the client does not do yet, and what is not decided.
     offers a peer (a Tx, an answer) nothing is added while a block's
     bytes (16,384) wait to go to it, its kernel holds at most 64 KiB to
     send, and a peer asks again only once its answer came: so no block
-    goes to a peer twice; ahead of a new block's tip and of its answer
-    wait at most a block's bytes and one answer of the node, the kernel's
-    64 KiB and what the path itself holds, so a peer at the tip has the
-    block once those bytes and a round trip have crossed its link, a peer
+    goes to a peer twice; ahead of a new block's answer wait at most two
+    fills (one ahead of its tip, one told while the peer's ask comes
+    back) of: a block's bytes and one message, the kernel's 64 KiB, and
+    what the path holds (its own queue and its flight). So a flood delays
+    a block to a peer by at most those bytes over its link: 349,386 on a
+    link that queues 64 KiB, 7.3 s at 48 KB/s, 0.35 s at 1 MB/s; a miner
+    on a link under about 350 KB/s can be held a block behind by a flood
+    [M: at 48 KB/s, the most ahead of a block 94,038 bytes under a burst
+    of 1,024 Txs, 168,745 of 2,048, 171,039 of 8,192; with the node's
+    bound on what waits removed, 3,080,371]. A peer
     behind catches up at its link's rate, a link under the chain's 4,096
     B/s cannot follow, and what waits to a peer that reads nothing is a
     block's bytes, one answer and its tips (45 bytes a second, and one
