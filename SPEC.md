@@ -452,7 +452,7 @@ an action fails; or it is out of size:
 The Tx then writes the state after its fee alone, whatever it costs. So a Tx
 pays 16 bytes per cell it writes [T: 16 bytes a cell; M: written, not
 grown]. A cell written has no work price: a block's room bounds it (2^14
-bytes / 16 = 1,024 cells, at most 0.4 ms on the slower machine) [M]. No Ki
+bytes / 16 = 1,024 cells: 0.42 ms on the PC, 0.29 ms on the M4) [M]. No Ki
 is held for space and none is refunded: every fee goes to the miner [T].
 
 ## 9. Block
@@ -546,7 +546,8 @@ stream.
 
 Each side says hello first. One of another network, of the node itself or
 of a node that is a peer already (`name`, drawn at start) ends the stream.
-A tip names in `who` one peer of the sender (IP << 16 | port; 0: none).
+A tip names in `who` one peer of the sender (IP << 16 | port), in turn
+each second; a new best's names none (0).
 A question ('g', 'w') has one answer ('w' answers in lines of `name
 value`), empty if there is nothing, and a peer is asked one at a time. Each second a node says its
 tip; a peer quiet for 30 s is closed.
@@ -637,10 +638,10 @@ tip asks. A head over 8 s ahead of the clock ends a walk there.
 
 **Pool.** It holds only Txs that can land: each signed by the key its
 account has after the pool's earlier Txs of it, fees covered, each fee
-at least a unit a byte of its share of a block, max(ceil(work / 2^10),
-size) units [M]. Full, it
+at least max(ceil(work / 2^10), size) units [M]. Full, it
 gives way only to a Tx that pays more for its share of a block than the
-one that pays least of those that end their account's chain [M]. Blocks
+one that pays least of those that end their account's chain, never one
+of its own account [M]. Blocks
 fill best-paying first, an account's Txs bid as one; one that cannot pay
 keeps its account's later Txs out of that block [M]. Txs of blocks that
 left the best line go back first while it has room: one with none lands
@@ -707,9 +708,8 @@ of gap 4: no other was tried. The tests are not in the repository.
   with each block sent by its maker at once to the peers on its parent
   (section 10): 3.56% of full blocks (all their room and work, which every
   node fetches and runs before it builds on), 2.88% of empty ones, no
-  change of line deeper than 1 block (three such rigs, 40 minutes; 8.73%
-  of full blocks before the maker sent its block; all at 2^25 work a
-  block). Price: inclusion waits
+  change of line deeper than 1 block (three rigs, 40 min; 8.73% of full
+  blocks before the maker's push; all at 2^25 work a block). Price: inclusion waits
   4 s.
 - **16 KiB** [T]: 32 KiB raised forks from 17% to 22%.
 - **Two meters** [T]: work bounds time, size bounds space; no rate between a
@@ -800,9 +800,8 @@ of gap 4: no other was tried. The tests are not in the repository.
 - The testnet (64 nodes, one per Mac, the final client, 4 s blocks, a
   users' program sending a Tx a second; first two hours, Dec 11): 1,751
   blocks, 3.0% off the best chain, no change of line deeper than 2 blocks,
-  62 nodes killed at random and started again on their files, 4,133 Txs
-  landed of 4,243 given, 0 mismatches in 619 cross-checks of accounts
-  between nodes.
+  62 nodes killed and restarted on their files, 4,133 of 4,243 Txs
+  landed, 0 mismatches in 619 cross-checks between nodes.
 - A joiner from nothing, one peer, TCP (2,000 blocks of 6 payments, made
   by the client, Dec 10-11): 83 blocks a second near (its own bound), 20
   to 26 from New York (78 ms one way, 0.97% loss; mean 22.6 of five runs),
@@ -827,8 +826,7 @@ What the client does not do yet, and what is not decided.
    compiled once, as its file loads, to instructions that one loop runs).
    Checked, not proved, under Apple clang and Linux clang 19: a C
    compiler's bug can split nodes. 600,000 random programs (31,740
-   blocks) run by the C client on a Mac, on a PC and by the Bend client:
-   0 differ.
+   blocks), the C on a Mac and a PC and the Bend: 0 differ.
 5. **State on disk** [M]. A node needs a disk that reads a cold 4 KB
    page, one read after another, in 160 us on average or less: a block
    reads at most 2^24 / 2^17 = 128 pages first (256 at 2^25, when this
@@ -853,7 +851,7 @@ What the client does not do yet, and what is not decided.
    reorg past the reach, or past the head after a start, applies the
    line from its first block, as a start without a good head does. The
    Bend client holds its line's last 256 states, older ones thinned, and
-   each at a height 2^15 divides: a deeper reorg replays from the nearest.
+   every 2^15th: a deeper reorg replays from the nearest.
 9. **Lines longer than a walk.** Why: who out-works a network's first 18
    hours once could else hold every new node on his line. They are
    followed by marks (section 10).
@@ -878,9 +876,9 @@ What the client does not do yet, and what is not decided.
     writes a head (head.0 and head.1 by turns, SHA3-summed): a start trusts a
     head only if its files hold every cell under it, and else runs the
     blocks from the first. Of the laws, the one on such a run is proved for
-    the engine (engine_resume); for a Tx (tx_resume) it is stated, not
-    proved, but for a Tx that waited on its account's path, and tested (140
-    programs, the kit's two chains: 0 differing from the C). The Bend client builds
+    the engine (engine_resume); for a Tx (tx_resume) that waited on its
+    account's path, a step's io value or a map's cell in a step; not yet
+    in an engine's run; tested (140 programs, two chains: 0 differing). The Bend client builds
     only with Bend 4 (its lock of DIR/START.LEVEL/blocks is a Bend 4 call);
     its laws check with Bend 2.0.40.
 13. **Parallel sync** is not built. Why: a new node replays the chain on

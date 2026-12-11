@@ -44,7 +44,8 @@ kin.c`, then `clang-19 -std=c11 -O3 -U__OPTIMIZE__ -o kin kin.c -lm
 bend/PROOF.bend --verdict` (they do not import kindelia.bend). Both clients keep a network's files in
 DIR/START.LEVEL/, so either starts on the other's dir.
 Run a node: `./kindelia node --net START:LEVEL --dir DIR --port 42000
---mine ADDRESS --peer A.B.C.D:42000`. A wallet speaks to its own node's peer
+--mine ADDRESS --peer A.B.C.D:42000` (at most 16 `--peer`s: more, and it
+does not start; it holds at most 64 streams). A wallet speaks to its own node's peer
 port: `./kindelia key`, `./kindelia send TO KI`, `./kindelia deploy FILE.nb`,
 `./kindelia run FILE.nb`, each with `--node 127.0.0.1:42000` (the default).
 The explorer, if built in: `http://127.0.0.1:8420/` (`--http N` moves it).
