@@ -512,8 +512,10 @@ sum, a difficulty whose exponent `level + q - 10` is over 116 counts
 2^127 [U].
 
 **Throughput.** A payment is 1,294 bytes and writes about 63 cells
-(1,003 bytes of size, on a map of 2^24 accounts): about 7 a block, 1.75 a second; its least work
-(2^22) allows 8. Full blocks of payments grow the chain and the state by
+(1,003 bytes of size, on a map of 2^24 accounts); it pays two accounts'
+walks and sets, so the wallet asks 2^23 work and its bytes + 128 cells:
+4 a block, 1 a second; 7 fit only while the state is small and the
+least is asked by hand. Full blocks of payments grow the chain and the state by
 16.7 KB a block, 131 GB a year; whatever the blocks hold, at most 2^14
 bytes a block, its reward's set and a head: 0.16 TB a year [T: up to 1 TB
 a year is acceptable]. What bounds it: a block must run in 0.2 s on the

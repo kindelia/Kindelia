@@ -78,8 +78,9 @@ static const char* USAGE =
 static const char OFF[] = "";
 static const char ON[]  = "1";
 
-// The new cells that a Tx asks room for, without --size.
-#define ASK_CELLS 256
+// The new cells that a Tx asks room for, without --size: two accounts'
+// sets (a payment's payer and payee), as its least work is two walks.
+#define ASK_CELLS (2 * LEAST_ROOM)
 
 // A body's type line, and its last step: Done.
 static const char* BODY_HEAD =

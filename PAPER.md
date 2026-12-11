@@ -80,7 +80,7 @@ requires both an execution client and a consensus client, spanning over half a
 million lines of code:
 
     Ethereum full node (go-ethereum + Prysm)    533,173 lines
-    Kindelia full node (C reference client)       6,433 lines
+    Kindelia full node (C reference client)       6,405 lines
 
 Almost no user can audit half a million lines, so in practice everyone trusts
 the few teams that maintain them. Complexity also hides consensus bugs and puts
@@ -139,7 +139,7 @@ and 0.050 s on an M4, under the 0.2 s each block is allowed.
                        Kindelia             Ethereum
     Block time         4 s                  12 s
     Computation / s    8.4M units of work   5M gas (1.67M additions)
-    Payments / s       1.75 (7 a block)     238 limit, 25 average (2026)
+    Payments / s       1 (4 a block)        238 limit, 25 average (2026)
 
 Ethereum figures: 60M gas per 12 s block [9], 3 gas per addition, 21,000 per
 payment, and 2.17M daily transactions in 2026 [10].
@@ -147,8 +147,10 @@ payment, and 2.17M daily transactions in 2026 [10].
 This speed involves three deliberate tradeoffs:
 
 - **Fewer base-layer payments:** 1,024-byte hash signatures and 16 KiB blocks
-  cap simple transfers at about 7 a block, 1.75 a second: a payment is
-  1,294 bytes and writes about 63 cells of 16 bytes, and each transaction
+  cap simple transfers at 4 a block, 1 a second: a payment is 1,294 bytes
+  and pays two accounts' walks and sets (2^23 work, 128 cells of room, as
+  the wallet asks); at most 7 transactions fit a block, only while the
+  state is small and the least is asked by hand; and each transaction
   asks at least its own bytes plus 1,024 of room and 2^22 work, so whatever
   the state's shape, its account's walk is paid. Kindelia optimizes for
   fast, heavy on-chain computation rather than base-layer payment count.
@@ -504,7 +506,7 @@ miners in four cities at 1-second blocks: 9.5% of blocks off the best chain
 
 ## 5. Status
 
-No mainnet is live. A reference C client (6,433 lines) runs local and multi-node
+No mainnet is live. A reference C client (6,405 lines) runs local and multi-node
 test networks on macOS and Linux, including node, miner and wallet, and an
 optional block explorer. Remaining work before launch:
 
