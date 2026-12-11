@@ -514,12 +514,14 @@ sum, a difficulty whose exponent `level + q - 10` is over 116 counts
 **Throughput.** A payment is 1,294 bytes and writes about 63 cells
 (1,003 bytes of size, on a map of 2^24 accounts); it pays two accounts'
 walks and sets, so the wallet asks 2^23 work and its bytes + 128 cells:
-4 a block, 1 a second; 7 fit only while the state is small and the
+2 a block, 0.5 a second; 4 fit only while the state is small and the
 least is asked by hand. Full blocks of payments grow the chain and the state by
-16.7 KB a block, 131 GB a year; whatever the blocks hold, at most 2^14
+about 8.4 KB a block, 65 GB a year (16.7 KB and 131 GB with 4 a block,
+at 2^25); whatever the blocks hold, at most 2^14
 bytes a block, its reward's set and a head: 0.16 TB a year [T: up to 1 TB
-a year is acceptable]. What bounds it: a block must run in 0.2 s on the
-slower machine (2^25 work), and a cold page of the state costs 2^17.
+a year is acceptable]. What bounds it: a block's work (2^24: the Bend
+client's worst block inside the 4 s block, the C's under 0.2 s, on the
+slower machine), and a cold page of the state costs 2^17.
 
 ## 10. Not consensus: how our nodes talk
 
@@ -705,7 +707,8 @@ of gap 4: no other was tried. The tests are not in the repository.
   (section 10): 3.56% of full blocks (all their room and work, which every
   node fetches and runs before it builds on), 2.88% of empty ones, no
   change of line deeper than 1 block (three such rigs, 40 minutes; 8.73%
-  of full blocks before the maker sent its block). Price: inclusion waits
+  of full blocks before the maker sent its block; all at 2^25 work a
+  block). Price: inclusion waits
   4 s.
 - **16 KiB** [T]: 32 KiB raised forks from 17% to 22%.
 - **Two meters** [T]: work bounds time, size bounds space; no rate between a
@@ -733,11 +736,14 @@ of gap 4: no other was tried. The tests are not in the repository.
   no price and no slot format to the frozen protocol, and the state is
   typed. The price: an access walks a path, where a slot is one read: a
   level of a binary trie is a cell read and, when written, 16 bytes.
-- **2^25 work** [M]: the largest power of two whose worst block stays under
-  0.2 s on both machines: under the price table the worst program found
-  runs 3.34 ns a unit on the PC, so 2^25 takes 0.112 s (measured whole, in
-  a mining node: 0.115 s on the PC, 0.050 s on the M4); 2^26 took 0.255 s
-  on the PC.
+- **2^24 work** [M]: half the largest power of two whose worst block stays
+  under 0.2 s on both machines (2^25: under the price table the worst
+  program found runs 3.34 ns a unit on the PC, so 2^25 takes 0.112 s;
+  measured whole, in a mining node: 0.115 s on the PC, 0.050 s on the M4;
+  2^26 took 0.255 s on the PC), because the Bend client checks the same
+  block too: at 2^25 its worst block took 4.87 s on the PC, past the 4 s
+  block, so a paying attacker kept it behind without end; at 2^24 it takes
+  1.73 s on the M4 and 2.53 s on the PC (the C: 0.032 s and 0.061 s).
 - **The prices** [M]: a unit of work is 1.4 ns; each price is the worst ns
   measured for what it pays, on one M4 core or one Ryzen 9 7900X core, the
   slower, over 1.4, rounded up. A price per language operation, so a
@@ -822,7 +828,8 @@ What the client does not do yet, and what is not decided.
    0 differ.
 5. **State on disk** [M]. A node needs a disk that reads a cold 4 KB
    page, one read after another, in 160 us on average or less: a block
-   reads at most 2^25 / 2^17 = 256 pages first, and with its
+   reads at most 2^24 / 2^17 = 128 pages first (256 at 2^25, when this
+   bar was set), and with its
    signatures must end in 0.2 s (measured: PC 58 us; M4s 83 to 144 us;
    600 blocks each of 256 cold first pages and a block of written cells,
    at 67 GB of state, caches emptied: the slowest 0.035 s on a 16 GB M4,
@@ -898,12 +905,13 @@ What the client does not do yet, and what is not decided.
     cells, none at the second (lab).
 22. **Work bounds time by measure alone.** OPEN. Why: a block must be
     checked in well under its 0.2 s. At the price table the worst block
-    found (84 programs made to be slow, each a whole 2^25 block, in a
-    mining node) takes 0.115 s on the Ryzen and 0.050 s on the M4; that
+    found (84 programs made to be slow, each a whole block, in a mining
+    node) takes 0.061 s on the Ryzen and 0.032 s on the M4 at 2^24 (0.115 s
+    and 0.050 s at 2^25); that
     none can be over is not proved.
     No cap on a Tx may cure it [T]: work must follow time, so what is
     100 times slower costs 100 times the work, a fast program pays as
-    today, and a block keeps 2^25. So a read of a run's cell is priced by
+    today, and a block keeps 2^24. So a read of a run's cell is priced by
     the run's peak of held cells (section 6): a shuffled walk of many
     cells misses the cache at each step, and pays for it.
 23. **A teller names whom it likes.** Why: an attack on joiners: who
