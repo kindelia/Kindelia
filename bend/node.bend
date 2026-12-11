@@ -2794,10 +2794,62 @@ def Node.hear.waits(+n: Node, +p: net.Peer, +r: bytes.Bytes) -> Node:
     u => n
   )
 
+def Wallet.entry(e: Maybe<&2, state.Entry>) -> String:
+  match e:
+    case Some{state.User{key, coin}}:
+      String.concat(["kind account\ncoin ", word.U64.show(coin), "\nkey ", hash.Hash.text(key), "\n"])
+    case Some{state.Cont{coin, main, stat}}:
+      String.concat(["kind contract\ncoin ", word.U64.show(coin), "\nmain ", word.U64.show(main), "\n"])
+    case _:
+      "kind none\ncoin 0\n"
+
+def Wallet.op(r: bytes.Bytes) -> U32:
+  match r:
+    case bytes.BCon{h, t}:
+      word.Byte.to_u32(h)
+    case bytes.BNil{}:
+      0
+
+def Wallet.said(+n: Node, +to: net.Addr, text: String) -> Node:
+  Node.set.net(n, net.Net.send(Node.get.net(n), to, 'w', bytes.Bytes.print(bytes.BNil{}, text)))
+
+def Wallet.tx(+data: bytes.Bytes, +to: net.Addr, r: Node & Bool) -> Node:
+  match r:
+    case (+n, ok):
+      text = String.concat([
+        "ok ", U32.show(Bool.to_u32(ok)), "\nhash ", hash.Hash.text(hash.Hash.of(data)),
+        "\nwhy ", Node.get.why(n), "\n"
+      ])
+      Wallet.said(n, to, text)
+
+# A wallet's question ('w', SPEC 10), by its first byte, answered with lines of
+# `name value`: 'e' ADDR, the entry's kind, coin, and key (an account) or main
+# (a contract); 't' TX, whether the Tx joined the pool, its hash and why.
+# Asked of any stream, one at a time; nothing is kept.
+def Node.wallet(+n: Node, +from: net.Addr, +r: bytes.Bytes) -> Node:
+  +op = Wallet.op(r)
+  +q = bytes.Bytes.drop(1n, r)
+  +entry = U32.is_eq(op, 101) && Nat.is_eq(bytes.Bytes.size(q), 32n)
+  addr = Pair.fst(hash.Hash, bytes.Reader, hash.Reader.hash()(bytes.Left{q}))
+  root = chain.Chain.root(Node.get.chain(n))
+  word.Bool.if(
+    Node,
+    entry,
+    u => Wallet.said(n, from, Wallet.entry(state.State.get(root, addr))),
+    u => word.Bool.if(
+      Node,
+      U32.is_eq(op, 116),
+      v => Wallet.tx(q, from, Node.tx(n, q, None{})),
+      v => Wallet.said(n, from, "")
+    )
+  )
+
 def Node.hear.kind(+n: Node, +kind: Char, +from: net.Addr, +r: bytes.Bytes) ->
   Node:
   +k = Char.to_u32(kind)
-  word.Bool.if(Node, U32.is_eq(k, 116), u =>
+  word.Bool.if(Node, U32.is_eq(k, 119), u =>
+    Node.wallet(n, from, r),
+  u => word.Bool.if(Node, U32.is_eq(k, 116), u =>
     Node.with(n, from, n => p => Node.hear.waits(n, p, r)),
   u => word.Bool.if(Node, U32.is_eq(k, 112), u =>
     Node.with(n, from, n => p => Node.hear.tip(n, p, r)),
@@ -2807,7 +2859,7 @@ def Node.hear.kind(+n: Node, +kind: Char, +from: net.Addr, +r: bytes.Bytes) ->
     Node.hear.blocks(n, from, r),
   u => word.Bool.if(Node, U32.is_eq(k, 98), u =>
     Pair.fst(Node, chain.Took, Node.block(n, r, Some{from})),
-  u => n)))))
+  u => n))))))
 
 def Node.hear.peer(
   +n: Node, kind: Char, from: net.Addr, r: bytes.Bytes, p: Maybe<&2, net.Peer>

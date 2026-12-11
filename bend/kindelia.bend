@@ -1300,229 +1300,157 @@ def Wallet.file(+path: String) -> IO(bytes.Bytes):
     file : Maybe<&2, bytes.Bytes> <- bytes.Bytes.load(path)
     Wallet.file.go(path, file)
 
-def Wallet.ask.text(path: String, post: Maybe<&2, String>) -> String:
-  match post:
-    case None{}:
-      String.concat([
-        "GET ",
-        path,
-        " HTTP/1.1\r\nHost: node\r\nContent-Length: 0\r\n\r\n"
-      ])
-    case Some{+post}:
-      String.concat([
-        "POST ",
-        path,
-        " HTTP/1.1\r\nHost: node\r\nContent-Length: ",
-        Nat.show(String.length(post)),
-        "\r\n\r\n",
-        post
-      ])
+# A wallet speaks to its node as a peer (SPEC 10): it dials the node's port,
+# takes the node's hello (which names the network), says its own, and asks
+# one question 'w' at a time; an answer is lines of `name value`.
 
-def Wallet.ask.join(got: List<&2, List<&2, U32>>, all: List<&2, U32>) ->
-  List<&2, U32>:
-  match got:
+def Wallet.frame(kind: Char, +data: bytes.Bytes) -> List<&2, U32>:
+  size = U32.from_nat(bytes.Bytes.size(data))
+  head = bytes.Bytes.from_vec(4n, word.U32.bytes(size))
+  k = word.Byte.from_u32(Char.to_u32(kind))
+  bytes.Bytes.list(bytes.BCon{k, bytes.Bytes.push(head, data)})
+
+def Wallet.find(msgs: List<&2, net.Came>, +kind: Char) -> Maybe<&2, bytes.Bytes>:
+  match msgs:
     case Nil{}:
-      all
-    case data <> got:
-      Wallet.ask.join(got, List.append(&2, U32, data, all))
+      None{}
+    case net.Came{k, data} <> msgs:
+      word.Bool.if(Maybe<&2, bytes.Bytes>, Char.is_eq(k, kind), u => Some{data}, u => Wallet.find(msgs, kind))
 
-def Wallet.ask.body(body: Maybe<&2, String>) -> IO(String):
-  match body:
-    case None{}:
-      bytes.die(String, "the node said nothing")
-    case Some{body}:
-      IO.pure(String, body)
+def Wallet.cut(+got: bytes.Bytes, +kind: Char) -> Maybe<&2, bytes.Bytes>:
+  r = net.Frames.cut(1n+bytes.Bytes.size(got), got, Nil{})
+  Wallet.find(Pair.snd(bytes.Bytes, List<&2, net.Came>, Pair.fst(bytes.Bytes & List<&2, net.Came>, Bool, r)), kind)
 
-def Wallet.ask.end(sock: Socket, got: List<&2, List<&2, U32>>) -> IO(String):
-  said = bytes.Bytes.from_list(Wallet.ask.join(got, Nil{}))
-  said = nanobend.String.cut(exec.Bytes.text(said))
-  do IO<String>:
-    Socket.close(sock)
-    Wallet.ask.body(String.after(said, "\r\n\r\n"))
-
-def Wallet.ask.more(
-  got: List<&2, List<&2, U32>>,
-  next: Socket -> List<&2, List<&2, U32>> -> IO(String),
-  read: Socket & Result<&1, &1, U32 & String, Maybe<&1, List<&2, U32>>>
-) -> IO(String):
+def Wallet.take.more(
+  got: bytes.Bytes,
+  read: Socket & Result<&1, &1, U32 & String, Maybe<&1, List<&2, U32>>>,
+  next: Socket -> bytes.Bytes -> IO(Socket & bytes.Bytes)
+) -> IO(Socket & bytes.Bytes):
   match read:
     case (sock, Done{Some{data}}):
-      next(sock, data <> got)
-    case (sock, Done{None{}}):
-      Wallet.ask.end(sock, got)
-    case (sock, Fail{why}):
-      Wallet.ask.end(sock, got)
+      next(sock)(bytes.Bytes.push(got, bytes.Bytes.from_list(data)))
+    case (sock, _):
+      do IO<Socket & bytes.Bytes>:
+        Socket.close(sock)
+        bytes.die(Socket & bytes.Bytes, "the node hung up")
 
-def Wallet.ask.read(turns: Nat, sock: Socket, got: List<&2, List<&2, U32>>) ->
-  IO(String):
+def Wallet.take.step(
+  found: Maybe<&2, bytes.Bytes>, sock: Socket, got: bytes.Bytes,
+  next: Socket -> bytes.Bytes -> IO(Socket & bytes.Bytes)
+) -> IO(Socket & bytes.Bytes):
+  match found:
+    case Some{data}:
+      IO.pure(Socket & bytes.Bytes, (sock, data))
+    case None{}:
+      do IO<Socket & bytes.Bytes>:
+        r : Socket & Result<&1, &1, U32 & String, Maybe<&1, List<&2, U32>>> <- TCP.recv_bytes(sock, 65536)
+        Wallet.take.more(got, r, next)
+
+# The first message of `kind` that came on the stream (others pass): its bytes.
+# `got` holds what came, from the stream's start.
+def Wallet.take(turns: Nat, sock: Socket, +kind: Char, +got: bytes.Bytes) ->
+  IO(Socket & bytes.Bytes):
   match turns:
     case 0n:
-      Wallet.ask.end(sock, got)
-    case 1n+turns:
-      do IO<String>:
-        r : Socket & Result<&1, &1, U32 & String, Maybe<&1, List<&2, U32>>> <-
-          TCP.recv_bytes(sock, 4096)
-        Wallet.ask.more(got, s => g => Wallet.ask.read(turns, s, g), r)
+      bytes.die(Socket & bytes.Bytes, "the node said nothing")
+    case 1n+t:
+      Wallet.take.step(Wallet.cut(got, kind), sock, got, s => g => Wallet.take(t, s, kind, g))
 
-def Wallet.ask.sent(
-  sent: Socket & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>
-) -> IO(String):
-  match sent:
-    case (sock, Fail{why}):
+def Wallet.u64(b: bytes.Bytes, at: Nat) -> word.U64:
+  word.U64.from_bytes(bytes.Bytes.vec(8n, bytes.Bytes.drop(at, b)))
+
+# What a question is on the wire: the path of the HTTP the wallet asked of old.
+def Wallet.question(path: String, post: Maybe<&2, String>) -> bytes.Bytes:
+  match post:
+    case Some{hex}:
+      bytes.BCon{word.Byte.from_u32(116), Maybe.default(&2, bytes.Bytes, bytes.Hex.read(hex), bytes.BNil{})}
+    case None{}:
+      addr = String.drop(path, 7n)
+      bytes.BCon{word.Byte.from_u32(101), Maybe.default(&2, bytes.Bytes, bytes.Hex.read(addr), bytes.BNil{})}
+
+def Wallet.answer.end(w: Socket & bytes.Bytes) -> IO(String):
+  match w:
+    case (sock, data):
       do IO<String>:
         Socket.close(sock)
-        bytes.die(String, "the node hung up")
-    case (sock, Done{unit}):
-      Wallet.ask.read(1048576n, sock, Nil{})
+        return exec.Bytes.text(data)
 
-def Wallet.ask.to(
-  node: String, text: String, sock: Result<&1, &1, U32 & String, Socket>
-) -> IO(String):
+def Wallet.answer.w(s: Socket & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>, +got: bytes.Bytes) -> IO(String):
+  match s:
+    case (sock, r):
+      do IO<String>:
+        w : Socket & bytes.Bytes <- Wallet.take(4096n, sock, 'w', got)
+        Wallet.answer.end(w)
+
+def Wallet.answer.with(info: Bool, text: String, sock: Socket, +got: bytes.Bytes, path: String, post: Maybe<&2, String>) ->
+  IO(String):
+  match info:
+    case True{}:
+      do IO<String>:
+        Socket.close(sock)
+        return text
+    case False{}:
+      do IO<String>:
+        s : Socket & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit> <-
+          TCP.send_bytes(sock, Wallet.frame('w', Wallet.question(path, post)))
+        Wallet.answer.w(s, got)
+
+def Wallet.answer.go(info: Bool, text: String, s: Socket & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit>,
+  +got: bytes.Bytes, path: String, post: Maybe<&2, String>) -> IO(String):
+  match s:
+    case (sock, r):
+      Wallet.answer.with(info, text, sock, got, path, post)
+
+def Wallet.answer(info: Bool, start: word.U64, level: word.U64, w: Socket & bytes.Bytes, +got: bytes.Bytes,
+  path: String, post: Maybe<&2, String>) -> IO(String):
+  match w:
+    case (sock, +hello):
+      +start = Wallet.u64(hello, 0n)
+      +level = Wallet.u64(hello, 8n)
+      text = String.concat(["start ", word.U64.show(start), "\nlevel ", word.U64.show(level), "\n"])
+      mine = bytes.Bytes.push_u64(bytes.Bytes.push_u64(bytes.BNil{}, start), level)
+      mine = bytes.Bytes.push_u64(bytes.Bytes.push_u64(mine, word.U64.zero()), word.U64.zero())
+      do IO<String>:
+        s : Socket & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit> <- TCP.send_bytes(sock, Wallet.frame('h', mine))
+        Wallet.answer.go(info, text, s, got, path, post)
+
+def Wallet.ask.to(node: String, +path: String, post: Maybe<&2, String>, sock: Result<&1, &1, U32 & String, Socket>) ->
+  IO(String):
   match sock:
     case Fail{why}:
       bytes.die(String, String.append("no node answers at ", node))
     case Done{sock}:
-      data = bytes.Bytes.list(bytes.Bytes.print(bytes.BNil{}, text))
       do IO<String>:
-        sent : Socket & Result<&1, &1, (U32 & String) & List<&2, U32>, Unit> <-
-          TCP.send_bytes(sock, data)
-        Wallet.ask.sent(sent)
+        w : Socket & bytes.Bytes <- Wallet.take(4096n, sock, 'h', bytes.BNil{})
+        Wallet.answer(String.eq(path, "/info"), word.U64.zero(), word.U64.zero(), w, bytes.BNil{}, path, post)
 
-def Wallet.ask.go(
-  +node: String,
-  text: String,
-  addr: Result<&2, &2, String, Maybe<&2, net.Addr>>
-) -> IO(String):
+def Wallet.ask.go(+node: String, path: String, post: Maybe<&2, String>, addr: Result<&2, &2, String, Maybe<&2, net.Addr>>) ->
+  IO(String):
   match addr:
-    case Fail{why}:
-      bytes.die(String, why)
-    case Done{None{}}:
-      bytes.die(String, String.append("no such node: ", node))
     case Done{Some{net.Addr{host, port}}}:
       host = net.Addr.host(net.Addr{host, 0})
       do IO<String>:
         sock : Result<&1, &1, U32 & String, Socket> <- TCP.connect(host, port)
-        Wallet.ask.to(node, text, sock)
+        Wallet.ask.to(node, path, post, sock)
+    case _:
+      bytes.die(String, String.append("no such node: ", node))
 
+# A question of the node: "/info" (the network, from its hello), "/entry/ADDR"
+# ('w' 'e'), or a Tx's hex ('w' 't'). The answer's lines.
 def Wallet.ask(a: Args, path: String, post: Maybe<&2, String>) -> IO(String):
   +node = Opt.word(Args.opts(a), "--node")
-  Wallet.ask.go(node, Wallet.ask.text(path, post), net.Addr.read(node))
+  Wallet.ask.go(node, path, post, net.Addr.read(node))
 
-def Wallet.field.con(c: Char, r: String & String) -> String & String:
-  match r:
-    case (text, rest):
-      (SCon{c, text}, rest)
-
-def Wallet.field.digits(at: String) -> String & String:
-  match at:
-    case SNil{}:
-      (SNil{}, SNil{})
-    case SCon{+c, +t}:
-      word.Bool.if(
-        String & String,
-        Char.is_digit(c),
-        u => Wallet.field.con(c, Wallet.field.digits(t)),
-        u => (SNil{}, SCon{c, t})
-      )
-
-def Wallet.field.code(+t: String) -> U32 & Nat:
-  u = U32.is_eq(word.String.at(t, 0n), 117)
-  hex = U32.is_lt(word.Char.digit(Chr{word.String.at(t, 1n)}), 16)
-  code = word.U64.numb(String.take(String.drop(t, 1n), 4n), 16)
-  code = (word.U64.lo(code) .&. 255 : U32)
-  Bool.pick(U32 & Nat, u && hex, (code, 5n), (word.String.at(t, 0n), 1n))
-
-def Wallet.field.esc(rest: Nat -> String & String, code: U32 & Nat) ->
-  String & String:
-  match code:
-    case (code, skip):
-      Wallet.field.con(Chr{code}, rest(skip))
-
-def Wallet.field.chars.if(
-  +c: Char,
-  +t: String,
-  rest: Nat -> String & String,
-  quote: Bool,
-  slash: Bool
-) -> String & String:
-  match quote slash:
-    case True{} _:
-      (SNil{}, SCon{c, t})
-    case False{} False{}:
-      Wallet.field.con(c, rest(0n))
-    case False{} True{}:
-      Wallet.field.esc(rest, Wallet.field.code(t))
-
-def Wallet.field.chars(at: String, skip: Nat) -> String & String:
-  match at skip:
-    case SNil{} _:
-      (SNil{}, SNil{})
-    case SCon{c, t} 1n+skip:
-      Wallet.field.chars(t, skip)
-    case SCon{+c, +t} 0n:
-      +n = Char.to_u32(c)
-      Wallet.field.chars.if(
-        c,
-        t,
-        skip => Wallet.field.chars(t, skip),
-        U32.is_eq(n, 34),
-        U32.is_eq(n, 92)
-      )
-
-def Wallet.field.text(r: String & String) -> Maybe<&2, String> & String:
-  match r:
-    case (text, rest):
-      (Some{text}, String.skip(String.skip(rest, 34), 44))
-
-def Wallet.field.numb(r: String & String) -> Maybe<&2, String> & String:
-  match r:
-    case (text, rest):
-      (Some{text}, String.skip(rest, 44))
-
-def Wallet.field.one(+at: String) -> Maybe<&2, String> & String:
-  +c = word.String.at(at, 0n)
-  word.Bool.if(
-    Maybe<&2, String> & String,
-    Char.is_digit(Chr{c}),
-    u => Wallet.field.numb(Wallet.field.digits(at)),
-    u => word.Bool.if(
-      Maybe<&2, String> & String,
-      U32.is_eq(c, 34),
-      v => Wallet.field.text(Wallet.field.chars(String.drop(at, 1n), 0n)),
-      v => (None{}, at)
-    )
-  )
-
-def Wallet.field.next(
-  one: Maybe<&2, String> & String, rest: String -> Maybe<&2, String>
-) -> Maybe<&2, String>:
-  match one:
-    case (None{}, at):
+def Wallet.field.line(lines: List<&2, String>, +head: String) -> Maybe<&2, String>:
+  match lines:
+    case Nil{}:
       None{}
-    case (Some{text}, at):
-      rest(at)
+    case +l <> lines:
+      word.Bool.if(Maybe<&2, String>, String.starts_with(l, head), u => Some{String.drop(l, String.length(head))}, u => Wallet.field.line(lines, head))
 
-def Wallet.field.go(nth: Nat, at: String) -> Maybe<&2, String>:
-  match nth:
-    case 0n:
-      Pair.fst(Maybe<&2, String>, String, Wallet.field.one(at))
-    case 1n+nth:
-      Wallet.field.next(Wallet.field.one(at), at => Wallet.field.go(nth, at))
-
-def Wallet.field.end(said: String, nth: Nat, at: Maybe<&2, String>) ->
-  Result<&2, &2, String, Maybe<&2, String>>:
-  match at:
-    case None{}:
-      Fail{String.append("the node said: ", said)}
-    case Some{at}:
-      Done{Wallet.field.go(nth, String.skip(at, 91))}
-
-# The `nth` value of a field of the node's JSON (a field that is no list has
-# one): a number's digits, or a string with its escapes undone.
-def Wallet.field(+said: String, name: String, nth: Nat) ->
-  Result<&2, &2, String, Maybe<&2, String>>:
-  key = String.concat(["\"", name, "\":"])
-  Wallet.field.end(said, nth, String.after(said, key))
+# The value of the line `name VALUE` that the node said.
+def Wallet.field(said: String, name: String, nth: Nat) -> Result<&2, &2, String, Maybe<&2, String>>:
+  Done{Wallet.field.line(String.split(said, '\n'), String.append(name, " "))}
 
 def Wallet.said.go(said: String, text: Maybe<&2, String>) -> IO(String):
   match text:
