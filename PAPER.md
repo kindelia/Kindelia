@@ -18,7 +18,7 @@ Kindelia is a proof-of-work decentralized computer rebuilt from scratch to fix
 all five flaws, designed so version 1 is its final version. It starts from an
 empty ledger with no premine, no developer reward, and no upgrade mechanism.
 Every cryptographic step uses a single primitive, SHA3-256, making accounts
-quantum-resistant from block zero. A complete full node in C is 6,433
+quantum-resistant from block zero. A complete full node in C is 6,418
 lines, roughly 83x smaller than Ethereum's. Smart contracts run in NanoBend,
 the linear core of Bend, so they can be written and formally verified in the
 same language that executes on-chain. Blocks arrive every 4 seconds with 2^25
@@ -80,7 +80,7 @@ requires both an execution client and a consensus client, spanning over half a
 million lines of code:
 
     Ethereum full node (go-ethereum + Prysm)    533,173 lines
-    Kindelia full node (C reference client)       6,405 lines
+    Kindelia full node (C reference client)       6,418 lines
 
 Almost no user can audit half a million lines, so in practice everyone trusts
 the few teams that maintain them. Complexity also hides consensus bugs and puts
@@ -479,12 +479,16 @@ ties break by first seen.
 ### 3.10 Network
 
 Nodes talk over TCP, one stream a peer. Each second, and when it changes, a
-node says its best block's hash; a peer that lacks the block asks for it. A
-block goes to a peer only in an answer, so no block goes to a peer twice. A
+node says its best block's hash; a peer that lacks the block asks for it.
+The node that made a block sends it at once, unasked, to each peer whose
+best is its parent: one leg to its maker's peers in place of three (tip,
+ask, answer), which a block relayed by any other node still takes. A block
+goes to a peer only so or in an answer, so no block goes to a peer twice. A
 node dials 16 peers of its own choice, at most one per network (/16), and
 accepts 48; no number of incoming streams takes a place it dialed. Addresses
 are numbers: no name is looked up. A peer that reads nothing holds at most a
-block's bytes, one answer and the tips sent since; 4 MiB waiting closes it.
+block's bytes, one answer, the tips sent since and the blocks made on the
+tip it told; 4 MiB waiting closes it.
 
 ## 4. Measurements
 
@@ -506,7 +510,7 @@ miners in four cities at 1-second blocks: 9.5% of blocks off the best chain
 
 ## 5. Status
 
-No mainnet is live. A reference C client (6,405 lines) runs local and multi-node
+No mainnet is live. A reference C client (6,418 lines) runs local and multi-node
 test networks on macOS and Linux, including node, miner and wallet, and an
 optional block explorer. Remaining work before launch:
 

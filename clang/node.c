@@ -754,6 +754,7 @@ static void node_take(Node* n, Peer* p, u8 kind, Reader r) {
       Hash hash = reader_hash(&r);
       u64  who  = reader_u64(&r);
       u32  new  = !hash_zero(hash) && chain_find(c, hash) == NOWHERE;
+      p->tip    = hash;
       if (!r.bad && (new || peer_wants(c, p))) {
         node_ask(n, p);
       }
@@ -762,6 +763,9 @@ static void node_take(Node* n, Peer* p, u8 kind, Reader r) {
       }
       return;
     }
+    case 'b':
+      node_block(n, r.data, r.size, p);
+      return;
     case 'g':
       node_serve(n, p, r);
       return;
@@ -916,7 +920,8 @@ static void node_tick(Node* n) {
 }
 
 // Tries 4,096 nonces on the block being built. One that meets its
-// difficulty makes it a block, taken as any block is.
+// difficulty makes it a block: it goes whole ('b') to each peer whose last
+// tip is its parent, then it is taken as any block is.
 static void node_mine(Node* n) {
   for (u32 i = 0; n->block.size && i < 4096; i++) {
     u64 nonc = n->nonc++;
@@ -924,6 +929,12 @@ static void node_mine(Node* n) {
       Bytes block = {0};
       memcpy(n->block.data + 40, &nonc, 8);
       bytes_push(&block, n->block.data, n->block.size);
+      for (u32 k = 0; k < n->net.size; k++) {
+        Peer* p = &n->net.peers[k];
+        if (p->known && !memcmp(p->tip.byte, block.data, 32)) {
+          net_send(p, 'b', block.data, block.size);
+        }
+      }
       node_block(n, block.data, block.size, NULL);
       bytes_free(&block);
       return;
