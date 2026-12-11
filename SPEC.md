@@ -568,8 +568,10 @@ networks he puts out k places in 64 s, each a given peer's with chance
 against the smallest attacker that fills a node (24 networks), in which a
 peer as far as Tokyo (9.3 blocks a second) fetches about 1,190 blocks while
 the chain makes 32; put out, a joiner dials again and goes on. A wallet is
-an accepted stream too: it can be the one put out, and then says "the node
-hung up" and ends (exit 1); run again, it is a newcomer. What it does not
+an accepted stream too: it is closed at once when the node already holds
+two accepted streams of its /16, and it can be the one put out; either
+way it says "the node hung up" and ends (exit 1). So a wallet speaks to
+its own node (127.0.0.1, which strangers do not crowd). What it does not
 do: an attacker of thousands of networks shortens the stay in proportion
 (4,800: under 1 s), as he holds that many slots of the table: the premise
 of k networks (gap 23).

@@ -34,10 +34,10 @@ The current implementation is an early, AI-written testnet.
 
 So, just ask your AI how to use it :)
 
-A node answers over HTTP: `curl 127.0.0.1:8420/info` (the routes are listed
-at the top of `clang/http.c`). Would the Book take a file?
-`curl --data-binary @FILE.nb 127.0.0.1:8420/check`.
-
-On Linux, give a node its socket buffer first:
-`sudo sysctl -w net.core.rmem_max=4194304`. With the system's default a
-flood makes a node lose its blocks, so the node does not start.
+Build: `clang -O2 -o kindelia clang/kindelia.c -lm` (with `clang/explorer.c`
+beside it, the node also serves a block explorer over HTTP; without it, none).
+Run a node: `./kindelia node --net START:LEVEL --dir DIR --port 42000
+--mine ADDRESS --peer A.B.C.D:42000`. A wallet speaks to its own node's peer
+port: `./kindelia key`, `./kindelia send TO KI`, `./kindelia deploy FILE.nb`,
+`./kindelia run FILE.nb`, each with `--node 127.0.0.1:42000` (the default).
+The explorer, if built in: `http://127.0.0.1:8420/` (`--http N` moves it).
