@@ -1998,16 +1998,18 @@ static void rooms(void) {
   u64 heap = 8 * HEAP_SIZE + 2 * runs + 16 * runs;
   u64 code = 4 * CODE_SIZE;
   u64 flow = 8 * FLOW_SIZE;
-  u8* room = mmap(NULL, heap + code + flow, PROT_READ | PROT_WRITE,
+  u8* room = mmap(NULL, heap + code + flow + 4096, PROT_READ | PROT_WRITE,
                   MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, MAP_FD, 0);
   if (room == MAP_FAILED) {
     machine_die("out of memory");
   }
-  HEAP = (Val*)room;
-  COUNT = (u32*)(HEAP + HEAP_SIZE);
-  DEAD  = (Val*)(COUNT + runs / 2);
-  CODE  = (u32*)(room + heap);
-  FLOW = (Val*)(room + heap + code);
+  // a fifth of a page apart: a load waits on a store of its low 12 bits,
+  // so a frame meets one room at most
+  HEAP  = (Val*)room;
+  COUNT = (u32*)(HEAP + HEAP_SIZE) + 192;
+  DEAD  = (Val*)(COUNT + runs / 2) + 96;
+  CODE  = (u32*)(room + heap) + 576;
+  FLOW  = (Val*)(room + heap + code) + 384;
 }
 
 // Library
