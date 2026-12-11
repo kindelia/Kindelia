@@ -397,7 +397,9 @@ each price is the worst time measured of what it pays for, on one M4 core or
 one Ryzen 9 7900X core, the slower, over 1.4 ns, rounded up. The block's 2^24
 is half the largest power of two whose worst block stays under 0.2 s on
 both: at 2^25 the Bend client's worst block took 4.87 s on the Ryzen, past
-the 4 s block; at 2^24, 2.53 s.
+the 4 s block; at 2^24, 2.53 s. The cost: payments fell from 4 to 2 a
+block (from 1 to 0.5 a second), and the state's growth at full payment
+blocks halved.
 
 State memory is priced as a disk read: the state lives in a file of 4 KiB
 pages, and a transaction pays 2^17 for each page it reads first, before the

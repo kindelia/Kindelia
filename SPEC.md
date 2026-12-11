@@ -744,6 +744,8 @@ of gap 4: no other was tried. The tests are not in the repository.
   block too: at 2^25 its worst block took 4.87 s on the PC, past the 4 s
   block, so a paying attacker kept it behind without end; at 2^24 it takes
   1.73 s on the M4 and 2.53 s on the PC (the C: 0.032 s and 0.061 s).
+  Price: payments fell from 4 to 2 a block (1 to 0.5 a second), and the
+  growth of full payment blocks halved.
 - **The prices** [M]: a unit of work is 1.4 ns; each price is the worst ns
   measured for what it pays, on one M4 core or one Ryzen 9 7900X core, the
   slower, over 1.4, rounded up. A price per language operation, so a
