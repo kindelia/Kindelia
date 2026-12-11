@@ -317,7 +317,8 @@ typedef struct {
 //   NSG d s      d becomes the number s, in a new cell, under the chain w
 //   CAL f d k    pays k; runs f on a frame that starts at d, with the n + 1
 //                parts of its argument in its slots from 0 (n: its head's
-//                pairs handed); the result comes back in d. With bit 12,
+//                pairs handed), over its way back in d - 3 to d - 1; the
+//                result comes back in d - 3. With bit 12,
 //                the slots of the parts follow, four a word: the frame's
 //                slot i becomes the i-th. Bits 13 on: the caller's size
 //   TCL f d k    pays k; with bit 12, slots 0 to n become the parts, whose
@@ -379,11 +380,13 @@ enum {
 #define BODY_AT   (CODE_SIZE - ((u64)1 << 22))
 #define ARM       ((u32)CODE_SIZE - 1)
 // The most that the calls that wait may weigh (Fun's size), and the
-// stack's slots: a frame has its function's size and one slot at most, so
-// the stack holds those that wait, and one more, of 2^16 bytes of text.
-// As many frames (a call's way back) as slots.
+// stack's slots: a frame has its function's size and one slot at most, and
+// under it the 3 of its way back; a caller weighs 2 at least, so 3 slots a
+// unit, and one frame more. Frames and ways back are one stack, so no two
+// rooms grow in step and no program can lay their busiest words on one
+// cache set.
 #define DEEP_MOST ((u64)1 << 26)
-#define FLOW_SIZE (DEEP_MOST + ((u64)1 << 18))
+#define FLOW_SIZE (3 * DEEP_MOST + ((u64)1 << 18))
 
 // The most pairs of a function's head (head_of).
 #define HEAD 15
@@ -1417,13 +1420,15 @@ static u32 term_emit(u32 t, Path* p) {
 // Emits the call m, its argument from the path's next slot d on: the parts
 // of the pairs of its function's head, if the argument writes them all, in
 // the slots from d, and after them the rest; else the whole argument, in
-// d. A `last` call moves them to its frame's slot 0 on; any other runs on
-// a frame that starts at d, and its result comes back in d. A function of
+// d. A `last` call moves them to its frame's slot 0 on; any other leaves
+// 3 slots for its way back first, and its result comes back in the first.
+// A function of
 // another file is called by its code in the Book; one of the file at hand,
 // by its name, until its code lands (file_emit).
 static void call_emit(Term* m, Path* p, u32 last) {
   u32 f = m->x;
-  u32 d = p->top;
+  u32 r = p->top;
+  u32 d = p->top += last ? 0 : 3;
   u32 t = m->a;
   u32 n = 0;
   u32 src[HEAD + 4] = {0};
@@ -1454,7 +1459,7 @@ static void call_emit(Term* m, Path* p, u32 last) {
     code_put(src[i], src[i + 1], src[i + 2], src[i + 3]);
   }
   p->itrs = 0;
-  p->top  = d + 1;
+  p->top  = r + 1;
   if (!FUNS[f].book) {
     L.calls = list_new((u32)at + 1, L.calls);
   }
@@ -1682,15 +1687,6 @@ static u64 val_erase(Val v, u32 t, u64 gone, u64* n) {
   return gone;
 }
 
-// A frame of the calls that wait: where its caller goes on, its frame,
-// and what the stack weighed before the call.
-typedef struct {
-  u32* pc;
-  Val* fp;
-  u64  deep;
-} Back;
-static Back* BACK;
-
 // Runs the function whose code is at `code` (def_code, or the body's
 // entry) on arg, while FUEL lasts: 1, with its value in *out; or 0 if it
 // fails: out of work, out of stack, or no arm (WHY says), and then no FUEL
@@ -1707,8 +1703,8 @@ static int fun_call(u32* entry, Val arg, Val* out) {
 #undef X
 #undef K
   u32*  pc   = entry;
-  Val*  fp   = FLOW;
-  Back* bp   = BACK;
+  Val*  fp   = FLOW + 3;
+  u32*  ret  = FIN;
   u64   fuel = FUEL;
   u64   bump = BUMP;
   u64   gone = GONE;
@@ -1722,8 +1718,10 @@ static int fun_call(u32* entry, Val arg, Val* out) {
   while (bump > HEAP_RUN + 2 * RUNGS[rung][0]) {
     rung++;
   }
-  *bp   = (Back){FIN, FLOW, 0};
-  fp[0] = arg;
+  // the run's own way back: its value lands in FLOW[0], for FIN
+  FLOW[1] = (Val)FLOW;
+  FLOW[2] = 0;
+  fp[0]   = arg;
   pc   += 4;
 #define GO     goto *DO[*pc & 255]
 #define NEXT   pc += 4; GO
@@ -1874,9 +1872,14 @@ CAL: {
       }
       back += 4 + 4 * (n / 4);
     }
-    *++bp = (Back){back, fp, deep};
-    deep  = d;
-    fp    = frame;
+    // the way back, under the frame: where the caller returns to (it
+    // goes on at `back`, held in ret), its frame, the stack's weight
+    frame[-3] = (Val)ret;
+    ret       = back;
+    frame[-2] = (Val)fp;
+    frame[-1] = deep;
+    deep      = d;
+    fp        = frame;
     pc    = to + 4 + 4 * n;
     GO;
   }
@@ -1917,20 +1920,18 @@ ERA: {
   }
 RET: {
     PAY(pc[2]);
-    fp[0] = fp[pc[1]];
-    pc    = bp->pc;
-    fp    = bp->fp;
-    deep  = bp->deep;
-    bp--;
-    GO;
+    k = fp[pc[1]];
+    goto BACK;
   }
 RTK: {
     PAY(pc[2]);
-    fp[0] = pc[1];
-    pc    = bp->pc;
-    fp    = bp->fp;
-    deep  = bp->deep;
-    bp--;
+    k = pc[1];
+  BACK:
+    pc     = ret;
+    ret    = (u32*)fp[-3];
+    deep   = fp[-1];
+    fp[-3] = k;
+    fp     = (Val*)fp[-2];
     GO;
   }
 HLT: {
@@ -1996,7 +1997,7 @@ static void rooms(void) {
   u64 runs = HEAP_SIZE - HEAP_RUN;
   u64 heap = 8 * HEAP_SIZE + 2 * runs + 16 * runs;
   u64 code = 4 * CODE_SIZE;
-  u64 flow = 8 * FLOW_SIZE + sizeof(Back) * FLOW_SIZE;
+  u64 flow = 8 * FLOW_SIZE;
   u8* room = mmap(NULL, heap + code + flow, PROT_READ | PROT_WRITE,
                   MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, MAP_FD, 0);
   if (room == MAP_FAILED) {
@@ -2007,7 +2008,6 @@ static void rooms(void) {
   DEAD  = (Val*)(COUNT + runs / 2);
   CODE  = (u32*)(room + heap);
   FLOW = (Val*)(room + heap + code);
-  BACK = (Back*)(FLOW + FLOW_SIZE);
 }
 
 // Library
