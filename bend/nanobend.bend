@@ -256,10 +256,6 @@ type Signed is Data:
 type Parts is Data:
   Parts{x: Val, y: Val, h: Heat}
 
-type Ran<-A: Data> is Data:
-  End{why: String}
-  Has{val: A, heat: Heat}
-
 # A run's step: a tree to walk in its frame, the calls that wait weighing d
 # (Walk); an expression to run, the argument of a call that hands n pairs
 # (Eval); or a value given to what waits for it (Give); each with the frame
@@ -289,6 +285,13 @@ type Wait is Data:
   WCall{last: Bool, t: Term, g: Info, d: Nat}
   WRet{}
   WBack{f: Frame}
+
+# How a run's round of steps ended: with no value (why), with a value and its
+# heat, or tired: its gas spent, at the step s with the stack ks.
+type Ran is Data:
+  End{why: String}
+  Has{val: Val, heat: Heat}
+  Tired{s: Step, ks: List<&2, Wait>}
 
 # A slot taken out of a frame's slots, and the slots after it.
 type Took is Data:
@@ -3191,10 +3194,10 @@ def Wait.back(last: Bool, f: Frame, ks: List<&2, Wait>) -> List<&2, Wait>:
 # step is the loop's next turn; a run's stack is the list of what waits, plain
 # values, and the frame goes with the step, so that no two hold it. A step
 # whose heat is cold ends the run, why.
-def Term.run(+gas: Nat, s: Step, ks: List<&2, Wait>) -> Ran<Val>:
+def Term.run(+gas: Nat, s: Step, ks: List<&2, Wait>) -> Ran:
   match gas s ks:
-    case 0n _ _:
-      End{"out of work"}
+    case 0n s ks:
+      Tired{s, ks}
     case _ Walk{t, f, d, o, Cold{why}} _:
       End{why}
     case _ Eval{t, n, f, d, o, Cold{why}} _:
@@ -3264,28 +3267,57 @@ def Term.run(+gas: Nat, s: Step, ks: List<&2, Wait>) -> Ran<Val>:
     case 1n+g Give{v, f, o, h} Con{WBack{caller}, ks}:
       Term.run(g, Give{v, caller, o, h}, ks)
 
-def Fun.call.end(r: Ran<Val>) -> Result<&2, &2, String, Run>:
+def Fun.call.end(r: Ran) -> Result<&2, &2, String, Run>:
   match r:
     case End{why}:
       Fail{why}
     case Has{v, h}:
       Done{Run{Val.flat(v), h}}
+    case Tired{s, ks}:
+      Fail{"out of work"}
+
+# The steps of a round of a run (Term.run), and the rounds after the first
+# (Fun.run): each number is at most 2^32 - 1, the largest that the laws'
+# checker writes; a run takes at most 2^47 steps, and none walks so far.
+def GAS() -> Nat:
+  4294967295n
+
+def FAR() -> Nat:
+  32767n
+
+# A run's next rounds, while `far` lasts.
+def Fun.run(+far: Nat, r: Ran) -> Ran:
+  match far r:
+    case 1n+f Tired{s, ks}:
+      Fun.run(f, Term.run(GAS(), s, ks))
+    case _ r:
+      r
 
 # Runs the function f (a Book's entry's code, or a body's last definition's) on
 # arg, from what its transaction has at hand (heat), while the work left lasts:
 # Done, with its value and what it leaves (the work left among it); or Fail
 # (out of work, out of stack, or no arm). Its stack starts empty; the cells it
-# holds stay the transaction's. The gas is the largest number Bend holds at
-# once: no run walks so far.
-def Fun.call(
+# holds stay the transaction's. Its rounds of gas: GAS(), FAR().
+def Fun.call.go(
   +f: Fun,
   arg: Val,
   +heat: Heat
 ) -> Result<&2, &2, String, Run>:
   info = {Info{Fun.name(f), Fun.home(f, word.Tip{}), Fun.size(f)} : Info}
   home = {Frame{info, KNone{}, 0, Val.pair(arg, VOne{})} : Frame}
-  gas = Nat.sub(Nat.pow(2n, 47n), 1n)
-  Fun.call.end(Term.run(gas, Walk{Fun.tree(f), home, 0n, 0n, Heat.run(heat)}, Nil{}))
+  first = Term.run(GAS(), Walk{Fun.tree(f), home, 0n, 0n, Heat.run(heat)}, Nil{})
+  Fun.call.end(Fun.run(FAR(), first))
+
+# Fun.call.go of f, taken apart first: a proof that opens a run of a function
+# it does not know stops here.
+def Fun.call(
+  f: Fun,
+  arg: Val,
+  +heat: Heat
+) -> Result<&2, &2, String, Run>:
+  match f:
+    case Fun{+name, +a, +r, +tree, +form, +book, +entry}:
+      Fun.call.go(Fun{name, a, r, tree, form, book, entry}, arg, heat)
 
 # Library
 # =======
