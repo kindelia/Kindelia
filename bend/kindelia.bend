@@ -1941,55 +1941,6 @@ def Wallet.data(a: Args, from: Nat) -> String:
   words = List.drop(&2, String, Args.word(a), from)
   Wallet.data.go(Wallet.data.numbs(words))
 
-def Wallet.check.name(
-  name: Maybe<&2, String>, +from: word.U64, rest: word.U64 -> IO(Bool)
-) -> IO(Bool):
-  match name:
-    case None{}:
-      IO.pure(Bool, True{})
-    case Some{name}:
-      do IO<Bool>:
-        bytes.say(String.concat(["@", word.U64.show(from), " ", name]))
-        rest(word.U64.add(from, word.U64{1, 0}))
-
-def Wallet.check.names(turns: Nat, +said: String, from: word.U64, +i: Nat) ->
-  IO(Bool):
-  match turns:
-    case 0n:
-      IO.pure(Bool, True{})
-    case 1n+turns:
-      do IO<Bool>:
-        name : Maybe<&2, String> <-
-          Wallet.must(Maybe<&2, String>, Wallet.field(said, "names", i))
-        Wallet.check.name(
-          name,
-          from,
-          from => Wallet.check.names(turns, said, from, 1n+i)
-        )
-
-def Wallet.check.ok(+said: String, from: word.U64, ok: Bool) -> IO(Bool):
-  match ok:
-    case False{}:
-      do IO<Bool>:
-        why : String <- Wallet.said(said, "why")
-        bytes.say(String.append("refused: ", why))
-        return False{}
-    case True{}:
-      Wallet.check.names(65536n, said, from, 0n)
-
-# Prints the number that the Book would give each definition of the file now,
-# and the cells its Defn pays; None if the Book would refuse the file.
-def Wallet.check(a: Args, text: String) -> IO(Maybe<&2, word.U64>):
-  do IO<Maybe<&2, word.U64>>:
-    +said : String <- Wallet.ask(a, "/check", Some{text})
-    cells : String <- Wallet.said(said, "cells")
-    from : String <- Wallet.said(said, "from")
-    ok : String <- Wallet.said(said, "ok")
-    ok : Bool = U32.is_eq(word.String.at(ok, 0n), 49)
-    ok : Bool <- Wallet.check.ok(said, word.U64.numb(from, 10), ok)
-    cells : word.U64 = word.U64.numb(cells, 10)
-    return Bool.pick(Maybe<&2, word.U64>, ok, Some{cells}, None{})
-
 def Wallet.body(actn: String) -> String:
   String.concat([BODY_HEAD(), actn, BODY_TAIL()])
 
@@ -2097,9 +2048,9 @@ def Main.deploy.end(
     case Some{cells}:
       Wallet.send(Args.ask(a, cells, work), body)
 
-# A key signs once, and a file that is refused costs its fee: so the node is
-# asked first, and nothing is signed if it would refuse; but not for a file
-# whose bytes alone no block can hold.
+# A deploy asks room for its numbers' cells and 256 more (the C's ASK_CELLS):
+# a file that the Book refuses, or that needs more, loses its fee; nothing is
+# signed for a file whose bytes alone no block can hold.
 def Main.deploy.go(+a: Args, +file: bytes.Bytes) -> IO(U32):
   +numbers = Nat.div(Nat.add(bytes.Bytes.size(file), 7n), 8n)
   each = Nat.mul(8n, nanobend.REACH_BYTE())
@@ -2109,12 +2060,10 @@ def Main.deploy.go(+a: Args, +file: bytes.Bytes) -> IO(U32):
   +asks = Args.work(a)
   +work = Bool.pick(word.U64, word.U64.is_lt(work, asks), asks, work)
   +body = Wallet.body(Actn.defn(numbers, file))
-  text = nanobend.String.cut(exec.Bytes.text(file))
   bare = Args.ask(a, word.U64.zero(), work)
   do IO<U32>:
     size : word.U64 <- Wallet.must(word.U64, Wallet.size(bare, body))
-    cells : Maybe<&2, word.U64> <- Wallet.check(a, text)
-    Main.deploy.end(a, work, body, cells)
+    Main.deploy.end(a, work, body, Some{word.Nat.u64(Nat.add(256n, Nat.div(1n+numbers, 2n)))})
 
 # kindelia deploy FILE.nb
 def Main.deploy(+a: Args) -> IO(U32):
