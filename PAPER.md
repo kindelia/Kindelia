@@ -517,15 +517,20 @@ optional block explorer. Remaining work before launch:
 - **Formal verification:** Ten laws of the protocol are stated in Bend over
   the Bend client, and Bend's checker proves all ten, on macOS and Linux.
   The one on coin says: coin is kept, or the run shows two addresses with
-  one SHA3-256 key. The C client is tested, not proved; the Lean proofs and
-  the Bend-to-NanoBend pipeline are not built.
+  one SHA3-256 key. The law that carries them to a state on disk (a block
+  run once, stopping where it needs a cell not in memory) is proved for the
+  engine and tested, not proved, for a block. The C client is tested, not
+  proved; the Lean proofs and the Bend-to-NanoBend pipeline are not built.
 - **Bend client:** Its state is on disk as the C's is (its own files, the
-  same cell numbers), read when a run needs a cell: each block is first dry
-  run to read what it will, then run. Every 16th block it lets go of the state
-  and writes a head, so its memory holds what 16 blocks read and a restart
-  stands on the last head (1.1 s at 2,000 blocks; 70 s by replay). Its
-  slowest block in memory takes 2.4 s on the M4 and 4.2 s on the Ryzen,
-  past the 4 s block there.
+  same cell numbers). A block's Txs run once: a run that needs a cell not in
+  memory stops, the cell is read, and the run goes on. Every 16th block it
+  lets go of the state and writes a head, so its memory holds what 16 blocks
+  read (following a chain on 2^26 accounts: 7.3 KB more a block over 400
+  blocks, 1.4 KB over the last 100) and a restart stands on the last head
+  (1.1 s at 2,000 blocks; 70 s by replay).
+  One node runs on a directory. It builds only with Bend 4, which is not
+  public yet. Its slowest block takes 3.08 s on the M4 and 4.87 s on the
+  Ryzen, past the 4 s block there.
 - **Linear loading:** Loading code is measured linear in input size, not
   proved.
 - **Wire encoding:** Code currently travels as text; type-guided bit encoding

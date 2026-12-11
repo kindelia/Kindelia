@@ -852,12 +852,15 @@ What the client does not do yet, and what is not decided.
     PROOFS CHECK, Bend 2.0.40, macOS and Linux); the C client is tested
     against it, not proved. The Bend client keeps the state in its own files
     in DIR/START.LEVEL/ (state.F: the C's cell numbers, 2^27 cells a file, a
-    map's cell saying what it is), reads a cell when a step needs it (the
-    block dry run first; a step that still meets a cell not in memory waits,
-    the cell is read, the step is done again), lets go of memory every 16
-    blocks and then writes a head (head.0 and head.1 by turns, SHA3-summed):
-    a start trusts a head only if its files hold every cell under it, and
-    else runs the blocks from the first.
+    map's cell saying what it is) and runs a block's Txs once: a run that
+    meets a cell not in memory stops, the cell is read, and the run goes on
+    from where it stopped. It lets go of memory every 16 blocks and then
+    writes a head (head.0 and head.1 by turns, SHA3-summed): a start trusts a
+    head only if its files hold every cell under it, and else runs the
+    blocks from the first. Of the laws, the one on such a run is proved for
+    the engine and tested, not proved, for a block. The Bend client builds
+    only with Bend 4 (its lock of DIR/START.LEVEL/blocks is a Bend 4 call);
+    its laws check with Bend 2.0.40.
 13. **Parallel sync** is not built. Why: a new node replays the chain on
     one core. A body may send to computed addresses, so a run's targets
     are not known before it.
