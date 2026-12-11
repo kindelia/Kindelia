@@ -499,3 +499,48 @@ The older HOLD/BACK measurements above describe the allocator at their
 recorded pins. The historical retention runners now select that C source
 explicitly. This integration exercised short disk recovery and a fork
 across a checkpoint. It did not repeat the heavy retention experiment.
+
+### Recovery after the common ancestor leaves the C state ring
+
+This local run used PR commit `447f1f030bece49d5a17822d2b26e7a63f50a5bf`
+and upstream control `c5e23f6150450b664af017a378a8c41e0d24cab2`.
+The C node retains state for 65,536 heights on the applied branch
+(`HELD`). Every 64 blocks it writes a local checkpoint, alternating
+between two slots. The older 67,108,864-cell budget belongs to the
+allocator tested at the earlier pins.
+
+The two branches shared blocks through height 32, then made different
+payments, updated contract state and registered different Book entries.
+With A at 65,568, its ring slot for height 32 had been reused. Its two
+disk checkpoints, A65,536 and A65,472, both lay after the fork. When
+B65,569 won, the running C node reapplied all 65,570 blocks from genesis
+through the winning tip. Opening the resulting database in a new process
+rebuilt the block index, recovered checkpoint B65,536 and replayed the
+last 33 blocks.
+
+| C configuration | Admit the deciding block | Replay within that admission | Reopen the winning database |
+| --- | ---: | ---: | ---: |
+| PR, profile enabled | 2,172 ms | 2,167 ms | 899 ms |
+| PR, profile disabled (default) | 1,166 ms | 1,161 ms | 925 ms |
+| Upstream control | 1,126 ms | 1,121 ms | 773 ms |
+
+Each column reports the median of three runs per configuration in
+rotating order on the same Linux x86-64 host (AMD EPYC 9V45, GCC 14.2,
+`-O2`). Admission includes replay. Reopening was timed separately in a
+fresh process with the OS page cache left in place. This synthetic case
+had 131,106 stored block records, 36 signed transactions on the winning
+chain and a 14 MiB state file. The timings apply to this workload.
+
+The production C node reopened at B65,569. Its tip and post-state root
+matched a separate run of B alone. The contract held 678 coins and
+stored 29, compared with 414 and 17 on A. The compact client verified
+the account balance of 145 against the independently obtained winning
+header using a 416-byte witness with five proof steps. The committed
+post-state root was
+`2934793eede99300a42d82e5d341df6971a551c32f0269aa31f7be487da49863`.
+With the profile disabled, the tip matched upstream and the reopened
+`blocks`, `state` and `book` files matched upstream byte for byte.
+
+Disk-checkpoint recovery was tested in C. Bend 2.0.40 replayed the
+shorter fork from block records through height 131. In both profiles its
+tip, balance and computed logical root matched the corresponding C run.
