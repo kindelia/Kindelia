@@ -20052,3 +20052,507 @@ def tx_resume.anew(
     laws.Tree.load_all(root2, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}),
     Load.absorb(root, key, node, at, hs)(hw),
     far_done.at(net, book, root2, t, high, at, exec.ReadMap{node}, land, why, hr))
+
+# A step never holds
+# ------------------
+
+# What a step can give: an Exec, a failure, or a stop for a cell (Want, Lack,
+# Stall); never a Hold or a Wants, which only the loop and the Tx make. (What
+# tx_resume's step waits rest on: a Hold that the loop makes is one it made of
+# a step's stop, at the step's start.)
+def StopOk(-A: Data, x: Result<&2, &2, exec.Stop, A>) -> Type:
+  match x:
+    case Done{a}:
+      Unit
+    case Fail{exec.Why{w}}:
+      Unit
+    case Fail{exec.Want{a, k}}:
+      Unit
+    case Fail{exec.Lack{a, t}}:
+      Unit
+    case Fail{exec.Stall{a, t, r, e, th}}:
+      Unit
+    case Fail{exec.Hold{a, w, t}}:
+      Empty
+    case Fail{exec.Wants{a, k}}:
+      Empty
+
+def So.bind(-A: Data, -B: Data, x: Result<&2, &2, exec.Stop, A>, -k: A -> Result<&2, &2, exec.Stop, B>,
+  hx: StopOk(A, x), hk: @a: A -> StopOk(B, k(a))
+) -> StopOk(B, Result.bind(&2, &2, exec.Stop, A, B, x, k)):
+  match x:
+    case Done{a}:
+      hk(a)
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Want{a, k1}}:
+      Unit{}
+    case Fail{exec.Lack{a, t}}:
+      Unit{}
+    case Fail{exec.Stall{a, t, r, e, th}}:
+      Unit{}
+    case Fail{exec.Hold{a, w, t}}:
+      hx
+    case Fail{exec.Wants{a, k1}}:
+      hx
+
+def So.pick(-A: Data, c: Bool, -x: Result<&2, &2, exec.Stop, A>, -y: Result<&2, &2, exec.Stop, A>, hx: StopOk(A, x), hy: StopOk(A, y)) ->
+  StopOk(A, Bool.pick(Result<&2, &2, exec.Stop, A>, c, x, y)):
+  match c:
+    case True{}:
+      hx
+    case False{}:
+      hy
+
+def So.if(-A: Data, c: Bool, -x: Unit -> Result<&2, &2, exec.Stop, A>, -y: Unit -> Result<&2, &2, exec.Stop, A>, hx: StopOk(A, x(Unit{})), hy: StopOk(A, y(Unit{}))) ->
+  StopOk(A, word.Bool.if(Result<&2, &2, exec.Stop, A>, c, x, y)):
+  match c:
+    case True{}:
+      hx
+    case False{}:
+      hy
+
+def So.of_pay(x: Result<&2, &2, exec.Stop, exec.Exec>, h: PayOk(x)) -> StopOk(exec.Exec, x):
+  match x:
+    case Done{a}:
+      Unit{}
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Want{a, k}}:
+      Unit{}
+    case Fail{exec.Lack{a, t}}:
+      Unit{}
+    case Fail{exec.Stall{a, t, r, e, th}}:
+      Unit{}
+    case Fail{exec.Hold{a, w, t}}:
+      h
+    case Fail{exec.Wants{a, k}}:
+      h
+
+def So.of_call(x: Result<&2, &2, exec.Stop, exec.Exec>, h: CallOk(x)) -> StopOk(exec.Exec, x):
+  match x:
+    case Done{a}:
+      Unit{}
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Want{a, k}}:
+      Unit{}
+    case Fail{exec.Lack{a, t}}:
+      Unit{}
+    case Fail{exec.Stall{a, t, r, e, th}}:
+      Unit{}
+    case Fail{exec.Hold{a, w, t}}:
+      h
+    case Fail{exec.Wants{a, k}}:
+      h
+
+def So.pay(+e: exec.Exec, +k: Nat) -> StopOk(exec.Exec, exec.Exec.pay(e, k)):
+  So.of_pay(exec.Exec.pay(e, k), PayOk.pay(e, k))
+
+def So.pay_many(+e: exec.Exec, +price: Nat, +many: Nat) -> StopOk(exec.Exec, exec.Exec.pay.many(e, price, many)):
+  So.if(exec.Exec, Nat.is_le(many, Nat.div(exec.Exec.work(e), price)),
+    u => exec.Exec.pay(e, Nat.mul(many, price)), u => Fail{exec.Why{"out of work"}},
+    So.pay(e, Nat.mul(many, price)), Unit{})
+
+def So.must(+e: exec.Exec, ok: Bool, +why: String) -> StopOk(exec.Exec, exec.Exec.must(e, ok, why)):
+  So.pick(exec.Exec, ok, Done{e}, Fail{exec.Why{why}}, Unit{}, Unit{})
+
+def So.why(+what: String, r: Result<&2, &2, exec.Stop, exec.Exec>, hr: StopOk(exec.Exec, r)) -> StopOk(exec.Exec, exec.Exec.why(what, r)):
+  match r:
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Want{a, k}}:
+      Unit{}
+    case Fail{exec.Lack{a, t}}:
+      Unit{}
+    case Fail{exec.Stall{a, t, ran, e, th}}:
+      Unit{}
+    case Fail{exec.Hold{a, w, t}}:
+      hr
+    case Fail{exec.Wants{a, k}}:
+      hr
+    case Done{e}:
+      Unit{}
+
+def So.run_go(+e: exec.Exec, +x: Result<&2, &2, nanobend.Ran, nanobend.Run>, +then: exec.Then) -> StopOk(exec.Exec, exec.Exec.run.go(e, x, then)):
+  So.of_call(exec.Exec.run.go(e, x, then), Ok.run_go(e, x, then))
+
+def So.run(+e: exec.Exec, f: nanobend.Fun, arg: nanobend.Val, +then: exec.Then) -> StopOk(exec.Exec, exec.Exec.run(e, f, arg, then)):
+  So.run_go(e, nanobend.Fun.call(f, arg, exec.Exec.heat(e)), then)
+
+def So.call_go(+e: exec.Exec, +then: exec.Then) -> StopOk(exec.Exec, exec.Exec.call.go(e, then)):
+  So.run(exec.Exec.born(e, exec.CALL_CELLS()), exec.Exec.call.code(e), exec.Exec.call.arg(e), then)
+
+# The map's walks: a walk that meets a far cell stops with Want.
+def So.walk_end(+e: exec.Exec, +more: Nat, t: nanobend.Toll) -> StopOk(exec.Exec, exec.Exec.walk.end(e, more, t)):
+  match t:
+    case nanobend.Toll{work, seen}:
+      So.pay(exec.Exec.heat.put(e, nanobend.Heat.seen.put(exec.Exec.heat(e), seen)), Nat.add(work, more))
+
+def So.walk(+e: exec.Exec, +more: Nat, +reads: List<&2, Nat>) -> StopOk(exec.Exec, exec.Exec.walk(e, more, reads)):
+  So.walk_end(e, more, nanobend.Seen.reads(reads, nanobend.Heat.seen(exec.Exec.heat(e)), 0n))
+
+def So.near_if(+key: hash.Hash, far: Maybe<&2, Nat>, -go: Unit -> Result<&2, &2, exec.Stop, exec.Exec>, hgo: StopOk(exec.Exec, go(Unit{}))) ->
+  StopOk(exec.Exec, exec.Exec.near.if(key, far, go)):
+  match far:
+    case None{}:
+      hgo
+    case Some{at}:
+      Unit{}
+
+def So.near(+e: exec.Exec, +addr: hash.Hash, -go: Unit -> Result<&2, &2, exec.Stop, exec.Exec>, hgo: StopOk(exec.Exec, go(Unit{}))) ->
+  StopOk(exec.Exec, exec.Exec.near(e, addr, go)):
+  So.near_if(state.Hash.key(addr), state.Tree.wants(exec.Exec.tree(e), state.Hash.key(addr)), go, hgo)
+
+def So.get(+e: exec.Exec, +addr: hash.Hash) -> StopOk(exec.Exec, exec.Exec.get(e, addr)):
+  +root = exec.Exec.tree(e)
+  So.near(e, addr, u => exec.Exec.walk(e, exec.Walk.work(state.State.get.met(root, addr), 1n), state.State.get.reads(root, addr)),
+    So.walk(e, exec.Walk.work(state.State.get.met(root, addr), 1n), state.State.get.reads(root, addr)))
+
+def So.put(+e: exec.Exec, +addr: hash.Hash, +entry: state.Entry) -> StopOk(exec.Exec, exec.Exec.put(e, addr, entry)):
+  -X = exec.Exec
+  +root = exec.Exec.tree(e)
+  +more = exec.Walk.work(state.State.set.met(root, addr), state.State.set.hashed(root, addr))
+  +reads = state.State.set.reads(root, addr)
+  So.near(e, addr,
+    u => Result.bind(&2, &2, exec.Stop, X, X, exec.Exec.walk(e, more, reads),
+      e => Done{exec.Exec.root(exec.Exec.born(e, state.State.set.cells(root, addr, entry)), state.State.set(root, addr, entry))}),
+    So.bind(X, X, exec.Exec.walk(e, more, reads),
+      e => Done{exec.Exec.root(exec.Exec.born(e, state.State.set.cells(root, addr, entry)), state.State.set(root, addr, entry))},
+      So.walk(e, more, reads), e => Unit{}))
+
+# Values in the step's io: a far part stops with Lack.
+def So.vnear(v: nanobend.Val) -> StopOk(Unit, exec.Val.near(v)):
+  match v:
+    case nanobend.VFar{at, t}:
+      Unit{}
+    case nanobend.VTup{c, +a, +b}:
+      So.bind(Unit, Unit, exec.Val.near(a), u => exec.Val.near(b), So.vnear(a), u => So.vnear(b))
+    case nanobend.VInj{c, x, a}:
+      So.vnear(a)
+    case nanobend.VRow{n, bits, a}:
+      So.vnear(a)
+    case nanobend.VNum{n}:
+      Unit{}
+    case nanobend.VOne{}:
+      Unit{}
+
+def So.parts(n: Nat, v: nanobend.Val) -> StopOk(List<&2, nanobend.Val>, exec.Val.parts(n, v)):
+  match n v:
+    case 1n+(+n) nanobend.VTup{c, a, +v}:
+      So.bind(List<&2, nanobend.Val>, List<&2, nanobend.Val>, exec.Val.parts(n, v), vs => Done{a <> vs}, So.parts(n, v), vs => Unit{})
+    case 1n+n nanobend.VFar{at, t}:
+      Unit{}
+    case 1n+n nanobend.VNum{x}:
+      Unit{}
+    case 1n+n nanobend.VOne{}:
+      Unit{}
+    case 1n+n nanobend.VInj{c, x, a}:
+      Unit{}
+    case 1n+n nanobend.VRow{k, bits, a}:
+      Unit{}
+    case 0n v:
+      Unit{}
+
+# A call and what follows an engine's run.
+def So.inst_end(+e: exec.Exec, +addr: hash.Hash, +coin: word.U64, +main: word.U64) -> StopOk(exec.Exec, exec.Exec.inst.end(e, addr, coin, main)):
+  -X = exec.Exec
+  +stat = {state.Cont{coin, main, exec.Exec.gave(e)} : state.Entry}
+  So.bind(X, X, exec.Exec.put(e, addr, stat), x => Done{exec.Exec.answer(x, exec.Hash.numbs(addr))}, So.put(e, addr, stat), x => Unit{})
+
+def So.after(+r: Result<&2, &2, exec.Stop, exec.Exec>, +then: exec.Then, hr: StopOk(exec.Exec, r)) -> StopOk(exec.Exec, exec.Exec.after(r, then)):
+  match then:
+    case exec.ThenInst{+addr, +coin, +main}:
+      So.bind(exec.Exec, exec.Exec, exec.Exec.why("Inst: ", r), e => exec.Exec.inst.end(e, addr, coin, main), So.why("Inst: ", r, hr), e => So.inst_end(e, addr, coin, main))
+    case exec.ThenCall{}:
+      So.bind(exec.Exec, exec.Exec, r, e => Done{exec.Exec.call.end(e)}, hr, e => Unit{})
+    case exec.ThenFirst{}:
+      So.bind(exec.Exec, exec.Exec, r, e => Done{exec.Exec.call.end(e)}, hr, e => Unit{})
+
+def So.call_k(+x: exec.Exec, +then: exec.Then) -> StopOk(exec.Exec, exec.Exec.after(exec.Exec.call.go(x, then), then)):
+  So.after(exec.Exec.call.go(x, then), then, So.call_go(x, then))
+
+def So.call(+e: exec.Exec, +then: exec.Then) -> StopOk(exec.Exec, exec.Exec.call(e, then)):
+  -X = exec.Exec
+  So.bind(X, X, exec.Exec.pay(e, exec.WORK_CALL()), x => exec.Exec.after(exec.Exec.call.go(x, then), then), So.pay(e, exec.WORK_CALL()),
+    x => So.call_k(x, then))
+
+# Defn.
+def So.defn_end(+e: exec.Exec, +many: Nat, kept: Result<&2, &2, String, vm.Vm>) -> StopOk(exec.Exec, exec.Exec.defn.end(e, many, kept)):
+  match kept:
+    case Fail{why}:
+      Unit{}
+    case Done{book}:
+      Unit{}
+
+def So.defn_go(+e: exec.Exec, +numbs: List<&2, word.U64>, +many: Nat) -> StopOk(exec.Exec, exec.Exec.defn.go(e, numbs, many)):
+  match e:
+    case exec.Exec{book, root, high, heat, code, wait, main, gave, sent}:
+      So.defn_end(exec.Exec{book, root, high, heat, code, wait, main, gave, sent}, many, vm.Vm.keep(book, exec.Bytes.text(exec.Data.bytes(numbs, bytes.BNil{}))))
+
+def So.defn_k(+x: exec.Exec, +numbs: List<&2, word.U64>, +many: Nat, +each: Nat) ->
+  StopOk(exec.Exec, Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.pay.many(x, each, many), y => exec.Exec.defn.go(y, numbs, many))):
+  So.bind(exec.Exec, exec.Exec, exec.Exec.pay.many(x, each, many), y => exec.Exec.defn.go(y, numbs, many), So.pay_many(x, each, many), y => So.defn_go(y, numbs, many))
+
+def So.defn_near(+e: exec.Exec, +code: nanobend.Val) -> StopOk(exec.Exec, exec.Exec.defn.near(e, code)):
+  -X = exec.Exec
+  +numbs = exec.Data.numbs(code)
+  +many = List.length(&2, word.U64, numbs)
+  +each = Nat.mul(8n, nanobend.REACH_BYTE())
+  So.bind(X, X, exec.Exec.pay(e, nanobend.REACH_WORK()), x => Result.bind(&2, &2, exec.Stop, X, X, exec.Exec.pay.many(x, each, many), y => exec.Exec.defn.go(y, numbs, many)),
+    So.pay(e, nanobend.REACH_WORK()),
+    x => So.defn_k(x, numbs, many, each))
+
+def So.defn(+e: exec.Exec, +code: nanobend.Val) -> StopOk(exec.Exec, exec.Exec.defn(e, code)):
+  So.bind(Unit, exec.Exec, exec.Val.near(code), u => exec.Exec.defn.near(e, code), So.vnear(code), u => So.defn_near(e, code))
+
+# Hash.
+def So.hash_near(+e: exec.Exec, +data: nanobend.Val) -> StopOk(exec.Exec, exec.Exec.hash.near(e, data)):
+  -X = exec.Exec
+  +numbs = exec.Data.numbs(data)
+  +many = List.length(&2, word.U64, numbs)
+  +h = hash.Hash.of(exec.Data.bytes(numbs, bytes.BNil{}))
+  So.bind(X, X, exec.Exec.pay.many(e, exec.WORK_HASH(), many), x => Done{exec.Exec.answer(x, exec.Hash.numbs(h))}, So.pay_many(e, exec.WORK_HASH(), many), x => Unit{})
+
+def So.hash(+e: exec.Exec, +data: nanobend.Val) -> StopOk(exec.Exec, exec.Exec.hash(e, data)):
+  So.bind(Unit, exec.Exec, exec.Val.near(data), u => exec.Exec.hash.near(e, data), So.vnear(data), u => So.hash_near(e, data))
+
+# Inst.
+def So.inst_k3(+x: exec.Exec, +fun: nanobend.Fun, +argm: nanobend.Val, +then: exec.Then) ->
+  StopOk(exec.Exec, exec.Exec.after(exec.Exec.run(x, fun, argm, then), then)):
+  So.after(exec.Exec.run(x, fun, argm, then), then, So.run(x, fun, argm, then))
+
+def So.inst_kf(+x: exec.Exec, +at: Maybe<&2, state.Entry>, +fun: nanobend.Fun, +argm: nanobend.Val, +then: exec.Then) -> StopOk(exec.Exec, Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(x, exec.Exec.inst.free(at), "Inst: the address is taken"), y => exec.Exec.after(exec.Exec.run(y, fun, argm, then), then))):
+  So.bind(exec.Exec, exec.Exec, exec.Exec.must(x, exec.Exec.inst.free(at), "Inst: the address is taken"), y => exec.Exec.after(exec.Exec.run(y, fun, argm, then), then), So.must(x, exec.Exec.inst.free(at), "Inst: the address is taken"), y => So.inst_k3(y, fun, argm, then))
+
+def So.inst_k2(+x: exec.Exec, +fits: Bool, +at: Maybe<&2, state.Entry>, +fun: nanobend.Fun, +argm: nanobend.Val, +then: exec.Then) -> StopOk(exec.Exec, Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(x, fits, "Inst: not a main and the init of its state"), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, exec.Exec.inst.free(at), "Inst: the address is taken"), y => exec.Exec.after(exec.Exec.run(y, fun, argm, then), then)))):
+  So.bind(exec.Exec, exec.Exec, exec.Exec.must(x, fits, "Inst: not a main and the init of its state"), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, exec.Exec.inst.free(at), "Inst: the address is taken"), y => exec.Exec.after(exec.Exec.run(y, fun, argm, then), then)), So.must(x, fits, "Inst: not a main and the init of its state"), y => So.inst_kf(y, at, fun, argm, then))
+
+def So.inst_kk(+x: exec.Exec, +known: Bool, +fits: Bool, +at: Maybe<&2, state.Entry>, +fun: nanobend.Fun, +argm: nanobend.Val, +then: exec.Then) -> StopOk(exec.Exec, Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(x, known, "Inst: the Book has no such entry"), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, fits, "Inst: not a main and the init of its state"), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, exec.Exec.inst.free(at), "Inst: the address is taken"), y => exec.Exec.after(exec.Exec.run(y, fun, argm, then), then))))):
+  So.bind(exec.Exec, exec.Exec, exec.Exec.must(x, known, "Inst: the Book has no such entry"), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, fits, "Inst: not a main and the init of its state"), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, exec.Exec.inst.free(at), "Inst: the address is taken"), y => exec.Exec.after(exec.Exec.run(y, fun, argm, then), then))), So.must(x, known, "Inst: the Book has no such entry"), y => So.inst_k2(y, fits, at, fun, argm, then))
+
+def So.inst_k1(+x: exec.Exec, +addr: hash.Hash, +known: Bool, +fits: Bool, +at: Maybe<&2, state.Entry>, +fun: nanobend.Fun, +argm: nanobend.Val, +then: exec.Then) -> StopOk(exec.Exec, Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.get(x, addr), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, known, "Inst: the Book has no such entry"), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, fits, "Inst: not a main and the init of its state"), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, exec.Exec.inst.free(at), "Inst: the address is taken"), y => exec.Exec.after(exec.Exec.run(y, fun, argm, then), then)))))):
+  So.bind(exec.Exec, exec.Exec, exec.Exec.get(x, addr), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, known, "Inst: the Book has no such entry"), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, fits, "Inst: not a main and the init of its state"), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, exec.Exec.inst.free(at), "Inst: the address is taken"), y => exec.Exec.after(exec.Exec.run(y, fun, argm, then), then)))), So.get(x, addr), y => So.inst_kk(y, known, fits, at, fun, argm, then))
+
+def So.inst_go(+e: exec.Exec, +main: word.U64, +init: word.U64, +salt: word.U64, +argm: nanobend.Val) ->
+  StopOk(exec.Exec, exec.Exec.inst.go(e, main, init, salt, argm)):
+  -X = exec.Exec
+  +book = exec.Exec.book(e)
+  +size = word.U64.from_u32(nanobend.Book.size(book))
+  +known = word.U64.is_lt(main, size) && word.U64.is_lt(init, size)
+  +d = nanobend.Book.def(book, word.U64.lo(init))
+  +stat = vm.Def.main(book, nanobend.Book.def(book, word.U64.lo(main)))
+  +fits = exec.Exec.inst.fits(book, d, stat)
+  +addr = hash.Hash.with(exec.Exec.self(e), salt)
+  +at = state.State.get(exec.Exec.tree(e), addr)
+  +fun = nanobend.Def.fun(d)
+  +then = {exec.ThenInst{addr, exec.Exec.inst.coin(at), main} : exec.Then}
+  So.bind(X, X, exec.Exec.pay(e, exec.WORK_INST()),
+    e => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.get(e, addr), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, known, "Inst: the Book has no such entry"), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, fits, "Inst: not a main and the init of its state"), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, exec.Exec.inst.free(at), "Inst: the address is taken"), y => exec.Exec.after(exec.Exec.run(y, fun, argm, then), then))))),
+    So.pay(e, exec.WORK_INST()),
+    e => So.inst_k1(e, addr, known, fits, at, fun, argm, then))
+
+def So.finish(+r: Result<&2, &2, exec.Stop, exec.Exec>, +then: exec.Then, hr: StopOk(exec.Exec, r)) -> StopOk(exec.Exec, exec.Exec.finish(r, then)):
+  match then:
+    case exec.ThenInst{+addr, +coin, +main}:
+      So.bind(exec.Exec, exec.Exec, exec.Exec.after(r, exec.ThenInst{addr, coin, main}), e => exec.Exec.call(e, exec.ThenCall{}),
+        So.after(r, exec.ThenInst{addr, coin, main}, hr), e => So.call(e, exec.ThenCall{}))
+    case exec.ThenCall{}:
+      So.after(r, exec.ThenCall{}, hr)
+    case exec.ThenFirst{}:
+      So.after(r, exec.ThenFirst{}, hr)
+
+# A stop that the parts of an action gave, given back as the action's.
+def So.stop(-A: Data, -B: Data, s: exec.Stop, h: StopOk(A, Fail{s})) -> StopOk(B, Fail{s}):
+  match s:
+    case exec.Why{w}:
+      Unit{}
+    case exec.Want{a, k}:
+      Unit{}
+    case exec.Lack{a, t}:
+      Unit{}
+    case exec.Stall{a, t, r, e, th}:
+      Unit{}
+    case exec.Hold{a, w, t}:
+      h
+    case exec.Wants{a, k}:
+      h
+
+def So.inst_of(+e: exec.Exec, parts: Result<&2, &2, exec.Stop, List<&2, nanobend.Val>>, hp: StopOk(List<&2, nanobend.Val>, parts)) ->
+  StopOk(exec.Exec, exec.Exec.inst.of(e, parts)):
+  match parts:
+    case Fail{s}:
+      So.stop(List<&2, nanobend.Val>, exec.Exec, s, hp)
+    case Done{main <> init <> salt <> argm <> Nil{}}:
+      So.inst_go(e, nanobend.Val.numb(main), nanobend.Val.numb(init), nanobend.Val.numb(salt), argm)
+    case Done{Nil{}}:
+      Unit{}
+    case Done{a <> Nil{}}:
+      Unit{}
+    case Done{a <> b <> Nil{}}:
+      Unit{}
+    case Done{a <> b <> c <> Nil{}}:
+      Unit{}
+    case Done{a <> b <> c <> d <> f <> g}:
+      Unit{}
+
+def So.inst(+e: exec.Exec, +v: nanobend.Val) -> StopOk(exec.Exec, exec.Exec.inst(e, v)):
+  So.inst_of(e, exec.Val.parts(3n, v), So.parts(3n, v))
+
+# Send.
+def So.send_put(+e: exec.Exec, +self: hash.Hash, left: Maybe<&2, state.Entry>) -> StopOk(exec.Exec, exec.Exec.send.put(e, self, left)):
+  match left:
+    case None{}:
+      Unit{}
+    case Some{+l}:
+      So.put(e, self, l)
+
+def So.send_take_k(+x: exec.Exec, +self: hash.Hash, +at: Maybe<&2, state.Entry>, +coin: word.U64) ->
+  StopOk(exec.Exec, Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.get(x, self), y => exec.Exec.send.put(y, self, exec.Exec.send.from(at, coin)))):
+  So.bind(exec.Exec, exec.Exec, exec.Exec.get(x, self), y => exec.Exec.send.put(y, self, exec.Exec.send.from(at, coin)), So.get(x, self),
+    y => So.send_put(y, self, exec.Exec.send.from(at, coin)))
+
+def So.send_take_go(+e: exec.Exec, +coin: word.U64, wait: List<&2, exec.Call>) -> StopOk(exec.Exec, exec.Exec.send.take.go(e, coin, wait)):
+  match wait:
+    case exec.Call{+self, from, n, h, stat} <> Nil{}:
+      So.send_take_k(e, self, state.State.get(exec.Exec.tree(e), self), coin)
+    case exec.Call{self, from, n, +have, stat} <> exec.Call{s2, f2, n2, h2, st2} <> w:
+      So.pick(exec.Exec, word.U64.is_lt(have, coin), Fail{exec.Why{"Send: not enough coin"}},
+        Done{exec.Exec.wait(e, exec.Call{self, from, n, word.U64.sub(have, coin), stat} <> exec.Call{s2, f2, n2, h2, st2} <> w)}, Unit{}, Unit{})
+    case Nil{}:
+      Unit{}
+
+def So.send_take(+e: exec.Exec, +coin: word.U64) -> StopOk(exec.Exec, exec.Exec.send.take(e, coin)):
+  So.send_take_go(e, coin, exec.Exec.calls(e))
+
+def So.send_in(+e: exec.Exec, +addr: hash.Hash, +coin: word.U64, +argm: nanobend.Val, +into: exec.Call) -> StopOk(exec.Exec, exec.Exec.send.in(e, addr, coin, argm, into)):
+  So.bind(exec.Exec, exec.Exec, exec.Exec.take(e, addr), x => Done{exec.Exec.send.into(x, coin, argm, into)}, So.put(e, addr, state.Busy{}), x => Unit{})
+
+def So.send_give(+e: exec.Exec, +addr: hash.Hash, +coin: word.U64, +argm: nanobend.Val, to: Maybe<&2, state.Entry>) ->
+  StopOk(exec.Exec, exec.Exec.send.give(e, addr, coin, argm, to)):
+  match to:
+    case None{}:
+      So.bind(exec.Exec, exec.Exec, exec.Exec.put(e, addr, state.User{addr, coin}), x => Done{exec.Exec.answer(x, [])}, So.put(e, addr, state.User{addr, coin}), x => Unit{})
+    case Some{state.User{+key, +have}}:
+      So.bind(exec.Exec, exec.Exec, exec.Exec.put(e, addr, state.User{key, word.U64.add(have, coin)}), x => Done{exec.Exec.answer(x, [])},
+        So.put(e, addr, state.User{key, word.U64.add(have, coin)}), x => Unit{})
+    case Some{state.Cont{+have, +n, +stat}}:
+      So.send_in(e, addr, coin, argm, exec.Call{addr, exec.Exec.self(e), n, word.U64.add(have, coin), stat})
+    case Some{state.Busy{}}:
+      Unit{}
+
+def So.send_to(+e: exec.Exec, +addr: hash.Hash, +coin: word.U64, +argm: nanobend.Val) -> StopOk(exec.Exec, exec.Exec.send.to(e, addr, coin, argm)):
+  +to = state.State.get(exec.Exec.tree(e), addr)
+  So.bind(exec.Exec, exec.Exec, exec.Exec.get(e, addr), x => exec.Exec.send.give(x, addr, coin, argm, to), So.get(e, addr), x => So.send_give(x, addr, coin, argm, to))
+
+def So.send_go_k(+x: exec.Exec, +addr: hash.Hash, +coin: word.U64, +argm: nanobend.Val) ->
+  StopOk(exec.Exec, Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.send.take(x, coin), y => exec.Exec.send.to(y, addr, coin, argm))):
+  So.bind(exec.Exec, exec.Exec, exec.Exec.send.take(x, coin), y => exec.Exec.send.to(y, addr, coin, argm), So.send_take(x, coin), y => So.send_to(y, addr, coin, argm))
+
+def So.send_go(+e: exec.Exec, +addr: hash.Hash, +coin: word.U64, +argm: nanobend.Val) -> StopOk(exec.Exec, exec.Exec.send.go(e, addr, coin, argm)):
+  So.bind(exec.Exec, exec.Exec, exec.Exec.pay(e, exec.WORK_SEND()),
+    x => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.send.take(x, coin), y => exec.Exec.send.to(y, addr, coin, argm)),
+    So.pay(e, exec.WORK_SEND()), x => So.send_go_k(x, addr, coin, argm))
+
+def So.send_of(+e: exec.Exec, parts: Result<&2, &2, exec.Stop, List<&2, nanobend.Val>>, hp: StopOk(List<&2, nanobend.Val>, parts)) ->
+  StopOk(exec.Exec, exec.Exec.send.of(e, parts)):
+  match parts:
+    case Fail{s}:
+      So.stop(List<&2, nanobend.Val>, exec.Exec, s, hp)
+    case Done{+addr <> +coin <> +argm <> Nil{}}:
+      So.bind(Unit, exec.Exec, exec.Val.near(addr), u => exec.Exec.send.go(e, vm.Val.hash(addr), nanobend.Val.numb(coin), argm), So.vnear(addr),
+        u => So.send_go(e, vm.Val.hash(addr), nanobend.Val.numb(coin), argm))
+    case Done{Nil{}}:
+      Unit{}
+    case Done{a <> Nil{}}:
+      Unit{}
+    case Done{a <> b <> Nil{}}:
+      Unit{}
+    case Done{a <> b <> c <> d <> f}:
+      Unit{}
+
+def So.send(+e: exec.Exec, +v: nanobend.Val) -> StopOk(exec.Exec, exec.Exec.send(e, v)):
+  So.send_of(e, exec.Val.parts(2n, v), So.parts(2n, v))
+
+# An action, by the signs + it is under.
+def So.actn(actn: nanobend.Val, +e: exec.Exec, way: Nat) -> StopOk(exec.Exec, exec.Exec.actn(actn, e, way)):
+  match actn way:
+    case nanobend.VInj{c, False{}, +v} 0n:
+      So.defn(e, v)
+    case nanobend.VInj{c, False{}, +v} 1n:
+      So.inst(e, v)
+    case nanobend.VInj{c, False{}, +v} 2n:
+      So.send(e, v)
+    case nanobend.VInj{c, True{}, +v} 2n:
+      So.hash(e, v)
+    case nanobend.VInj{c, True{}, v} 0n:
+      So.actn(v, e, 1n)
+    case nanobend.VInj{c, True{}, v} 1n:
+      So.actn(v, e, 2n)
+    case nanobend.VInj{c, True{}, v} 3n+w:
+      So.actn(v, e, 4n+w)
+    case nanobend.VInj{c, False{}, v} 3n+w:
+      Unit{}
+    case nanobend.VFar{b, t} way:
+      Unit{}
+    case nanobend.VTup{c, a, b} way:
+      Unit{}
+    case nanobend.VNum{n} way:
+      Unit{}
+    case nanobend.VOne{} way:
+      Unit{}
+    case nanobend.VRow{n, bits, a} way:
+      Unit{}
+
+# A main's end.
+def So.done_k(+x: exec.Exec, +w: List<&2, exec.Call>, +retr: nanobend.Val) ->
+  StopOk(exec.Exec, exec.Exec.call(exec.Exec.give(exec.Exec.wait(x, w), retr), exec.ThenCall{})):
+  So.call(exec.Exec.give(exec.Exec.wait(x, w), retr), exec.ThenCall{})
+
+def So.done_go(+e: exec.Exec, +stat: nanobend.Val, +retr: nanobend.Val, wait: List<&2, exec.Call>) -> StopOk(exec.Exec, exec.Exec.done.go(e, stat, retr, wait)):
+  match wait:
+    case exec.Call{+self, from, +n, +coin, s} <> +c <> +w2:
+      So.bind(exec.Exec, exec.Exec, exec.Exec.put(e, self, state.Cont{coin, n, stat}), x => exec.Exec.call(exec.Exec.give(exec.Exec.wait(x, c <> w2), retr), exec.ThenCall{}),
+        So.put(e, self, state.Cont{coin, n, stat}), x => So.done_k(x, c <> w2, retr))
+    case exec.Call{self, from, n, coin, s} <> Nil{}:
+      Unit{}
+    case Nil{}:
+      Unit{}
+
+def So.done(+e: exec.Exec, +stat: nanobend.Val, +retr: nanobend.Val) -> StopOk(exec.Exec, exec.Exec.done(e, stat, retr)):
+  So.done_go(e, stat, retr, exec.Exec.calls(e))
+
+# A step: StopOk. Never a Hold or a Wants.
+def So.step_exec(+e: exec.Exec, +actn: nanobend.Val, +stat: nanobend.Val) -> StopOk(exec.Exec, exec.Exec.step.exec(e, actn, stat)):
+  So.bind(exec.Exec, exec.Exec, exec.Exec.actn(actn, exec.Exec.keep(e, stat), 0n), x => exec.Exec.call(x, exec.ThenCall{}),
+    So.actn(actn, exec.Exec.keep(e, stat), 0n), x => So.call(x, exec.ThenCall{}))
+
+def So.step_go(+e: exec.Exec, io: nanobend.Val) -> StopOk(exec.Exec, exec.Exec.step.go(e, io)):
+  match io:
+    case nanobend.VInj{c, True{}, nanobend.VTup{c2, +actn, +stat}}:
+      So.step_exec(e, actn, stat)
+    case nanobend.VInj{c, False{}, nanobend.VTup{c2, +stat, +retr}}:
+      So.done(e, stat, retr)
+    case nanobend.VInj{c, x, nanobend.VFar{b, t}}:
+      Unit{}
+    case nanobend.VInj{c, x, nanobend.VNum{n}}:
+      Unit{}
+    case nanobend.VInj{c, x, nanobend.VOne{}}:
+      Unit{}
+    case nanobend.VInj{c, x, nanobend.VInj{c2, y, a}}:
+      Unit{}
+    case nanobend.VInj{c, x, nanobend.VRow{n, bits, a}}:
+      Unit{}
+    case nanobend.VFar{b, t}:
+      Unit{}
+    case nanobend.VTup{c, a, b}:
+      Unit{}
+    case nanobend.VNum{n}:
+      Unit{}
+    case nanobend.VOne{}:
+      Unit{}
+    case nanobend.VRow{n, bits, a}:
+      Unit{}
+
+def So.step(+e: exec.Exec) -> StopOk(exec.Exec, exec.Exec.step(e)):
+  So.step_go(e, exec.Exec.gave(e))
