@@ -980,32 +980,128 @@ def Wire.dial.end(
       w = {net.Wire{door, List.append(&1, net.Stream, open, {[net.Stream{addr, sock, Nil{}}] : List<&1, net.Stream>}), taken} : net.Wire}
       IO.pure(net.Wire & node.Node, (w, Wire.met(n, addr, True{})))
     case w Fail{why}:
-      IO.pure(net.Wire & node.Node, (w, node.Node.say(n, "cannot dial a peer given by hand")))
+      IO.pure(net.Wire & node.Node, (w, n))
 
-def Wire.dial(+n: node.Node, w: net.Wire, text: String, addr: Result<&2, &2, String, Maybe<&2, net.Addr>>) ->
-  IO(net.Wire & node.Node):
+# The addresses given by hand, read at the start: one that is none ends the
+# node.
+def Node.run.given.of(+text: String, addr: Result<&2, &2, String, Maybe<&2, net.Addr>>) -> IO(net.Addr):
   match addr:
-    case Done{Some{+addr}}:
-      do IO<net.Wire & node.Node>:
-        sock : Result<&1, &1, U32 & String, Socket> <- TCP.connect(net.Addr.host(addr), net.Addr.port(addr))
-        Wire.dial.end(n, addr, w, sock)
+    case Done{Some{addr}}:
+      IO.pure(net.Addr, addr)
     case _:
-      bytes.die(net.Wire & node.Node, String.append("no such peer: ", text))
+      bytes.die(net.Addr, String.append("no such peer: ", text))
 
-# Each address given by hand is dialed (SPEC 10: always).
-def Node.run.dial(r: net.Wire & node.Node, +text: String) -> IO(net.Wire & node.Node):
-  match r:
-    case (w, n):
-      Wire.dial(n, w, text, net.Addr.read(text))
-
-def Node.run.peers(peers: List<&2, String>, r: net.Wire & node.Node) -> IO(net.Wire & node.Node):
+def Node.run.given(peers: List<&2, String>) -> IO(List<&2, net.Addr>):
   match peers:
     case Nil{}:
-      IO.pure(net.Wire & node.Node, r)
+      IO.pure(List<&2, net.Addr>, Nil{})
     case +text <> peers:
-      do IO<net.Wire & node.Node>:
-        r : net.Wire & node.Node <- Node.run.dial(r, text)
-        Node.run.peers(peers, r)
+      do IO<List<&2, net.Addr>>:
+        addr : net.Addr <- Node.run.given.of(text, net.Addr.read(text))
+        rest : List<&2, net.Addr> <- Node.run.given(peers)
+        return addr <> rest
+
+# A dial of an address given by hand, beside the loop (the C dials without
+# waiting): its stream, or why not, comes on its channel.
+type Dial is Data:
+  Dial{addr: net.Addr, chan: Chan(Result<&1, &1, U32 & String, Socket>)}
+
+def Dials.has(ds: List<&2, Dial>, +addr: net.Addr) -> Bool:
+  match ds:
+    case Nil{}:
+      False{}
+    case Dial{at, chan} <> ds:
+      net.Addr.same(at, addr) || Dials.has(ds, addr)
+
+def Dial.took(+addr: net.Addr, sock: Socket, r: net.Wire & node.Node) -> IO(net.Wire & node.Node):
+  match r:
+    case (w, n):
+      Wire.dial.end(n, addr, w, Done{sock})
+
+# A dial whose answer came: its stream taken as a dialed one, or, failed,
+# forgotten (the next second dials again); one still going is kept.
+def Dial.came(
+  +addr: net.Addr,
+  chan: Chan(Result<&1, &1, U32 & String, Socket>),
+  ds: List<&2, Dial>,
+  r: net.Wire & node.Node,
+  got: Poll<Maybe<Result<&1, &1, U32 & String, Socket>>, Unit>
+) -> IO(List<&2, Dial> & (net.Wire & node.Node)):
+  match got:
+    case Ready{Some{Done{sock}}}:
+      do IO<List<&2, Dial> & (net.Wire & node.Node)>:
+        r : net.Wire & node.Node <- Dial.took(addr, sock, r)
+        return (ds, r)
+    case Wait{u}:
+      IO.pure(List<&2, Dial> & (net.Wire & node.Node), (Dial{addr, chan} <> ds, r))
+    case _:
+      IO.pure(List<&2, Dial> & (net.Wire & node.Node), (ds, r))
+
+def Dials.came(+addr: net.Addr, chan: Chan(Result<&1, &1, U32 & String, Socket>), acc: List<&2, Dial> & (net.Wire & node.Node), got: Poll<Maybe<Result<&1, &1, U32 & String, Socket>>, Unit>) -> IO(List<&2, Dial> & (net.Wire & node.Node)):
+  match acc:
+    case (ds, r):
+      Dial.came(addr, chan, ds, r, got)
+
+# The dials going on, each looked at without waiting.
+def Dials.look(ds: List<&2, Dial>, acc: List<&2, Dial> & (net.Wire & node.Node)) -> IO(List<&2, Dial> & (net.Wire & node.Node)):
+  match ds:
+    case Nil{}:
+      IO.pure(List<&2, Dial> & (net.Wire & node.Node), acc)
+    case Dial{+addr, +chan} <> ds:
+      do IO<List<&2, Dial> & (net.Wire & node.Node)>:
+        got : Poll<Maybe<Result<&1, &1, U32 & String, Socket>>, Unit> <- Chan.try_recv(Result<&1, &1, U32 & String, Socket>, chan, 0)
+        acc : List<&2, Dial> & (net.Wire & node.Node) <- Dials.came(addr, chan, acc, got)
+        Dials.look(ds, acc)
+
+def Dials.start.at(go: Bool, +addr: net.Addr, ds: List<&2, Dial>) -> IO(List<&2, Dial>):
+  match go:
+    case False{}:
+      IO.pure(List<&2, Dial>, ds)
+    case True{}:
+      do IO<List<&2, Dial>>:
+        chan : Chan(Result<&1, &1, U32 & String, Socket>) <- IO.fork(Result<&1, &1, U32 & String, Socket>, TCP.connect(net.Addr.host(addr), net.Addr.port(addr)))
+        return Dial{addr, chan} <> ds
+
+# Each address given by hand that is no peer and is not being dialed is
+# dialed (SPEC 10: always), each second, as the C's node_tick does: one that
+# was not up yet, or whose stream ended, is dialed again.
+def Dials.start(given: List<&2, net.Addr>, +n: node.Node, ds: List<&2, Dial>) -> IO(List<&2, Dial>):
+  match given:
+    case Nil{}:
+      IO.pure(List<&2, Dial>, ds)
+    case +addr <> given:
+      +ds = ds
+      known = Maybe.is_some(&2, net.Peer, net.Net.find(node.Node.get.net(n), addr))
+      go = Bool.not(known || Dials.has(ds, addr))
+      do IO<List<&2, Dial>>:
+        ds : List<&2, Dial> <- Dials.start.at(go, addr, ds)
+        Dials.start(given, n, ds)
+
+def Dials.tick.at(given: List<&2, net.Addr>, ds: List<&2, Dial>, r: net.Wire & node.Node) -> IO(List<&2, Dial> & (net.Wire & node.Node)):
+  match r:
+    case (w, +n):
+      do IO<List<&2, Dial> & (net.Wire & node.Node)>:
+        ds : List<&2, Dial> <- Dials.start(given, n, ds)
+        return (ds, (w, n))
+
+def Dials.tick.go(given: List<&2, net.Addr>, acc: List<&2, Dial> & (net.Wire & node.Node)) -> IO(List<&2, Dial> & (net.Wire & node.Node)):
+  match acc:
+    case (ds, r):
+      Dials.tick.at(given, ds, r)
+
+def Dials.tick(ticked: Bool, given: List<&2, net.Addr>, acc: List<&2, Dial> & (net.Wire & node.Node)) -> IO(List<&2, Dial> & (net.Wire & node.Node)):
+  match ticked:
+    case False{}:
+      IO.pure(List<&2, Dial> & (net.Wire & node.Node), acc)
+    case True{}:
+      Dials.tick.go(given, acc)
+
+# After a turn: the dials that ended are taken; if the turn's second's tick
+# ran, the addresses given by hand are dialed.
+def Node.run.dials(ticked: Bool, given: List<&2, net.Addr>, ds: List<&2, Dial>, r: net.Wire & node.Node) -> IO(List<&2, Dial> & (net.Wire & node.Node)):
+  do IO<List<&2, Dial> & (net.Wire & node.Node)>:
+    acc : List<&2, Dial> & (net.Wire & node.Node) <- Dials.look(ds, (Nil{}, r))
+    Dials.tick(ticked, given, acc)
 
 def Wire.close.go(open: List<&1, net.Stream>) -> IO(Unit):
   match open:
@@ -1256,44 +1352,55 @@ def Node.run.turn(
     pumped : net.Wire & node.Node <- Node.run.pump(sock, n, wait)
     Node.run.turn.web(path, web, last, rest, pumped)
 
-# The node's loop: `turns` turns, which no node lives through.
+# The node's loop: `turns` turns, which no node lives through. After each
+# turn the dials are looked at, and given addresses dialed each second.
 def Node.run.loop(
   turns: Nat,
   +zero: word.U64,
   +path: String,
   +depth: Nat,
-  sock: net.Wire,
+  +given: List<&2, net.Addr>,
   web: Node.Web(),
-  n: node.Node,
   +nonc: word.U64,
-  last: word.U64
+  +last: word.U64,
+  acc: List<&2, Dial> & (net.Wire & node.Node)
 ) -> IO(Unit):
   match turns:
     case 0n:
-      Wire.close(sock)
+      Wire.close(Pair.fst(net.Wire, node.Node, Pair.snd(List<&2, Dial>, net.Wire & node.Node, acc)))
     case 1n+turns:
-      tried = Nat.mul(Node.run.slice(), Nat.pow(2n, depth))
-      next = word.U64.add(nonc, word.Nat.u64(tried))
-      do IO<Unit>:
-        now : word.U64 <- bytes.Time.ms(zero)
-        Node.run.turn(
-          path,
-          depth,
-          sock,
-          web,
-          n,
-          nonc,
-          last,
-          now,
-          s => w => n => l =>
-            Node.run.loop(turns, zero, path, depth, s, w, n, next, l)
-        )
+      match acc:
+        case (dials, r):
+          match r:
+            case (sock, n):
+              tried = Nat.mul(Node.run.slice(), Nat.pow(2n, depth))
+              next = word.U64.add(nonc, word.Nat.u64(tried))
+              do IO<Unit>:
+                now : word.U64 <- bytes.Time.ms(zero)
+                Node.run.turn(
+                  path,
+                  depth,
+                  sock,
+                  web,
+                  n,
+                  nonc,
+                  last,
+                  now,
+                  s => w => n => +l =>
+                    IO.bind(
+                      List<&2, Dial> & (net.Wire & node.Node),
+                      Unit,
+                      Node.run.dials(Bool.not(word.U64.is_eq(l, last)), given, dials, (s, n)),
+                      acc => Node.run.loop(turns, zero, path, depth, given, w, next, l, acc)
+                    )
+                )
 
 def Node.run.start(
   turns: Nat,
   +a: Args,
   zero: word.U64,
   path: String,
+  given: List<&2, net.Addr>,
   sock: net.Wire,
   door: Listener,
   +n: node.Node
@@ -1323,7 +1430,7 @@ def Node.run.start(
   last = word.U64.zero()
   do IO<U32>:
     bytes.say(line)
-    Node.run.loop(turns, zero, path, depth, sock, web, n, nonc, last)
+    Node.run.loop(turns, zero, path, depth, given, web, nonc, last, (Nil{}, (sock, n)))
     return 0
 
 def Node.run.http(+port: U32, door: Result<&1, &1, U32 & String, Listener>) ->
@@ -1361,11 +1468,11 @@ def Wire.open(port: U32) -> IO(net.Wire & net.Net):
 
 def Node.run.start.with(
   turns: Nat, +a: Args, zero: word.U64, path: String, door: Listener, mine: Maybe<&2, hash.Hash>,
-  dialed: net.Wire & node.Node
+  given: List<&2, net.Addr>, r: net.Wire & node.Node
 ) -> IO(U32):
-  match dialed:
+  match r:
     case (w, n):
-      Node.run.start(turns, a, zero, path, w, door, node.Node.set.mine(n, mine))
+      Node.run.start(turns, a, zero, path, given, w, door, node.Node.set.mine(n, mine))
 
 def Node.run.open(
   turns: Nat,
@@ -1385,11 +1492,11 @@ def Node.run.open(
       open = String.eq(Opt.word(opts, "--open"), ON())
       host = Bool.pick(String, open, "0.0.0.0", "127.0.0.1")
       do IO<U32>:
-        dialed : net.Wire & node.Node <- Node.run.peers(Args.peer(a), (sock, n))
+        given : List<&2, net.Addr> <- Node.run.given(Args.peer(a))
         door : Result<&1, &1, U32 & String, Listener> <- TCP.listen(host, port)
         door : Listener <- Node.run.http(port, door)
         mine : Maybe<&2, hash.Hash> <- Node.run.mine(Opt.text(opts, "--mine"))
-        Node.run.start.with(turns, a, zero, path, door, mine, dialed)
+        Node.run.start.with(turns, a, zero, path, door, mine, given, (sock, n))
 
 def Node.run.port.of(port: Result<&2, &2, String, U32>) -> IO(U32):
   match port:
