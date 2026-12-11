@@ -1634,19 +1634,20 @@ def Node.fill.txns(
         key
       )
 
-def Node.fill.back(left: List<&2, U32>, +n: Node, at: Nat) -> Node:
-  match left:
+# The Txs of blocks that left the best line go back, the first block's first;
+# who walked the state there read the blocks from the file (Node.run.settle).
+def Node.fill.back(blocks: List<&2, block.Block>, +n: Node, at: Nat) -> Node:
+  match blocks:
     case Nil{}:
       n
-    case +place <> left:
-      b = chain.Chain.block(Node.get.chain(n), place)
+    case b <> blocks:
       Node.fill.txns(
         chain.Block.txns(b),
-        place,
+        0,
         0n,
         n,
         at,
-        n => at => Node.fill.back(left, n, at)
+        n => at => Node.fill.back(blocks, n, at)
       )
 
 def Node.fill.kept(+n: Node, +w: Pend, why: Maybe<&2, String>) -> Node:
@@ -1681,24 +1682,28 @@ def Node.fill.end(+n: Node) -> Node:
   +n = Node.set.draft(n, Draft.none(Node.get.draft(n)))
   Node.job(Node.set.why(Node.fill.pack(n, Node.get.mine(n)), ""))
 
-def Node.fill.go(+n: Node, +was: U32, stood: chain.Chain & Bool) -> Node:
-  match stood:
-    case (+c, ok):
-      turns = U32.to_nat(chain.Chain.size(c))
-      left = Node.fill.left(turns, c, was, Nil{})
-      +n = Node.fill.back(left, Node.set.chain(n, c), 0n)
-      pool = Node.get.pool(n)
-      Node.fill.end(Node.fill.keep(pool, Node.set.pool(n, Nil{})))
+# The pool asked again, after the Txs of the blocks that left the best line
+# went back to it, and the block built again.
+def Node.fill.keeps(+n: Node) -> Node:
+  pool = Node.get.pool(n)
+  Node.fill.end(Node.fill.keep(pool, Node.set.pool(n, Nil{})))
 
 # After the best block changed, from the one at `was`: the state stands
 # after it; the Txs of the blocks that left the best line go back to the
 # pool, before the others, as they came before them, while it has room;
 # the Txs that can no longer land leave it; and a node that mines builds
-# its block again.
+# its block again. Here the state already stands after the best block,
+# which `was` leads to (Chain.add applied it on the state's own line), or
+# it does not yet: then the walk from the file does all this after it
+# (Node.run.settle), and here nothing is done.
 def Node.fill(+n: Node, was: U32) -> Node:
   +c = Node.get.chain(n)
-  home = Node.get.home(n)
-  Node.fill.go(n, was, chain.Chain.stand(home, c, chain.Chain.tip(c)))
+  word.Bool.if(
+    Node,
+    chain.Chain.stands(c),
+    u => Node.fill.keeps(Node.set.chain(n, chain.Chain.rest(c))),
+    u => n
+  )
 
 def Node.tx.tell(+n: Node, data: bytes.Bytes, from: Maybe<&2, net.Addr>) ->
   Node & Bool:
@@ -2142,20 +2147,22 @@ def Node.serve.go(
   +top: word.U64,
   +last: word.U64,
   +size: Nat,
-  +all: List<&2, bytes.Bytes>
-) -> word.U64 & List<&2, bytes.Bytes>:
+  +all: List<&2, net.Piece>
+) -> word.U64 & List<&2, net.Piece>:
   match turns:
     case 0n:
       (owed, all)
     case 1n+turns:
       +l = chain.Chain.link(c, chain.Chain.line(c, word.U64.lo(h)))
-      +b = chain.Chain.bytes(c, chain.Link.lies(l))
-      +many = bytes.Bytes.size(b)
-      whole = bytes.Bytes.push_u64(bytes.BNil{}, word.U64.from_nat(many))
-      whole = bytes.Bytes.push(whole, b)
-      head = hash.Bytes.push_hash(bytes.Bytes.take(80n, b), chain.Link.pack(l))
-      piece = Bool.pick(bytes.Bytes, heads, head, whole)
-      +more = Bool.pick(Nat, heads, block.HEAD_BYTES(), Nat.add(8n, many))
+      +lies = chain.Link.lies(l)
+      +many = chain.Link.size(l)
+      pack = hash.Bytes.push_hash(bytes.BNil{}, chain.Link.pack(l))
+      +at = word.U64.add(lies, word.U64{8, 0})
+      head = {net.Piece{at, 80, pack} : net.Piece}
+      whole = {net.Piece{lies, (many + 8 : U32), bytes.BNil{}} : net.Piece}
+      piece = Bool.pick(net.Piece, heads, head, whole)
+      long = Nat.add(8n, U32.to_nat(many))
+      +more = Bool.pick(Nat, heads, block.HEAD_BYTES(), long)
       fits = Nat.is_le(Nat.add(size, more), PART_ROOM())
       near = Bool.not(heads) || word.U64.is_lt(h, last)
       on = word.U64.is_lt(h, top) && near
@@ -2163,7 +2170,7 @@ def Node.serve.go(
       +cost = word.U64.from_nat(more)
       pays = Bool.not(word.U64.is_lt(owed, cost))
       word.Bool.if(
-        word.U64 & List<&2, bytes.Bytes>,
+        word.U64 & List<&2, net.Piece>,
         on && fits && pays,
         u => Node.serve.go(
           turns,
@@ -2179,27 +2186,29 @@ def Node.serve.go(
         u => (owed, all)
       )
 
-def Bytes.join(pieces: List<&2, bytes.Bytes>) -> bytes.Bytes:
+def Pieces.size(pieces: List<&2, net.Piece>) -> Nat:
   match pieces:
     case Nil{}:
-      bytes.BNil{}
-    case b <> pieces:
-      bytes.Bytes.push(b, Bytes.join(pieces))
+      0n
+    case net.Piece{at, many, tail} <> pieces:
+      more = Nat.add(U32.to_nat(many), bytes.Bytes.size(tail))
+      Nat.add(more, Pieces.size(pieces))
 
 def Node.serve.send(
   +n: Node,
   to: net.Addr,
   i: U32,
   heads: Bool,
-  r: word.U64 & List<&2, bytes.Bytes>
+  r: word.U64 & List<&2, net.Piece>
 ) -> Node:
   match r:
-    case (owed, pieces):
-      +all = Bytes.join(List.reverse(&2, bytes.Bytes, pieces))
+    case (owed, +pieces):
+      +size = Pieces.size(pieces)
       +net = Net.set.owed(Node.get.net(n), i, owed)
       kind = Bool.pick(Char, heads, 'd', 'a')
-      sent = net.Net.send(net, to, kind, all)
-      some = bytes.Bytes.has(1n, all)
+      pieces = List.reverse(&2, net.Piece, pieces)
+      sent = net.Net.read(net, to, kind, size, pieces)
+      some = Nat.is_lt(0n, size)
       Node.set.net(n, Bool.pick(net.Net, some, sent, net))
 
 # The turns are the heights left to serve and one, 4,096 at most: a turn
@@ -2255,6 +2264,26 @@ def Node.serve(+n: Node, to: net.Addr, +q: bytes.Bytes) -> Node:
   from = Node.serve.from(turns, Node.get.chain(n), r, top, 0)
   Node.serve.end(n, to, asked, top, from)
 
+# The best block said, and told to the peers but `not`.
+def Node.best.say(+n: Node, data: bytes.Bytes, not: Maybe<&2, net.Addr>) ->
+  Node:
+  +c = Node.get.chain(n)
+  +l = chain.Chain.link(c, chain.Chain.tip(c))
+  b = chain.Near.block(chain.Chain.near(c, chain.Link.height(l)))
+  txns = List.length(&2, tx.Tx, chain.Block.txns(b))
+  line = String.concat([
+    "block ",
+    word.U64.show(chain.Link.high(l)),
+    " ",
+    hash.Hash.text(chain.Link.hash(l)),
+    ", ",
+    Nat.show(txns),
+    " txs"
+  ])
+  +n = Node.say(n, line)
+  net = net.Net.tell(Node.get.net(n), Node.get.now(n), not, 'b', data)
+  Node.set.net(n, net)
+
 def Node.best.go(
   +n: Node, was: U32, data: bytes.Bytes, not: Maybe<&2, net.Addr>, same: Bool
 ) -> Node:
@@ -2262,29 +2291,17 @@ def Node.best.go(
     case True{}:
       n
     case False{}:
-      +c = Node.get.chain(n)
-      +l = chain.Chain.link(c, chain.Chain.tip(c))
-      b = chain.Near.block(chain.Chain.near(c, chain.Link.height(l)))
-      txns = List.length(&2, tx.Tx, chain.Block.txns(b))
-      line = String.concat([
-        "block ",
-        word.U64.show(chain.Link.high(l)),
-        " ",
-        hash.Hash.text(chain.Link.hash(l)),
-        ", ",
-        Nat.show(txns),
-        " txs"
-      ])
-      +n = Node.say(n, line)
-      net = net.Net.tell(Node.get.net(n), Node.get.now(n), not, 'b', data)
-      Node.fill(Node.set.net(n, net), was)
+      Node.fill(Node.best.say(n, data, not), was)
 
 # If the best block changed: it is said, the block is told to the peers but
-# `not`, and the pool follows.
+# `not`, and the pool follows; if the state does not stand after it yet, the
+# walk from the file does this after it (Node.run.settle).
 def Node.best(
   +n: Node, +was: U32, data: bytes.Bytes, not: Maybe<&2, net.Addr>
 ) -> Node:
-  same = U32.is_eq(chain.Chain.tip(Node.get.chain(n)), was)
+  +c = Node.get.chain(n)
+  moved = U32.is_ne(chain.Chain.tip(c), was) && chain.Chain.stands(c)
+  same = Bool.not(moved)
   Node.best.go(n, was, data, not, same)
 
 def Node.held.took(
@@ -2711,6 +2728,11 @@ def Node.hear.blocks.go(
         n => r => Node.hear.blocks.go(turns, n, from, r)
       )
 
+# Whole blocks of an answer that is not whole yet: taken, and no question yet.
+def Node.hear.blocks.part(n: Node, +from: net.Addr, +r: bytes.Bytes) -> Node:
+  turns = Nat.add(1n, Nat.div(bytes.Bytes.size(r), 8n))
+  Node.hear.blocks.go(turns, n, from, bytes.Left{r})
+
 def Node.hear.blocks(+n: Node, +from: net.Addr, +r: bytes.Bytes) -> Node:
   tree = chain.Chain.size(Node.get.chain(n))
   turns = Nat.add(1n, Nat.div(bytes.Bytes.size(r), 8n))
@@ -2800,11 +2822,13 @@ def Node.hear.kind(+n: Node, +kind: Char, +from: net.Addr, +r: bytes.Bytes) ->
     Node.with(n, from, n => p => Node.hear.tip(n, p, r)),
   u => word.Bool.if(Node, U32.is_eq(k, 100), u =>
     Node.with(n, from, n => p => Node.hear.heads(n, p, r)),
-  u => word.Bool.if(Node, U32.is_eq(k, 97), u =>
+  u => word.Bool.if(Node, U32.is_eq(k, 97) || U32.is_eq(k, 66), u =>
     Node.hear.blocks(n, from, r),
+  u => word.Bool.if(Node, U32.is_eq(k, 65), u =>
+    Node.hear.blocks.part(n, from, r),
   u => word.Bool.if(Node, U32.is_eq(k, 98), u =>
     Pair.fst(Node, chain.Took, Node.block(n, r, Some{from})),
-  u => n))))))
+  u => n)))))))
 
 def Node.hear.peer(
   +n: Node, kind: Char, from: net.Addr, r: bytes.Bytes, p: Maybe<&2, net.Peer>

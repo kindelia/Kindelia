@@ -343,19 +343,18 @@ law work_own:
   ends -> {call == got : Ran()}
 
 # The file of a chain: its map and its end.
-def Laws.file(c: chain.Chain) -> word.Tab<bytes.Bytes> & word.U64:
+def Laws.file(c: chain.Chain) -> word.U64:
   match c:
     case chain.Chain{
-      links, size, index, line, best, at, ahead, root, book, origin, near,
-      map, end
+      links, size, index, line, best, at, ahead, root, book, origin, near, end
     }:
-      (map, end)
+      end
 
 # The file of a node's chain changes only where a block is taken: so of
 # the two other steps by which node.bend gives its node a chain. The
 # state and the book that a block being built left (Chain.built, at each
 # unit of the pool that lands: Node.pack.took) leave the file
-# (Laws.file: the map and the end) as it was; and the chain of a node
+# (Laws.file: the file's end) as it was; and the chain of a node
 # after Node.fill (the stand after the best block, the Txs of the blocks
 # that left the line put back, the pool asked again, the block built
 # again by Node.pack, the job) has the file of the node's chain before
@@ -371,8 +370,8 @@ def Laws.file(c: chain.Chain) -> word.Tab<bytes.Bytes> & word.U64:
 # node.bend gives its node a chain by these steps alone (read:
 # Node.set.chain, in Node.add.took, Node.pack.took and Node.fill.go);
 # and the chain that kindelia.bend reads from a file at a start
-# (Chain.lay, Chain.past, Chain.take with `file` False,
-# Chain.load.lead): no law reads kindelia.bend, and what a node does at
+# (Chain.past, Chain.take with `file` False, and the walk that reads
+# the file, Chain.plan and Chain.step): no law reads kindelia.bend, and what a node does at
 # its start is on trust, as the file's keys are.
 law node_files:
   for +n: node.Node
@@ -380,8 +379,7 @@ law node_files:
   for +c: chain.Chain
   for +book: vm.Vm
   for +root: state.Tree
-  -B: Data = bytes.Bytes
-  -F: Type = word.Tab<B> & word.U64
+  -F: Type = word.U64
   -built: chain.Chain = chain.Chain.built(c, book, root)
   -held: chain.Chain = node.Node.get.chain(n)
   -filled: chain.Chain = node.Node.get.chain(node.Node.fill(n, was))
@@ -453,7 +451,8 @@ def Laws.first(+c: chain.Chain, parent: chain.Link) -> chain.After:
   }
 
 # Every block that a chain applies holds only payments signed by their
-# accounts: when Chain.apply takes the block at `place` (True), each of its
+# accounts: when Chain.apply takes a block b at `place` (True; b as read from
+# the file, whatever its bytes), each of its
 # Txs, applied in order from the Book and the state that the chain stood on
 # at the block's height, was signed by the key of the account that paid for
 # it. Else a block could carry a stranger's payment. Not said here: which
@@ -463,11 +462,11 @@ law made_signed:
   for +net: tx.Net
   for +c: chain.Chain
   for +place: U32
+  for +b: block.Block
   -own: chain.Link = chain.Chain.link(c, place)
   -parent: chain.Link = chain.Chain.link(c, chain.Link.prev(own))
   -l: chain.Link = chain.Link.hold(own, chain.Link.since(parent))
-  -b: block.Block = chain.Chain.block(c, place)
-  -took: Bool = Pair.snd(chain.Chain, Bool, chain.Chain.apply(net, c, place))
+  -took: Bool = Pair.snd(chain.Chain, Bool, chain.Chain.apply(net, c, place, b))
   -txns: List<&2, tx.Tx> = chain.Block.txns(b)
   {took == True{} : Bool} -> Laws.signed(txns, net, chain.Link.high(l), Laws.first(c, parent))
 
@@ -479,6 +478,7 @@ law made_refuses:
   for +net: tx.Net
   for +c: chain.Chain
   for +place: U32
+  for +b: block.Block
   for +before: List<&2, tx.Tx>
   for +t: tx.Tx
   for +rest: List<&2, tx.Tx>
@@ -493,7 +493,6 @@ law made_refuses:
   -parent: chain.Link = chain.Chain.link(c, chain.Link.prev(own))
   -l: chain.Link = chain.Link.hold(own, chain.Link.since(parent))
   -high: word.U64 = chain.Link.high(l)
-  -b: block.Block = chain.Chain.block(c, place)
   -holds: Type = {chain.Block.txns(b) == List.append(&2, tx.Tx, before, t <> rest) : List<&2, tx.Tx>}
   -d: chain.After = chain.After{book1, root1, sum, spent, whys}
   -A: Type = Maybe<&2, chain.After>
@@ -501,5 +500,5 @@ law made_refuses:
   -Got: Type = Maybe<&2, state.Entry>
   -payer: Type = {state.State.get(root1, Laws.from(t)) == Some{state.User{key, coin}} : Got}
   -stranger: Type = {tx.Tx.signed(net, t, key) == False{} : Bool}
-  -took: Bool = Pair.snd(chain.Chain, Bool, chain.Chain.apply(net, c, place))
+  -took: Bool = Pair.snd(chain.Chain, Bool, chain.Chain.apply(net, c, place, b))
   holds -> led -> payer -> stranger -> {took == False{} : Bool}
