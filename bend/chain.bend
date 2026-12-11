@@ -414,6 +414,37 @@ def Chain.link(c: Chain, place: U32) -> Link:
     }:
       word.Tab.get(Link, Link.none(), links, place)
 
+# The block at the height h on the best's line: from `place` (on that line, at
+# h or above) back by the parents until a block of the walked line (Chain.line:
+# below it the two lines are one), or the block at h. A block named best is
+# walked after (Chain.add.best), so above the walked line only the parents know
+# the best's line.
+def Chain.best.line.go(fuel: Nat, +c: Chain, +place: U32, +h: U32) -> U32:
+  match fuel:
+    case 0n:
+      NOWHERE()
+    case 1n+fuel:
+      +l = Chain.link(c, place)
+      +high = Link.height(l)
+      walked = U32.is_eq(Chain.line(c, high), place)
+      word.Bool.if(
+        U32,
+        walked,
+        u => Chain.line(c, h),
+        u => word.Bool.if(
+          U32,
+          U32.is_gt(high, h),
+          v => Chain.best.line.go(fuel, c, Link.prev(l), h),
+          v => Bool.pick(U32, U32.is_eq(high, h), place, NOWHERE())
+        )
+      )
+
+def Chain.best.line(+c: Chain, +h: U32) -> U32:
+  +best = Chain.tip(c)
+  +high = Link.height(Chain.link(c, best))
+  steps = Bool.pick(Nat, U32.is_lt(high, h), 0n, 1n+U32.to_nat((high - h : U32)))
+  Chain.best.line.go(steps, c, best, h)
+
 # The bytes of the block at `place`, read from the file at `path`, where it
 # lies after its length: none if the file does not hold them yet.
 def Chain.bytes(path: String, +c: Chain, place: U32) -> IO(bytes.Bytes):

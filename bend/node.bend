@@ -2087,7 +2087,7 @@ def Node.ask.line(
       +low = Bool.pick(word.U64, under, word.U64.sub(h, step), word.U64.zero())
       one = word.U64.from_u32(1)
       next = Bool.pick(word.U64, U32.is_lt(i, 3), one, word.U64.add(step, step))
-      place = chain.Chain.line(c, word.U64.lo(low))
+      place = chain.Chain.best.line(c, word.U64.lo(low))
       hash = chain.Link.hash(chain.Chain.link(c, place))
       word.Bool.if(
         bytes.Bytes,
