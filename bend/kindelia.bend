@@ -1205,15 +1205,15 @@ def Node.run.blocks(+path: String, +c: chain.Chain, places: List<&2, U32>) ->
         bs : List<&2, block.Block> <- Node.run.blocks(path, c, places)
         return b <> bs
 
-def Node.run.said(+n: node.Node, data: bytes.Bytes, moved: Bool) -> node.Node:
+def Node.run.said(+n: node.Node, moved: Bool) -> node.Node:
   match moved:
     case True{}:
-      node.Node.best.say(n, data, None{})
+      node.Node.best.say(n, None{})
     case False{}:
       n
 
 # After the walk, as Node.best does after a block applied at once: if the best
-# block is not `was`, it is said and told; the Txs of the blocks that left the
+# block is not `was`, it is said and its tip told; the Txs of the blocks that left the
 # line go back to the pool, each block read from the file; the pool follows.
 def Node.run.settled(+path: String, +n: node.Node, +was: U32) ->
   IO(node.Node):
@@ -1223,8 +1223,7 @@ def Node.run.settled(+path: String, +n: node.Node, +was: U32) ->
   left = node.Node.fill.left(turns, c, was, Nil{})
   do IO<node.Node>:
     bs : List<&2, block.Block> <- Node.run.blocks(path, c, left)
-    data : bytes.Bytes <- chain.Chain.bytes(path, c, tip)
-    n : node.Node = Node.run.said(n, data, U32.is_ne(tip, was))
+    n : node.Node = Node.run.said(n, U32.is_ne(tip, was))
     return node.Node.fill.keeps(node.Node.fill.back(bs, n, 0n))
 
 def Node.run.settle.if(+path: String, +n: node.Node, stands: Bool) ->

@@ -520,197 +520,213 @@ def Node.job(+n: Node) -> Node:
 def Peer.get.asked(p: net.Peer) -> word.U64:
   match p:
     case net.Peer{
-      _, _, _, _, _, _, _, asked, _, _, _, _, _, _, _, _, _, _, _, _, _
+      _, _, _, _, _, _, _, asked, _, _, _, _, _, _, _, _, _, _, _, _, _, tip
     }:
       asked
 
 def Peer.get.line(p: net.Peer) -> word.Tab<hash.Hash>:
   match p:
     case net.Peer{
-      _, _, _, _, _, _, _, _, _, line, _, _, _, _, _, _, _, _, _, _, _
+      _, _, _, _, _, _, _, _, _, line, _, _, _, _, _, _, _, _, _, _, _, tip
     }:
       line
 
 def Peer.get.size(p: net.Peer) -> U32:
   match p:
     case net.Peer{
-      _, _, _, _, _, _, _, _, _, _, size, _, _, _, _, _, _, _, _, _, _
+      _, _, _, _, _, _, _, _, _, _, size, _, _, _, _, _, _, _, _, _, _, tip
     }:
       size
 
 def Peer.get.took(p: net.Peer) -> U32:
   match p:
     case net.Peer{
-      _, _, _, _, _, _, _, _, _, _, _, took, _, _, _, _, _, _, _, _, _
+      _, _, _, _, _, _, _, _, _, _, _, took, _, _, _, _, _, _, _, _, _, tip
     }:
       took
 
 def Peer.get.base(p: net.Peer) -> U32:
   match p:
     case net.Peer{
-      _, _, _, _, _, _, _, _, _, _, _, _, base, _, _, _, _, _, _, _, _
+      _, _, _, _, _, _, _, _, _, _, _, _, base, _, _, _, _, _, _, _, _, tip
     }:
       base
 
 def Peer.get.high(p: net.Peer) -> word.U64:
   match p:
     case net.Peer{
-      _, _, _, _, _, _, _, _, _, _, _, _, _, high, _, _, _, _, _, _, _
+      _, _, _, _, _, _, _, _, _, _, _, _, _, high, _, _, _, _, _, _, _, tip
     }:
       high
 
 def Peer.get.time(p: net.Peer) -> word.U64:
   match p:
     case net.Peer{
-      _, _, _, _, _, _, _, _, _, _, _, _, _, _, time, _, _, _, _, _, _
+      _, _, _, _, _, _, _, _, _, _, _, _, _, _, time, _, _, _, _, _, _, tip
     }:
       time
 
 def Peer.get.work(p: net.Peer) -> word.U128:
   match p:
     case net.Peer{
-      _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, work, _, _, _, _, _
+      _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, work, _, _, _, _, _, tip
     }:
       work
 
 def Peer.get.open(p: net.Peer) -> Bool:
   match p:
     case net.Peer{
-      _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, open, _, _, _, _
+      _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, open, _, _, _, _, tip
     }:
       open
 
 def Peer.get.marks(p: net.Peer) -> word.Tab<hash.Hash>:
   match p:
     case net.Peer{
-      _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, marks, _, _, _
+      _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, marks, _, _, _, tip
     }:
       marks
 
 def Peer.get.full(p: net.Peer) -> U32:
   match p:
     case net.Peer{
-      _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, full, _, _
+      _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, full, _, _, tip
     }:
       full
 
 def Peer.get.mark(p: net.Peer) -> U32:
   match p:
     case net.Peer{
-      _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, mark, _
+      _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, mark, _, tip
     }:
       mark
 
 def Peer.get.goal(p: net.Peer) -> word.U128:
   match p:
     case net.Peer{
-      _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, goal
+      _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, goal, tip
     }:
       goal
+
+def Peer.tip(p: net.Peer) -> hash.Hash:
+  match p:
+    case net.Peer{_, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, tip}:
+      tip
+
+def Peer.set.tip(p: net.Peer, x: hash.Hash) -> net.Peer:
+  match p:
+    case net.Peer{
+      addr, seen, fixed, known, token, sought, waits, asked, parts, line, size,
+      took, base, high, time, work, open, marks, full, mark, goal, _
+    }:
+      net.Peer{
+        addr, seen, fixed, known, token, sought, waits, asked, parts, line, size,
+        took, base, high, time, work, open, marks, full, mark, goal, x
+      }
 
 def Peer.set.asked(p: net.Peer, x: word.U64) -> net.Peer:
   match p:
     case net.Peer{
       addr, seen, fixed, known, token, sought, waits, _, parts, line, size,
-      took, base, high, time, work, open, marks, full, mark, goal
+      took, base, high, time, work, open, marks, full, mark, goal, tip
     }:
       net.Peer{
         addr, seen, fixed, known, token, sought, waits, x, parts, line, size,
-        took, base, high, time, work, open, marks, full, mark, goal
+        took, base, high, time, work, open, marks, full, mark, goal, tip
       }
 
 def Peer.set.line(p: net.Peer, x: word.Tab<hash.Hash>) -> net.Peer:
   match p:
     case net.Peer{
       addr, seen, fixed, known, token, sought, waits, asked, parts, _, size,
-      took, base, high, time, work, open, marks, full, mark, goal
+      took, base, high, time, work, open, marks, full, mark, goal, tip
     }:
       net.Peer{
         addr, seen, fixed, known, token, sought, waits, asked, parts, x, size,
-        took, base, high, time, work, open, marks, full, mark, goal
+        took, base, high, time, work, open, marks, full, mark, goal, tip
       }
 
 def Peer.set.size(p: net.Peer, x: U32) -> net.Peer:
   match p:
     case net.Peer{
       addr, seen, fixed, known, token, sought, waits, asked, parts, line, _,
-      took, base, high, time, work, open, marks, full, mark, goal
+      took, base, high, time, work, open, marks, full, mark, goal, tip
     }:
       net.Peer{
         addr, seen, fixed, known, token, sought, waits, asked, parts, line, x,
-        took, base, high, time, work, open, marks, full, mark, goal
+        took, base, high, time, work, open, marks, full, mark, goal, tip
       }
 
 def Peer.set.took(p: net.Peer, x: U32) -> net.Peer:
   match p:
     case net.Peer{
       addr, seen, fixed, known, token, sought, waits, asked, parts, line, size,
-      _, base, high, time, work, open, marks, full, mark, goal
+      _, base, high, time, work, open, marks, full, mark, goal, tip
     }:
       net.Peer{
         addr, seen, fixed, known, token, sought, waits, asked, parts, line,
-        size, x, base, high, time, work, open, marks, full, mark, goal
+        size, x, base, high, time, work, open, marks, full, mark, goal, tip
       }
 
 def Peer.set.open(p: net.Peer, x: Bool) -> net.Peer:
   match p:
     case net.Peer{
       addr, seen, fixed, known, token, sought, waits, asked, parts, line, size,
-      took, base, high, time, work, _, marks, full, mark, goal
+      took, base, high, time, work, _, marks, full, mark, goal, tip
     }:
       net.Peer{
         addr, seen, fixed, known, token, sought, waits, asked, parts, line,
-        size, took, base, high, time, work, x, marks, full, mark, goal
+        size, took, base, high, time, work, x, marks, full, mark, goal, tip
       }
 
 def Peer.set.marks(p: net.Peer, x: word.Tab<hash.Hash>) -> net.Peer:
   match p:
     case net.Peer{
       addr, seen, fixed, known, token, sought, waits, asked, parts, line, size,
-      took, base, high, time, work, open, _, full, mark, goal
+      took, base, high, time, work, open, _, full, mark, goal, tip
     }:
       net.Peer{
         addr, seen, fixed, known, token, sought, waits, asked, parts, line,
-        size, took, base, high, time, work, open, x, full, mark, goal
+        size, took, base, high, time, work, open, x, full, mark, goal, tip
       }
 
 def Peer.set.full(p: net.Peer, x: U32) -> net.Peer:
   match p:
     case net.Peer{
       addr, seen, fixed, known, token, sought, waits, asked, parts, line, size,
-      took, base, high, time, work, open, marks, _, mark, goal
+      took, base, high, time, work, open, marks, _, mark, goal, tip
     }:
       net.Peer{
         addr, seen, fixed, known, token, sought, waits, asked, parts, line,
-        size, took, base, high, time, work, open, marks, x, mark, goal
+        size, took, base, high, time, work, open, marks, x, mark, goal, tip
       }
 
 def Peer.set.mark(p: net.Peer, x: U32) -> net.Peer:
   match p:
     case net.Peer{
       addr, seen, fixed, known, token, sought, waits, asked, parts, line, size,
-      took, base, high, time, work, open, marks, full, _, goal
+      took, base, high, time, work, open, marks, full, _, goal, tip
     }:
       net.Peer{
         addr, seen, fixed, known, token, sought, waits, asked, parts, line,
-        size, took, base, high, time, work, open, marks, full, x, goal
+        size, took, base, high, time, work, open, marks, full, x, goal, tip
       }
 
 def Peer.set.goal(p: net.Peer, x: word.U128) -> net.Peer:
   match p:
     case net.Peer{
       addr, seen, fixed, known, token, sought, waits, asked, parts, line, size,
-      took, base, high, time, work, open, marks, full, mark, _
+      took, base, high, time, work, open, marks, full, mark, _, tip
     }:
       net.Peer{
         addr, seen, fixed, known, token, sought, waits, asked, parts, line,
-        size, took, base, high, time, work, open, marks, full, mark, x
+        size, took, base, high, time, work, open, marks, full, mark, x, tip
       }
 
 def Peer.get.waits(p: net.Peer) -> bytes.Bytes:
   match p:
     case net.Peer{
-      _, _, _, _, _, _, waits, _, _, _, _, _, _, _, _, _, _, _, _, _, _
+      _, _, _, _, _, _, waits, _, _, _, _, _, _, _, _, _, _, _, _, _, _, tip
     }:
       waits
 
@@ -718,11 +734,11 @@ def Peer.set.waits(p: net.Peer, x: bytes.Bytes) -> net.Peer:
   match p:
     case net.Peer{
       addr, seen, fixed, known, token, sought, _, asked, parts, line, size,
-      took, base, high, time, work, open, marks, full, mark, goal
+      took, base, high, time, work, open, marks, full, mark, goal, tip
     }:
       net.Peer{
         addr, seen, fixed, known, token, sought, x, asked, parts, line, size,
-        took, base, high, time, work, open, marks, full, mark, goal
+        took, base, high, time, work, open, marks, full, mark, goal, tip
       }
 
 def Peer.left.go(waits: bytes.Bytes) -> Bool:
@@ -741,13 +757,13 @@ def Peer.start.put(
   match p:
     case net.Peer{
       addr, seen, fixed, known, token, sought, waits, asked, parts, line, _, _,
-      _, _, _, _, _, marks, full, mark, +goal
+      _, _, _, _, _, marks, full, mark, +goal, tip
     }:
       proved = word.U128.is_lt(chain.U128.none(), goal)
       net.Peer{
         addr, seen, fixed, known, token, sought, waits, asked, parts, line, 0,
         0, base, high, time, work, False{}, marks,
-        Bool.pick(U32, proved, full, 0), mark, goal
+        Bool.pick(U32, proved, full, 0), mark, goal, tip
       }
 
 # The marks of a line that is not proved are forgotten: this is another line.
@@ -808,13 +824,13 @@ def Peer.head.push.put(
   match p:
     case net.Peer{
       addr, seen, fixed, known, token, sought, waits, asked, parts, line, +size,
-      took, base, high, _, work, open, marks, full, mark, goal
+      took, base, high, _, work, open, marks, full, mark, goal, tip
     }:
       net.Peer{
         addr, seen, fixed, known, token, sought, waits, asked, parts,
         word.Tab.set(hash.Hash, line, size, hash), (size + 1 : U32), took, base,
         word.U64.add(high, word.U64.from_u32(1)), time,
-        word.U128.add(work, more), open, marks, full, mark, goal
+        word.U128.add(work, more), open, marks, full, mark, goal, tip
       }
 
 def Peer.head.push(
@@ -2207,9 +2223,7 @@ def Node.serve.send(
       +net = Net.set.owed(Node.get.net(n), i, owed)
       kind = Bool.pick(Char, heads, 'd', 'a')
       pieces = List.reverse(&2, net.Piece, pieces)
-      sent = net.Net.read(net, to, kind, size, pieces)
-      some = Nat.is_lt(0n, size)
-      Node.set.net(n, Bool.pick(net.Net, some, sent, net))
+      Node.set.net(n, net.Net.read(net, to, kind, size, pieces))
 
 # The turns are the heights left to serve and one, 4,096 at most: a turn
 # serves one height, and the turn at the top serves none.
@@ -2248,7 +2262,8 @@ def Node.serve.end(
 # that block is not the first that it named (the two lines part there, and
 # the heads say what this one is worth); else the line's next blocks
 # ('a'), each after its size, as many as a message holds. If the line
-# holds none of them, or no block after, nothing.
+# holds none of them, or no block after, an empty answer: there is none
+# (a peer asks again only once its answer came).
 def Node.serve.heads(r: bytes.Bytes) -> Bool:
   match r:
     case bytes.BCon{h, t}:
@@ -2264,9 +2279,9 @@ def Node.serve(+n: Node, to: net.Addr, +q: bytes.Bytes) -> Node:
   from = Node.serve.from(turns, Node.get.chain(n), r, top, 0)
   Node.serve.end(n, to, asked, top, from)
 
-# The best block said, and told to the peers but `not`.
-def Node.best.say(+n: Node, data: bytes.Bytes, not: Maybe<&2, net.Addr>) ->
-  Node:
+# The best block said, and its tip told to the peers but `not` (who lacks
+# it asks).
+def Node.best.say(+n: Node, not: Maybe<&2, net.Addr>) -> Node:
   +c = Node.get.chain(n)
   +l = chain.Chain.link(c, chain.Chain.tip(c))
   b = chain.Near.block(chain.Chain.near(c, chain.Link.height(l)))
@@ -2281,28 +2296,28 @@ def Node.best.say(+n: Node, data: bytes.Bytes, not: Maybe<&2, net.Addr>) ->
     " txs"
   ])
   +n = Node.say(n, line)
-  net = net.Net.tell(Node.get.net(n), Node.get.now(n), not, 'b', data)
+  tip = bytes.Bytes.push_u64(hash.Bytes.push_hash(bytes.BNil{}, chain.Link.hash(l)), word.U64.zero())
+  net = net.Net.tell(Node.get.net(n), Node.get.now(n), not, 'p', tip)
   Node.set.net(n, net)
 
 def Node.best.go(
-  +n: Node, was: U32, data: bytes.Bytes, not: Maybe<&2, net.Addr>, same: Bool
+  +n: Node, was: U32, not: Maybe<&2, net.Addr>, same: Bool
 ) -> Node:
   match same:
     case True{}:
       n
     case False{}:
-      Node.fill(Node.best.say(n, data, not), was)
+      Node.fill(Node.best.say(n, not), was)
 
-# If the best block changed: it is said, the block is told to the peers but
-# `not`, and the pool follows; if the state does not stand after it yet, the
-# walk from the file does this after it (Node.run.settle).
-def Node.best(
-  +n: Node, +was: U32, data: bytes.Bytes, not: Maybe<&2, net.Addr>
-) -> Node:
+# If the best block changed: it is said, its tip is told at once to the
+# peers but `not` (who lacks it asks), and the pool follows; if the state
+# does not stand after it yet, the walk from the file does this after it
+# (Node.run.settle).
+def Node.best(+n: Node, +was: U32, not: Maybe<&2, net.Addr>) -> Node:
   +c = Node.get.chain(n)
   moved = U32.is_ne(chain.Chain.tip(c), was) && chain.Chain.stands(c)
   same = Bool.not(moved)
-  Node.best.go(n, was, data, not, same)
+  Node.best.go(n, was, not, same)
 
 def Node.held.took(
   r: Node & chain.Took,
@@ -2320,7 +2335,7 @@ def Node.held.took(
         Node & Bool,
         U32.is_ge(rank, 2) && U32.is_le(rank, 4),
         u => (Node.set.held(n, held), False{}),
-        u => (Node.best(n, best, data, None{}), U32.is_eq(rank, 0))
+        u => (Node.best(n, best, None{}), U32.is_eq(rank, 0))
       )
 
 def Node.held.one(+n: Node, +i: Nat, h: Maybe<&2, Held>) -> Node & Bool:
@@ -2446,7 +2461,7 @@ def Node.block.go(
         u => Node.block.left(n, data, from, rank),
         u => n
       )
-      n = Node.best(n, best, data, from)
+      n = Node.best(n, best, from)
       (Node.block.held(n, U32.is_eq(rank, 0), from), t)
 
 # Takes a block's bytes, from a peer or a miner (from None). One that is
@@ -2505,17 +2520,17 @@ def Peer.met(p: net.Peer, mine: word.U64) -> net.Peer:
   match p:
     case net.Peer{
       addr, seen, fixed, known, token, sought, waits, asked, parts, line, size,
-      took, base, high, time, work, open, marks, full, mark, goal
+      took, base, high, time, work, open, marks, full, mark, goal, tip
     }:
       net.Peer{
         addr, seen, fixed, True{}, mine, sought, waits, asked, parts, line,
-        size, took, base, high, time, work, open, marks, full, mark, goal
+        size, took, base, high, time, work, open, marks, full, mark, goal, tip
       }
 
 def Peer.get.sought(p: net.Peer) -> Bool:
   match p:
     case net.Peer{
-      _, _, _, _, _, sought, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _
+      _, _, _, _, _, sought, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, tip
     }:
       sought
 
@@ -2523,11 +2538,11 @@ def Peer.set.sought(p: net.Peer, x: Bool) -> net.Peer:
   match p:
     case net.Peer{
       addr, seen, fixed, known, token, _, waits, asked, parts, line, size, took,
-      base, high, time, work, open, marks, full, mark, goal
+      base, high, time, work, open, marks, full, mark, goal, tip
     }:
       net.Peer{
         addr, seen, fixed, known, token, x, waits, asked, parts, line, size,
-        took, base, high, time, work, open, marks, full, mark, goal
+        took, base, high, time, work, open, marks, full, mark, goal, tip
       }
 
 def Node.greet.read() -> bytes.Read(List<&2, word.U64> & Bool):
@@ -2591,9 +2606,11 @@ def Node.hear.tip.wants(+n: Node, r: net.Peer & Bool) -> Node:
       +n = Node.put(n, p)
       word.Bool.if(Node, wants, u => Node.ask(n, p, False{}), u => n)
 
-# A peer says its best block: it is asked if the tree lacks that block,
-# or wants a block of its walk.
-def Node.hear.tip(+n: Node, +p: net.Peer, +r: bytes.Bytes) -> Node:
+# A peer says its best block, kept as its tip: it is asked if the tree
+# lacks that block, or wants a block of its walk.
+def Node.hear.tip(+n: Node, p: net.Peer, +r: bytes.Bytes) -> Node:
+  +p = Peer.set.tip(p, chain.Head.at(r, 0n))
+  +n = Node.put(n, p)
   +c = Node.get.chain(n)
   place = chain.Chain.find(c, chain.Head.at(r, 0n))
   word.Bool.if(
@@ -2949,10 +2966,30 @@ def Draft.block(d: Draft) -> bytes.Bytes:
     case Draft{block, work, size, txns, stale}:
       block
 
-# A miner found a nonce for the block being built: the block is taken as
-# any block is, and the next is built.
+# The block made here goes whole ('b') to each peer whose last tip is its
+# parent (a block's first 32 bytes).
+def Net.push.go(
+  peers: List<&2, net.Peer>, net: net.Net, +parent: hash.Hash, +block: bytes.Bytes
+) -> net.Net:
+  match peers:
+    case Nil{}:
+      net
+    case +p <> peers:
+      go = net.Peer.known(p) && hash.Hash.same(Peer.tip(p), parent)
+      net = net.Net.tell.if(net, net.Peer.addr(p), 'b', block, go)
+      Net.push.go(peers, net, parent, block)
+
+def Net.push(+net: net.Net, +block: bytes.Bytes) -> net.Net:
+  match net:
+    case net.Net{sent, name, secret, peers, seen, owed, paid}:
+      Net.push.go(peers, net, chain.Head.at(block, 0n), block)
+
+# A miner found a nonce for the block being built: the block goes whole to
+# the peers on its parent (Net.push), then it is taken as any block is, and
+# the next is built.
 def Node.mined(+n: Node, nonc: word.U64) -> Node:
   +block = Draft.block(Node.get.draft(n))
   head = bytes.Bytes.push_u64(bytes.Bytes.take(40n, block), nonc)
-  block = bytes.Bytes.push(head, bytes.Bytes.drop(48n, block))
+  +block = bytes.Bytes.push(head, bytes.Bytes.drop(48n, block))
+  n = Node.set.net(n, Net.push(Node.get.net(n), block))
   Node.job(Pair.fst(Node, chain.Took, Node.block(n, block, None{})))

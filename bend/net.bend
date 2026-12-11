@@ -74,7 +74,7 @@ type Addr is Data:
 # tree has, its line's length, time and summed difficulty up to the last,
 # whether its last answer of heads was full; and, of a line longer than a walk,
 # its marks, the one the walk must end at, and what the line was proved to be
-# worth (0: not yet).
+# worth (0: not yet); and the tip it told last.
 type Peer is Data:
   Peer{
     addr: Addr,
@@ -97,7 +97,8 @@ type Peer is Data:
     marks: word.Tab<hash.Hash>,
     full: U32,
     mark: U32,
-    goal: word.U128
+    goal: word.U128,
+    tip: hash.Hash
   }
 
 # `seen` counts the packets put in parts. `owed`: the bytes of blocks that a
@@ -322,12 +323,12 @@ def Net.port(net: Net) -> U32:
 
 def Peer.name(p: Peer) -> word.U64:
   match p:
-    case Peer{_, _, _, _, name, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
+    case Peer{_, _, _, _, name, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
       name
 
 def Peer.addr(p: Peer) -> Addr:
   match p:
-    case Peer{a, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
+    case Peer{a, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
       a
 
 def Net.find.go(peers: List<&2, Peer>, +addr: Addr) -> Maybe<&2, Peer>:
@@ -391,11 +392,11 @@ def Peer.spoke(p: Peer, now: word.U64, hand: Bool) -> Peer:
   match p:
     case Peer{
       addr, seen, fixed, known, token, sought, waits, asked, parts, line, size,
-      took, base, high, time, work, open, marks, full, mark, goal
+      took, base, high, time, work, open, marks, full, mark, goal, tip
     }:
       Peer{
         addr, now, fixed || hand, known, token, sought, waits, asked, parts,
-        line, size, took, base, high, time, work, open, marks, full, mark, goal
+        line, size, took, base, high, time, work, open, marks, full, mark, goal, tip
       }
 
 def Peer.new(addr: Addr, now: word.U64, fixed: Bool) -> Peer:
@@ -421,14 +422,15 @@ def Peer.new(addr: Addr, now: word.U64, fixed: Bool) -> Peer:
     word.Tip{},
     0,
     0,
-    none
+    none,
+    hash.Hash.zero()
   }
 
 # A peer may lose its place if it was not given by hand and said nothing for
 # QUIET.
 def Peer.gone(p: Peer, now: word.U64) -> Bool:
   match p:
-    case Peer{_, s, f, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
+    case Peer{_, s, f, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
       quiet = Bool.not(word.U64.is_lt(word.U64.sub(now, s), QUIET()))
       Bool.not(f) && quiet
 
@@ -498,19 +500,19 @@ def Net.peer(+net: Net, now: word.U64, +addr: Addr, fixed: Bool) ->
 # Whether a peer is spoken to: it proved its address, and spoke of late.
 def Peer.live(p: Peer, now: word.U64) -> Bool:
   match p:
-    case Peer{_, s, _, k, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
+    case Peer{_, s, _, k, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
       k && word.U64.is_lt(word.U64.sub(now, s), QUIET())
 
 def Peer.known(p: Peer) -> Bool:
   match p:
-    case Peer{_, _, _, k, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
+    case Peer{_, _, _, k, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
       k
 
 # A peer given by hand is said hello to at a tick while it is not known, or was
 # not heard for a third of QUIET.
 def Peer.calls(p: Peer, now: word.U64) -> Bool:
   match p:
-    case Peer{_, s, f, k, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
+    case Peer{_, s, f, k, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
       third = word.U64.div(QUIET(), word.U64{3, 0})
       late = word.U64.is_lt(third, word.U64.sub(now, s))
       f && (Bool.not(k) || late)
@@ -519,16 +521,16 @@ def Peer.proved(p: Peer) -> Peer:
   match p:
     case Peer{
       addr, seen, fixed, _, token, sought, waits, asked, parts, line, size,
-      took, base, high, time, work, open, marks, full, mark, goal
+      took, base, high, time, work, open, marks, full, mark, goal, tip
     }:
       Peer{
         addr, seen, fixed, True{}, token, sought, waits, asked, parts, line,
-        size, took, base, high, time, work, open, marks, full, mark, goal
+        size, took, base, high, time, work, open, marks, full, mark, goal, tip
       }
 
 def Peer.token(p: Peer) -> word.U64:
   match p:
-    case Peer{_, _, _, _, t, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
+    case Peer{_, _, _, _, t, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
       t
 
 def Net.meet.go(r: Net & Maybe<&2, Peer>) -> Net:
@@ -588,18 +590,18 @@ def Net.tell(
 
 def Peer.came(p: Peer) -> List<&2, Chunk>:
   match p:
-    case Peer{_, _, _, _, _, _, _, _, came, _, _, _, _, _, _, _, _, _, _, _, _}:
+    case Peer{_, _, _, _, _, _, _, _, came, _, _, _, _, _, _, _, _, _, _, _, _, _}:
       came
 
 def Peer.came.set(p: Peer, came: List<&2, Chunk>) -> Peer:
   match p:
     case Peer{
       addr, seen, fixed, known, name, sought, waits, asked, _, line, size,
-      took, base, high, time, work, open, marks, full, mark, goal
+      took, base, high, time, work, open, marks, full, mark, goal, tip
     }:
       Peer{
         addr, seen, fixed, known, name, sought, waits, asked, came, line,
-        size, took, base, high, time, work, open, marks, full, mark, goal
+        size, took, base, high, time, work, open, marks, full, mark, goal, tip
       }
 
 def Net.came.end(
