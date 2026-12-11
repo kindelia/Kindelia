@@ -21079,6 +21079,854 @@ def tx_resume.pval(
   +x = exec.Tx.resume(k, exec.ReadVal{v})
   tx_resume.pval_go(x, y, at, v, land, why, tx_resume.pval_tc(net, book, root, t, high, at, v, b2, r2, f2, u2, rm2, a2, tt, e2, tu, hr, hv, hx)({==}), tx_resume.pval_tc(net, book, root, t, high, at, v, b2, r2, f2, u2, rm2, a2, tt, e2, tu, hr, hv, hx)({==}))
 
+
+# PMap.start: a wait's cell is the first far cell of its walk at the start
+# -----------------------------------------------------------------------
+
+# No walk's first far cell is one that a Tree with none has.
+def Nw.absurd(-P: Type, +a: Nat, h: {None{} == Some{a} : Maybe<&2, Nat>}) -> P:
+  Empty.absurd(P, Bool.clash(Equal.cong(Maybe<&2, Nat>, Bool, x => Maybe.some(x), None{}, Some{a}, h)))
+
+# t1 meets on each walk a first far cell only where t0 meets the same: the
+# writes from t0 to t1 made no far cell and moved none.
+def Grow(t0: state.Tree, t1: state.Tree) -> Type:
+  @k: hash.Hash -> @a: Nat -> {state.Tree.wants(t1, k) == Some{a} : Maybe<&2, Nat>} -> {state.Tree.wants(t0, k) == Some{a} : Maybe<&2, Nat>}
+
+def Grow.refl(t: state.Tree) -> Grow(t, t):
+  k => a => h => h
+
+def Grow.trans(t0: state.Tree, t1: state.Tree, t2: state.Tree, h01: Grow(t0, t1), h12: Grow(t1, t2)) -> Grow(t0, t2):
+  +k => +a => h => h01(k)(a)(h12(k)(a)(h))
+
+# A new node over `whole` and a new leaf: a walk's first far cell is whole's.
+def Set.new_wants(whole: state.Tree, +split: Nat, +addr: hash.Hash, body: state.Entry, side: Bool, +k: hash.Hash, +a: Nat) -> (
+  {state.Tree.wants(state.Tree.set.new(whole, split, state.Leaf{state.New{}, addr, body}, side), k) == Some{a} : Maybe<&2, Nat>} ->
+  {state.Tree.wants(whole, k) == Some{a} : Maybe<&2, Nat>}
+):
+  match side:
+    case True{}:
+      Bool.case(hash.Hash.bit(k, split),
+        c => ({word.Bool.if(Maybe<&2, Nat>, c, u => None{}, u => state.Tree.wants(whole, k)) == Some{a} : Maybe<&2, Nat>} -> {state.Tree.wants(whole, k) == Some{a} : Maybe<&2, Nat>}),
+        e => h => Nw.absurd({state.Tree.wants(whole, k) == Some{a} : Maybe<&2, Nat>}, a, h),
+        e => h => h)
+    case False{}:
+      Bool.case(hash.Hash.bit(k, split),
+        c => ({word.Bool.if(Maybe<&2, Nat>, c, u => state.Tree.wants(whole, k), u => None{}) == Some{a} : Maybe<&2, Nat>} -> {state.Tree.wants(whole, k) == Some{a} : Maybe<&2, Nat>}),
+        e => h => h,
+        e => h => Nw.absurd({state.Tree.wants(whole, k) == Some{a} : Maybe<&2, Nat>}, a, h))
+
+def Set.end_wants(whole: state.Tree, +split: Nat, +key: hash.Hash, +addr: hash.Hash, body: state.Entry, same: Bool, +k: hash.Hash, +a: Nat) -> (
+  {state.Tree.wants(state.Tree.set.end(whole, split, key, addr, body, same), k) == Some{a} : Maybe<&2, Nat>} ->
+  {state.Tree.wants(whole, k) == Some{a} : Maybe<&2, Nat>}
+):
+  match whole:
+    case state.Leaf{kept, a0, b0}:
+      match same:
+        case True{}:
+          h => Nw.absurd({state.Tree.wants(state.Leaf{kept, a0, b0}, k) == Some{a} : Maybe<&2, Nat>}, a, h)
+        case False{}:
+          Set.new_wants(state.Leaf{kept, a0, b0}, split, addr, body, hash.Hash.bit(key, split), k, a)
+    case state.Node{g, bit, z, o}:
+      Set.new_wants(state.Node{g, bit, z, o}, split, addr, body, hash.Hash.bit(key, split), k, a)
+    case state.Far{b}:
+      Set.new_wants(state.Far{b}, split, addr, body, hash.Hash.bit(key, split), k, a)
+    case state.Void{}:
+      Set.new_wants(state.Void{}, split, addr, body, hash.Hash.bit(key, split), k, a)
+
+def Set.if_wants(
+  kept: state.Age, +bit: Nat, zero: state.Tree, one: state.Tree, +split: Nat, +key: hash.Hash, +addr: hash.Hash, body: state.Entry,
+  -in_zero: Unit -> state.Tree, -in_one: Unit -> state.Tree, below: Bool, side: Bool, +k: hash.Hash, +a: Nat,
+  hz: {state.Tree.wants(in_zero(Unit{}), k) == Some{a} : Maybe<&2, Nat>} -> {state.Tree.wants(zero, k) == Some{a} : Maybe<&2, Nat>},
+  ho: {state.Tree.wants(in_one(Unit{}), k) == Some{a} : Maybe<&2, Nat>} -> {state.Tree.wants(one, k) == Some{a} : Maybe<&2, Nat>}
+) -> (
+  {state.Tree.wants(state.Tree.set.if(kept, bit, zero, one, split, key, addr, body, in_zero, in_one, below, side), k) == Some{a} : Maybe<&2, Nat>} ->
+  {state.Tree.wants(state.Node{kept, bit, zero, one}, k) == Some{a} : Maybe<&2, Nat>}
+):
+  match below side:
+    case True{} True{}:
+      Bool.case(hash.Hash.bit(k, bit),
+        c => ({word.Bool.if(Maybe<&2, Nat>, c, u => state.Tree.wants(in_one(Unit{}), k), u => state.Tree.wants(zero, k)) == Some{a} : Maybe<&2, Nat>} ->
+          {word.Bool.if(Maybe<&2, Nat>, c, u => state.Tree.wants(one, k), u => state.Tree.wants(zero, k)) == Some{a} : Maybe<&2, Nat>}),
+        e => ho,
+        e => h => h)
+    case True{} False{}:
+      Bool.case(hash.Hash.bit(k, bit),
+        c => ({word.Bool.if(Maybe<&2, Nat>, c, u => state.Tree.wants(one, k), u => state.Tree.wants(in_zero(Unit{}), k)) == Some{a} : Maybe<&2, Nat>} ->
+          {word.Bool.if(Maybe<&2, Nat>, c, u => state.Tree.wants(one, k), u => state.Tree.wants(zero, k)) == Some{a} : Maybe<&2, Nat>}),
+        e => h => h,
+        e => hz)
+    case False{} side:
+      Set.end_wants(state.Node{kept, bit, zero, one}, split, key, addr, body, Nat.is_eq(split, 256n), k, a)
+
+# A put's tree meets on each walk a first far cell only where the tree before
+# it met the same.
+def Set.wants(t: state.Tree, +split: Nat, +key: hash.Hash, +addr: hash.Hash, +body: state.Entry, +k: hash.Hash, +a: Nat) -> (
+  {state.Tree.wants(state.Tree.set(t, split, key, addr, body), k) == Some{a} : Maybe<&2, Nat>} ->
+  {state.Tree.wants(t, k) == Some{a} : Maybe<&2, Nat>}
+):
+  match t:
+    case state.Void{}:
+      h => Nw.absurd({state.Tree.wants(state.Void{}, k) == Some{a} : Maybe<&2, Nat>}, a, h)
+    case state.Leaf{kept, a0, b0}:
+      Set.end_wants(state.Leaf{kept, a0, b0}, split, key, addr, body, Nat.is_eq(split, 256n), k, a)
+    case state.Far{b}:
+      h => Nw.absurd({state.Tree.wants(state.Far{b}, k) == Some{a} : Maybe<&2, Nat>}, a, h)
+    case state.Node{kept, +bit, +zero, +one}:
+      Set.if_wants(kept, bit, zero, one, split, key, addr, body,
+        u => state.Tree.set(zero, split, key, addr, body), u => state.Tree.set(one, split, key, addr, body),
+        Nat.is_lt(bit, split), hash.Hash.bit(key, bit), k, a,
+        Set.wants(zero, split, key, addr, body, k, a), Set.wants(one, split, key, addr, body, k, a))
+
+def Set.grow(+root: state.Tree, +addr: hash.Hash, +e: state.Entry) -> Grow(root, state.State.set(root, addr, e)):
+  +key = state.Hash.key(addr)
+  +k => +a => Set.wants(root, state.State.set.go(state.Tree.near(root, key), addr, key), key, addr, e, k, a)
+
+# A step's result keeps the first far cells of its start (PMap.start, in a step)
+# -----------------------------------------------------------------------------
+
+# Of a run from a state that t0 grows to: an Exec whose tree t0 grows to (each
+# walk's first far cell is one t0's walk meets), or a Want for a cell that is
+# the first far cell of its key's walk in t0. Of other stops: nothing here.
+def WX(t0: state.Tree, x: Result<&2, &2, exec.Stop, exec.Exec>) -> Type:
+  match x:
+    case Done{e}:
+      Grow(t0, exec.Exec.tree(e))
+    case Fail{exec.Want{a, k}}:
+      {state.Tree.wants(t0, k) == Some{a} : Maybe<&2, Nat>}
+    case Fail{exec.Why{w}}:
+      Unit
+    case Fail{exec.Lack{a, t}}:
+      Unit
+    case Fail{exec.Stall{a, t, r, e, th}}:
+      Unit
+    case Fail{exec.Hold{a, w, t}}:
+      Unit
+    case Fail{exec.Wants{a, k}}:
+      Unit
+
+# A value's reads never stop for a map's cell.
+def NoWant(-A: Data, x: Result<&2, &2, exec.Stop, A>) -> Type:
+  match x:
+    case Fail{exec.Want{a, k}}:
+      Empty
+    case Fail{exec.Why{w}}:
+      Unit
+    case Fail{exec.Lack{a, t}}:
+      Unit
+    case Fail{exec.Stall{a, t, r, e, th}}:
+      Unit
+    case Fail{exec.Hold{a, w, t}}:
+      Unit
+    case Fail{exec.Wants{a, k}}:
+      Unit
+    case Done{a}:
+      Unit
+
+def Wo.bind(+t0: state.Tree, x: Result<&2, &2, exec.Stop, exec.Exec>, -k: exec.Exec -> Result<&2, &2, exec.Stop, exec.Exec>,
+  hx: WX(t0, x), hk: @a: exec.Exec -> Grow(t0, exec.Exec.tree(a)) -> WX(t0, k(a))
+) -> WX(t0, Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, x, k)):
+  match x:
+    case Done{a}:
+      hk(a)(hx)
+    case Fail{exec.Want{a, k1}}:
+      hx
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Lack{a, t}}:
+      Unit{}
+    case Fail{exec.Stall{a, t, r, e, th}}:
+      Unit{}
+    case Fail{exec.Hold{a, w, t}}:
+      Unit{}
+    case Fail{exec.Wants{a, k1}}:
+      Unit{}
+
+def Wo.bindn(-A: Data, +t0: state.Tree, x: Result<&2, &2, exec.Stop, A>, -k: A -> Result<&2, &2, exec.Stop, exec.Exec>,
+  hx: NoWant(A, x), hk: @a: A -> WX(t0, k(a))
+) -> WX(t0, Result.bind(&2, &2, exec.Stop, A, exec.Exec, x, k)):
+  match x:
+    case Done{a}:
+      hk(a)
+    case Fail{exec.Want{a, k1}}:
+      Empty.absurd(WX(t0, Fail{exec.Want{a, k1}}), hx)
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Lack{a, t}}:
+      Unit{}
+    case Fail{exec.Stall{a, t, r, e, th}}:
+      Unit{}
+    case Fail{exec.Hold{a, w, t}}:
+      Unit{}
+    case Fail{exec.Wants{a, k1}}:
+      Unit{}
+
+def Nw.bind(-A: Data, -B: Data, x: Result<&2, &2, exec.Stop, A>, -k: A -> Result<&2, &2, exec.Stop, B>,
+  hx: NoWant(A, x), hk: @a: A -> NoWant(B, k(a))
+) -> NoWant(B, Result.bind(&2, &2, exec.Stop, A, B, x, k)):
+  match x:
+    case Done{a}:
+      hk(a)
+    case Fail{exec.Want{a, k1}}:
+      hx
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Lack{a, t}}:
+      Unit{}
+    case Fail{exec.Stall{a, t, r, e, th}}:
+      Unit{}
+    case Fail{exec.Hold{a, w, t}}:
+      Unit{}
+    case Fail{exec.Wants{a, k1}}:
+      Unit{}
+
+def Wo.pick(c: Bool, -x: Result<&2, &2, exec.Stop, exec.Exec>, -y: Result<&2, &2, exec.Stop, exec.Exec>, +t0: state.Tree, hx: WX(t0, x), hy: WX(t0, y)) ->
+  WX(t0, Bool.pick(Result<&2, &2, exec.Stop, exec.Exec>, c, x, y)):
+  match c:
+    case True{}:
+      hx
+    case False{}:
+      hy
+
+def Wo.if(c: Bool, -x: Unit -> Result<&2, &2, exec.Stop, exec.Exec>, -y: Unit -> Result<&2, &2, exec.Stop, exec.Exec>, +t0: state.Tree, hx: WX(t0, x(Unit{})), hy: WX(t0, y(Unit{}))) ->
+  WX(t0, word.Bool.if(Result<&2, &2, exec.Stop, exec.Exec>, c, x, y)):
+  match c:
+    case True{}:
+      hx
+    case False{}:
+      hy
+
+def Wo.stopn(-A: Data, s: exec.Stop, +t0: state.Tree, h: NoWant(A, Fail{s})) -> WX(t0, Fail{s}):
+  match s:
+    case exec.Want{a, k}:
+      Empty.absurd(WX(t0, Fail{exec.Want{a, k}}), h)
+    case exec.Why{w}:
+      Unit{}
+    case exec.Lack{a, t}:
+      Unit{}
+    case exec.Stall{a, t, r, e, th}:
+      Unit{}
+    case exec.Hold{a, w, t}:
+      Unit{}
+    case exec.Wants{a, k}:
+      Unit{}
+
+def Nw.vnear(v: nanobend.Val) -> NoWant(Unit, exec.Val.near(v)):
+  match v:
+    case nanobend.VFar{at, t}:
+      Unit{}
+    case nanobend.VTup{c, +a, +b}:
+      Nw.bind(Unit, Unit, exec.Val.near(a), u => exec.Val.near(b), Nw.vnear(a), u => Nw.vnear(b))
+    case nanobend.VInj{c, x, a}:
+      Nw.vnear(a)
+    case nanobend.VRow{n, bits, a}:
+      Nw.vnear(a)
+    case nanobend.VNum{n}:
+      Unit{}
+    case nanobend.VOne{}:
+      Unit{}
+
+def Nw.parts(n: Nat, v: nanobend.Val) -> NoWant(List<&2, nanobend.Val>, exec.Val.parts(n, v)):
+  match n v:
+    case 1n+(+n) nanobend.VTup{c, a, +v}:
+      Nw.bind(List<&2, nanobend.Val>, List<&2, nanobend.Val>, exec.Val.parts(n, v), vs => Done{a <> vs}, Nw.parts(n, v), vs => Unit{})
+    case 1n+n nanobend.VFar{at, t}:
+      Unit{}
+    case 1n+n nanobend.VNum{x}:
+      Unit{}
+    case 1n+n nanobend.VOne{}:
+      Unit{}
+    case 1n+n nanobend.VInj{c, x, a}:
+      Unit{}
+    case 1n+n nanobend.VRow{k, bits, a}:
+      Unit{}
+    case 0n v:
+      Unit{}
+
+# Builders that keep the tree.
+def Wo.same(e: exec.Exec, +t0: state.Tree, -f: exec.Exec -> exec.Exec,
+  hf: {exec.Exec.tree(f(e)) == exec.Exec.tree(e) : state.Tree}, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, Done{f(e)}):
+  Equal.move(state.Tree, z => Grow(t0, z), exec.Exec.tree(e), exec.Exec.tree(f(e)), Equal.sym(state.Tree, exec.Exec.tree(f(e)), exec.Exec.tree(e), hf), g)
+
+def Tr.left(e: exec.Exec, +w: Nat) -> {exec.Exec.tree(exec.Exec.left(e, w)) == exec.Exec.tree(e) : state.Tree}:
+  match e:
+    case exec.Exec{book, root, high, heat, code, wait, main, gave, sent}:
+      {==}
+
+def Tr.heat(e: exec.Exec, +h: nanobend.Heat) -> {exec.Exec.tree(exec.Exec.heat.put(e, h)) == exec.Exec.tree(e) : state.Tree}:
+  match e:
+    case exec.Exec{book, root, high, heat, code, wait, main, gave, sent}:
+      {==}
+
+def Tr.born(e: exec.Exec, +m: Nat) -> {exec.Exec.tree(exec.Exec.born(e, m)) == exec.Exec.tree(e) : state.Tree}:
+  match e:
+    case exec.Exec{book, root, high, heat, code, wait, main, gave, sent}:
+      {==}
+
+def Tr.answer(e: exec.Exec, +numbs: List<&2, word.U64>) -> {exec.Exec.tree(exec.Exec.answer(e, numbs)) == exec.Exec.tree(e) : state.Tree}:
+  match e:
+    case exec.Exec{book, root, high, heat, code, wait, main, gave, sent}:
+      {==}
+
+def Tr.call_end(e: exec.Exec) -> {exec.Exec.tree(exec.Exec.call.end(e)) == exec.Exec.tree(e) : state.Tree}:
+  match e:
+    case exec.Exec{book, root, high, heat, code, wait, main, gave, sent}:
+      {==}
+
+def Tr.wait(e: exec.Exec, +w: List<&2, exec.Call>) -> {exec.Exec.tree(exec.Exec.wait(e, w)) == exec.Exec.tree(e) : state.Tree}:
+  match e:
+    case exec.Exec{book, root, high, heat, code, wait, main, gave, sent}:
+      {==}
+
+def Tr.into(e: exec.Exec, +coin: word.U64, +argm: nanobend.Val, +into: exec.Call) -> {exec.Exec.tree(exec.Exec.send.into(e, coin, argm, into)) == exec.Exec.tree(e) : state.Tree}:
+  match e:
+    case exec.Exec{book, root, high, heat, code, wait, main, gave, sent}:
+      {==}
+
+def Tr.gw(e: exec.Exec, +w: List<&2, exec.Call>, +v: nanobend.Val) -> {exec.Exec.tree(exec.Exec.give(exec.Exec.wait(e, w), v)) == exec.Exec.tree(e) : state.Tree}:
+  match e:
+    case exec.Exec{book, root, high, heat, code, wait, main, gave, sent}:
+      {==}
+
+def Tr.keep(e: exec.Exec, +stat: nanobend.Val) -> {exec.Exec.tree(exec.Exec.keep(e, stat)) == exec.Exec.tree(e) : state.Tree}:
+  match e:
+    case exec.Exec{book, root, high, heat, code, wait, main, gave, sent}:
+      {==}
+
+def Tr.run(e: exec.Exec, +h: nanobend.Heat, +v: nanobend.Val) -> {exec.Exec.tree(exec.Exec.give(exec.Exec.heat.put(e, h), v)) == exec.Exec.tree(e) : state.Tree}:
+  match e:
+    case exec.Exec{book, root, high, heat, code, wait, main, gave, sent}:
+      {==}
+
+def Tr.defn(e: exec.Exec, +book: vm.Vm, +more: Nat, +numbs: List<&2, word.U64>) -> {exec.Exec.tree(exec.Exec.answer(exec.Exec.defn.put(e, book, more), numbs)) == exec.Exec.tree(e) : state.Tree}:
+  match e:
+    case exec.Exec{b, root, high, heat, code, wait, main, gave, sent}:
+      {==}
+
+# Grow lifted through a builder that keeps the tree.
+def Gr.eq(+t0: state.Tree, -a: state.Tree, -b: state.Tree, h: {a == b : state.Tree}, g: Grow(t0, b)) -> Grow(t0, a):
+  Equal.move(state.Tree, z => Grow(t0, z), b, a, Equal.sym(state.Tree, a, b, h), g)
+
+def Wo.pay(+e: exec.Exec, +k: Nat, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.pay(e, k)):
+  +left = exec.Exec.work(e)
+  Wo.pick(Nat.is_le(k, left), Done{exec.Exec.left(e, Nat.sub(left, k))}, Fail{exec.Why{"out of work"}}, t0,
+    Gr.eq(t0, exec.Exec.tree(exec.Exec.left(e, Nat.sub(left, k))), exec.Exec.tree(e), Tr.left(e, Nat.sub(left, k)), g), Unit{})
+
+def Wo.pay_many(+e: exec.Exec, +price: Nat, +many: Nat, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.pay.many(e, price, many)):
+  Wo.if(Nat.is_le(many, Nat.div(exec.Exec.work(e), price)),
+    u => exec.Exec.pay(e, Nat.mul(many, price)), u => Fail{exec.Why{"out of work"}}, t0,
+    Wo.pay(e, Nat.mul(many, price), t0, g), Unit{})
+
+def Wo.must(+e: exec.Exec, ok: Bool, +why: String, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.must(e, ok, why)):
+  Wo.pick(ok, Done{e}, Fail{exec.Why{why}}, t0, g, Unit{})
+
+def Wo.why(+what: String, r: Result<&2, &2, exec.Stop, exec.Exec>, +t0: state.Tree, hr: WX(t0, r)) -> WX(t0, exec.Exec.why(what, r)):
+  match r:
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Want{a, k}}:
+      hr
+    case Fail{exec.Lack{a, t}}:
+      Unit{}
+    case Fail{exec.Stall{a, t, ran, e, th}}:
+      Unit{}
+    case Fail{exec.Hold{a, w, t}}:
+      Unit{}
+    case Fail{exec.Wants{a, k}}:
+      Unit{}
+    case Done{e}:
+      hr
+
+def Wo.run_go(+e: exec.Exec, x: Result<&2, &2, nanobend.Ran, nanobend.Run>, +then: exec.Then, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.run.go(e, x, then)):
+  match x:
+    case Done{nanobend.Run{+gv, +h}}:
+      Gr.eq(t0, exec.Exec.tree(exec.Exec.give(exec.Exec.heat.put(e, h), gv)), exec.Exec.tree(e), Tr.run(e, h, gv), g)
+    case Fail{nanobend.Miss{a, t, s, ks, mg, mf}}:
+      Unit{}
+    case Fail{nanobend.End{w}}:
+      Unit{}
+    case Fail{nanobend.Has{v, h}}:
+      Unit{}
+    case Fail{nanobend.Tired{s, ks}}:
+      Unit{}
+
+def Wo.run(+e: exec.Exec, f: nanobend.Fun, arg: nanobend.Val, +then: exec.Then, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.run(e, f, arg, then)):
+  Wo.run_go(e, nanobend.Fun.call(f, arg, exec.Exec.heat(e)), then, t0, g)
+
+def Wo.call_go(+e: exec.Exec, +then: exec.Then, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.call.go(e, then)):
+  Wo.run(exec.Exec.born(e, exec.CALL_CELLS()), exec.Exec.call.code(e), exec.Exec.call.arg(e), then, t0,
+    Gr.eq(t0, exec.Exec.tree(exec.Exec.born(e, exec.CALL_CELLS())), exec.Exec.tree(e), Tr.born(e, exec.CALL_CELLS()), g))
+
+# The map's walks: a walk that meets a far cell stops with Want, for the first
+# far cell of its key's walk in the tree it walks, which t0 grows to.
+def Wo.walk_end(+e: exec.Exec, +more: Nat, t: nanobend.Toll, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.walk.end(e, more, t)):
+  match t:
+    case nanobend.Toll{+work, +seen}:
+      +h = nanobend.Heat.seen.put(exec.Exec.heat(e), seen)
+      Wo.pay(exec.Exec.heat.put(e, h), Nat.add(work, more), t0, Gr.eq(t0, exec.Exec.tree(exec.Exec.heat.put(e, h)), exec.Exec.tree(e), Tr.heat(e, h), g))
+
+def Wo.walk(+e: exec.Exec, +more: Nat, +reads: List<&2, Nat>, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.walk(e, more, reads)):
+  Wo.walk_end(e, more, nanobend.Seen.reads(reads, nanobend.Heat.seen(exec.Exec.heat(e)), 0n), t0, g)
+
+def Nw.pick(-A: Data, c: Bool, -x: Result<&2, &2, exec.Stop, A>, -y: Result<&2, &2, exec.Stop, A>, hx: NoWant(A, x), hy: NoWant(A, y)) ->
+  NoWant(A, Bool.pick(Result<&2, &2, exec.Stop, A>, c, x, y)):
+  match c:
+    case True{}:
+      hx
+    case False{}:
+      hy
+
+def Nw.pay(+e: exec.Exec, +k: Nat) -> NoWant(exec.Exec, exec.Exec.pay(e, k)):
+  Nw.pick(exec.Exec, Nat.is_le(k, exec.Exec.work(e)), Done{exec.Exec.left(e, Nat.sub(exec.Exec.work(e), k))}, Fail{exec.Why{"out of work"}}, Unit{}, Unit{})
+
+def Nw.walk_end(+e: exec.Exec, +more: Nat, t: nanobend.Toll) -> NoWant(exec.Exec, exec.Exec.walk.end(e, more, t)):
+  match t:
+    case nanobend.Toll{+work, +seen}:
+      Nw.pay(exec.Exec.heat.put(e, nanobend.Heat.seen.put(exec.Exec.heat(e), seen)), Nat.add(work, more))
+
+def Nw.walk(+e: exec.Exec, +more: Nat, +reads: List<&2, Nat>) -> NoWant(exec.Exec, exec.Exec.walk(e, more, reads)):
+  Nw.walk_end(e, more, nanobend.Seen.reads(reads, nanobend.Heat.seen(exec.Exec.heat(e)), 0n))
+
+# The map's walks: a walk that meets a far cell stops with Want, for the first
+# far cell of its key's walk in the tree it walks, which t0 grows to.
+def Wo.near_if(+key: hash.Hash, far: Maybe<&2, Nat>, -go: Unit -> Result<&2, &2, exec.Stop, exec.Exec>, +t0: state.Tree, -t1: state.Tree,
+  hgo: Grow(t0, t1) -> WX(t0, go(Unit{}))) ->
+  {state.Tree.wants(t1, key) == far : Maybe<&2, Nat>} -> Grow(t0, t1) -> WX(t0, exec.Exec.near.if(key, far, go)):
+  match far:
+    case None{}:
+      hf => g => hgo(g)
+    case Some{+at}:
+      hf => g => g(key)(at)(hf)
+
+def Wo.near(+e: exec.Exec, +addr: hash.Hash, -go: Unit -> Result<&2, &2, exec.Stop, exec.Exec>, +t0: state.Tree,
+  hgo: Grow(t0, exec.Exec.tree(e)) -> WX(t0, go(Unit{})), g: Grow(t0, exec.Exec.tree(e))) ->
+  WX(t0, exec.Exec.near(e, addr, go)):
+  +key = state.Hash.key(addr)
+  Wo.near_if(key, state.Tree.wants(exec.Exec.tree(e), key), go, t0, exec.Exec.tree(e), hgo)({==})(g)
+
+def Wo.get(+e: exec.Exec, +addr: hash.Hash, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.get(e, addr)):
+  +root = exec.Exec.tree(e)
+  Wo.near(e, addr, u => exec.Exec.walk(e, exec.Walk.work(state.State.get.met(root, addr), 1n), state.State.get.reads(root, addr)), t0,
+    g1 => Wo.walk(e, exec.Walk.work(state.State.get.met(root, addr), 1n), state.State.get.reads(root, addr), t0, g1), g)
+
+def Wo.put_k(x: exec.Exec, +root: state.Tree, +addr: hash.Hash, +entry: state.Entry, +cells: Nat, +t0: state.Tree, g: Grow(t0, root)) ->
+  WX(t0, Done{exec.Exec.root(exec.Exec.born(x, cells), state.State.set(root, addr, entry))}):
+  match x:
+    case exec.Exec{book, r, high, heat, code, wait, main, gave, sent}:
+      Grow.trans(t0, root, state.State.set(root, addr, entry), g, Set.grow(root, addr, entry))
+
+def Wo.put(+e: exec.Exec, +addr: hash.Hash, +entry: state.Entry, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.put(e, addr, entry)):
+  +root = exec.Exec.tree(e)
+  +more = exec.Walk.work(state.State.set.met(root, addr), state.State.set.hashed(root, addr))
+  +reads = state.State.set.reads(root, addr)
+  +cells = state.State.set.cells(root, addr, entry)
+  Wo.near(e, addr,
+    u => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.walk(e, more, reads),
+      e => Done{exec.Exec.root(exec.Exec.born(e, cells), state.State.set(root, addr, entry))}),
+    t0,
+    g1 => Wo.bindn(exec.Exec, t0, exec.Exec.walk(e, more, reads),
+      e => Done{exec.Exec.root(exec.Exec.born(e, cells), state.State.set(root, addr, entry))},
+      Nw.walk(e, more, reads), x => Wo.put_k(x, root, addr, entry, cells, t0, g1)),
+    g)
+
+def Wo.answer(x: exec.Exec, +numbs: List<&2, word.U64>, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(x))) -> WX(t0, Done{exec.Exec.answer(x, numbs)}):
+  Gr.eq(t0, exec.Exec.tree(exec.Exec.answer(x, numbs)), exec.Exec.tree(x), Tr.answer(x, numbs), g)
+
+def Wo.inst_end(+e: exec.Exec, +addr: hash.Hash, +coin: word.U64, +main: word.U64, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.inst.end(e, addr, coin, main)):
+  +stat = {state.Cont{coin, main, exec.Exec.gave(e)} : state.Entry}
+  Wo.bind(t0, exec.Exec.put(e, addr, stat), x => Done{exec.Exec.answer(x, exec.Hash.numbs(addr))}, Wo.put(e, addr, stat, t0, g),
+    x => gx => Wo.answer(x, exec.Hash.numbs(addr), t0, gx))
+
+def Wo.after(+r: Result<&2, &2, exec.Stop, exec.Exec>, +then: exec.Then, +t0: state.Tree, hr: WX(t0, r)) -> WX(t0, exec.Exec.after(r, then)):
+  match then:
+    case exec.ThenInst{+addr, +coin, +main}:
+      Wo.bind(t0, exec.Exec.why("Inst: ", r), e => exec.Exec.inst.end(e, addr, coin, main), Wo.why("Inst: ", r, t0, hr), e => ge => Wo.inst_end(e, addr, coin, main, t0, ge))
+    case exec.ThenCall{}:
+      Wo.bind(t0, r, e => Done{exec.Exec.call.end(e)}, hr, e => ge => Gr.eq(t0, exec.Exec.tree(exec.Exec.call.end(e)), exec.Exec.tree(e), Tr.call_end(e), ge))
+    case exec.ThenFirst{}:
+      Wo.bind(t0, r, e => Done{exec.Exec.call.end(e)}, hr, e => ge => Gr.eq(t0, exec.Exec.tree(exec.Exec.call.end(e)), exec.Exec.tree(e), Tr.call_end(e), ge))
+
+def Wo.call_k(+x: exec.Exec, +then: exec.Then, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(x))) -> WX(t0, exec.Exec.after(exec.Exec.call.go(x, then), then)):
+  Wo.after(exec.Exec.call.go(x, then), then, t0, Wo.call_go(x, then, t0, g))
+
+def Wo.call(+e: exec.Exec, +then: exec.Then, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.call(e, then)):
+  Wo.bind(t0, exec.Exec.pay(e, exec.WORK_CALL()), x => exec.Exec.after(exec.Exec.call.go(x, then), then), Wo.pay(e, exec.WORK_CALL(), t0, g),
+    x => gx => Wo.call_k(x, then, t0, gx))
+
+def Wo.defn_end(+e: exec.Exec, +many: Nat, kept: Result<&2, &2, String, vm.Vm>, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.defn.end(e, many, kept)):
+  match kept:
+    case Fail{why}:
+      Unit{}
+    case Done{+book}:
+      +was = exec.Exec.book(e)
+      +more = vm.Defn.cells(many, was, vm.Vm.book(book))
+      +from = word.U64.from_u32(nanobend.Book.size(was))
+      Gr.eq(t0, exec.Exec.tree(exec.Exec.answer(exec.Exec.defn.put(e, book, more), [from])), exec.Exec.tree(e), Tr.defn(e, book, more, [from]), g)
+
+def Wo.defn_go(e: exec.Exec, +numbs: List<&2, word.U64>, +many: Nat, +t0: state.Tree) -> Grow(t0, exec.Exec.tree(e)) -> WX(t0, exec.Exec.defn.go(e, numbs, many)):
+  match e:
+    case exec.Exec{+book, +root, +high, +heat, +code, +wait, +main, +gave, +sent}:
+      g => Wo.defn_end(exec.Exec{book, root, high, heat, code, wait, main, gave, sent}, many, vm.Vm.keep(book, exec.Bytes.text(exec.Data.bytes(numbs, bytes.BNil{}))), t0, g)
+
+def Wo.defn_k(+x: exec.Exec, +numbs: List<&2, word.U64>, +many: Nat, +each: Nat, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(x))) ->
+  WX(t0, Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.pay.many(x, each, many), y => exec.Exec.defn.go(y, numbs, many))):
+  Wo.bind(t0, exec.Exec.pay.many(x, each, many), y => exec.Exec.defn.go(y, numbs, many), Wo.pay_many(x, each, many, t0, g), y => gy => Wo.defn_go(y, numbs, many, t0)(gy))
+
+def Wo.defn_near(+e: exec.Exec, +code: nanobend.Val, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.defn.near(e, code)):
+  -X = exec.Exec
+  +numbs = exec.Data.numbs(code)
+  +many = List.length(&2, word.U64, numbs)
+  +each = Nat.mul(8n, nanobend.REACH_BYTE())
+  Wo.bind(t0, exec.Exec.pay(e, nanobend.REACH_WORK()), x => Result.bind(&2, &2, exec.Stop, X, X, exec.Exec.pay.many(x, each, many), y => exec.Exec.defn.go(y, numbs, many)),
+    Wo.pay(e, nanobend.REACH_WORK(), t0, g),
+    x => gx => Wo.defn_k(x, numbs, many, each, t0, gx))
+
+def Wo.defn(+e: exec.Exec, +code: nanobend.Val, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.defn(e, code)):
+  Wo.bindn(Unit, t0, exec.Val.near(code), u => exec.Exec.defn.near(e, code), Nw.vnear(code), u => Wo.defn_near(e, code, t0, g))
+
+def Wo.hash_near(+e: exec.Exec, +data: nanobend.Val, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.hash.near(e, data)):
+  +numbs = exec.Data.numbs(data)
+  +many = List.length(&2, word.U64, numbs)
+  +h = hash.Hash.of(exec.Data.bytes(numbs, bytes.BNil{}))
+  Wo.bind(t0, exec.Exec.pay.many(e, exec.WORK_HASH(), many), x => Done{exec.Exec.answer(x, exec.Hash.numbs(h))}, Wo.pay_many(e, exec.WORK_HASH(), many, t0, g),
+    x => gx => Wo.answer(x, exec.Hash.numbs(h), t0, gx))
+
+def Wo.hash(+e: exec.Exec, +data: nanobend.Val, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.hash(e, data)):
+  Wo.bindn(Unit, t0, exec.Val.near(data), u => exec.Exec.hash.near(e, data), Nw.vnear(data), u => Wo.hash_near(e, data, t0, g))
+
+def Wo.inst_k3(+x: exec.Exec, +fun: nanobend.Fun, +argm: nanobend.Val, +then: exec.Then, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(x))) ->
+  WX(t0, exec.Exec.after(exec.Exec.run(x, fun, argm, then), then)):
+  Wo.after(exec.Exec.run(x, fun, argm, then), then, t0, Wo.run(x, fun, argm, then, t0, g))
+
+def Wo.inst_kf(+x: exec.Exec, +at: Maybe<&2, state.Entry>, +fun: nanobend.Fun, +argm: nanobend.Val, +then: exec.Then, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(x))) -> WX(t0, Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(x, exec.Exec.inst.free(at), "Inst: the address is taken"), y => exec.Exec.after(exec.Exec.run(y, fun, argm, then), then))):
+  Wo.bind(t0, exec.Exec.must(x, exec.Exec.inst.free(at), "Inst: the address is taken"), y => exec.Exec.after(exec.Exec.run(y, fun, argm, then), then), Wo.must(x, exec.Exec.inst.free(at), "Inst: the address is taken", t0, g), y => gy => Wo.inst_k3(y, fun, argm, then, t0, gy))
+
+def Wo.inst_k2(+x: exec.Exec, +fits: Bool, +at: Maybe<&2, state.Entry>, +fun: nanobend.Fun, +argm: nanobend.Val, +then: exec.Then, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(x))) -> WX(t0, Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(x, fits, "Inst: not a main and the init of its state"), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, exec.Exec.inst.free(at), "Inst: the address is taken"), y => exec.Exec.after(exec.Exec.run(y, fun, argm, then), then)))):
+  Wo.bind(t0, exec.Exec.must(x, fits, "Inst: not a main and the init of its state"), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, exec.Exec.inst.free(at), "Inst: the address is taken"), y => exec.Exec.after(exec.Exec.run(y, fun, argm, then), then)), Wo.must(x, fits, "Inst: not a main and the init of its state", t0, g), y => gy => Wo.inst_kf(y, at, fun, argm, then, t0, gy))
+
+def Wo.inst_kk(+x: exec.Exec, +known: Bool, +fits: Bool, +at: Maybe<&2, state.Entry>, +fun: nanobend.Fun, +argm: nanobend.Val, +then: exec.Then, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(x))) -> WX(t0, Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(x, known, "Inst: the Book has no such entry"), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, fits, "Inst: not a main and the init of its state"), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, exec.Exec.inst.free(at), "Inst: the address is taken"), y => exec.Exec.after(exec.Exec.run(y, fun, argm, then), then))))):
+  Wo.bind(t0, exec.Exec.must(x, known, "Inst: the Book has no such entry"), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, fits, "Inst: not a main and the init of its state"), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, exec.Exec.inst.free(at), "Inst: the address is taken"), y => exec.Exec.after(exec.Exec.run(y, fun, argm, then), then))), Wo.must(x, known, "Inst: the Book has no such entry", t0, g), y => gy => Wo.inst_k2(y, fits, at, fun, argm, then, t0, gy))
+
+def Wo.inst_k1(+x: exec.Exec, +addr: hash.Hash, +known: Bool, +fits: Bool, +at: Maybe<&2, state.Entry>, +fun: nanobend.Fun, +argm: nanobend.Val, +then: exec.Then, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(x))) -> WX(t0, Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.get(x, addr), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, known, "Inst: the Book has no such entry"), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, fits, "Inst: not a main and the init of its state"), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, exec.Exec.inst.free(at), "Inst: the address is taken"), y => exec.Exec.after(exec.Exec.run(y, fun, argm, then), then)))))):
+  Wo.bind(t0, exec.Exec.get(x, addr), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, known, "Inst: the Book has no such entry"), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, fits, "Inst: not a main and the init of its state"), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, exec.Exec.inst.free(at), "Inst: the address is taken"), y => exec.Exec.after(exec.Exec.run(y, fun, argm, then), then)))), Wo.get(x, addr, t0, g), y => gy => Wo.inst_kk(y, known, fits, at, fun, argm, then, t0, gy))
+
+def Wo.inst_go(+e: exec.Exec, +main: word.U64, +init: word.U64, +salt: word.U64, +argm: nanobend.Val, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) ->
+  WX(t0, exec.Exec.inst.go(e, main, init, salt, argm)):
+  -X = exec.Exec
+  +book = exec.Exec.book(e)
+  +size = word.U64.from_u32(nanobend.Book.size(book))
+  +known = word.U64.is_lt(main, size) && word.U64.is_lt(init, size)
+  +d = nanobend.Book.def(book, word.U64.lo(init))
+  +stat = vm.Def.main(book, nanobend.Book.def(book, word.U64.lo(main)))
+  +fits = exec.Exec.inst.fits(book, d, stat)
+  +addr = hash.Hash.with(exec.Exec.self(e), salt)
+  +at = state.State.get(exec.Exec.tree(e), addr)
+  +fun = nanobend.Def.fun(d)
+  +then = {exec.ThenInst{addr, exec.Exec.inst.coin(at), main} : exec.Then}
+  Wo.bind(t0, exec.Exec.pay(e, exec.WORK_INST()),
+    e => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.get(e, addr), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, known, "Inst: the Book has no such entry"), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, fits, "Inst: not a main and the init of its state"), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, exec.Exec.inst.free(at), "Inst: the address is taken"), y => exec.Exec.after(exec.Exec.run(y, fun, argm, then), then))))),
+    Wo.pay(e, exec.WORK_INST(), t0, g),
+    e => ge => Wo.inst_k1(e, addr, known, fits, at, fun, argm, then, t0, ge))
+
+def Wo.finish(+r: Result<&2, &2, exec.Stop, exec.Exec>, +then: exec.Then, +t0: state.Tree, hr: WX(t0, r)) -> WX(t0, exec.Exec.finish(r, then)):
+  match then:
+    case exec.ThenInst{+addr, +coin, +main}:
+      Wo.bind(t0, exec.Exec.after(r, exec.ThenInst{addr, coin, main}), e => exec.Exec.call(e, exec.ThenCall{}),
+        Wo.after(r, exec.ThenInst{addr, coin, main}, t0, hr), e => ge => Wo.call(e, exec.ThenCall{}, t0, ge))
+    case exec.ThenCall{}:
+      Wo.after(r, exec.ThenCall{}, t0, hr)
+    case exec.ThenFirst{}:
+      Wo.after(r, exec.ThenFirst{}, t0, hr)
+
+def Wo.inst_of(+e: exec.Exec, parts: Result<&2, &2, exec.Stop, List<&2, nanobend.Val>>, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e)), hp: NoWant(List<&2, nanobend.Val>, parts)) ->
+  WX(t0, exec.Exec.inst.of(e, parts)):
+  match parts:
+    case Fail{s}:
+      Wo.stopn(List<&2, nanobend.Val>, s, t0, hp)
+    case Done{main <> init <> salt <> argm <> Nil{}}:
+      Wo.inst_go(e, nanobend.Val.numb(main), nanobend.Val.numb(init), nanobend.Val.numb(salt), argm, t0, g)
+    case Done{Nil{}}:
+      Unit{}
+    case Done{a <> Nil{}}:
+      Unit{}
+    case Done{a <> b <> Nil{}}:
+      Unit{}
+    case Done{a <> b <> c <> Nil{}}:
+      Unit{}
+    case Done{a <> b <> c <> d <> f <> h}:
+      Unit{}
+
+def Wo.inst(+e: exec.Exec, +v: nanobend.Val, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.inst(e, v)):
+  Wo.inst_of(e, exec.Val.parts(3n, v), t0, g, Nw.parts(3n, v))
+
+def Wo.send_put(+e: exec.Exec, +self: hash.Hash, left: Maybe<&2, state.Entry>, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.send.put(e, self, left)):
+  match left:
+    case None{}:
+      Unit{}
+    case Some{+l}:
+      Wo.put(e, self, l, t0, g)
+
+def Wo.send_take_k(+x: exec.Exec, +self: hash.Hash, +at: Maybe<&2, state.Entry>, +coin: word.U64, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(x))) ->
+  WX(t0, Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.get(x, self), y => exec.Exec.send.put(y, self, exec.Exec.send.from(at, coin)))):
+  Wo.bind(t0, exec.Exec.get(x, self), y => exec.Exec.send.put(y, self, exec.Exec.send.from(at, coin)), Wo.get(x, self, t0, g),
+    y => gy => Wo.send_put(y, self, exec.Exec.send.from(at, coin), t0, gy))
+
+def Wo.send_take_go(+e: exec.Exec, +coin: word.U64, wait: List<&2, exec.Call>, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.send.take.go(e, coin, wait)):
+  match wait:
+    case exec.Call{+self, from, n, h, stat} <> Nil{}:
+      Wo.send_take_k(e, self, state.State.get(exec.Exec.tree(e), self), coin, t0, g)
+    case exec.Call{+self, +from, +n, +have, +stat} <> +c2 <> +w:
+      +w2 = {exec.Call{self, from, n, word.U64.sub(have, coin), stat} <> c2 <> w : List<&2, exec.Call>}
+      Wo.pick(word.U64.is_lt(have, coin), Fail{exec.Why{"Send: not enough coin"}},
+        Done{exec.Exec.wait(e, w2)}, t0, Unit{}, Gr.eq(t0, exec.Exec.tree(exec.Exec.wait(e, w2)), exec.Exec.tree(e), Tr.wait(e, w2), g))
+    case Nil{}:
+      Unit{}
+
+def Wo.send_take(+e: exec.Exec, +coin: word.U64, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.send.take(e, coin)):
+  Wo.send_take_go(e, coin, exec.Exec.calls(e), t0, g)
+
+def Wo.send_in(+e: exec.Exec, +addr: hash.Hash, +coin: word.U64, +argm: nanobend.Val, +into: exec.Call, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.send.in(e, addr, coin, argm, into)):
+  Wo.bind(t0, exec.Exec.take(e, addr), x => Done{exec.Exec.send.into(x, coin, argm, into)}, Wo.put(e, addr, state.Busy{}, t0, g),
+    x => gx => Gr.eq(t0, exec.Exec.tree(exec.Exec.send.into(x, coin, argm, into)), exec.Exec.tree(x), Tr.into(x, coin, argm, into), gx))
+
+def Wo.send_give(+e: exec.Exec, +addr: hash.Hash, +coin: word.U64, +argm: nanobend.Val, to: Maybe<&2, state.Entry>, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) ->
+  WX(t0, exec.Exec.send.give(e, addr, coin, argm, to)):
+  match to:
+    case None{}:
+      Wo.bind(t0, exec.Exec.put(e, addr, state.User{addr, coin}), x => Done{exec.Exec.answer(x, [])}, Wo.put(e, addr, state.User{addr, coin}, t0, g), x => gx => Wo.answer(x, [], t0, gx))
+    case Some{state.User{+key, +have}}:
+      Wo.bind(t0, exec.Exec.put(e, addr, state.User{key, word.U64.add(have, coin)}), x => Done{exec.Exec.answer(x, [])},
+        Wo.put(e, addr, state.User{key, word.U64.add(have, coin)}, t0, g), x => gx => Wo.answer(x, [], t0, gx))
+    case Some{state.Cont{+have, +n, +stat}}:
+      Wo.send_in(e, addr, coin, argm, exec.Call{addr, exec.Exec.self(e), n, word.U64.add(have, coin), stat}, t0, g)
+    case Some{state.Busy{}}:
+      Unit{}
+
+def Wo.send_to(+e: exec.Exec, +addr: hash.Hash, +coin: word.U64, +argm: nanobend.Val, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.send.to(e, addr, coin, argm)):
+  +to = state.State.get(exec.Exec.tree(e), addr)
+  Wo.bind(t0, exec.Exec.get(e, addr), x => exec.Exec.send.give(x, addr, coin, argm, to), Wo.get(e, addr, t0, g), x => gx => Wo.send_give(x, addr, coin, argm, to, t0, gx))
+
+def Wo.send_go_k(+x: exec.Exec, +addr: hash.Hash, +coin: word.U64, +argm: nanobend.Val, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(x))) ->
+  WX(t0, Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.send.take(x, coin), y => exec.Exec.send.to(y, addr, coin, argm))):
+  Wo.bind(t0, exec.Exec.send.take(x, coin), y => exec.Exec.send.to(y, addr, coin, argm), Wo.send_take(x, coin, t0, g), y => gy => Wo.send_to(y, addr, coin, argm, t0, gy))
+
+def Wo.send_go(+e: exec.Exec, +addr: hash.Hash, +coin: word.U64, +argm: nanobend.Val, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.send.go(e, addr, coin, argm)):
+  Wo.bind(t0, exec.Exec.pay(e, exec.WORK_SEND()),
+    x => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.send.take(x, coin), y => exec.Exec.send.to(y, addr, coin, argm)),
+    Wo.pay(e, exec.WORK_SEND(), t0, g), x => gx => Wo.send_go_k(x, addr, coin, argm, t0, gx))
+
+def Wo.send_of(+e: exec.Exec, parts: Result<&2, &2, exec.Stop, List<&2, nanobend.Val>>, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e)), hp: NoWant(List<&2, nanobend.Val>, parts)) ->
+  WX(t0, exec.Exec.send.of(e, parts)):
+  match parts:
+    case Fail{s}:
+      Wo.stopn(List<&2, nanobend.Val>, s, t0, hp)
+    case Done{+addr <> +coin <> +argm <> Nil{}}:
+      Wo.bindn(Unit, t0, exec.Val.near(addr), u => exec.Exec.send.go(e, vm.Val.hash(addr), nanobend.Val.numb(coin), argm), Nw.vnear(addr),
+        u => Wo.send_go(e, vm.Val.hash(addr), nanobend.Val.numb(coin), argm, t0, g))
+    case Done{Nil{}}:
+      Unit{}
+    case Done{a <> Nil{}}:
+      Unit{}
+    case Done{a <> b <> Nil{}}:
+      Unit{}
+    case Done{a <> b <> c <> d <> f}:
+      Unit{}
+
+def Wo.send(+e: exec.Exec, +v: nanobend.Val, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.send(e, v)):
+  Wo.send_of(e, exec.Val.parts(2n, v), t0, g, Nw.parts(2n, v))
+
+def Wo.actn(actn: nanobend.Val, +e: exec.Exec, way: Nat, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.actn(actn, e, way)):
+  match actn way:
+    case nanobend.VInj{c, False{}, +v} 0n:
+      Wo.defn(e, v, t0, g)
+    case nanobend.VInj{c, False{}, +v} 1n:
+      Wo.inst(e, v, t0, g)
+    case nanobend.VInj{c, False{}, +v} 2n:
+      Wo.send(e, v, t0, g)
+    case nanobend.VInj{c, True{}, +v} 2n:
+      Wo.hash(e, v, t0, g)
+    case nanobend.VInj{c, True{}, v} 0n:
+      Wo.actn(v, e, 1n, t0, g)
+    case nanobend.VInj{c, True{}, v} 1n:
+      Wo.actn(v, e, 2n, t0, g)
+    case nanobend.VInj{c, True{}, v} 3n+w:
+      Wo.actn(v, e, 4n+w, t0, g)
+    case nanobend.VInj{c, False{}, v} 3n+w:
+      Unit{}
+    case nanobend.VFar{b, t} way:
+      Unit{}
+    case nanobend.VTup{c, a, b} way:
+      Unit{}
+    case nanobend.VNum{n} way:
+      Unit{}
+    case nanobend.VOne{} way:
+      Unit{}
+    case nanobend.VRow{n, bits, a} way:
+      Unit{}
+
+def Wo.done_k(+x: exec.Exec, +w: List<&2, exec.Call>, +retr: nanobend.Val, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(x))) ->
+  WX(t0, exec.Exec.call(exec.Exec.give(exec.Exec.wait(x, w), retr), exec.ThenCall{})):
+  Wo.call(exec.Exec.give(exec.Exec.wait(x, w), retr), exec.ThenCall{}, t0, Gr.eq(t0, exec.Exec.tree(exec.Exec.give(exec.Exec.wait(x, w), retr)), exec.Exec.tree(x), Tr.gw(x, w, retr), g))
+
+def Wo.done_go(+e: exec.Exec, +stat: nanobend.Val, +retr: nanobend.Val, wait: List<&2, exec.Call>, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.done.go(e, stat, retr, wait)):
+  match wait:
+    case exec.Call{+self, from, +n, +coin, s} <> +c <> +w2:
+      Wo.bind(t0, exec.Exec.put(e, self, state.Cont{coin, n, stat}), x => exec.Exec.call(exec.Exec.give(exec.Exec.wait(x, c <> w2), retr), exec.ThenCall{}),
+        Wo.put(e, self, state.Cont{coin, n, stat}, t0, g), x => gx => Wo.done_k(x, c <> w2, retr, t0, gx))
+    case exec.Call{self, from, n, coin, s} <> Nil{}:
+      Gr.eq(t0, exec.Exec.tree(exec.Exec.wait(e, Nil{})), exec.Exec.tree(e), Tr.wait(e, Nil{}), g)
+    case Nil{}:
+      Gr.eq(t0, exec.Exec.tree(exec.Exec.wait(e, Nil{})), exec.Exec.tree(e), Tr.wait(e, Nil{}), g)
+
+def Wo.done(+e: exec.Exec, +stat: nanobend.Val, +retr: nanobend.Val, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.done(e, stat, retr)):
+  Wo.done_go(e, stat, retr, exec.Exec.calls(e), t0, g)
+
+def Wo.step_exec(+e: exec.Exec, +actn: nanobend.Val, +stat: nanobend.Val, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.step.exec(e, actn, stat)):
+  Wo.bind(t0, exec.Exec.actn(actn, exec.Exec.keep(e, stat), 0n), x => exec.Exec.call(x, exec.ThenCall{}),
+    Wo.actn(actn, exec.Exec.keep(e, stat), 0n, t0, Gr.eq(t0, exec.Exec.tree(exec.Exec.keep(e, stat)), exec.Exec.tree(e), Tr.keep(e, stat), g)),
+    x => gx => Wo.call(x, exec.ThenCall{}, t0, gx))
+
+def Wo.step_go(+e: exec.Exec, io: nanobend.Val, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.step.go(e, io)):
+  match io:
+    case nanobend.VInj{c, True{}, nanobend.VTup{c2, +actn, +stat}}:
+      Wo.step_exec(e, actn, stat, t0, g)
+    case nanobend.VInj{c, False{}, nanobend.VTup{c2, +stat, +retr}}:
+      Wo.done(e, stat, retr, t0, g)
+    case nanobend.VInj{c, x, nanobend.VFar{b, t}}:
+      Unit{}
+    case nanobend.VInj{c, x, nanobend.VNum{n}}:
+      Unit{}
+    case nanobend.VInj{c, x, nanobend.VOne{}}:
+      Unit{}
+    case nanobend.VInj{c, x, nanobend.VInj{c2, y, a}}:
+      Unit{}
+    case nanobend.VInj{c, x, nanobend.VRow{n, bits, a}}:
+      Unit{}
+    case nanobend.VFar{b, t}:
+      Unit{}
+    case nanobend.VTup{c, a, b}:
+      Unit{}
+    case nanobend.VNum{n}:
+      Unit{}
+    case nanobend.VOne{}:
+      Unit{}
+    case nanobend.VRow{n, bits, a}:
+      Unit{}
+
+# A step's Want is for the first far cell of its key's walk in any tree that
+# grows to the step's start; its Exec's tree is one such tree grows to.
+def Wo.step(+e: exec.Exec, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.step(e)):
+  Wo.step_go(e, exec.Exec.gave(e), t0, g)
+
+# A loop's hold on a walk: its cell is the first far cell at the start
+# ---------------------------------------------------------------------
+
+# Of a body's run from a state that t0 grows to: a hold for the map's cell
+# `a` on the walk of k (PMap) is for the first far cell of k's walk in the
+# held step's start, and in t0. Of any other hold or end: nothing here.
+def LX(t0: state.Tree, x: Result<&2, &2, exec.Stop, exec.Exec>) -> Type:
+  match x:
+    case Fail{exec.Hold{a, exec.PMap{k, e}, tu}}:
+      {state.Tree.wants(exec.Exec.tree(e), k) == Some{a} : Maybe<&2, Nat>} & {state.Tree.wants(t0, k) == Some{a} : Maybe<&2, Nat>}
+    case Fail{exec.Hold{a, exec.PVal{a2, t, e}, tu}}:
+      Unit
+    case Fail{exec.Hold{a, exec.PRun{t, ran, e, th}, tu}}:
+      Unit
+    case Fail{exec.Why{w}}:
+      Unit
+    case Fail{exec.Want{a, k}}:
+      Unit
+    case Fail{exec.Lack{a, t}}:
+      Unit
+    case Fail{exec.Stall{a, t, ran, e, th}}:
+      Unit
+    case Fail{exec.Wants{a, k}}:
+      Unit
+    case Done{e}:
+      Unit
+
+def Lo.loop_done(e1: exec.Exec, +t: Nat, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e1)),
+  hrest: @y: exec.Exec -> Grow(t0, exec.Exec.tree(y)) -> LX(t0, exec.Exec.loop(t, y))
+) -> LX(t0, exec.Exec.loop.next(Done{e1}, x => exec.Exec.loop(t, x), t)):
+  match e1:
+    case exec.Exec{book, root, high, heat, code, wait, main, gave, sent}:
+      match wait:
+        case Nil{}:
+          Unit{}
+        case exec.Call{s, f, n, c, st} <> w:
+          hrest(exec.Exec{book, root, high, heat, code, exec.Call{s, f, n, c, st} <> w, main, gave, sent})(g)
+
+def Lo.loop_go(x: Result<&2, &2, exec.Stop, exec.Exec>, +e: exec.Exec, +t: Nat, +t0: state.Tree,
+  h0: WX(t0, x), he: WX(exec.Exec.tree(e), x), hs: StopOk(exec.Exec, x),
+  hrest: @y: exec.Exec -> Grow(t0, exec.Exec.tree(y)) -> LX(t0, exec.Exec.loop(t, y))
+) -> LX(t0, exec.Exec.loop.go(x, z => exec.Exec.loop(t, z), e, t)):
+  match x:
+    case Done{e1}:
+      Lo.loop_done(e1, t, t0, h0, hrest)
+    case Fail{exec.Want{a, k}}:
+      (he, h0)
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Lack{a, tt}}:
+      Unit{}
+    case Fail{exec.Stall{a, tt, ran, e1, th}}:
+      Unit{}
+    case Fail{exec.Hold{a, w, tu}}:
+      Empty.absurd(LX(t0, exec.Exec.loop.go(Fail{exec.Hold{a, w, tu}}, z => exec.Exec.loop(t, z), e, t)), hs)
+    case Fail{exec.Wants{a, k}}:
+      Empty.absurd(LX(t0, exec.Exec.loop.go(Fail{exec.Wants{a, k}}, z => exec.Exec.loop(t, z), e, t)), hs)
+
+# A body's loop from a state that t0 grows to: a hold on a walk is for the
+# first far cell of the walk in the held step's start and in t0.
+def Lo.loop(turns: Nat, +e: exec.Exec, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> LX(t0, exec.Exec.loop(turns, e)):
+  match turns:
+    case 0n:
+      Unit{}
+    case 1n+(+t):
+      Lo.loop_go(exec.Exec.step(e), e, t, t0, Wo.step(e, t0, g), Wo.step(e, exec.Exec.tree(e), Grow.refl(exec.Exec.tree(e))), So.step(e),
+        y => gy => Lo.loop(t, y, t0, gy))
+
+def Lo.first(x: Result<&2, &2, exec.Stop, exec.Exec>, +turns: Nat, +t0: state.Tree, h0: WX(t0, x), hs: StopOk(exec.Exec, x)) ->
+  LX(t0, exec.Exec.first(x, y => exec.Exec.loop(turns, y), turns)):
+  match x:
+    case Done{e1}:
+      Lo.loop(turns, e1, t0, h0)
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Stall{a, t, ran, e1, th}}:
+      Unit{}
+    case Fail{exec.Want{a, k}}:
+      Unit{}
+    case Fail{exec.Lack{a, t}}:
+      Unit{}
+    case Fail{exec.Hold{a, w, tu}}:
+      Empty.absurd(LX(t0, exec.Exec.first(Fail{exec.Hold{a, w, tu}}, y => exec.Exec.loop(turns, y), turns)), hs)
+    case Fail{exec.Wants{a, k}}:
+      Empty.absurd(LX(t0, exec.Exec.first(Fail{exec.Wants{a, k}}, y => exec.Exec.loop(turns, y), turns)), hs)
+
+def Lo.bind_pay(p: Result<&2, &2, exec.Stop, exec.Exec>, +turns: Nat, +t0: state.Tree, h0: WX(t0, p), hs: StopOk(exec.Exec, p)) ->
+  LX(t0, Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, p, x => exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns))):
+  match p:
+    case Done{+x}:
+      Lo.first(exec.Exec.call(x, exec.ThenFirst{}), turns, t0, Wo.call(x, exec.ThenFirst{}, t0, h0), So.call(x, exec.ThenFirst{}))
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Want{a, k}}:
+      Unit{}
+    case Fail{exec.Lack{a, t}}:
+      Unit{}
+    case Fail{exec.Stall{a, t, ran, e1, th}}:
+      Unit{}
+    case Fail{exec.Hold{a, w, tu}}:
+      Empty.absurd(LX(t0, Fail{exec.Hold{a, w, tu}}), hs)
+    case Fail{exec.Wants{a, k}}:
+      Unit{}
+
+# A body's run (its fee's walks paid, the first call, the loop) from a state
+# that t0 grows to: a hold on a walk is for the first far cell of the walk in
+# the held step's start and in t0.
+def Lo.tx_run(+e: exec.Exec, +owed: Nat, +turns: Nat, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> LX(t0, exec.Tx.apply.run(e, owed, turns)):
+  Lo.bind_pay(exec.Exec.pay(e, owed), turns, t0, Wo.pay(e, owed, t0, g), So.pay(e, owed))
+
 # A wait on a walk in a step (PMap)
 # ---------------------------------
 
@@ -21273,13 +22121,11 @@ def PM.tx_run(+e: exec.Exec, +owed: Nat, +turns: Nat, +at: Nat, +node: state.Tre
 
 # What a Tx that waits for the map's cell `at` on the walk of k in a step (a
 # Rest of PMap) gives once resumed with it (Tx.resume): what the Tx gives on
-# the state with it read in, if it ends; given that `at` is the first far cell
-# of k's walk in the Tx's start state and in the step's start (PMap.start).
+# the state with it read in, if it ends.
 def TMWait(x: Result<&2, &2, exec.Stop, exec.Land>, -y: Result<&2, &2, exec.Stop, exec.Land>, +at: Nat, +node: state.Tree) -> Type:
   match x:
     case Fail{exec.Wants{a, exec.Rest{book, root, from, user, room, exec.PMap{k, e}, tu}}}:
-      {state.Tree.wants(root, k) == Some{at} : Maybe<&2, Nat>} -> {state.Tree.wants(exec.Exec.tree(e), k) == Some{at} : Maybe<&2, Nat>} ->
-        TComm(exec.Tx.resume(exec.Rest{book, root, from, user, room, exec.PMap{k, e}, tu}, exec.ReadMap{node}), y, at, exec.ReadMap{node})
+      {a == at : Nat} -> TComm(exec.Tx.resume(exec.Rest{book, root, from, user, room, exec.PMap{k, e}, tu}, exec.ReadMap{node}), y, at, exec.ReadMap{node})
     case Fail{exec.Wants{a, exec.Rest{book, root, from, user, room, exec.PVal{a2, t, e}, tu}}}:
       Unit
     case Fail{exec.Wants{a, exec.Rest{book, root, from, user, room, exec.PRun{t, ran, e, th}, tu}}}:
@@ -21299,15 +22145,38 @@ def TMWait(x: Result<&2, &2, exec.Stop, exec.Land>, -y: Result<&2, &2, exec.Stop
     case Done{l}:
       Unit
 
-# The Tx's end, its body's run having held for the map's cell: resumed, the
-# run is the run on the state with it read in (PM.tx_run); the start state
-# with the cell loaded on the walk, read in, is the start state read in
-# (Load.absorb), and its account's walk still meets no far cell (Load.none):
-# so the end is the same (TComm.end).
+# The Tx's end, its body's run having held for the map's cell, the cell the
+# first far cell of its walk in the held step's start and in the Tx's start
+# state (LX): resumed, the run is the run on the state with it read in
+# (PM.tx_run); the start state with the cell loaded on the walk, read in, is
+# the start state read in (Load.absorb), and its account's walk still meets
+# no far cell (Load.none): so the end is the same (TComm.end).
+def TM.pmap(
+  +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +key: hash.Hash, +coin: word.U64, +room: Nat,
+  +a: Nat, +k: hash.Hash, +e3: exec.Exec, +tu: Nat, -y: Result<&2, &2, exec.Stop, exec.Exec>, +at: Nat, +node: state.Tree,
+  hp: PMWait(Fail{exec.Hold{a, exec.PMap{k, e3}, tu}}, y, at, node),
+  hr: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree},
+  hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}, +h: {a == at : Nat},
+  hl: {state.Tree.wants(exec.Exec.tree(e3), k) == Some{a} : Maybe<&2, Nat>} & {state.Tree.wants(root, k) == Some{a} : Maybe<&2, Nat>}
+) -> TComm(exec.Tx.resume(exec.Rest{book, root, from, state.User{key, coin}, room, exec.PMap{k, e3}, tu}, exec.ReadMap{node}),
+  exec.Tx.apply.end(book, laws.Tree.load_all(root, at, exec.ReadMap{node}), from, state.User{key, coin}, room, y), at, exec.ReadMap{node}):
+  match hl:
+    case (he1, h01):
+      -M = Maybe<&2, Nat>
+      +r = {exec.ReadMap{node} : exec.Read}
+      +root2 = state.Tree.load(root, k, node)
+      +run = exec.Tx.resume.run(exec.PMap{k, e3}, r, tu)
+      he = Equal.move(Nat, z => {state.Tree.wants(exec.Exec.tree(e3), k) == Some{z} : M}, a, at, h, he1)
+      h0 = Equal.move(Nat, z => {state.Tree.wants(root, k) == Some{z} : M}, a, at, h, h01)
+      Equal.move(state.Tree, z => TComm(exec.Tx.apply.end(book, root2, from, state.User{key, coin}, room, run), exec.Tx.apply.end(book, z, from, state.User{key, coin}, room, y), at, r),
+        laws.Tree.load_all(root2, at, r), laws.Tree.load_all(root, at, r), Load.absorb(root, k, node, at, hv)(h0),
+        TComm.end(book, root2, from, key, coin, room, run, y, at, r,
+          hp(he), Ok.loop(tu, exec.Exec.root(e3, state.Tree.load(exec.Exec.tree(e3), k, node))), hr, Load.none(root, k, node, state.Hash.key(from))(hw)))
+
 def TM.end(
   +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +key: hash.Hash, +coin: word.U64, +room: Nat,
   x: Result<&2, &2, exec.Stop, exec.Exec>, -y: Result<&2, &2, exec.Stop, exec.Exec>, +at: Nat, +node: state.Tree,
-  hx: Comm(x, y, at, exec.ReadMap{node}), hp: PMWait(x, y, at, node), hok: RunOk(x),
+  hx: Comm(x, y, at, exec.ReadMap{node}), hp: PMWait(x, y, at, node), hok: RunOk(x), hl: LX(root, x),
   hr: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree},
   hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
 ) -> TMWait(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, x), exec.Tx.apply.end(book, laws.Tree.load_all(root, at, exec.ReadMap{node}), from, state.User{key, coin}, room, y), at, node):
@@ -21316,14 +22185,8 @@ def TM.end(
       Unit{}
     case Fail{exec.Why{w}}:
       Unit{}
-    case Fail{exec.Hold{a, exec.PMap{+k, +e3}, +tu}}:
-      +r = {exec.ReadMap{node} : exec.Read}
-      +root2 = state.Tree.load(root, k, node)
-      +run = exec.Tx.resume.run(exec.PMap{k, e3}, r, tu)
-      hr0 => he => Equal.move(state.Tree, z => TComm(exec.Tx.apply.end(book, root2, from, state.User{key, coin}, room, run), exec.Tx.apply.end(book, z, from, state.User{key, coin}, room, y), at, r),
-        laws.Tree.load_all(root2, at, r), laws.Tree.load_all(root, at, r), Load.absorb(root, k, node, at, hv)(hr0),
-        TComm.end(book, root2, from, key, coin, room, run, y, at, r,
-          hp(he), Ok.loop(tu, exec.Exec.root(e3, state.Tree.load(exec.Exec.tree(e3), k, node))), hr, Load.none(root, k, node, state.Hash.key(from))(hw)))
+    case Fail{exec.Hold{+a, exec.PMap{+k, +e3}, +tu}}:
+      h => TM.pmap(book, root, from, key, coin, room, a, k, e3, tu, y, at, node, hp, hr, hv, hw, h, hl)
     case Fail{exec.Hold{a, exec.PVal{a2, t, e3}, tu}}:
       Unit{}
     case Fail{exec.Hold{a, exec.PRun{t, ran, e3, th}, tu}}:
@@ -21351,7 +22214,7 @@ def TM.if(
 def TM.reached_go(
   +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +key: hash.Hash, +coin: word.U64, +room: Nat, +e: exec.Exec, +owed: Nat, +turns: Nat, main: Bool,
   +at: Nat, +node: state.Tree, +eng: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool},
-  hr: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hc: {laws.Val.top_kept(laws.Read.val(exec.ReadMap{node})) == True{} : Bool}, +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
+  hr: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hc: {laws.Val.top_kept(laws.Read.val(exec.ReadMap{node})) == True{} : Bool}, +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}, hg: Grow(root, exec.Exec.tree(e))
 ) -> TMWait(
   word.Bool.if(Result<&2, &2, exec.Stop, exec.Land>, main,
     u => exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, exec.Tx.apply.run(e, owed, turns)),
@@ -21362,7 +22225,7 @@ def TM.reached_go(
   match main:
     case True{}:
       TM.end(book, root, from, key, coin, room, exec.Tx.apply.run(e, owed, turns), exec.Tx.apply.run(Exec.load(e, at, exec.ReadMap{node}), owed, turns), at, node,
-        Comm.tx_run(e, owed, turns, at, exec.ReadMap{node}, eng, hc), PM.tx_run(e, owed, turns, at, node, eng, hc, hv), Ok.run(e, owed, turns), hr, hv, hw)
+        Comm.tx_run(e, owed, turns, at, exec.ReadMap{node}, eng, hc), PM.tx_run(e, owed, turns, at, node, eng, hc, hv), Ok.run(e, owed, turns), Lo.tx_run(e, owed, turns, root, hg), hr, hv, hw)
     case False{}:
       Unit{}
 
@@ -21370,7 +22233,7 @@ def TM.reached(
   +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +key: hash.Hash, +coin: word.U64, +paid: state.Tree, +owed: Nat, +born: Nat, +seen: nanobend.Seen,
   +high: word.U64, +work: Nat, +room: Nat, body: nanobend.Body,
   +at: Nat, +node: state.Tree, +eng: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool},
-  hr: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hc: {laws.Val.top_kept(laws.Read.val(exec.ReadMap{node})) == True{} : Bool}, +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
+  hr: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hc: {laws.Val.top_kept(laws.Read.val(exec.ReadMap{node})) == True{} : Bool}, +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}, hg: Grow(root, paid)
 ) -> TMWait(
   exec.Tx.apply.reached(book, exec.Paid{root, from, state.User{key, coin}, paid, owed, born, seen}, high, work, room, body),
   exec.Tx.apply.reached(book, exec.Paid{laws.Tree.load_all(root, at, exec.ReadMap{node}), from, state.User{key, coin}, laws.Tree.load_all(paid, at, exec.ReadMap{node}), owed, born, seen}, high, work, room, body), at, node):
@@ -21388,13 +22251,13 @@ def TM.reached(
       +none = vm.Data.val([], 0n)
       +heat = nanobend.Heat.hand(nanobend.Heat.new(work, seen), born)
       +e = {exec.Exec{next, paid, high, heat, 0n, wait, fun, none, zero} : exec.Exec}
-      TM.reached_go(book, root, from, key, coin, room, e, owed, turns, main, at, node, eng, hr, hc, hv, hw)
+      TM.reached_go(book, root, from, key, coin, room, e, owed, turns, main, at, node, eng, hr, hc, hv, hw, hg)
 
 def TM.body(
   +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +key: hash.Hash, +coin: word.U64, +paid: state.Tree, +owed: Nat, +born: Nat, +seen: nanobend.Seen,
   +high: word.U64, +work: Nat, +room: Nat, load: Result<&2, &2, String, nanobend.Body>,
   +at: Nat, +node: state.Tree, +eng: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool},
-  hr: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hc: {laws.Val.top_kept(laws.Read.val(exec.ReadMap{node})) == True{} : Bool}, +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
+  hr: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hc: {laws.Val.top_kept(laws.Read.val(exec.ReadMap{node})) == True{} : Bool}, +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}, hg: Grow(root, paid)
 ) -> TMWait(
   exec.Tx.apply.body(book, exec.Paid{root, from, state.User{key, coin}, paid, owed, born, seen}, high, work, room, load),
   exec.Tx.apply.body(book, exec.Paid{laws.Tree.load_all(root, at, exec.ReadMap{node}), from, state.User{key, coin}, laws.Tree.load_all(paid, at, exec.ReadMap{node}), owed, born, seen}, high, work, room, load), at, node):
@@ -21402,19 +22265,19 @@ def TM.body(
     case Fail{why}:
       Unit{}
     case Done{nanobend.Body{+b, +last}}:
-      TM.reached(book, root, from, key, coin, paid, owed, born, seen, high, work, room, nanobend.Body{b, last}, at, node, eng, hr, hc, hv, hw)
+      TM.reached(book, root, from, key, coin, paid, owed, born, seen, high, work, room, nanobend.Body{b, last}, at, node, eng, hr, hc, hv, hw, hg)
 
 def TM.toll(
   +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +key: hash.Hash, +coin: word.U64, +paid: state.Tree, +nodes: Nat, +born: Nat, toll: nanobend.Toll,
   +high: word.U64, +work: Nat, +room: Nat, load: Result<&2, &2, String, nanobend.Body>,
   +at: Nat, +node: state.Tree, +eng: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool},
-  hr: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hc: {laws.Val.top_kept(laws.Read.val(exec.ReadMap{node})) == True{} : Bool}, +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
+  hr: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hc: {laws.Val.top_kept(laws.Read.val(exec.ReadMap{node})) == True{} : Bool}, +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}, hg: Grow(root, paid)
 ) -> TMWait(
   exec.Tx.apply.body(book, exec.Tx.apply.put(root, from, state.User{key, coin}, paid, nodes, born, toll), high, work, room, load),
   exec.Tx.apply.body(book, exec.Tx.apply.put(laws.Tree.load_all(root, at, exec.ReadMap{node}), from, state.User{key, coin}, laws.Tree.load_all(paid, at, exec.ReadMap{node}), nodes, born, toll), high, work, room, load), at, node):
   match toll:
     case nanobend.Toll{+w, +seen}:
-      TM.body(book, root, from, key, coin, paid, Nat.add(w, nodes), born, seen, high, work, room, load, at, node, eng, hr, hc, hv, hw)
+      TM.body(book, root, from, key, coin, paid, Nat.add(w, nodes), born, seen, high, work, room, load, at, node, eng, hr, hc, hv, hw, hg)
 
 def TM.paid(
   +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +next: hash.Hash, +fees: word.U64, -w0: word.U64, +size: word.U64, +salt: word.U64, +body: bytes.Bytes, +sign: sign.Sign, +name: hash.Hash,
@@ -21468,7 +22331,7 @@ def TM.paid(
       TMWait(exec.Tx.apply.body(book, exec.Tx.apply.put(root, from, user, paid, nodes, born, nanobend.Seen.reads(reads, seen, 0n)), high, work, room, load),
         exec.Tx.apply.body(book, exec.Tx.apply.put(lr, from, user, laws.Tree.load_all(paid, at, exec.ReadMap{node}),
           nodes, born, nanobend.Seen.reads(_, seen, 0n)), high, work, room, load), at, node)
-    TM.toll(book, root, from, next, left, paid, nodes, born, nanobend.Seen.reads(reads, seen, 0n), high, work, room, load, at, node, eng, hr, hc, hv, h6))))))
+    TM.toll(book, root, from, next, left, paid, nodes, born, nanobend.Seen.reads(reads, seen, 0n), high, work, room, load, at, node, eng, hr, hc, hv, h6, Set.grow(root, from, user)))))))
 
 def TM.go(
   +net: tx.Net, +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +next: hash.Hash, +fees: word.U64, +w0: word.U64, +size: word.U64, +salt: word.U64, +body: bytes.Bytes, +sign: sign.Sign, +name: hash.Hash,
@@ -21594,8 +22457,7 @@ def tx_resume.pmap_tc(
   +b2: vm.Vm, +r2: state.Tree, +f2: hash.Hash, +u2: state.Entry, +rm2: Nat, +k2: hash.Hash, +e2: exec.Exec, +tu: Nat,
   +hr: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree},
   +hx: {exec.Tx.apply(net, book, root, t, high) == Fail{exec.Wants{at, exec.Rest{b2, r2, f2, u2, rm2, exec.PMap{k2, e2}, tu}}} : Result<&2, &2, exec.Stop, exec.Land>}
-) -> {state.Tree.wants(r2, k2) == Some{at} : Maybe<&2, Nat>} -> {state.Tree.wants(exec.Exec.tree(e2), k2) == Some{at} : Maybe<&2, Nat>} ->
-  TComm(exec.Tx.resume(exec.Rest{b2, r2, f2, u2, rm2, exec.PMap{k2, e2}, tu}, exec.ReadMap{node}), exec.Tx.apply(net, book, laws.Tree.load_all(root, at, exec.ReadMap{node}), t, high), at, exec.ReadMap{node}):
+) -> {at == at : Nat} -> TComm(exec.Tx.resume(exec.Rest{b2, r2, f2, u2, rm2, exec.PMap{k2, e2}, tu}, exec.ReadMap{node}), exec.Tx.apply(net, book, laws.Tree.load_all(root, at, exec.ReadMap{node}), t, high), at, exec.ReadMap{node}):
   Equal.move(Result<&2, &2, exec.Stop, exec.Land>, z => TMWait(z, exec.Tx.apply(net, book, laws.Tree.load_all(root, at, exec.ReadMap{node}), t, high), at, node),
     exec.Tx.apply(net, book, root, t, high), Fail{exec.Wants{at, exec.Rest{b2, r2, f2, u2, rm2, exec.PMap{k2, e2}, tu}}}, hx,
     TM.apply(net, book, root, t, high, at, node, hr, hr, hv))
@@ -21603,16 +22465,14 @@ def tx_resume.pmap_tc(
 # tx_resume (LAWS.bend) for a Tx that waited for a map's cell on a walk in a
 # step (a Rest of PMap): resumed with the cell as the file holds it, it lands
 # as the Tx from its start on the state with that cell read in, or fails in
-# the same words (unless it waits again); given PMap.start (hwr, hwe): the
-# cell is the first far cell of the walk's key in the Tx's start state (the
-# Rest's root) and in the step's start (the PMap's Exec). PMap.start is the
-# one premise left for a PMap wait: NOT PROVED here.
+# the same words (unless it waits again). (The cell is the first far cell of
+# the walk's key in the Tx's start state and in the held step's start: LX,
+# from Grow, Set.grow and the Wo.* chain.)
 def tx_resume.pmap(
   +net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: word.U64, +at: Nat, +node: state.Tree, -land: exec.Land, -why: String,
   +b2: vm.Vm, +r2: state.Tree, +f2: hash.Hash, +u2: state.Entry, +rm2: Nat, +k2: hash.Hash, +e2: exec.Exec, +tu: Nat,
   +hr: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree},
-  +hx: {exec.Tx.apply(net, book, root, t, high) == Fail{exec.Wants{at, exec.Rest{b2, r2, f2, u2, rm2, exec.PMap{k2, e2}, tu}}} : Result<&2, &2, exec.Stop, exec.Land>},
-  +hwr: {state.Tree.wants(r2, k2) == Some{at} : Maybe<&2, Nat>}, +hwe: {state.Tree.wants(exec.Exec.tree(e2), k2) == Some{at} : Maybe<&2, Nat>}
+  +hx: {exec.Tx.apply(net, book, root, t, high) == Fail{exec.Wants{at, exec.Rest{b2, r2, f2, u2, rm2, exec.PMap{k2, e2}, tu}}} : Result<&2, &2, exec.Stop, exec.Land>}
 ) -> (
   ({exec.Tx.resume(exec.Rest{b2, r2, f2, u2, rm2, exec.PMap{k2, e2}, tu}, exec.ReadMap{node}) == Done{land} : Result<&2, &2, exec.Stop, exec.Land>} ->
     {exec.Tx.apply(net, book, laws.Tree.load_all(root, at, exec.ReadMap{node}), t, high) == Done{laws.Land.load(land, at, exec.ReadMap{node})} : Result<&2, &2, exec.Stop, exec.Land>}) &
@@ -21623,5 +22483,5 @@ def tx_resume.pmap(
   +y = exec.Tx.apply(net, book, laws.Tree.load_all(root, at, exec.ReadMap{node}), t, high)
   +x = exec.Tx.resume(k, exec.ReadMap{node})
   tx_resume.pmap_go(x, y, at, node, land, why,
-    tx_resume.pmap_tc(net, book, root, t, high, at, node, b2, r2, f2, u2, rm2, k2, e2, tu, hr, hv, hx)(hwr)(hwe),
-    tx_resume.pmap_tc(net, book, root, t, high, at, node, b2, r2, f2, u2, rm2, k2, e2, tu, hr, hv, hx)(hwr)(hwe))
+    tx_resume.pmap_tc(net, book, root, t, high, at, node, b2, r2, f2, u2, rm2, k2, e2, tu, hr, hv, hx)({==}),
+    tx_resume.pmap_tc(net, book, root, t, high, at, node, b2, r2, f2, u2, rm2, k2, e2, tu, hr, hv, hx)({==}))
