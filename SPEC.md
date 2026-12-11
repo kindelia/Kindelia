@@ -637,7 +637,10 @@ only when its sender, or a node that holds it, tells it again [M]. A Tx
 that comes builds no block: a miner builds at the second's tick or at a
 new best block, and no other runs a body that no block holds [M].
 
-**Storage.** Blocks go to one file (`DIR/blocks`), each after its length;
+**Storage.** A node runs the network that `--net START:LEVEL` names (no
+default: the main network's start is not set), and keeps its files in
+`DIR/START.LEVEL/` (here DIR), so no directory holds two networks' files.
+Blocks go to one file (`DIR/blocks`), each after its length;
 each signature is opened when its block is applied [M]. The file holds, in order,
 only blocks that the node took: a start, with no clock, cuts it, saying
 so, at the first that is none, and rebuilds the state and the tree (three
