@@ -29,12 +29,11 @@
 # (Kept), with no mark. No block's bytes are held: a block lies in the
 # file at the place of its length (`lies`), where who needs it reads it,
 # as the C reads its map; `end` is the file's length. Chain.add is given
-# the bytes of the block it takes, and applies it if the state stands
-# after the best block and that block is its parent; any other way to
-# the best block (a start; a line that overtakes the state's) is walked
-# by who reads the file: Chain.plan names the blocks, Chain.step applies
-# each. The real file is not here: Chain.add says Took, and who called
-# it writes the block at the file's end; who reads the file at a start
+# the bytes of the block it takes and names the best, applying none;
+# who reads the file walks to the best block: Chain.plan names the
+# blocks, each runs once (Run.start, then Run.go with each cell it waits
+# for) and is laid (Chain.lay). The real file is not here: Chain.add
+# says Took, and who called it writes the block at the file's end; who reads the file at a start
 # (kindelia.bend) gives its records one at a time, so the C's `full`
 # (the file's length at start) is no field. A height is under 2^32, and
 # so is the file's length. Each loop takes the most turns it may make.
@@ -137,6 +136,28 @@ type Applied is Data:
   Went{}
   Bad{}
   Waits{s: exec.Stop}
+
+# A block's run, its Txs in order from the state it is applied on, then its
+# reward's walk: Ran when done (what its Txs left, as Txns.apply folds it, the
+# miner's path in memory; None if a Tx is not valid); else it waits for the
+# cell `at`, of the Tx t's run (InTx: k goes on with it; the Txs after t; what
+# those before t left; `cells`, the cells t's run was given so far) or of the
+# reward's walk (InPaid). Run.go goes on with the cell read, and with each
+# cell t's run was given already, by itself: a Tx's run asks for a cell once.
+type Run is Data:
+  Ran{d: Maybe<&2, After>}
+  InTx{
+    at: Nat,
+    k: exec.Rest,
+    net: tx.Net,
+    high: word.U64,
+    mine: hash.Hash,
+    t: tx.Tx,
+    txns: List<&2, tx.Tx>,
+    d: After,
+    cells: word.Tab<exec.Read>
+  }
+  InPaid{at: Nat, mine: hash.Hash, d: After}
 
 # Constants
 # ---------
@@ -835,6 +856,18 @@ def Chain.apply.go(
       d = {After{book, root, fees, spent, whys} : After}
       Chain.apply.paid(want, key, c, place, l, b, d, from)
 
+# Where a block's Txs start: the state, its Book, no fee yet, and the work
+# that its line spent.
+def Chain.apply.start(+c: Chain, +place: U32) -> After:
+  +l = Chain.link(c, place)
+  spent = Link.spent(Chain.link(c, Link.prev(l)))
+  {After{Chain.book(c), Chain.state(c), word.U64.zero(), spent, Nil{}} : After}
+
+# The block's link, held as long as its parent's.
+def Chain.apply.link(+c: Chain, +place: U32) -> Link:
+  +l = Chain.link(c, place)
+  Link.hold(l, Link.since(Chain.link(c, Link.prev(l))))
+
 # Each Tx in order, then the reward and the fees to `mine`. Bad, the state as
 # it was, if a Tx is not valid; Waits, the chain as it came, if a step met a
 # part of the state not in memory.
@@ -854,6 +887,105 @@ def Chain.apply(net: tx.Net, +c: Chain, +place: U32, +b: block.Block) ->
       d = {After{book, root, word.U64.zero(), spent, Nil{}} : After}
       d = Txns.apply(Block.txns(b), net, Link.high(l), d)
       Chain.apply.go(c, place, l, b, d, from)
+
+def Run.paid.at(want: Maybe<&2, Nat>, +mine: hash.Hash, d: After) -> Run:
+  match want:
+    case Some{at}:
+      InPaid{at, mine, d}
+    case None{}:
+      Ran{Some{d}}
+
+# The reward's walk to the miner's leaf: done, or waits for a far cell on it.
+def Run.paid(+mine: hash.Hash, d: After) -> Run:
+  match d:
+    case After{book, +root, fees, spent, whys}:
+      want = state.Tree.wants(root, state.Hash.key(mine))
+      Run.paid.at(want, mine, After{book, root, fees, spent, whys})
+
+def Run.next(r: Result<&2, &2, exec.Stop, After>, rest: After -> Run) -> Run:
+  match r:
+    case Fail{s}:
+      Ran{None{}}
+    case Done{d}:
+      rest(d)
+
+# The Tx t's run gave r: it waits, or its result is folded and `rest` goes on.
+def Run.tx(
+  +net: tx.Net, +high: word.U64, +mine: hash.Hash, +t: tx.Tx,
+  txns: List<&2, tx.Tx>, d: After, cells: word.Tab<exec.Read>,
+  r: Result<&2, &2, exec.Stop, exec.Land>, rest: After -> Run
+) -> Run:
+  match r:
+    case Fail{exec.Wants{at, k}}:
+      InTx{at, k, net, high, mine, t, txns, d, cells}
+    case r:
+      Run.next(Txns.apply.go(d, tx.Tx.fees(t), tx.Tx.work(t), r), rest)
+
+# Each Tx's run starts with no cell given.
+def Run.txs(
+  +net: tx.Net, +high: word.U64, +mine: hash.Hash, txns: List<&2, tx.Tx>, d: After
+) -> Run:
+  match txns d:
+    case Nil{} d:
+      Run.paid(mine, d)
+    case +t <> +txns After{+book, +root, sum, spent, whys}:
+      r = exec.Tx.apply(net, book, root, t, high)
+      d = {After{book, root, sum, spent, whys} : After}
+      rest = {d => Run.txs(net, high, mine, txns, d) : After -> Run}
+      Run.tx(net, high, mine, t, txns, d, word.Tip{}, r, rest)
+
+# The run with the cell `read` that it waits for (a Tx's, kept among its
+# cells).
+def Run.step(r: Run, +read: exec.Read) -> Run:
+  match r read:
+    case InTx{+at, k, +net, +high, +mine, +t, +txns, d, cells} read:
+      cells = word.Tab.set(exec.Read, cells, U32.from_nat(at), read)
+      rest = {d => Run.txs(net, high, mine, txns, d) : After -> Run}
+      Run.tx(net, high, mine, t, txns, d, cells, exec.Tx.resume(k, read), rest)
+    case InPaid{at, +mine, After{book, root, fees, spent, whys}} exec.ReadMap{node}:
+      root = state.Tree.load(root, state.Hash.key(mine), node)
+      Run.paid(mine, After{book, root, fees, spent, whys})
+    case InPaid{at, mine, d} exec.ReadVal{v}:
+      Ran{None{}}
+    case Ran{d} read:
+      Ran{d}
+
+def Run.known.go(found: Maybe<&2, exec.Read>, r: Run, again: Run -> Run) -> Run:
+  match found:
+    case Some{read}:
+      again(Run.step(r, read))
+    case None{}:
+      r
+
+# The most waits of a block's run: BLOCK_TXNS Txs, each's account's walk 257
+# cells at the most and its work (at most a block's, 2^25) waiting at most a
+# third as many times (a read costs KEPT_WORK, 3), and the reward's walk:
+# under 2^28.
+def Run.WAITS() -> Nat:
+  268435456n
+
+# The run goes on by itself while a Tx's run waits for a cell it was given
+# already (a map's cell, once read, is in the state: only a value's comes back).
+def Run.known(fuel: Nat, r: Run) -> Run:
+  match fuel r:
+    case 1n+f InTx{+at, k, net, high, mine, t, txns, d, +cells}:
+      found = word.Tab.find(exec.Read, cells, U32.from_nat(at))
+      r = {InTx{at, k, net, high, mine, t, txns, d, cells} : Run}
+      Run.known.go(found, r, r => Run.known(f, r))
+    case _ r:
+      r
+
+# The run goes on with the cell `read` that it waits for, then by itself.
+def Run.go(r: Run, +read: exec.Read) -> Run:
+  Run.known(Run.WAITS(), Run.step(r, read))
+
+# A block's run: the cells it waits for are read by its driver from the state's
+# files and given to Run.go; each step is a Tx's (exec.Tx.apply, then
+# exec.Tx.resume with the cell), its result folded as Txns.apply folds it
+# (Txns.apply.go), or the reward's walk's (state.Tree.load).
+def Run.start(+net: tx.Net, +c: Chain, +place: U32, +b: block.Block) -> Run:
+  +high = Link.high(Chain.link(c, place))
+  Run.txs(net, high, Block.mine(b), Block.txns(b), Chain.apply.start(c, place))
 
 def Chain.bad.go(k: Nat, links: word.Tab<Link>, +i: U32) ->
   word.Tab<Link>:
@@ -885,6 +1017,21 @@ def Chain.bad(+c: Chain, +place: U32) -> Chain:
         end
       }
 
+# A block whose run is done laid: the state after it and True; or, if a Tx is
+# not valid, False, the state as it was, the block marked with all after it.
+def Chain.lay.go(+c: Chain, +place: U32, +l: Link, +b: block.Block, d: Maybe<&2, After>) ->
+  Chain & Bool:
+  match d:
+    case Some{d}:
+      (Chain.apply.end(c, place, l, b, d, vm.Vm.fill(Chain.book(c))), True{})
+    case None{}:
+      n = {Near{place, b, Nil{}} : Near}
+      (Chain.bad(Chain.apply.near(c, Link.height(l), n), place), False{})
+
+def Chain.lay(+c: Chain, +place: U32, +b: block.Block, d: Maybe<&2, After>) ->
+  Chain & Bool:
+  Chain.lay.go(c, place, Chain.apply.link(c, place), b, d)
+
 def Chain.path(turns: Nat, +c: Chain, +to: U32, +path: List<&2, U32>) ->
   List<&2, U32>:
   match turns:
@@ -899,22 +1046,6 @@ def Chain.path(turns: Nat, +c: Chain, +to: U32, +path: List<&2, U32>) ->
         u => to <> path,
         u => Chain.path(turns, c, Link.prev(l), to <> path)
       )
-
-# A block read from the file, applied after the state: one that is not valid
-# is marked, with all that follow it; one that waits leaves the chain as it
-# came (who reads the file reads that cell and steps it again).
-def Chain.step.go(p: Chain & Applied, +place: U32) -> Chain & Applied:
-  match p:
-    case (c, Went{}):
-      (c, Went{})
-    case (c, Bad{}):
-      (Chain.bad(c, place), Bad{})
-    case (c, Waits{s}):
-      (c, Waits{s})
-
-def Chain.step(net: tx.Net, +c: Chain, +place: U32, +b: block.Block) ->
-  Chain & Applied:
-  Chain.step.go(Chain.apply(net, c, place, b), place)
 
 def Chain.at(c: Chain) -> U32:
   match c:
@@ -994,8 +1125,8 @@ def Chain.rest(+c: Chain) -> Chain:
 
 # To stand after the best block of the valid: the state goes back to the last
 # block of that line that keeps its state, and the blocks after it, the first
-# first, are named. Who reads the file gives each to Chain.step; if one is not
-# valid, the plan is made again.
+# first, are named. Who reads the file runs and lays each (Chain.lay); if one is
+# not valid, the plan is made again.
 def Chain.plan(+c: Chain) -> Chain & List<&2, U32>:
   +k = U32.to_nat(Chain.size(c))
   +best = Chain.most(k, Chain.links(c), 0, NOWHERE())
@@ -1048,8 +1179,8 @@ def Chain.add.file(
 
 # A block that would be the best is named the best here, never run: every
 # block is run by the walk from the file (Chain.plan; the loop's Node.run.lead,
-# each block dry run on the state it is applied on, then stepped), whatever
-# path brought it.
+# each block run once on the state it is applied on, chain.Run, and laid,
+# Chain.lay), whatever path brought it.
 def Chain.add.best(
   +net: tx.Net,
   +c: Chain,

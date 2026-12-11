@@ -25,15 +25,22 @@
 #
 # The state may be partly on disk: a part of the map not in memory is a
 # Far (state.bend), and a Tx whose walk meets one waits (exec.Stop: Want,
-# Wants) and lands nothing; the driver reads the cell and the Tx goes on
-# (Tx.resume). What carries the ten to the disk state is far_done, below,
-# PROVED from engine_far, the engine's part, PROVED too (a run whose
-# argument has a far part, a kept cell read in there, ends as it did with
-# it on disk unless it stopped for that cell), and engine_resume, PROVED too
-# (a run stopped for a cell and resumed with it, as Fun.resume does, ends as
-# the run with that cell read in from its start). A Tx that waits for a cell
-# decides nothing: Tx.resume serves only to find the cells a block reads
-# before the chain's step runs, and decides nothing.
+# Wants) and lands nothing yet. A node runs each block once: chain.Run
+# (Run.start, then Run.go with each cell the run waits for: Tx.resume for a
+# Tx's, state.Tree.load for the reward's walk; each Tx's result folded by
+# Txns.apply.go), and Chain.lay lays what it gave. What carries the ten to
+# the disk state is far_done, below, PROVED from engine_far, the engine's
+# part, PROVED too (a run whose argument has a far part, a kept cell read in
+# there, ends as it did with it on disk unless it stopped for that cell),
+# and the run law: a block's run, given the cells its parent's state holds,
+# gives what Chain.apply gives on that state in memory. Of the run law, the
+# engine's half is engine_resume, PROVED (a run stopped for a cell and
+# resumed with it, as Fun.resume does, ends as the run with that cell read
+# in from its start); the Tx's half (Tx.resume ends as Tx.apply on the root
+# with that cell read in) is tested by the node's rows and NOT proved. Under
+# no law: that the node's driver (kindelia.bend, Node.run.drive) gives
+# Run.go the cell that the state's files hold at the number it waits for,
+# and that those files hold the state of the block's parent.
 
 import Base
 import ./word.bend as word
@@ -435,8 +442,8 @@ def Land.load(l: exec.Land, +at: Nat, +r: exec.Read) -> exec.Land:
 # the same Book, failure words and work left, and leaves the state
 # it left with that cell read in; a Tx that fails in words w there fails in w
 # on it. Cells read in one at a time, so for any of them: the ten carry to the
-# disk state. (A Tx that waits decides nothing: a node then reads the cell
-# and runs the step again.)
+# disk state. (A Tx that waits decides nothing yet: Tx.resume goes on with
+# the cell read.)
 def Laws.far_done() -> Type:
   -R = Result<&2, &2, exec.Stop, exec.Land>
   @net: tx.Net -> @book: vm.Vm -> @root: state.Tree -> @t: tx.Tx -> @high: word.U64 -> @at: Nat -> @r: exec.Read ->
@@ -652,8 +659,8 @@ def Laws.file(c: chain.Chain) -> word.U64:
 # Node.set.chain, in Node.add.took, Node.pack.took and Node.fill);
 # and the chain that kindelia.bend reads from a file at a start
 # (Chain.past, Chain.take with `file` False, a head it trusts set by
-# Chain.start, and the walk that reads the file, Chain.plan and
-# Chain.step): no law reads kindelia.bend (nor imports it: it locks its
+# Chain.start, and the walk that reads the file, Chain.plan, chain.Run and
+# Chain.lay): no law reads kindelia.bend (nor imports it: it locks its
 # files by File.lock, a call of Bend 4 that Bend 2.0.40 has not), and what
 # a node does at its start is on trust, as the file's keys are.
 law node_files:
