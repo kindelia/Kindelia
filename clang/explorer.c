@@ -436,17 +436,12 @@ typedef struct {
   u32 (*serve)(Node* n, Bytes* b, const char* name);
 } Route;
 
-// Constants
-// ---------
-
-// How long (ms) a connection may neither send nor take a byte.
-#define HTTP_WAIT 2000
-
-
 // Globals
 // -------
 
+// The door's connections, and the number of the accept that made each.
 static Conn CONNS[16];
+static u64  BORN[16];
 
 // Http
 // ----
@@ -594,10 +589,13 @@ static void http_wait(Node* n, fd_set* reads, fd_set* writes, int* top) {
 }
 
 // After the wait: reads, answers and writes what is ready; closes a
-// connection that is answered, ended, sent too much or stood still; takes
-// a new one, in a free place or in that of the one still longest.
+// connection that is answered, ended or sent too much; takes a new one in
+// a free place, else in that of the one accepted longest ago. So 16 held
+// connections, silent or trickling, are put out by the next 16 that come,
+// and a fresh one is never the first put out. No timer closes one.
 static void http_serve(Node* n, fd_set* reads, fd_set* writes) {
-  Conn* spot = &CONNS[0];
+  static u64 born;
+  u32        at = 0;
   for (u32 i = 0; i < 16; i++) {
     Conn* c   = &CONNS[i];
     u32   end = 0;
@@ -610,18 +608,18 @@ static void http_serve(Node* n, fd_set* reads, fd_set* writes) {
       if (!end && http_whole((char*)c->in.data, c->in.size)) {
         http_answer(n, c);
       }
-    } else {
-      end = c->sock >= 0 && time_ms() - c->seen > HTTP_WAIT;
     }
     if (end) {
       conn_shut(c);
     }
-    spot = spot->sock < 0 || (c->sock >= 0 && c->seen >= spot->seen) ? spot : c;
+    at = CONNS[at].sock < 0 ? at
+       : c->sock < 0 || BORN[i] < BORN[at] ? i : at;
   }
   int sock = FD_ISSET(n->http, reads) ? accept(n->http, NULL, NULL) : -1;
   if (sock >= 0) {
-    conn_shut(spot);
-    *spot = conn_make(sock);
+    conn_shut(&CONNS[at]);
+    CONNS[at] = conn_make(sock);
+    BORN[at]  = ++born;
   }
 }
 
