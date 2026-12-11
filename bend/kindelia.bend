@@ -2390,6 +2390,31 @@ def Node.run.port.of(port: Result<&2, &2, String, U32>) -> IO(U32):
 def Node.run.port(opts: List<&2, Opt>, name: String) -> IO(U32):
   Node.run.port.of(net.Port.read(Opt.word(opts, name)))
 
+# A node holds its blocks file locked (flock, as the C's node does) for its
+# life: a second node of either client on the same DIR/START.LEVEL ends here,
+# before it writes a byte. The file is never closed: the system drops the
+# lock when the process ends, by kill -9 too.
+def Node.run.lock.end(got: File & Result<&1, &1, U32 & String, Unit>) -> IO(Unit):
+  match got:
+    case (file, Fail{why}):
+      bytes.die(Unit, "another node runs on this directory")
+    case (file, Done{u}):
+      IO.pure(Unit, u)
+
+def Node.run.lock.go(+files: String, file: Result<&1, &1, U32 & String, File>) -> IO(Unit):
+  match file:
+    case Fail{why}:
+      bytes.die(Unit, String.append(files, ": cannot open the blocks file"))
+    case Done{file}:
+      do IO<Unit>:
+        got : File & Result<&1, &1, U32 & String, Unit> <- File.lock(file)
+        Node.run.lock.end(got)
+
+def Node.run.lock(+files: String) -> IO(Unit):
+  do IO<Unit>:
+    file : Result<&1, &1, U32 & String, File> <- File.open(String.append(files, "/blocks"), "a")
+    Node.run.lock.go(files, file)
+
 # The start reads --http before all else, as the C's.
 def Node.run.go(turns: Nat, +a: Args) -> IO(U32):
   do IO<U32>:
@@ -2401,6 +2426,7 @@ def Node.run.go(turns: Nat, +a: Args) -> IO(U32):
     +files : String <- Node.files(dir, home)
     made : Result<&1, &1, U32 & String, U32 & (String & String)> <-
       Process.run("mkdir", ["-p", files], "", 64, 1000)
+    held : Unit <- Node.run.lock(files)
     +now : word.U64 <- bytes.Time.ms(zero)
     +path : String = String.append(files, "/blocks")
     secs : word.U64 = word.U64.div(now, word.U64{1000, 0})

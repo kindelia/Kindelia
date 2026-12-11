@@ -36,10 +36,12 @@ So, just ask your AI how to use it :)
 
 Build: `clang -O2 -o kindelia clang/kindelia.c -lm` (with `clang/explorer.c`
 beside it, the node also serves a block explorer over HTTP; without it, none). The
-Bend client (`bend/`): Bend 4, `bend_s bend/kindelia.bend -o kin` on macOS; on
-Linux `bend_s bend/kindelia.bend -o kin.c`, then `clang-19 -std=c11 -O3
--U__OPTIMIZE__ -o kin kin.c -lm -lpthread`. Its laws: Bend 2.0.40,
-`bend bend/PROOF.bend --verdict`. Both clients keep a network's files in
+Bend client (`bend/`) builds only with Bend 4, which is not public yet (it
+locks its files with File.lock, which Bend 2.0.40 does not have): `bend_s
+bend/kindelia.bend -o kin` on macOS; on Linux `bend_s bend/kindelia.bend -o
+kin.c`, then `clang-19 -std=c11 -O3 -U__OPTIMIZE__ -o kin kin.c -lm
+-lpthread`. Its laws check with the public Bend 2.0.40: `bend
+bend/PROOF.bend --verdict` (they do not import kindelia.bend). Both clients keep a network's files in
 DIR/START.LEVEL/, so either starts on the other's dir.
 Run a node: `./kindelia node --net START:LEVEL --dir DIR --port 42000
 --mine ADDRESS --peer A.B.C.D:42000`. A wallet speaks to its own node's peer

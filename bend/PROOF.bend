@@ -19,7 +19,6 @@ import ./chain.bend as chain
 import ./net.bend as net
 import ./node.bend as node
 import ./http.bend as http
-import ./kindelia.bend as kindelia
 import ./LAWS.bend as laws
 
 # Equal
