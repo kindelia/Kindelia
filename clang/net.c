@@ -153,9 +153,11 @@ static int conn_listen(u32 port, u32 open) {
   return sock;
 }
 
-// A connection of a socket that never waits.
+// A connection of a socket that never waits, whose kernel holds at most
+// 64 KiB to send (what waits beyond, the node bounds).
 static Conn conn_make(int sock) {
   fcntl(sock, F_SETFL, O_NONBLOCK);
+  setsockopt(sock, SOL_SOCKET, SO_SNDBUF, &(int){1 << 16}, sizeof(int));
   return (Conn){.sock = sock, .seen = time_ms()};
 }
 
@@ -313,10 +315,14 @@ static void net_send(Peer* p, u8 kind, const u8* data, u64 size) {
 }
 
 // Sends a message to every peer whose hello came, but `not` (NULL: to all).
+// A Tx goes only to a peer with less than a block's bytes waiting to go to
+// it, so no block or answer waits behind more Txs than that: a Tx not told
+// is told by the pool's retell (node_tick).
 static void net_tell(Net* net, Peer* not, u8 kind, const u8* data, u64 size) {
   for (u32 i = 0; i < net->size; i++) {
-    Peer* p = &net->peers[i];
-    if (p->known && p != not) {
+    Peer* p     = &net->peers[i];
+    u64   waits = p->conn.out.size - p->conn.sent;
+    if (p->known && p != not && (kind != 't' || waits < BLOCK_SIZE)) {
       net_send(p, kind, data, size);
     }
   }

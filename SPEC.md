@@ -518,7 +518,7 @@ stream.
                                       a message holds; or its heads, if
                                       asked or that one is not the first
     'd' heads   up to 4,096 heads
-    'a' blocks  blocks, each after its size (8): an answer, or a new best
+    'a' blocks  blocks, each after its size (8): an answer
     't' tx      a Tx's bytes
     'w' wallet  op 1 | bytes          a wallet's question: 'e' ADDR (the
                                       entry's kind, coin, key or main),
@@ -544,8 +544,9 @@ an attacker of k networks holds k slots of the table.
 **Turns** [M]. What peers say is done in turns: one message of each, and
 one Tx of one; a peer's Txs wait apart, 2^20 bytes at most (more are not
 heard), so no flood of Txs keeps a node from a block. A peer's message is
-done only while less than a message waits to go to it: it is answered as
-fast as it reads. One that lets 4 MiB wait is closed.
+done only while less than a block's bytes (16,384) wait to go to it, and a
+Tx is told to it only then: so an answer is made on a drained stream (gap
+24). One that lets 4 MiB wait is closed.
 
 **Sync** [U]. The law: a node spends memory or disk on a block only when
 work pays for it. The tree holds whole blocks alone. A block from the
@@ -576,7 +577,8 @@ Of a block not taken, the head joins its sender's walk: when its child
 comes, the two heads are a walk worth more than the best, and both blocks
 are asked for.
 
-Each second a node says its best block's hash ('p'). A node asks a peer
+Each second, and at once when it changes, a node says its best block's
+hash ('p'); a block itself goes only in an answer. A node asks a peer
 that names a tip it lacks, or sends a block that joins nothing it knows or
 holds: with a walk that is wanted, blocks from the last block taken of it;
 with a walk not worth enough, after a full answer of heads that were all
@@ -825,11 +827,21 @@ What the client does not do yet, and what is not decided.
     places are its own pick, one a network, but a joiner's first peers
     are those given by hand. A node whose peers all died finds none.
 24. **Telling and fetching.** Why: a node's bandwidth, and a slow sync.
-    A Tx, then its block, goes to every speaking peer but its sender: 2
-    MB a second at 64 peers, full blocks. A waiting Tx is told again
-    when its wallet gives it again, once a second (176 KB a second a peer
-    at 128), and by every node: each second the one told longest ago, once
-    30 s passed. Named costs: at worst 16,384 Tx bytes a peer a second,
+    A Tx goes to every speaking peer but its sender, and a new best's
+    tip; its block goes to each peer that asks, once. Of all a node
+    offers a peer (a Tx, an answer) nothing is added while a block's
+    bytes (16,384) wait to go to it, its kernel holds at most 64 KiB to
+    send, and a peer asks again only once its answer came: so no block
+    goes to a peer twice; ahead of a new block's tip and of its answer
+    wait at most a block's bytes and one answer of the node, the kernel's
+    64 KiB and what the path itself holds, so a peer at the tip has the
+    block once those bytes and a round trip have crossed its link, a peer
+    behind catches up at its link's rate, a link under the chain's 4,096
+    B/s cannot follow, and what waits to a peer that reads nothing is a
+    block's bytes, one answer and its tips (45 bytes a second, and one
+    each new best): 4 MiB waiting closes it, after about 15 hours. A Tx the pool holds, given again, is
+    told to nobody; each second a node tells again the one it told
+    longest ago, once 30 s passed. Named costs: at worst 16,384 Tx bytes a peer a second,
     and a Tx's turn within 30 s + a second a Tx of the pool or that a
     fork gave back since (17.6 min with none) [M].
     A chain comes as fast as the joiner runs it on a near link (48.6 full

@@ -474,43 +474,37 @@ static void node_fill(Node* n, u32 was) {
 }
 
 // Takes a Tx's bytes, from a peer or a wallet (from NULL): 1, and it is
-// told to the peers, if it joined the pool, or a wallet gives one that
-// waits in it again (once a second); else 0. n->why says which.
+// told to the peers, if it joined the pool; else 0, and it is told to
+// nobody (n->why says why): one that the pool holds, given again, too.
 static u32 node_tx(Node* n, const u8* data, u64 size, Peer* from) {
-  Wait  w;
-  Wait* same = NULL;
-  Hash  hash = hash_of(data, size);
+  Wait w;
+  Hash hash = hash_of(data, size);
   for (u32 i = 0; i < n->pool_size; i++) {
-    same = hash_same(n->pool[i].tx.hash, hash) ? &n->pool[i] : same;
+    if (hash_same(n->pool[i].tx.hash, hash)) {
+      snprintf(n->why, sizeof n->why, "already in the pool");
+      return 0;
+    }
   }
-  if (same) {
-    snprintf(n->why, sizeof n->why, "already in the pool");
-    if (from || same->told == time_now()) {
-      return 0;
-    }
-    same->told = time_now();
-  } else {
-    if (!wait_make(n, data, size, &w)) {
-      return 0;
-    }
-    u32 out = POOL_SIZE;
-    u32 ok  = pool_takes(n, &w, n->pool_size);
-    if (ok && n->pool_size == POOL_SIZE) {
-      out = pool_out(n, &w);
-      ok  = out < POOL_SIZE;
-      snprintf(n->why, sizeof n->why, "the pool is full, and pays more");
-    }
-    if (!ok) {
-      free(w.data);
-      return 0;
-    }
-    if (out < POOL_SIZE) {
-      pool_drop(n, out);
-    }
-    w.told = time_now();
-    pool_put(n, w, n->pool_size);
-    n->stale = 1;
+  if (!wait_make(n, data, size, &w)) {
+    return 0;
   }
+  u32 out = POOL_SIZE;
+  u32 ok  = pool_takes(n, &w, n->pool_size);
+  if (ok && n->pool_size == POOL_SIZE) {
+    out = pool_out(n, &w);
+    ok  = out < POOL_SIZE;
+    snprintf(n->why, sizeof n->why, "the pool is full, and pays more");
+  }
+  if (!ok) {
+    free(w.data);
+    return 0;
+  }
+  if (out < POOL_SIZE) {
+    pool_drop(n, out);
+  }
+  w.told = time_now();
+  pool_put(n, w, n->pool_size);
+  n->stale = 1;
   net_tell(&n->net, from, 't', data, size);
   snprintf(n->why, sizeof n->why, "waits for the next block");
   return 1;
@@ -622,10 +616,10 @@ static void node_serve(Node* n, Peer* p, Reader r) {
   bytes_free(&all);
 }
 
-// If the best block is no longer the one at `was`: it is said, the block
-// is told to the peers but `not` (an 'a' of one block), and the pool
+// If the best block is no longer the one at `was`: it is said, its tip is
+// told at once to the peers but `not` (who lacks it asks), and the pool
 // follows.
-static void node_best(Node* n, u32 was, const u8* data, u64 size, Peer* not) {
+static void node_best(Node* n, u32 was, Peer* not) {
   Chain* c = &n->chain;
   if (c->best == was) {
     return;
@@ -634,9 +628,9 @@ static void node_best(Node* n, u32 was, const u8* data, u64 size, Peer* not) {
   printf("block %llu %s\n", (unsigned long long)l->height, hash_text(l->hash));
   fflush(stdout);
   Bytes b = {0};
-  bytes_push_u64(&b, size);
-  bytes_push(&b, data, size);
-  net_tell(&n->net, not, 'a', b.data, b.size);
+  bytes_push_hash(&b, l->hash);
+  bytes_push_u64(&b, 0);
+  net_tell(&n->net, not, 'p', b.data, b.size);
   bytes_free(&b);
   node_fill(n, was);
 }
@@ -654,7 +648,7 @@ static u32 node_block(Node* n, const u8* data, u64 size, Peer* from) {
       && (peer_head(c, from, head) > HAVE || peer_wants(c, from))) {
     node_ask(n, from);
   }
-  node_best(n, best, data, size, from);
+  node_best(n, best, from);
   return took;
 }
 
@@ -812,7 +806,8 @@ static void node_take(Node* n, Peer* p, u8 kind, Reader r) {
 }
 
 // Reads and writes the streams that the wait found ready, takes a new one,
-// and does a turn of what came. A stream that ended leaves its place.
+// and does a turn of what came: a peer's message only while less than a
+// block's bytes wait to go to it. A stream that ended leaves its place.
 static void node_talk(Node* n, fd_set* reads, fd_set* writes) {
   static u32 next;
   Net* net = &n->net;
@@ -836,7 +831,7 @@ static void node_talk(Node* n, fd_set* reads, fd_set* writes) {
     Peer*  p = &net->peers[i];
     u8     kind;
     Reader r;
-    if (p->conn.sock >= 0 && p->conn.out.size < MESSAGE_MOST
+    if (p->conn.sock >= 0 && p->conn.out.size - p->conn.sent < BLOCK_SIZE
         && peer_next(p, &kind, &r)) {
       u64 size = r.size;
       node_take(n, p, kind, r);
