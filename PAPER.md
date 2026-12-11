@@ -554,8 +554,8 @@ optional block explorer. Remaining work before launch:
   block may read 128 pages first (256 at 2^25, when this bar was set) and
   must run in 0.2 s; with 67 GB of state
   and caches emptied, the slowest of 600 such blocks took 0.035 s on a 16 GB
-  M4 and 0.024 s on the Ryzen. Cells written are never freed: past 2^37 cells
-  (2 TB) a node ends.
+  M4 and 0.024 s on the Ryzen. Cells written are never freed: past 2^40 cells
+  (16 TiB) a node ends.
 - **Calibration and audit:** Each work price is derived by its rule from a
   measure; mainnet's start is not set. No external audit or open-Internet
   testnet has been run.

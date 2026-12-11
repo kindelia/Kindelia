@@ -34,7 +34,7 @@ The current implementation is an early, AI-written testnet.
 
 So, just ask your AI how to use it :)
 
-Build: `clang -O2 -o kindelia clang/kindelia.c -lm` (with `clang/explorer.c`
+Build: `clang -O2 -o kindelia clang/kindelia.c` (with `clang/explorer.c`
 beside it, the node also serves a block explorer over HTTP; without it, none). The
 Bend client (`bend/`) builds only with Bend 4, which is not public yet (it
 locks its files with File.lock, which Bend 2.0.40 does not have): `bend_s

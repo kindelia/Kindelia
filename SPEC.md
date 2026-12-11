@@ -491,8 +491,8 @@ A block is **valid** when:
 5. each Tx is valid after the one before, in order (section 7).
 
 The Txs' ceilings, not their use, count against the block, so limits are
-checked with nothing run [T]. A block holds at most 7 Txs (each asks
-its bytes and 1,024 of size) and 15,448 bytes. A block whose time is over
+checked with nothing run [T]. A block holds at most 4 Txs (each asks
+at least 2^22 work) and 15,448 bytes. A block whose time is over
 8 s ahead of a node's clock is not invalid: the node waits [U]. Clocks wander; there is no median.
 
 After all its Txs, on the state they left, `mine` gains `reward(height)`
@@ -535,7 +535,7 @@ stream.
                                       that it holds: its blocks, as many as
                                       a message holds; or its heads, if
                                       asked or that one is not the first
-    'd' heads   up to 4,096 heads
+    'd' heads   up to 4,096 heads (the Bend client's: 256)
     'a' blocks  blocks, each after its size (8): an answer
     'b' block   a block's bytes       a block its maker sends unasked
     't' tx      a Tx's bytes
@@ -636,7 +636,9 @@ full message of heads or a block taken is asked on at once; else the next
 tip asks. A head over 8 s ahead of the clock ends a walk there.
 
 **Pool.** It holds only Txs that can land: each signed by the key its
-account has after the pool's earlier Txs of it, fees covered. Full, it
+account has after the pool's earlier Txs of it, fees covered, each fee
+at least a unit a byte of its share of a block, max(ceil(work / 2^10),
+size) units [M]. Full, it
 gives way only to a Tx that pays more for its share of a block than the
 one that pays least of those that end their account's chain [M]. Blocks
 fill best-paying first, an account's Txs bid as one; one that cannot pay
@@ -654,12 +656,11 @@ lives, and a node started on a DIR in use ends before it writes a byte.
 Blocks go to one file (`DIR/blocks`), each after its length;
 each signature is opened when its block is applied [M]. The file holds, in order,
 only blocks that the node took: a start, with no clock, cuts it, saying
-so, at the first that is none, and rebuilds the state and the tree (three
-unnamed mapped files, 180 written bytes a block): killed at any point a
+so, at the first that is none, and rebuilds the state and the tree (two
+unnamed mapped files, 196 written bytes a block): killed at any point a
 node starts right, and its page tables alone grow, 0.14 bytes a block
 [M]. It is mapped (2^44 bytes: 136 years of full blocks) and a block is
-read where it lies: only the line's last 256 blocks are held read, with
-why each Tx's body failed (573,440 bytes) [M]. The state's cells are a
+read where it lies [M]. The state's cells are a
 file (`DIR/state`, mapped; section 5, Storage), the Book's texts another
 (`DIR/book`); a failed body's cells are forgotten [T, A2: no undo list].
 A cell is never written again, so each of the line's last 2^16 blocks
@@ -690,10 +691,10 @@ least the lines' count less one) or the chain's. A line that is no whole
 Tx, or a last one that no secret of the wallet signed, stops it [M]. A command whose body is that of a kept Tx in no
 block yet signs nothing: given twice it pays once [U]. A file that lost
 its last lines signs again the secrets of the Txs it gave that no block
-holds [M]. A Tx asks for its bytes and 256 cells (`deploy`: and its
-numbers'), unless told. The wallet's verbs are `key`, `send`, `deploy`
-and `run` (a Tx of a body written by hand: so a contract is made, with an
-Inst, and called, with a Send).
+holds [M]. A Tx asks for its bytes and 128 cells (`deploy`: and its
+numbers') and pays the pools' least fee, unless told. The wallet's verbs
+are `key`, `send`, `deploy` and `run` (a Tx of a body written by hand: so
+a contract is made, with an Inst, and called, with a Send).
 
 **Build.** `clang -O2 -o kindelia clang/kindelia.c`, with the compilers
 of gap 4: no other was tried. The tests are not in the repository.
@@ -837,8 +838,8 @@ What the client does not do yet, and what is not decided.
    at 67 GB of state, caches emptied: the slowest 0.035 s on a 16 GB M4,
    0.024 s on the PC in 16 GB). Its memory does not grow with the state. Both
    files grow at most a block's 2^14 bytes, its reward's set and a head
-   each 4 s: 0.16 TB a year. Cells written are never freed: past 2^37
-   cells (2 TB) the node ends, "out of memory".
+   each 4 s: 0.16 TB a year. Cells written are never freed: past 2^40
+   cells (16 TiB) the node ends, "out of memory".
 6. **Prices**: section 6.
 7. **Mainnet's `start` is not set.** Why: a first difficulty too low
    gives the first blocks away. D0 = 2^32 is audited by reading and
@@ -850,7 +851,9 @@ What the client does not do yet, and what is not decided.
    blocks, none of another line: a reorg of k blocks applies k blocks,
    and a heavier line found bad at its tip applies both lines again. A
    reorg past the reach, or past the head after a start, applies the
-   line from its first block, as a start without a good head does.
+   line from its first block, as a start without a good head does. The
+   Bend client holds its line's last 256 states, older ones thinned, and
+   each at a height 2^15 divides: a deeper reorg replays from the nearest.
 9. **Lines longer than a walk.** Why: who out-works a network's first 18
    hours once could else hold every new node on his line. They are
    followed by marks (section 10).
