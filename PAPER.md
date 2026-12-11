@@ -18,7 +18,7 @@ Kindelia is a proof-of-work decentralized computer rebuilt from scratch to fix
 all five flaws, designed so version 1 is its final version. It starts from an
 empty ledger with no premine, no developer reward, and no upgrade mechanism.
 Every cryptographic step uses a single primitive, SHA3-256, making accounts
-quantum-resistant from block zero. A complete full node in C is 6,418
+quantum-resistant from block zero. A complete full node in C is 6,435
 lines, roughly 83x smaller than Ethereum's. Smart contracts run in NanoBend,
 the linear core of Bend, so they can be written and formally verified in the
 same language that executes on-chain. Blocks arrive every 4 seconds with 2^25
@@ -80,7 +80,7 @@ requires both an execution client and a consensus client, spanning over half a
 million lines of code:
 
     Ethereum full node (go-ethereum + Prysm)    533,173 lines
-    Kindelia full node (C reference client)       6,418 lines
+    Kindelia full node (C reference client)       6,435 lines
 
 Almost no user can audit half a million lines, so in practice everyone trusts
 the few teams that maintain them. Complexity also hides consensus bugs and puts
@@ -155,11 +155,12 @@ This speed involves three deliberate tradeoffs:
   the state's shape, its account's walk is paid. Kindelia optimizes for
   fast, heavy on-chain computation rather than base-layer payment count.
 - **Orphan rate:** Four one-core miners in Sao Paulo, New York, Tokyo and
-  London, each link delayed and lossy by its distance, left 8.7% of their
+  London, each link delayed and lossy by its distance, left 3.56% of their
   blocks off the best chain at 4-second blocks with every block full (each
-  must be fetched and run before it is built on); empty blocks lost 9.5% at
-  1 s and 2.3% at 4 s. An attacker's blocks never go stale, so he needs
-  less than half of the power.
+  must be fetched and run before it is built on) and 2.88% with empty ones,
+  no fork deeper than one block; empty blocks lost 9.5% at 1 s. An
+  attacker's blocks never go stale, so he needs less than half of the
+  power.
 - **Full nodes only:** There are no light clients. With every block full of
   payments the chain and the state grow 131 GB a year; whatever the blocks
   hold, at most 0.16 TB. What bounds the rate is the worst block's 0.2 s on
@@ -510,7 +511,7 @@ miners in four cities at 1-second blocks: 9.5% of blocks off the best chain
 
 ## 5. Status
 
-No mainnet is live. A reference C client (6,418 lines) runs local and multi-node
+No mainnet is live. A reference C client (6,435 lines) runs local and multi-node
 test networks on macOS and Linux, including node, miner and wallet, and an
 optional block explorer. Remaining work before launch:
 
@@ -519,7 +520,9 @@ optional block explorer. Remaining work before launch:
   The one on coin says: coin is kept, or the run shows two addresses with
   one SHA3-256 key. The law that carries them to a state on disk (a block
   run once, stopping where it needs a cell not in memory) is proved for the
-  engine and tested, not proved, for a block. The C client is tested, not
+  engine; for a transaction it is stated, not proved (proved only for one
+  that waited on its account's path), and tested: 140 programs and two test
+  chains give the C client's answers. The C client is tested, not
   proved; the Lean proofs and the Bend-to-NanoBend pipeline are not built.
 - **Bend client:** Its state is on disk as the C's is (its own files, the
   same cell numbers). A block's Txs run once: a run that needs a cell not in
@@ -530,7 +533,8 @@ optional block explorer. Remaining work before launch:
   (1.1 s at 2,000 blocks; 70 s by replay).
   One node runs on a directory. It builds only with Bend 4, which is not
   public yet. Its slowest block takes 3.08 s on the M4 and 4.87 s on the
-  Ryzen, past the 4 s block there.
+  Ryzen, past the 4 s block there: a run of such blocks, paid for, keeps a
+  Bend node on such a PC behind while it lasts (open).
 - **Linear loading:** Loading code is measured linear in input size, not
   proved.
 - **Wire encoding:** Code currently travels as text; type-guided bit encoding

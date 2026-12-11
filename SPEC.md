@@ -700,9 +700,13 @@ of gap 4: no other was tried. The tests are not in the repository.
 
 - **4 s blocks** [M; Taelin chose 1 s]: between four one-core miners in
   Sao Paulo, New York, Tokyo and London (links delayed and lossy by
-  distance), empty blocks went stale 9.5% at 1 s, 4.9% at 2 s, 2.3% at
-  4 s; full ones (all their room and work, which every node fetches and
-  runs before it builds on) 8.73% at 4 s. Price: inclusion waits 4 s.
+  distance), empty blocks went stale 9.5% at 1 s, 4.9% at 2 s. At 4 s,
+  with each block sent by its maker at once to the peers on its parent
+  (section 10): 3.56% of full blocks (all their room and work, which every
+  node fetches and runs before it builds on), 2.88% of empty ones, no
+  change of line deeper than 1 block (three such rigs, 40 minutes; 8.73%
+  of full blocks before the maker sent its block). Price: inclusion waits
+  4 s.
 - **16 KiB** [T]: 32 KiB raised forks from 17% to 22%.
 - **Two meters** [T]: work bounds time, size bounds space; no rate between a
   byte and a unit of work is frozen.
@@ -784,10 +788,12 @@ of gap 4: no other was tried. The tests are not in the repository.
 - A signature made: 1.8 ms (before it is made, about
   1,000 salts are tried: not timed).
 - A key: 8,160 hashes, 3.6 ms. A file's load: 340 us of fixed time.
-- The testnet (64 nodes, one per Mac, links delayed by a map of cities,
-  1 block/s; 7,476 blocks, Dec 5): a block is at the median node 40 ms
-  after its miner, at the 9th decile 75 ms; 3.9% of blocks are off the
-  best chain.
+- The testnet (64 nodes, one per Mac, the final client, 4 s blocks, a
+  users' program sending a Tx a second; first two hours, Dec 11): 1,751
+  blocks, 3.0% off the best chain, no change of line deeper than 2 blocks,
+  62 nodes killed at random and started again on their files, 4,133 Txs
+  landed of 4,243 given, 0 mismatches in 619 cross-checks of accounts
+  between nodes.
 - A joiner from nothing, one peer, TCP (2,000 blocks of 6 payments, made
   by the client, Dec 10-11): 83 blocks a second near (its own bound), 20
   to 26 from New York (78 ms one way, 0.97% loss; mean 22.6 of five runs),
@@ -811,7 +817,9 @@ What the client does not do yet, and what is not decided.
    chain. The node runs NanoBend on one interpreter (each definition
    compiled once, as its file loads, to instructions that one loop runs).
    Checked, not proved, under Apple clang and Linux clang 19: a C
-   compiler's bug can split nodes.
+   compiler's bug can split nodes. 600,000 random programs (31,740
+   blocks) run by the C client on a Mac, on a PC and by the Bend client:
+   0 differ.
 5. **State on disk** [M]. A node needs a disk that reads a cold 4 KB
    page, one read after another, in 160 us on average or less: a block
    reads at most 2^25 / 2^17 = 256 pages first, and with its
@@ -858,7 +866,9 @@ What the client does not do yet, and what is not decided.
     writes a head (head.0 and head.1 by turns, SHA3-summed): a start trusts a
     head only if its files hold every cell under it, and else runs the
     blocks from the first. Of the laws, the one on such a run is proved for
-    the engine and tested, not proved, for a block. The Bend client builds
+    the engine (engine_resume); for a Tx (tx_resume) it is stated, not
+    proved, but for a Tx that waited on its account's path, and tested (140
+    programs, the kit's two chains: 0 differing from the C). The Bend client builds
     only with Bend 4 (its lock of DIR/START.LEVEL/blocks is a Bend 4 call);
     its laws check with Bend 2.0.40.
 13. **Parallel sync** is not built. Why: a new node replays the chain on
