@@ -296,12 +296,14 @@ type Wait is Data:
 # How a run's round of steps ended: with no value (why), with a value and its
 # heat, tired: its gas spent, at the step s with the stack ks; or stopped at
 # the step s, which needs the state file's cell `at`, of type t (Miss: a plain
-# value, which Fun.resume goes on from).
+# value, which Fun.resume goes on from), with the gas its round had when s
+# ran (s runs again) and its rounds after it (far: Fun.run's count), so
+# that a run stopped and resumed has the steps of one never stopped.
 type Ran is Data:
   End{why: String}
   Has{val: Val, heat: Heat}
   Tired{s: Step, ks: List<&2, Wait>}
-  Miss{at: Nat, t: U32, s: Step, ks: List<&2, Wait>}
+  Miss{at: Nat, t: U32, s: Step, ks: List<&2, Wait>, gas: Nat, far: Nat}
 
 # A slot taken out of a frame's slots, and the slots after it.
 type Took is Data:
@@ -3244,7 +3246,7 @@ def Term.run(+gas: Nat, s: Step, ks: List<&2, Wait>) -> Ran:
     case _ Give{v, f, o, Cold{why}} _:
       End{why}
     case _ Need{at, t, s, w} ks:
-      Miss{at, t, s, Wait.onto(w, ks)}
+      Miss{at, t, s, Wait.onto(w, ks), 1n+gas, 0n}
     case 1n+g Walk{Lam{at, x, a, b}, f, d, o, h} ks:
       Term.run(g, Walk{a, Frame.bind(f, b), d, o, h}, ks)
     case 1n+g Walk{Uni{at, a}, f, d, o, h} ks:
@@ -3348,7 +3350,7 @@ def Ran.why(r: Ran) -> String:
   match r:
     case End{why}:
       why
-    case Miss{at, t, s, ks}:
+    case Miss{at, t, s, ks, g, f}:
       String.append("wants cell ", word.U64.show(word.U64.from_nat(at)))
     case _:
       "out of work"
@@ -3363,11 +3365,16 @@ def GAS() -> Nat:
 def FAR() -> Nat:
   32767n
 
-# A run's next rounds, while `far` lasts.
+# A run's next rounds, while `far` lasts (none left: the run as it is); a
+# stop for a far cell keeps the rounds left.
 def Fun.run(+far: Nat, r: Ran) -> Ran:
   match far r:
+    case 0n r:
+      r
     case 1n+f Tired{s, ks}:
       Fun.run(f, Term.run(GAS(), s, ks))
+    case 1n+f Miss{at, t, s, ks, g, _}:
+      Miss{at, t, s, ks, g, 1n+f}
     case _ r:
       r
 
@@ -3398,11 +3405,12 @@ def Fun.call(
       Fun.call.go(Fun{name, a, r, tree, form, book, entry}, arg, heat)
 
 # A run that stopped at a far value (Miss) goes on from its step with v, that
-# value's cell read, in its place (its rounds anew); any other end stays.
+# value's cell read, in its place, with the gas and rounds it had; any other
+# end stays.
 def Fun.resume(r: Ran, v: Val) -> Result<&2, &2, Ran, Run>:
   match r:
-    case Miss{at, t, s, ks}:
-      Fun.call.end(Fun.run(FAR(), Term.run(GAS(), Step.fill(s, v), ks)))
+    case Miss{at, t, s, ks, g, f}:
+      Fun.call.end(Fun.run(f, Term.run(g, Step.fill(s, v), ks)))
     case r:
       Fun.call.end(r)
 

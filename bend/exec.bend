@@ -225,8 +225,8 @@ def Exec.root(e: Exec, root: state.Tree) -> Exec:
 def Exec.run.go(e: Exec, r: Result<&2, &2, nanobend.Ran, nanobend.Run>, then: Then) ->
   Result<&2, &2, Stop, Exec>:
   match r:
-    case Fail{nanobend.Miss{+at, +t, s, ks}}:
-      Fail{Stall{at, t, nanobend.Miss{at, t, s, ks}, e, then}}
+    case Fail{nanobend.Miss{+at, +t, s, ks, +mg, +mf}}:
+      Fail{Stall{at, t, nanobend.Miss{at, t, s, ks, mg, mf}, e, then}}
     case Fail{ran}:
       Fail{Why{nanobend.Ran.why(ran)}}
     case Done{nanobend.Run{gave, heat}}:

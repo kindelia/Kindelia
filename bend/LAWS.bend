@@ -29,7 +29,9 @@
 # (Tx.resume). What carries the ten to the disk state is far_done, below,
 # PROVED from engine_far, the engine's part, PROVED too (a run whose
 # argument has a far part, a kept cell read in there, ends as it did with
-# it on disk unless it stopped for that cell). A Tx that waits for a cell
+# it on disk unless it stopped for that cell), and engine_resume, PROVED too
+# (a run stopped for a cell and resumed with it, as Fun.resume does, ends as
+# the run with that cell read in from its start). A Tx that waits for a cell
 # decides nothing: Tx.resume serves only to find the cells a block reads
 # before the chain's step runs, and decides nothing.
 
@@ -351,7 +353,7 @@ def Ran.view(x: Result<&2, &2, nanobend.Ran, nanobend.Run>) -> RanView:
   match x:
     case Done{nanobend.Run{gave, heat}}:
       RDone{gave, heat}
-    case Fail{nanobend.Miss{b, t, s, ks}}:
+    case Fail{nanobend.Miss{b, t, s, ks, mg, mf}}:
       RMiss{}
     case Fail{ran}:
       RFail{nanobend.Ran.why(ran)}
@@ -367,8 +369,8 @@ def Ran.load(x: Result<&2, &2, nanobend.Ran, nanobend.Run>, +at: Nat, +c: nanobe
 # y, unless x stopped for a far cell (then x).
 def Ran.pick(x: Result<&2, &2, nanobend.Ran, nanobend.Run>, y: Result<&2, &2, nanobend.Ran, nanobend.Run>) -> Result<&2, &2, nanobend.Ran, nanobend.Run>:
   match x:
-    case Fail{nanobend.Miss{b, t, s, ks}}:
-      Fail{nanobend.Miss{b, t, s, ks}}
+    case Fail{nanobend.Miss{b, t, s, ks, mg, mf}}:
+      Fail{nanobend.Miss{b, t, s, ks, mg, mf}}
     case _:
       y
 
@@ -383,6 +385,23 @@ def Laws.engine_far() -> Type:
   @at: Nat -> @c: nanobend.Val -> @f: nanobend.Fun -> @a: nanobend.Val -> @h: nanobend.Heat ->
   {Val.cell(c) == True{} : Bool} ->
   {Ran.view(Ran.pick(nanobend.Fun.call(f, a, h), nanobend.Fun.call(f, exec.Val.load(a, at, c), h))) == Ran.view(Ran.load(nanobend.Fun.call(f, a, h), at, c)) : RanView}
+
+# engine_resume (PROVED): a run that stopped for the far cell `at`, resumed
+# with c, that cell as the file holds it (a kept cell whose parts never name
+# `at` itself), ends as the run on its argument with c read in does: the
+# value it gave with c in place and the same heat, or a failure in the same
+# words, unless it stops again for a far cell. With engine_far: a run read
+# in one cell at a time, stopping at each, ends as the run on the state in
+# memory. (Fun.resume goes on with the gas and rounds the stop kept.)
+def Laws.engine_resume() -> Type:
+  -R = Result<&2, &2, nanobend.Ran, nanobend.Run>
+  @at: Nat -> @c: nanobend.Val -> @f: nanobend.Fun -> @a: nanobend.Val -> @h: nanobend.Heat ->
+  @t: U32 -> @s: nanobend.Step -> @ks: List<&2, nanobend.Wait> -> @mg: Nat -> @mf: Nat ->
+  {Val.cell(c) == True{} : Bool} ->
+  {exec.Val.load(c, at, c) == c : nanobend.Val} ->
+  {nanobend.Fun.call(f, a, h) == Fail{nanobend.Miss{at, t, s, ks, mg, mf}} : R} ->
+  {Ran.view(Ran.pick(nanobend.Fun.resume(nanobend.Miss{at, t, s, ks, mg, mf}, c), nanobend.Fun.call(f, exec.Val.load(a, at, c), h)))
+    == Ran.view(Ran.load(nanobend.Fun.resume(nanobend.Miss{at, t, s, ks, mg, mf}, c), at, c)) : RanView}
 
 # A state with the cell `at` read in (r): every part of it on disk at that
 # cell, the cell read in its place (a map's part, the tree read; a value's,
@@ -456,7 +475,7 @@ def Step.left(s: nanobend.Step) -> Nat:
 # step that it stopped at.
 def Run.within(r: Result<&2, &2, nanobend.Ran, nanobend.Run>, fuel: Nat) -> Type:
   match r:
-    case Fail{nanobend.Miss{at, t, s, ks}}:
+    case Fail{nanobend.Miss{at, t, s, ks, mg, mf}}:
       Nat.le(Step.left(s), fuel)
     case Fail{ran}:
       Unit
@@ -525,9 +544,11 @@ law work_bound:
   for +t: U32
   for +s: nanobend.Step
   for +ks: List<&2, nanobend.Wait>
+  for +mg: Nat
+  for +mf: Nat
   for +v: nanobend.Val
   -call: Ran() = nanobend.Fun.call(f, arg, heat)
-  -went: Ran() = nanobend.Fun.resume(nanobend.Miss{at, t, s, ks}, v)
+  -went: Ran() = nanobend.Fun.resume(nanobend.Miss{at, t, s, ks, mg, mf}, v)
   Run.within(call, nanobend.Heat.left(heat)) & Run.within(went, Step.left(s))
 
 # What a run has at hand, with `more` more work to spend: that much more
@@ -558,8 +579,8 @@ def Res.more(r: Ran(), +more: Nat) -> Ran():
   match r:
     case Done{nanobend.Run{gave, last}}:
       Done{nanobend.Run{gave, Heat.more(last, more)}}
-    case Fail{nanobend.Miss{at, t, s, ks}}:
-      Fail{nanobend.Miss{at, t, Step.more(s, more), ks}}
+    case Fail{nanobend.Miss{at, t, s, ks, mg, mf}}:
+      Fail{nanobend.Miss{at, t, Step.more(s, more), ks, mg, mf}}
     case Fail{ran}:
       Fail{ran}
 
@@ -569,7 +590,7 @@ def Res.goes(r: Ran()) -> Type:
   match r:
     case Done{run}:
       Unit
-    case Fail{nanobend.Miss{at, t, s, ks}}:
+    case Fail{nanobend.Miss{at, t, s, ks, mg, mf}}:
       Unit
     case Fail{ran}:
       Empty
@@ -589,13 +610,15 @@ law work_own:
   for +t: U32
   for +s: nanobend.Step
   for +ks: List<&2, nanobend.Wait>
+  for +mg: Nat
+  for +mf: Nat
   for +v: nanobend.Val
   for r: Ran()
   for q: Ran()
   -call: Ran() = nanobend.Fun.call(f, arg, heat)
   -call2: Ran() = nanobend.Fun.call(f, arg, Heat.more(heat, more))
-  -went: Ran() = nanobend.Fun.resume(nanobend.Miss{at, t, s, ks}, v)
-  -went2: Ran() = nanobend.Fun.resume(nanobend.Miss{at, t, Step.more(s, more), ks}, v)
+  -went: Ran() = nanobend.Fun.resume(nanobend.Miss{at, t, s, ks, mg, mf}, v)
+  -went2: Ran() = nanobend.Fun.resume(nanobend.Miss{at, t, Step.more(s, more), ks, mg, mf}, v)
   -calls: Type = {call == r : Ran()} -> Res.goes(r) -> {call2 == Res.more(r, more) : Ran()}
   -goes: Type = {went == q : Ran()} -> Res.goes(q) -> {went2 == Res.more(q, more) : Ran()}
   calls & goes
