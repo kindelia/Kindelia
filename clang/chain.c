@@ -32,7 +32,12 @@
 //
 // The blocks are kept in one file, in the order they were taken, each
 // after its length, and nothing else. The file is mapped,
-// and a block is read where it lies. A start reads the blocks back, which
+// and a block is read where it lies. One node writes a directory: it
+// holds the blocks file locked while it lives (the system frees the lock
+// however it ends), and a node started on it while another runs ends
+// before it writes a byte. Two would each count only their own records
+// and read others' bytes as their blocks, and write the state's cells
+// over each other's. A start reads the blocks back, which
 // builds the tree and the state again, and cuts the file, saying so, at
 // the first record that the chain does not take again (a node that died
 // while it wrote left one cut short), so that the next one is written
@@ -41,6 +46,9 @@
 // hash, and the state's line by height): files with no name, mapped, that
 // grow as blocks are taken and that each start makes anew, so the tree is
 // no memory of the process's.
+
+#include <fcntl.h>
+#include <sys/file.h>
 
 // Types
 // -----
@@ -533,9 +541,18 @@ static void chain_init(Chain* c, const char* dir) {
   if (!file) {
     die("cannot write the blocks file");
   }
-  int fd   = fileno(file);
+  int fd = fileno(file);
+  if (flock(fd, LOCK_EX | LOCK_NB)) {
+    die(errno == EWOULDBLOCK ? "another node runs on this directory"
+                             : "cannot lock the blocks file");
+  }
   u64 full = c->full = (u64)lseek(fd, 0, SEEK_END);
-  c->map = mmap(NULL, BLOCKS_ROOM, PROT_READ, MAP_SHARED, fd, 0);
+  // The map reads the file through a descriptor of its own, so that the
+  // lock is the open file's alone and ends when it is closed (on Linux, a
+  // map of the locked descriptor would hold the lock while the map lives).
+  int m = dir ? open(path, O_RDONLY) : dup(fd);
+  c->map = mmap(NULL, BLOCKS_ROOM, PROT_READ, MAP_SHARED, m, 0);
+  close(m);
   if (c->map == MAP_FAILED) {
     die("cannot map the blocks file");
   }

@@ -647,6 +647,8 @@ new best block, and no other runs a body that no block holds [M].
 **Storage.** A node runs the network that `--net START:LEVEL` names (no
 default: the main network's start is not set), and keeps its files in
 `DIR/START.LEVEL/` (here DIR), so no directory holds two networks' files.
+One node runs on a DIR: it holds `DIR/blocks` locked (flock) while it
+lives, and a node started on a DIR in use ends before it writes a byte.
 Blocks go to one file (`DIR/blocks`), each after its length;
 each signature is opened when its block is applied [M]. The file holds, in order,
 only blocks that the node took: a start, with no clock, cuts it, saying
