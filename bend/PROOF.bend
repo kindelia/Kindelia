@@ -23559,6 +23559,502 @@ def RS.step(+e: exec.Exec, +at: Nat, +v: nanobend.Val,
     RS(exec.Exec.step(e), exec.Exec.step.go(Exec.load(e, at, exec.ReadVal{v}), _), at, v)
   RS.step_go(e, exec.Exec.gave(e), at, v, hc, hcc)
 
+
+# PRun.ok: a resumed run's step never stops for a cell the Tx would fail on
+# ------------------------------------------------------------------------
+
+# Of a stall's run start e and its rest th: an Inst's (ThenInst{ad, ..}) was
+# made with ad's walk all in memory (its read came first).
+def Hn(e: exec.Exec, th: exec.Then) -> Type:
+  match th:
+    case exec.ThenInst{ad, co, mn}:
+      {state.Tree.wants(exec.Exec.tree(e), state.Hash.key(ad)) == None{} : Maybe<&2, Nat>}
+    case exec.ThenCall{}:
+      Unit
+    case exec.ThenFirst{}:
+      Unit
+
+def CallOk.callc_k(+x: exec.Exec) -> CallOk(exec.Exec.after(exec.Exec.call.go(x, exec.ThenCall{}), exec.ThenCall{})):
+  Ok.after_first(exec.Exec.call.go(x, exec.ThenCall{}),
+    Ok.run_go(exec.Exec.born(x, exec.CALL_CELLS()), nanobend.Fun.call(exec.Exec.call.code(x), exec.Exec.call.arg(x), exec.Exec.heat(exec.Exec.born(x, exec.CALL_CELLS()))), exec.ThenCall{}))
+
+def CallOk.callc(+e: exec.Exec) -> CallOk(exec.Exec.call(e, exec.ThenCall{})):
+  Ok.bind_pay(exec.Exec.pay(e, exec.WORK_CALL()), x => exec.Exec.after(exec.Exec.call.go(x, exec.ThenCall{}), exec.ThenCall{}), q => CallOk(q),
+    w => Unit{}, PayOk.pay(e, exec.WORK_CALL()),
+    x => CallOk.callc_k(x))
+
+def Ok.next(x: Result<&2, &2, exec.Stop, exec.Exec>, -rest: exec.Exec -> Result<&2, &2, exec.Stop, exec.Exec>, -left: Nat, hx: CallOk(x), hrest: @e: exec.Exec -> RunOk(rest(e))) ->
+  RunOk(exec.Exec.loop.next(x, rest, left)):
+  match x:
+    case Done{e1}:
+      Ok.loop_done(e1, rest, left, hrest)
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Stall{a, t, ran, e1, th}}:
+      Unit{}
+    case Fail{exec.Want{a, k}}:
+      hx
+    case Fail{exec.Lack{a, t}}:
+      hx
+    case Fail{exec.Hold{a, w, tu}}:
+      Unit{}
+    case Fail{exec.Wants{a, k}}:
+      Unit{}
+
+def PayOk.walk_end(+e: exec.Exec, +more: Nat, t: nanobend.Toll) -> PayOk(exec.Exec.walk.end(e, more, t)):
+  match t:
+    case nanobend.Toll{+work, +seen}:
+      PayOk.pay(exec.Exec.heat.put(e, nanobend.Heat.seen.put(exec.Exec.heat(e), seen)), Nat.add(work, more))
+
+def PayOk.walk(+e: exec.Exec, +more: Nat, +reads: List<&2, Nat>) -> PayOk(exec.Exec.walk(e, more, reads)):
+  PayOk.walk_end(e, more, nanobend.Seen.reads(reads, nanobend.Heat.seen(exec.Exec.heat(e)), 0n))
+
+# A put whose walk is all in memory only pays.
+def PayOk.put(+e: exec.Exec, +addr: hash.Hash, +entry: state.Entry,
+  hn: {state.Tree.wants(exec.Exec.tree(e), state.Hash.key(addr)) == None{} : Maybe<&2, Nat>}) -> PayOk(exec.Exec.put(e, addr, entry)):
+  -X = exec.Exec
+  +root = exec.Exec.tree(e)
+  +key = state.Hash.key(addr)
+  +more = exec.Walk.work(state.State.set.met(root, addr), state.State.set.hashed(root, addr))
+  +reads = state.State.set.reads(root, addr)
+  +cells = state.State.set.cells(root, addr, entry)
+  %Equal.sym(Maybe<&2, Nat>, state.Tree.wants(root, key), None{}, hn) :
+    PayOk(exec.Exec.near.if(key, _, u => Result.bind(&2, &2, exec.Stop, X, X, exec.Exec.walk(e, more, reads),
+      x => Done{exec.Exec.root(exec.Exec.born(x, cells), state.State.set(root, addr, entry))})))
+  Ok.bind_pay(exec.Exec.walk(e, more, reads), x => Done{exec.Exec.root(exec.Exec.born(x, cells), state.State.set(root, addr, entry))}, q => PayOk(q),
+    w => Unit{}, PayOk.walk(e, more, reads), x => Unit{})
+
+def PayOk.inst_end(+e: exec.Exec, +addr: hash.Hash, +coin: word.U64, +main: word.U64,
+  hn: {state.Tree.wants(exec.Exec.tree(e), state.Hash.key(addr)) == None{} : Maybe<&2, Nat>}) -> PayOk(exec.Exec.inst.end(e, addr, coin, main)):
+  +stat = {state.Cont{coin, main, exec.Exec.gave(e)} : state.Entry}
+  Ok.bind_pay(exec.Exec.put(e, addr, stat), x => Done{exec.Exec.answer(x, exec.Hash.numbs(addr))}, q => PayOk(q),
+    w => Unit{}, PayOk.put(e, addr, stat, hn), x => Unit{})
+
+# An Inst's run resumed: its end (its walk in memory) and the call of the
+# main that asked stop only for a run's stall.
+def CallOk.ires(+e: exec.Exec, x: Result<&2, &2, nanobend.Ran, nanobend.Run>, +ad: hash.Hash, +co: word.U64, +mn: word.U64,
+  hn: {state.Tree.wants(exec.Exec.tree(e), state.Hash.key(ad)) == None{} : Maybe<&2, Nat>}) ->
+  CallOk(Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.after(exec.Exec.run.go(e, x, exec.ThenInst{ad, co, mn}), exec.ThenInst{ad, co, mn}), z => exec.Exec.call(z, exec.ThenCall{}))):
+  match x:
+    case Done{nanobend.Run{+g, +h}}:
+      +e2 = exec.Exec.give(exec.Exec.heat.put(e, h), g)
+      Ok.bind_pay(exec.Exec.inst.end(e2, ad, co, mn), z => exec.Exec.call(z, exec.ThenCall{}), q => CallOk(q),
+        w => Unit{}, PayOk.inst_end(e2, ad, co, mn,
+          Equal.move(state.Tree, t => {state.Tree.wants(t, state.Hash.key(ad)) == None{} : Maybe<&2, Nat>}, exec.Exec.tree(e), exec.Exec.tree(e2),
+            Equal.sym(state.Tree, exec.Exec.tree(e2), exec.Exec.tree(e), Tr.run(e, h, g)), hn)),
+        z => CallOk.callc(z))
+    case Fail{nanobend.Miss{a, t, s, ks, mg, mf}}:
+      Unit{}
+    case Fail{nanobend.End{w}}:
+      Unit{}
+    case Fail{nanobend.Has{w, h}}:
+      Unit{}
+    case Fail{nanobend.Tired{s, ks}}:
+      Unit{}
+
+# PRun.ok, given Hn: the resumed run (Tx.resume.run of a PRun) never stops for
+# a cell that the Tx would take for a failure.
+def Ok.resume(+t: U32, +ran: nanobend.Ran, +e: exec.Exec, th: exec.Then, +v: nanobend.Val, +tu: Nat, hn: Hn(e, th)) ->
+  RunOk(exec.Tx.resume.run(exec.PRun{t, ran, e, th}, exec.ReadVal{v}, tu)):
+  match th:
+    case exec.ThenFirst{}:
+      Ok.first(exec.Exec.after(exec.Exec.run.go(e, nanobend.Fun.resume(ran, v), exec.ThenFirst{}), exec.ThenFirst{}), y => exec.Exec.loop(tu, y), tu,
+        Ok.after_first(exec.Exec.run.go(e, nanobend.Fun.resume(ran, v), exec.ThenFirst{}), Ok.run_go(e, nanobend.Fun.resume(ran, v), exec.ThenFirst{})),
+        y => Ok.loop(tu, y))
+    case exec.ThenCall{}:
+      Ok.next(exec.Exec.after(exec.Exec.run.go(e, nanobend.Fun.resume(ran, v), exec.ThenCall{}), exec.ThenCall{}), y => exec.Exec.loop(tu, y), tu,
+        Ok.after_first(exec.Exec.run.go(e, nanobend.Fun.resume(ran, v), exec.ThenCall{}), Ok.run_go(e, nanobend.Fun.resume(ran, v), exec.ThenCall{})),
+        y => Ok.loop(tu, y))
+    case exec.ThenInst{+ad, +co, +mn}:
+      Ok.next(exec.Exec.finish(exec.Exec.run.go(e, nanobend.Fun.resume(ran, v), exec.ThenInst{ad, co, mn}), exec.ThenInst{ad, co, mn}), y => exec.Exec.loop(tu, y), tu,
+        CallOk.ires(e, nanobend.Fun.resume(ran, v), ad, co, mn, hn),
+        y => Ok.loop(tu, y))
+
+# Every stall of a step carries Hn: an Inst's run starts with its address's
+# walk all in memory (its read came first, and nothing between writes).
+def SI(x: Result<&2, &2, exec.Stop, exec.Exec>) -> Type:
+  match x:
+    case Fail{exec.Stall{a, t, ran, e, th}}:
+      Hn(e, th)
+    case Fail{exec.Why{w}}:
+      Unit
+    case Fail{exec.Want{a, k}}:
+      Unit
+    case Fail{exec.Lack{a, t}}:
+      Unit
+    case Fail{exec.Hold{a, w, t}}:
+      Unit
+    case Fail{exec.Wants{a, k}}:
+      Unit
+    case Done{e}:
+      Unit
+
+def SI.ns(x: Result<&2, &2, exec.Stop, exec.Exec>, h: NS(exec.Exec, x)) -> SI(x):
+  match x:
+    case Fail{exec.Stall{a, t, ran, e, th}}:
+      Empty.absurd(Hn(e, th), h)
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Want{a, k}}:
+      Unit{}
+    case Fail{exec.Lack{a, t}}:
+      Unit{}
+    case Fail{exec.Hold{a, w, t}}:
+      Unit{}
+    case Fail{exec.Wants{a, k}}:
+      Unit{}
+    case Done{e}:
+      Unit{}
+
+def SI.stop(-A: Data, s: exec.Stop, h: NS(A, Fail{s})) -> SI(Fail{s}):
+  match s:
+    case exec.Stall{a, t, ran, e, th}:
+      Empty.absurd(Hn(e, th), h)
+    case exec.Why{w}:
+      Unit{}
+    case exec.Want{a, k}:
+      Unit{}
+    case exec.Lack{a, t}:
+      Unit{}
+    case exec.Hold{a, w, t}:
+      Unit{}
+    case exec.Wants{a, k}:
+      Unit{}
+
+def SI.bind(x: Result<&2, &2, exec.Stop, exec.Exec>, -k: exec.Exec -> Result<&2, &2, exec.Stop, exec.Exec>, hx: SI(x), hk: @e: exec.Exec -> SI(k(e))) ->
+  SI(Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, x, k)):
+  match x:
+    case Done{e}:
+      hk(e)
+    case Fail{exec.Stall{a, t, ran, e, th}}:
+      hx
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Want{a, k1}}:
+      Unit{}
+    case Fail{exec.Lack{a, t}}:
+      Unit{}
+    case Fail{exec.Hold{a, w, t}}:
+      Unit{}
+    case Fail{exec.Wants{a, k1}}:
+      Unit{}
+
+def SI.pickk(c: Bool, -e2: exec.Exec, -k: exec.Exec -> Result<&2, &2, exec.Stop, exec.Exec>, hk: SI(k(e2))) ->
+  SI(Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, Bool.pick(Result<&2, &2, exec.Stop, exec.Exec>, c, Done{e2}, Fail{exec.Why{"out of work"}}), k)):
+  match c:
+    case True{}:
+      hk
+    case False{}:
+      Unit{}
+
+def SI.payk(+e: exec.Exec, +w: Nat, -k: exec.Exec -> Result<&2, &2, exec.Stop, exec.Exec>,
+  hk: @y: exec.Exec -> {exec.Exec.tree(y) == exec.Exec.tree(e) : state.Tree} -> SI(k(y))) ->
+  SI(Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.pay(e, w), k)):
+  +left = exec.Exec.work(e)
+  SI.pickk(Nat.is_le(w, left), exec.Exec.left(e, Nat.sub(left, w)), k, hk(exec.Exec.left(e, Nat.sub(left, w)))(Tr.left(e, Nat.sub(left, w))))
+
+def SI.walkk(+e: exec.Exec, +more: Nat, t: nanobend.Toll, -k: exec.Exec -> Result<&2, &2, exec.Stop, exec.Exec>,
+  hk: @y: exec.Exec -> {exec.Exec.tree(y) == exec.Exec.tree(e) : state.Tree} -> SI(k(y))) ->
+  SI(Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.walk.end(e, more, t), k)):
+  match t:
+    case nanobend.Toll{+work, +seen}:
+      +h = nanobend.Heat.seen.put(exec.Exec.heat(e), seen)
+      SI.payk(exec.Exec.heat.put(e, h), Nat.add(work, more), k,
+        y => hy => hk(y)(Equal.trans(state.Tree, exec.Exec.tree(y), exec.Exec.tree(exec.Exec.heat.put(e, h)), exec.Exec.tree(e), hy, Tr.heat(e, h))))
+
+def SI.gif(+key: hash.Hash, w: Maybe<&2, Nat>, -go: Unit -> Result<&2, &2, exec.Stop, exec.Exec>, -k: exec.Exec -> Result<&2, &2, exec.Stop, exec.Exec>, -t1: state.Tree,
+  hw: {state.Tree.wants(t1, key) == w : Maybe<&2, Nat>},
+  hgo: {state.Tree.wants(t1, key) == None{} : Maybe<&2, Nat>} -> SI(Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, go(Unit{}), k))) ->
+  SI(Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.near.if(key, w, go), k)):
+  match w:
+    case None{}:
+      hgo(hw)
+    case Some{b}:
+      Unit{}
+
+# A read at addr, then k, k told that addr's walk was all in memory and the
+# tree is as it was.
+def SI.getk(+x: exec.Exec, +addr: hash.Hash, -k: exec.Exec -> Result<&2, &2, exec.Stop, exec.Exec>,
+  hk: {state.Tree.wants(exec.Exec.tree(x), state.Hash.key(addr)) == None{} : Maybe<&2, Nat>} -> @y: exec.Exec -> {exec.Exec.tree(y) == exec.Exec.tree(x) : state.Tree} -> SI(k(y))) ->
+  SI(Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.get(x, addr), k)):
+  +root = exec.Exec.tree(x)
+  +key = state.Hash.key(addr)
+  +more = exec.Walk.work(state.State.get.met(root, addr), 1n)
+  +reads = state.State.get.reads(root, addr)
+  SI.gif(key, state.Tree.wants(root, key), u => exec.Exec.walk(x, more, reads), k, root, {==},
+    hn => SI.walkk(x, more, nanobend.Seen.reads(reads, nanobend.Heat.seen(exec.Exec.heat(x)), 0n), k, hk(hn)))
+
+def SI.mustk(+y: exec.Exec, ok: Bool, +why: String, -k: exec.Exec -> Result<&2, &2, exec.Stop, exec.Exec>, hk: SI(k(y))) ->
+  SI(Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, ok, why), k)):
+  match ok:
+    case True{}:
+      hk
+    case False{}:
+      Unit{}
+
+def SI.irgo(+y: exec.Exec, x: Result<&2, &2, nanobend.Ran, nanobend.Run>, +ad: hash.Hash, +co: word.U64, +mn: word.U64,
+  hn: {state.Tree.wants(exec.Exec.tree(y), state.Hash.key(ad)) == None{} : Maybe<&2, Nat>}) ->
+  SI(exec.Exec.after(exec.Exec.run.go(y, x, exec.ThenInst{ad, co, mn}), exec.ThenInst{ad, co, mn})):
+  match x:
+    case Fail{nanobend.Miss{a, t, s, ks, mg, mf}}:
+      hn
+    case Done{nanobend.Run{+g, +h}}:
+      SI.ns(exec.Exec.inst.end(exec.Exec.give(exec.Exec.heat.put(y, h), g), ad, co, mn), Ns.inst_end(exec.Exec.give(exec.Exec.heat.put(y, h), g), ad, co, mn))
+    case Fail{nanobend.End{w}}:
+      Unit{}
+    case Fail{nanobend.Has{w, h}}:
+      Unit{}
+    case Fail{nanobend.Tired{s, ks}}:
+      Unit{}
+
+def SI.crgo(+b: exec.Exec, x: Result<&2, &2, nanobend.Ran, nanobend.Run>) ->
+  SI(exec.Exec.after(exec.Exec.run.go(b, x, exec.ThenCall{}), exec.ThenCall{})):
+  match x:
+    case Fail{nanobend.Miss{a, t, s, ks, mg, mf}}:
+      Unit{}
+    case Done{nanobend.Run{g, h}}:
+      Unit{}
+    case Fail{nanobend.End{w}}:
+      Unit{}
+    case Fail{nanobend.Has{w, h}}:
+      Unit{}
+    case Fail{nanobend.Tired{s, ks}}:
+      Unit{}
+
+def SI.frgo(+b: exec.Exec, x: Result<&2, &2, nanobend.Ran, nanobend.Run>) ->
+  SI(exec.Exec.after(exec.Exec.run.go(b, x, exec.ThenFirst{}), exec.ThenFirst{})):
+  match x:
+    case Fail{nanobend.Miss{a, t, s, ks, mg, mf}}:
+      Unit{}
+    case Done{nanobend.Run{g, h}}:
+      Unit{}
+    case Fail{nanobend.End{w}}:
+      Unit{}
+    case Fail{nanobend.Has{w, h}}:
+      Unit{}
+    case Fail{nanobend.Tired{s, ks}}:
+      Unit{}
+
+def SI.callc(+e: exec.Exec) -> SI(exec.Exec.call(e, exec.ThenCall{})):
+  SI.bind(exec.Exec.pay(e, exec.WORK_CALL()), z => exec.Exec.after(exec.Exec.call.go(z, exec.ThenCall{}), exec.ThenCall{}), SI.ns(exec.Exec.pay(e, exec.WORK_CALL()), Ns.pay(e, exec.WORK_CALL())),
+    +z => SI.crgo(exec.Exec.born(z, exec.CALL_CELLS()), nanobend.Fun.call(exec.Exec.call.code(z), exec.Exec.call.arg(z), exec.Exec.heat(exec.Exec.born(z, exec.CALL_CELLS())))))
+
+def SI.callf(+e: exec.Exec) -> SI(exec.Exec.call(e, exec.ThenFirst{})):
+  SI.bind(exec.Exec.pay(e, exec.WORK_CALL()), z => exec.Exec.after(exec.Exec.call.go(z, exec.ThenFirst{}), exec.ThenFirst{}), SI.ns(exec.Exec.pay(e, exec.WORK_CALL()), Ns.pay(e, exec.WORK_CALL())),
+    +z => SI.frgo(exec.Exec.born(z, exec.CALL_CELLS()), nanobend.Fun.call(exec.Exec.call.code(z), exec.Exec.call.arg(z), exec.Exec.heat(exec.Exec.born(z, exec.CALL_CELLS())))))
+
+def SI.ik(+y: exec.Exec, +e1: exec.Exec, +known: Bool, +fits: Bool, +free: Bool, +fun: nanobend.Fun, +argm: nanobend.Val, +ad: hash.Hash, +co: word.U64, +mn: word.U64,
+  hn: {state.Tree.wants(exec.Exec.tree(e1), state.Hash.key(ad)) == None{} : Maybe<&2, Nat>}, hy: {exec.Exec.tree(y) == exec.Exec.tree(e1) : state.Tree}) ->
+  SI(Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, known, "Inst: the Book has no such entry"), y =>
+    Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, fits, "Inst: not a main and the init of its state"), y =>
+      Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, free, "Inst: the address is taken"), y =>
+        exec.Exec.after(exec.Exec.run(y, fun, argm, exec.ThenInst{ad, co, mn}), exec.ThenInst{ad, co, mn}))))):
+  +th = {exec.ThenInst{ad, co, mn} : exec.Then}
+  +hn2 = Equal.move(state.Tree, t => {state.Tree.wants(t, state.Hash.key(ad)) == None{} : Maybe<&2, Nat>}, exec.Exec.tree(e1), exec.Exec.tree(y),
+    Equal.sym(state.Tree, exec.Exec.tree(y), exec.Exec.tree(e1), hy), hn)
+  SI.mustk(y, known, "Inst: the Book has no such entry", y =>
+    Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, fits, "Inst: not a main and the init of its state"), y =>
+      Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, free, "Inst: the address is taken"), y =>
+        exec.Exec.after(exec.Exec.run(y, fun, argm, th), th))),
+    SI.mustk(y, fits, "Inst: not a main and the init of its state", y =>
+      Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, free, "Inst: the address is taken"), y =>
+        exec.Exec.after(exec.Exec.run(y, fun, argm, th), th)),
+      SI.mustk(y, free, "Inst: the address is taken", y => exec.Exec.after(exec.Exec.run(y, fun, argm, th), th),
+        SI.irgo(y, nanobend.Fun.call(fun, argm, exec.Exec.heat(y)), ad, co, mn, hn2))))
+
+def SI.inst_go(+e: exec.Exec, +main: word.U64, +init: word.U64, +salt: word.U64, +argm: nanobend.Val) -> SI(exec.Exec.inst.go(e, main, init, salt, argm)):
+  -X = exec.Exec
+  +book = exec.Exec.book(e)
+  +size = word.U64.from_u32(nanobend.Book.size(book))
+  +known = word.U64.is_lt(main, size) && word.U64.is_lt(init, size)
+  +d = nanobend.Book.def(book, word.U64.lo(init))
+  +stat = vm.Def.main(book, nanobend.Book.def(book, word.U64.lo(main)))
+  +fits = exec.Exec.inst.fits(book, d, stat)
+  +addr = hash.Hash.with(exec.Exec.self(e), salt)
+  +at = state.State.get(exec.Exec.tree(e), addr)
+  +fun = nanobend.Def.fun(d)
+  +co = exec.Exec.inst.coin(at)
+  +then = {exec.ThenInst{addr, co, main} : exec.Then}
+  SI.bind(exec.Exec.pay(e, exec.WORK_INST()),
+    e => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.get(e, addr), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, known, "Inst: the Book has no such entry"), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, fits, "Inst: not a main and the init of its state"), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, exec.Exec.inst.free(at), "Inst: the address is taken"), y => exec.Exec.after(exec.Exec.run(y, fun, argm, then), then))))),
+    SI.ns(exec.Exec.pay(e, exec.WORK_INST()), Ns.pay(e, exec.WORK_INST())),
+    +e1 => SI.getk(e1, addr, y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, known, "Inst: the Book has no such entry"), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, fits, "Inst: not a main and the init of its state"), y => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.must(y, exec.Exec.inst.free(at), "Inst: the address is taken"), y => exec.Exec.after(exec.Exec.run(y, fun, argm, then), then)))),
+      hn => +y => hy => SI.ik(y, e1, known, fits, exec.Exec.inst.free(at), fun, argm, addr, co, main, hn, hy)))
+
+def SI.inst_of(+e: exec.Exec, parts: Result<&2, &2, exec.Stop, List<&2, nanobend.Val>>, hp: NS(List<&2, nanobend.Val>, parts)) -> SI(exec.Exec.inst.of(e, parts)):
+  match parts:
+    case Fail{s}:
+      SI.stop(List<&2, nanobend.Val>, s, hp)
+    case Done{main <> init <> salt <> argm <> Nil{}}:
+      SI.inst_go(e, nanobend.Val.numb(main), nanobend.Val.numb(init), nanobend.Val.numb(salt), argm)
+    case Done{Nil{}}:
+      Unit{}
+    case Done{a <> Nil{}}:
+      Unit{}
+    case Done{a <> b <> Nil{}}:
+      Unit{}
+    case Done{a <> b <> c <> Nil{}}:
+      Unit{}
+    case Done{a <> b <> c <> d <> f <> g}:
+      Unit{}
+
+def SI.inst(+e: exec.Exec, +v: nanobend.Val) -> SI(exec.Exec.inst(e, v)):
+  SI.inst_of(e, exec.Val.parts(3n, v), Ns.parts(3n, v))
+
+def SI.actn(actn: nanobend.Val, +e: exec.Exec, way: Nat) -> SI(exec.Exec.actn(actn, e, way)):
+  match actn way:
+    case nanobend.VInj{c, False{}, +v} 0n:
+      SI.ns(exec.Exec.defn(e, v), Ns.defn(e, v))
+    case nanobend.VInj{c, False{}, +v} 1n:
+      SI.inst(e, v)
+    case nanobend.VInj{c, False{}, +v} 2n:
+      SI.ns(exec.Exec.send(e, v), Ns.send(e, v))
+    case nanobend.VInj{c, True{}, +v} 2n:
+      SI.ns(exec.Exec.hash(e, v), Ns.hash(e, v))
+    case nanobend.VInj{c, True{}, v} 0n:
+      SI.actn(v, e, 1n)
+    case nanobend.VInj{c, True{}, v} 1n:
+      SI.actn(v, e, 2n)
+    case nanobend.VInj{c, True{}, v} 3n+w:
+      SI.actn(v, e, 4n+w)
+    case nanobend.VInj{c, False{}, v} 3n+w:
+      Unit{}
+    case nanobend.VFar{b, t} way:
+      Unit{}
+    case nanobend.VTup{c, a, b} way:
+      Unit{}
+    case nanobend.VNum{n} way:
+      Unit{}
+    case nanobend.VOne{} way:
+      Unit{}
+    case nanobend.VRow{n, bits, a} way:
+      Unit{}
+
+def SI.done_go(+e: exec.Exec, +stat: nanobend.Val, +retr: nanobend.Val, wait: List<&2, exec.Call>) -> SI(exec.Exec.done.go(e, stat, retr, wait)):
+  match wait:
+    case exec.Call{+self, from, +n, +coin, s} <> +c <> +w2:
+      SI.bind(exec.Exec.put(e, self, state.Cont{coin, n, stat}), x => exec.Exec.call(exec.Exec.give(exec.Exec.wait(x, c <> w2), retr), exec.ThenCall{}),
+        SI.ns(exec.Exec.put(e, self, state.Cont{coin, n, stat}), Ns.put(e, self, state.Cont{coin, n, stat})),
+        x => SI.callc(exec.Exec.give(exec.Exec.wait(x, c <> w2), retr)))
+    case exec.Call{self, from, n, coin, s} <> Nil{}:
+      Unit{}
+    case Nil{}:
+      Unit{}
+
+def SI.step_exec(+e: exec.Exec, +actn: nanobend.Val, +stat: nanobend.Val) -> SI(exec.Exec.step.exec(e, actn, stat)):
+  SI.bind(exec.Exec.actn(actn, exec.Exec.keep(e, stat), 0n), x => exec.Exec.call(x, exec.ThenCall{}), SI.actn(actn, exec.Exec.keep(e, stat), 0n), x => SI.callc(x))
+
+def SI.step_go(+e: exec.Exec, io: nanobend.Val) -> SI(exec.Exec.step.go(e, io)):
+  match io:
+    case nanobend.VInj{c, True{}, nanobend.VTup{c2, +actn, +stat}}:
+      SI.step_exec(e, actn, stat)
+    case nanobend.VInj{c, False{}, nanobend.VTup{c2, +stat, +retr}}:
+      SI.done_go(e, stat, retr, exec.Exec.calls(e))
+    case nanobend.VInj{c, x, nanobend.VFar{b, t}}:
+      Unit{}
+    case nanobend.VInj{c, x, nanobend.VNum{n}}:
+      Unit{}
+    case nanobend.VInj{c, x, nanobend.VOne{}}:
+      Unit{}
+    case nanobend.VInj{c, x, nanobend.VInj{c2, y, a}}:
+      Unit{}
+    case nanobend.VInj{c, x, nanobend.VRow{n, bits, a}}:
+      Unit{}
+    case nanobend.VFar{b, t}:
+      Unit{}
+    case nanobend.VTup{c, a, b}:
+      Unit{}
+    case nanobend.VNum{n}:
+      Unit{}
+    case nanobend.VOne{}:
+      Unit{}
+    case nanobend.VRow{n, bits, a}:
+      Unit{}
+
+def SI.step(+e: exec.Exec) -> SI(exec.Exec.step(e)):
+  SI.step_go(e, exec.Exec.gave(e))
+
+# The loop's holds in a run carry Hn.
+def LR(x: Result<&2, &2, exec.Stop, exec.Exec>) -> Type:
+  match x:
+    case Fail{exec.Hold{a, exec.PRun{t, ran, e, th}, tu}}:
+      Hn(e, th)
+    case Fail{exec.Hold{a, exec.PMap{k, e}, tu}}:
+      Unit
+    case Fail{exec.Hold{a, exec.PVal{a2, t, e}, tu}}:
+      Unit
+    case Fail{exec.Why{w}}:
+      Unit
+    case Fail{exec.Want{a, k}}:
+      Unit
+    case Fail{exec.Lack{a, t}}:
+      Unit
+    case Fail{exec.Stall{a, t, ran, e, th}}:
+      Unit
+    case Fail{exec.Wants{a, k}}:
+      Unit
+    case Done{e}:
+      Unit
+
+def LR.loop_done(e1: exec.Exec, +t: Nat, hrest: @y: exec.Exec -> LR(exec.Exec.loop(t, y))) -> LR(exec.Exec.loop.next(Done{e1}, x => exec.Exec.loop(t, x), t)):
+  match e1:
+    case exec.Exec{book, root, high, heat, code, wait, main, gave, sent}:
+      match wait:
+        case Nil{}:
+          Unit{}
+        case exec.Call{s, f, n, c, st} <> w:
+          hrest(exec.Exec{book, root, high, heat, code, exec.Call{s, f, n, c, st} <> w, main, gave, sent})
+
+def LR.loop_go(x: Result<&2, &2, exec.Stop, exec.Exec>, +e: exec.Exec, +t: Nat, hs: SI(x), hst: StopOk(exec.Exec, x),
+  hrest: @y: exec.Exec -> LR(exec.Exec.loop(t, y))) -> LR(exec.Exec.loop.go(x, z => exec.Exec.loop(t, z), e, t)):
+  match x:
+    case Done{e1}:
+      LR.loop_done(e1, t, hrest)
+    case Fail{exec.Stall{a, tt, ran, e1, th}}:
+      hs
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Want{a, k}}:
+      Unit{}
+    case Fail{exec.Lack{a, tt}}:
+      Unit{}
+    case Fail{exec.Hold{a, w, tu}}:
+      Empty.absurd(LR(exec.Exec.loop.go(Fail{exec.Hold{a, w, tu}}, z => exec.Exec.loop(t, z), e, t)), hst)
+    case Fail{exec.Wants{a, k}}:
+      Empty.absurd(LR(exec.Exec.loop.go(Fail{exec.Wants{a, k}}, z => exec.Exec.loop(t, z), e, t)), hst)
+
+def LR.loop(turns: Nat, +e: exec.Exec) -> LR(exec.Exec.loop(turns, e)):
+  match turns:
+    case 0n:
+      Unit{}
+    case 1n+(+t):
+      LR.loop_go(exec.Exec.step(e), e, t, SI.step(e), So.step(e), y => LR.loop(t, y))
+
+def LR.first(x: Result<&2, &2, exec.Stop, exec.Exec>, +turns: Nat, hs: SI(x), hk: CallOk(x)) -> LR(exec.Exec.first(x, y => exec.Exec.loop(turns, y), turns)):
+  match x:
+    case Done{e1}:
+      LR.loop(turns, e1)
+    case Fail{exec.Stall{a, t, ran, e1, th}}:
+      hs
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Want{a, k}}:
+      Unit{}
+    case Fail{exec.Lack{a, t}}:
+      Unit{}
+    case Fail{exec.Hold{a, w, tu}}:
+      Empty.absurd(LR(exec.Exec.first(Fail{exec.Hold{a, w, tu}}, y => exec.Exec.loop(turns, y), turns)), hk)
+    case Fail{exec.Wants{a, k}}:
+      Empty.absurd(LR(exec.Exec.first(Fail{exec.Wants{a, k}}, y => exec.Exec.loop(turns, y), turns)), hk)
+
+def LR.run_k(+x: exec.Exec, +turns: Nat) -> LR(exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns)):
+  LR.first(exec.Exec.call(x, exec.ThenFirst{}), turns, SI.callf(x), Ok.call_first(x))
+
+# A body's run's holds in a run carry Hn (so its resume is RunOk: Ok.resume).
+def LR.tx_run(+e: exec.Exec, +owed: Nat, +turns: Nat) -> LR(exec.Tx.apply.run(e, owed, turns)):
+  Ok.bind_pay(exec.Exec.pay(e, owed), x => exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), q => LR(q),
+    w => Unit{}, PayOk.pay(e, owed), x => LR.run_k(x, turns))
+
 # A wait in an engine's run (PRun), in the loop and for a Tx
 # ----------------------------------------------------------
 
@@ -23749,13 +24245,11 @@ def PR.tx_run(+e: exec.Exec, +owed: Nat, +turns: Nat, +at: Nat, +v: nanobend.Val
 
 # What a Tx that waits for the cell `at` in an engine's run (a Rest of PRun)
 # gives once resumed with v (Tx.resume): what the Tx gives on the state with v
-# read in, if it ends; given PRun.ok: the resumed run never stops for a cell
-# the Tx would take for a failure (RunOk).
+# read in, if it ends.
 def TRWait(x: Result<&2, &2, exec.Stop, exec.Land>, -y: Result<&2, &2, exec.Stop, exec.Land>, +at: Nat, +v: nanobend.Val) -> Type:
   match x:
     case Fail{exec.Wants{a, exec.Rest{book, root, from, user, room, exec.PRun{t, ran, e, th}, tu}}}:
-      {a == at : Nat} -> RunOk(exec.Tx.resume.run(exec.PRun{t, ran, e, th}, exec.ReadVal{v}, tu)) ->
-        TComm(exec.Tx.resume(exec.Rest{book, root, from, user, room, exec.PRun{t, ran, e, th}, tu}, exec.ReadVal{v}), y, at, exec.ReadVal{v})
+      {a == at : Nat} -> TComm(exec.Tx.resume(exec.Rest{book, root, from, user, room, exec.PRun{t, ran, e, th}, tu}, exec.ReadVal{v}), y, at, exec.ReadVal{v})
     case Fail{exec.Wants{a, exec.Rest{book, root, from, user, room, exec.PMap{k, e}, tu}}}:
       Unit
     case Fail{exec.Wants{a, exec.Rest{book, root, from, user, room, exec.PVal{a2, t, e}, tu}}}:
@@ -23775,10 +24269,13 @@ def TRWait(x: Result<&2, &2, exec.Stop, exec.Land>, -y: Result<&2, &2, exec.Stop
     case Done{l}:
       Unit
 
+# The Tx's end, its body's run having held in a run: resumed (PR.tx_run),
+# the resumed run never stops for a cell the Tx would fail on (Ok.resume,
+# by LR: the hold's Hn), so the end is the same (TComm.end).
 def TR.end(
   +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +key: hash.Hash, +coin: word.U64, +room: Nat,
   x: Result<&2, &2, exec.Stop, exec.Exec>, -y: Result<&2, &2, exec.Stop, exec.Exec>, +at: Nat, +v: nanobend.Val,
-  hx: Comm(x, y, at, exec.ReadVal{v}), hp: PRWait(x, y, at, v), hok: RunOk(x),
+  hx: Comm(x, y, at, exec.ReadVal{v}), hp: PRWait(x, y, at, v), hok: RunOk(x), hl: LR(x),
   hr: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val},
   hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
 ) -> TRWait(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, x), exec.Tx.apply.end(book, laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, room, y), at, v):
@@ -23788,8 +24285,8 @@ def TR.end(
     case Fail{exec.Why{w}}:
       Unit{}
     case Fail{exec.Hold{a, exec.PRun{+t, +ran, +e3, +th}, +tu}}:
-      h => hk => TComm.end(book, root, from, key, coin, room, exec.Tx.resume.run(exec.PRun{t, ran, e3, th}, exec.ReadVal{v}, tu), y, at, exec.ReadVal{v},
-        hp(h), hk, hr, hw)
+      h => TComm.end(book, root, from, key, coin, room, exec.Tx.resume.run(exec.PRun{t, ran, e3, th}, exec.ReadVal{v}, tu), y, at, exec.ReadVal{v},
+        hp(h), Ok.resume(t, ran, e3, th, v, tu, hl), hr, hw)
     case Fail{exec.Hold{a, exec.PVal{a2, t, e3}, tu}}:
       Unit{}
     case Fail{exec.Hold{a, exec.PMap{k, e3}, tu}}:
@@ -23828,7 +24325,7 @@ def TR.reached_go(
   match main:
     case True{}:
       TR.end(book, root, from, key, coin, room, exec.Tx.apply.run(e, owed, turns), exec.Tx.apply.run(Exec.load(e, at, exec.ReadVal{v}), owed, turns), at, v,
-        Comm.tx_run(e, owed, turns, at, exec.ReadVal{v}, eng, hc), PR.tx_run(e, owed, turns, at, v, eng, hc, hv), Ok.run(e, owed, turns), hr, hv, hw)
+        Comm.tx_run(e, owed, turns, at, exec.ReadVal{v}, eng, hc), PR.tx_run(e, owed, turns, at, v, eng, hc, hv), Ok.run(e, owed, turns), LR.tx_run(e, owed, turns), hr, hv, hw)
     case False{}:
       Unit{}
 
@@ -24055,47 +24552,12 @@ def tx_resume.prun_go(-x: Result<&2, &2, exec.Stop, exec.Land>, -y: Result<&2, &
    q => Equal.move(R, z => (TRes.ends(z) -> {y == TRes.load(z, at, exec.ReadVal{v}) : R}), x, Fail{exec.Why{why}}, q, tc2)(Unit{}))
 
 
-# RunOk as a Bool (a premise kept, used more than once).
-def Run.ok(x: Result<&2, &2, exec.Stop, exec.Exec>) -> Bool:
-  match x:
-    case Done{e}:
-      True{}
-    case Fail{exec.Why{w}}:
-      True{}
-    case Fail{exec.Hold{a, w, t}}:
-      True{}
-    case Fail{exec.Wants{a, k}}:
-      True{}
-    case Fail{exec.Want{a, k}}:
-      False{}
-    case Fail{exec.Lack{a, t}}:
-      False{}
-    case Fail{exec.Stall{a, t, r, e, th}}:
-      False{}
-
-def RunOk.of(x: Result<&2, &2, exec.Stop, exec.Exec>, h: {Run.ok(x) == True{} : Bool}) -> RunOk(x):
-  match x:
-    case Done{e}:
-      Unit{}
-    case Fail{exec.Why{w}}:
-      Unit{}
-    case Fail{exec.Hold{a, w, t}}:
-      Unit{}
-    case Fail{exec.Wants{a, k}}:
-      Unit{}
-    case Fail{exec.Want{a, k}}:
-      Bool.clash(h)
-    case Fail{exec.Lack{a, t}}:
-      Bool.clash(h)
-    case Fail{exec.Stall{a, t, r, e, th}}:
-      Bool.clash(h)
-
 def tx_resume.prun_tc(
   +net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: word.U64, +at: Nat, +v: nanobend.Val,
   +b2: vm.Vm, +r2: state.Tree, +f2: hash.Hash, +u2: state.Entry, +rm2: Nat, +tt: U32, +ran: nanobend.Ran, +e2: exec.Exec, +th: exec.Then, +tu: Nat,
   +hr: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val},
   +hx: {exec.Tx.apply(net, book, root, t, high) == Fail{exec.Wants{at, exec.Rest{b2, r2, f2, u2, rm2, exec.PRun{tt, ran, e2, th}, tu}}} : Result<&2, &2, exec.Stop, exec.Land>}
-) -> {at == at : Nat} -> RunOk(exec.Tx.resume.run(exec.PRun{tt, ran, e2, th}, exec.ReadVal{v}, tu)) -> TComm(exec.Tx.resume(exec.Rest{b2, r2, f2, u2, rm2, exec.PRun{tt, ran, e2, th}, tu}, exec.ReadVal{v}), exec.Tx.apply(net, book, laws.Tree.load_all(root, at, exec.ReadVal{v}), t, high), at, exec.ReadVal{v}):
+) -> {at == at : Nat} -> TComm(exec.Tx.resume(exec.Rest{b2, r2, f2, u2, rm2, exec.PRun{tt, ran, e2, th}, tu}, exec.ReadVal{v}), exec.Tx.apply(net, book, laws.Tree.load_all(root, at, exec.ReadVal{v}), t, high), at, exec.ReadVal{v}):
   Equal.move(Result<&2, &2, exec.Stop, exec.Land>, z => TRWait(z, exec.Tx.apply(net, book, laws.Tree.load_all(root, at, exec.ReadVal{v}), t, high), at, v),
     exec.Tx.apply(net, book, root, t, high), Fail{exec.Wants{at, exec.Rest{b2, r2, f2, u2, rm2, exec.PRun{tt, ran, e2, th}, tu}}}, hx,
     TR.apply(net, book, root, t, high, at, v, hr, hr, hv))
@@ -24103,14 +24565,12 @@ def tx_resume.prun_tc(
 # tx_resume (LAWS.bend) for a Tx that waited for a value in an engine's run (a
 # Rest of PRun): resumed with the value as the file holds it, it lands as the
 # Tx from its start on the state with that value read in, or fails in the same
-# words (unless it waits again); given PRun.ok (hk): the resumed run never
-# stops for a cell the Tx would take for a failure. NOT PROVED here: PRun.ok.
+# words (unless it waits again).
 def tx_resume.prun(
   +net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: word.U64, +at: Nat, +v: nanobend.Val, -land: exec.Land, -why: String,
   +b2: vm.Vm, +r2: state.Tree, +f2: hash.Hash, +u2: state.Entry, +rm2: Nat, +tt: U32, +ran: nanobend.Ran, +e2: exec.Exec, +th: exec.Then, +tu: Nat,
   +hr: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val},
-  +hx: {exec.Tx.apply(net, book, root, t, high) == Fail{exec.Wants{at, exec.Rest{b2, r2, f2, u2, rm2, exec.PRun{tt, ran, e2, th}, tu}}} : Result<&2, &2, exec.Stop, exec.Land>},
-  +hk: {Run.ok(exec.Tx.resume.run(exec.PRun{tt, ran, e2, th}, exec.ReadVal{v}, tu)) == True{} : Bool}
+  +hx: {exec.Tx.apply(net, book, root, t, high) == Fail{exec.Wants{at, exec.Rest{b2, r2, f2, u2, rm2, exec.PRun{tt, ran, e2, th}, tu}}} : Result<&2, &2, exec.Stop, exec.Land>}
 ) -> (
   ({exec.Tx.resume(exec.Rest{b2, r2, f2, u2, rm2, exec.PRun{tt, ran, e2, th}, tu}, exec.ReadVal{v}) == Done{land} : Result<&2, &2, exec.Stop, exec.Land>} ->
     {exec.Tx.apply(net, book, laws.Tree.load_all(root, at, exec.ReadVal{v}), t, high) == Done{laws.Land.load(land, at, exec.ReadVal{v})} : Result<&2, &2, exec.Stop, exec.Land>}) &
@@ -24121,4 +24581,4 @@ def tx_resume.prun(
   +k = {exec.Rest{b2, r2, f2, u2, rm2, exec.PRun{tt, ran, e2, th}, tu} : exec.Rest}
   +y = exec.Tx.apply(net, book, laws.Tree.load_all(root, at, exec.ReadVal{v}), t, high)
   +x = exec.Tx.resume(k, exec.ReadVal{v})
-  tx_resume.prun_go(x, y, at, v, land, why, tx_resume.prun_tc(net, book, root, t, high, at, v, b2, r2, f2, u2, rm2, tt, ran, e2, th, tu, hr, hv, hx)({==})(RunOk.of(exec.Tx.resume.run(exec.PRun{tt, ran, e2, th}, exec.ReadVal{v}, tu), hk)), tx_resume.prun_tc(net, book, root, t, high, at, v, b2, r2, f2, u2, rm2, tt, ran, e2, th, tu, hr, hv, hx)({==})(RunOk.of(exec.Tx.resume.run(exec.PRun{tt, ran, e2, th}, exec.ReadVal{v}, tu), hk)))
+  tx_resume.prun_go(x, y, at, v, land, why, tx_resume.prun_tc(net, book, root, t, high, at, v, b2, r2, f2, u2, rm2, tt, ran, e2, th, tu, hr, hv, hx)({==}), tx_resume.prun_tc(net, book, root, t, high, at, v, b2, r2, f2, u2, rm2, tt, ran, e2, th, tu, hr, hv, hx)({==}))
