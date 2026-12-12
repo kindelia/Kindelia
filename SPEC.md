@@ -859,19 +859,20 @@ What the client does not do yet, and what is not decided.
     line, 2.7 KB a payment.
 12. **The C client is not proved.** Why: a rule wrong at the start is
     wrong for ever. `bend/LAWS.bend` states ten laws of the Bend client
-    and `bend/PROOF.bend` proves them (`bend PROOF.bend --verdict`: ALL
-    PROOFS CHECK, Bend 2.0.40, macOS and Linux); the C client is tested
-    against it, not proved. The Bend client keeps the state in its own files
+    and `bend/PROOF.bend` proves them as stated (`bend PROOF.bend --verdict`:
+    ALL PROOFS CHECK, macOS and Linux); three say less than a node runs
+    (tx_coin, made_signed, made_refuses); the C client is tested against
+    it. The Bend client keeps the state in its own files
     in DIR/START.LEVEL/ (state.F: the C's cell numbers, 2^27 cells a file, a
     map's cell saying what it is) and runs a block's Txs once: a run that
     meets a cell not in memory stops, the cell is read, and the run goes on
     from where it stopped. It lets go of memory every 16 blocks and then
     writes a head (head.0 and head.1 by turns, SHA3-summed): a start trusts a
     head only if its files hold every cell under it, and else runs the
-    blocks from the first. Of the laws, the one on such a run is proved for
+    blocks from the first. The law on such a run is proved for
     the engine (engine_resume) and for a contract read from the files and
     not yet sent to (far_done); for a Tx (tx_resume) it is stated, not
-    proved: one gap (a file read, stated for the chain's own files);
+    proved, and for a block not stated;
     under no law: that the driver hands the run the cell the state's files
     hold, and that those files hold the parent's state; tested (140
     programs, two chains: 0 differing). The Bend client builds

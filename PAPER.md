@@ -120,7 +120,7 @@ mathematical proofs live together:
   and proved across mirrored clients in Bend and Lean, alongside reference
   clients in C, TypeScript, Go, and other languages. (Built today: the C
   client, and a second client in Bend that follows its chain; ten laws are
-  written in Bend over the Bend client and proved: see Section 5.)
+  written in Bend over the Bend client, proved in part: see Section 5.)
 
 ### 1.5 Speed and Its Tradeoffs
 
@@ -525,14 +525,15 @@ test networks on macOS and Linux, including node, miner and wallet, and an
 optional block explorer. Remaining work before launch:
 
 - **Formal verification:** Ten laws of the protocol are stated in Bend over
-  the Bend client, and Bend's checker proves all ten, on macOS and Linux.
-  The one on coin says: coin is kept, or the run shows two addresses with
-  one SHA3-256 key. The law that carries them to a state on disk (a block
-  run once, stopping where it needs a cell not in memory) is proved for the
-  engine and for a contract read from disk before its first call; for a
-  transaction it is stated, not yet proved on this client, with one gap: a
-  code file read from disk, stated for the chain's own files and a
-  transaction that starts from the genesis Book as the C's;
+  the Bend client, and Bend's checker accepts the proofs of all ten, on
+  macOS and Linux. Three say less than a node runs: the one on coin (coin
+  is kept, or the run shows two addresses with one SHA3-256 key) speaks of
+  a state never saved to disk; the two on a block's signatures speak of a
+  block applied in memory, and a node runs a block once from the state on
+  disk, stopping where it needs a cell not in memory. The law that ties
+  that run to the ten is proved for the engine and for a contract read
+  from disk before its first call; for a transaction it is stated, not
+  yet proved; for a whole block it is not yet stated;
   still under no law: that the driver hands the run the cell the state's
   files hold, and that those files hold the parent's state; tested: 140
   programs and two test chains give the C client's answers. The C client

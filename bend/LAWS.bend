@@ -9,6 +9,15 @@
 # ids map is not well formed, a load drops the other entries): counted not
 # proved.
 #
+# Of the ten, three are proved of less than a node runs (found Sat Dec 12
+# 11:54): tx_coin speaks of a state that sets made from nothing (Tree.made:
+# every node New), and a state a node has saved is not one (its nodes are
+# Old, or Far); made_signed and made_refuses speak of Chain.apply, which the
+# node does not call: it runs a block by chain.Run and lays it by Chain.lay,
+# and no law here, proved or stated, says those give what Chain.apply gives
+# (the run law below is stated for a Tx, not for a block). Counted not
+# proved of a node's chain: these three, reach_held and tx_resume.
+#
 # A law is here because its breach would lose someone's coin, or would
 # make two honest nodes disagree: a payment lands only if signed by its
 # account (tx_signed); it makes and destroys no coin but its fee, unless
