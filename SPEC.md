@@ -571,21 +571,16 @@ place: an attacker of k networks holds at most k of a node's 16 dialed
 places; the price: a node learns at most one address a network of its
 peers, so a peer's tells of many networks do not widen the table by
 themselves. An accepted stream takes a free accepted place at once; when
-the 48 are taken, it takes the place of a peer drawn at random (the
-system's), if that is an accepted peer and its own network took none in
-the last 64 s (a second kept for each of the 65,536 networks); else it is
-closed. So no number of incoming streams takes a place that the node
-chose, and squatting holds out nobody of another network; of his own, the
-faster dialer takes every turn, so its newcomers stay out of a full node:
-of k networks he puts out k places in
-64 s, each a given peer's with chance 1/48, so a peer keeps an accepted
-place 48 x 64 / k s on average, 128 s against 24 networks, in which a peer
-as far as Tokyo (9.3 blocks a second) fetches about 1,190 blocks while the
-chain makes 32; put out, a joiner dials again and goes on. A wallet is an
-accepted stream too, and it can be the one put out: it then says "the node
-hung up" and ends (exit 1). What it does not do: an attacker of thousands
-of networks shortens the stay in proportion (4,800: under 1 s), as he
-holds that many slots of the table: the premise of k networks (gap 23).
+the 48 are taken, it takes the place of the newest accepted peer of the
+networks that hold the most accepted places, if its own network holds
+fewer; else it is closed. So a squatter of one network holds out nobody of
+another, and a peer is put out only as the newest of a network that holds
+the most: no number of networks or dials puts out an older peer of a
+network that holds fewer (the price: gap 28). A wallet is an accepted
+stream too: closed or put out, it says "the node hung up" and ends (exit
+1). All the streams the Bend client accepts are one network (gap 29); it
+dials the addresses given by hand alone and tells no `who`: it learns no
+address, so none can poison it, and finds no peer by itself.
 
 **Turns** [M]. What peers say is done in turns: of each, one message or one
 block of an answer, and one Tx of one; a peer's Txs wait apart, 2^20 bytes
@@ -921,9 +916,7 @@ What the client does not do yet, and what is not decided.
 23. **A teller names whom it likes.** Why: an attack on joiners: who
     hears only an attacker's nodes sees only his line. A node's 16 dialed
     places are its own pick, one a network, but a joiner's first peers
-    are those given by hand. A node whose peers all died finds none. Its
-    48 accepted places turn over (Places): an attacker of k networks
-    makes a stay there 48 x 64 / k s on average.
+    are those given by hand. A node whose peers all died finds none.
 24. **Telling and fetching.** Why: a node's bandwidth, and a slow sync.
     A Tx goes to every speaking peer but its sender, and a new best's
     tip; its block goes to each peer that asks, once, and from its maker
@@ -968,3 +961,12 @@ What the client does not do yet, and what is not decided.
     checks each block in 4.8-5.0 s (M4) and 6.0-6.3 s (PC); the C, in
     0.03 s and 0.06 s. Cause: Bend 2.0.40 copies the program's widest
     record (184 words here) at every return. No cure in the client.
+28. **A network is one party.** A newcomer whose network holds the
+    most accepted places is closed: an attacker inside a /16 keeps its
+    newcomers (never its older peers) out of the nodes he fills, and a
+    full node of 48 networks turns over only its newest place.
+29. **A Bend node's accepted streams are one network.** OPEN. Bend
+    2.0.40's accept gives no address: one address that holds 48 speaking
+    streams keeps every joiner out of a Bend node's accepted places
+    (never its dialed ones). Cure: the address from accept, a change of
+    the Bend runtime.

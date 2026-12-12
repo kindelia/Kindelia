@@ -11,7 +11,8 @@
 // the addresses given by hand, and others told by peers, kept one a
 // teller's network (IPv4 /16) in slots that a secret picks: an attacker of
 // k networks holds k slots. When the ACCEPTS places are full, a stream
-// takes a drawn one, its network once in TAKE_WAIT s.
+// takes the newest of the networks that hold the most, if its own holds
+// fewer.
 
 // Types
 // -----
@@ -64,7 +65,7 @@ typedef struct {
 } Peer;
 
 // The socket that takes streams, the node's name, port and secret, the
-// peers, the told addresses, and when each network last took a place.
+// peers, in the order that they took their places, and the told addresses.
 typedef struct {
   int  sock;
   u64  name;
@@ -73,7 +74,6 @@ typedef struct {
   Peer peers[64];
   u32  size;
   Addr told[256];
-  u64  took[1 << 16];
 } Net;
 
 // Constants
@@ -90,9 +90,6 @@ typedef struct {
 // A peer that said nothing for this long (ms) is closed: each says its
 // best block every second.
 #define QUIET 30000
-
-// A network takes a full place at most once in this many seconds.
-#define TAKE_WAIT 64
 
 // Conn
 // ----
@@ -277,32 +274,38 @@ static Addr net_draw(Net* net) {
   return net->told[at % 256];
 }
 
-// Puts a peer out of its place: its stream is closed, and the last peer
-// takes the place.
+// Puts a peer out of its place: its stream is closed, and the peers after
+// it move up, keeping their order.
 static void net_drop(Net* net, Peer* p) {
   conn_shut(&p->conn);
   free(p->line);
   free(p->marks);
   bytes_free(&p->txs);
-  *p = net->peers[--net->size];
+  memmove(p, p + 1, (u64)(net->peers + --net->size - p) * sizeof *p);
 }
 
 // A place for a stream of addr: one that the node dialed has one; one
-// that it accepted, a free place, else that of a drawn peer, if accepted
-// and its network took none in TAKE_WAIT s. Else NULL, and the stream is
+// that it accepted, a free accepted place, else that of the newest
+// accepted peer of the networks that hold the most, if addr's network
+// holds fewer (Net: the peers' order). Else NULL, and the stream is
 // closed.
 static Peer* net_peer(Net* net, Conn c, Addr addr, u32 dialed) {
-  u64*  took = &net->took[net_of(addr)];
   u32   room = dialed || net_count(net, 0, NULL) < ACCEPTS;
-  Peer* p    = room ? NULL
-             : &net->peers[hash_numb(hash_random(), 0) % net->size];
-  u32   take = p && !p->dialed && time_now() >= *took + TAKE_WAIT;
-  if (!(room || take) || (room && net->size == 64)) {
+  u32   most = net_count(net, 0, &addr);
+  Peer* p    = NULL;
+  for (u32 i = 0; i < net->size && !room; i++) {
+    Peer* q = &net->peers[i];
+    u32   n = q->dialed ? 0 : net_count(net, 0, &q->addr);
+    if (n > most || (p && n == most)) {
+      most = n;
+      p    = q;
+    }
+  }
+  if (!(room || p) || (room && net->size == 64)) {
     conn_shut(&c);
     return NULL;
   }
-  if (take) {
-    *took = time_now();
+  if (p) {
     net_drop(net, p);
   }
   p  = &net->peers[net->size++];

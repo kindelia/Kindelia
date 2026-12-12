@@ -1810,12 +1810,6 @@ def Wire.end(+n: node.Node, addr: net.Addr, sock: Socket) -> IO(node.Node):
     Socket.close(sock)
     return Wire.drop(n, addr)
 
-# A stream that came: a peer of no place yet (its hello gives it one), said
-# hello.
-def Wire.met(+n: node.Node, +addr: net.Addr, fixed: Bool) -> node.Node:
-  r = net.Net.peer(node.Node.get.net(n), node.Node.get.now(n), addr, fixed)
-  node.Node.hello(node.Node.set.net(n, Pair.fst(net.Net, Maybe<&2, net.Peer>, r)), addr)
-
 def Wire.came(
   +n: node.Node, +addr: net.Addr, r: (net.Net & List<&2, net.Came>) & Bool
 ) -> node.Node & Bool:
@@ -1876,6 +1870,28 @@ def Disk.came.pre(+dir: String, +n: node.Node, +addr: net.Addr, +data: bytes.Byt
 def Wire.Acc() -> Type:
   List<&1, net.Stream> & node.Node
 
+def Wire.take.at(
+  +n: node.Node, open: List<&1, net.Stream>, +addr: net.Addr, sock: Socket, r: net.Net & Bool
+) -> IO(Wire.Acc()):
+  match r:
+    case (nets, True{}):
+      n = node.Node.hello(node.Node.set.net(n, nets), addr)
+      open = List.append(&1, net.Stream, open, {[net.Stream{addr, sock, Nil{}}] : List<&1, net.Stream>})
+      IO.pure(Wire.Acc(), (open, n))
+    case (nets, False{}):
+      do IO<Wire.Acc()>:
+        Socket.close(sock)
+        return (open, n)
+
+# A stream taken or dialed: it takes a place (Net.peer) and is said hello, or,
+# with none, it is closed at once. So a stream is open while its peer holds a
+# place, and only then: this makes both, Wire.end ends both.
+def Wire.take(
+  +n: node.Node, open: List<&1, net.Stream>, +addr: net.Addr, sock: Socket, dialed: Bool
+) -> IO(Wire.Acc()):
+  r = net.Net.peer(node.Node.get.net(n), node.Node.get.now(n), addr, dialed)
+  Wire.take.at(n, open, addr, sock, r)
+
 def Wire.read.end(
   done: List<&1, net.Stream>, +addr: net.Addr, sock: Socket, out: List<&2, U32>, heard: node.Node & Bool
 ) -> IO(Wire.Acc()):
@@ -1922,15 +1938,20 @@ def Wire.reads(+dir: String, gas: Nat, door: Listener, +taken: U32, open: List<&
     case _ open:
       IO.pure(net.Wire & node.Node, Wire.done(door, taken, open, acc))
 
+def Wire.took.read(+dir: String, door: Listener, +taken: U32, acc: Wire.Acc()) -> IO(net.Wire & node.Node):
+  match acc:
+    case (open, n):
+      Wire.reads(dir, STREAMS_MOST(), door, taken, open, (Nil{}, n))
+
 def Wire.took(
   +dir: String, +n: node.Node, open: List<&1, net.Stream>, +taken: U32, took: http.Http.Took()
 ) -> IO(net.Wire & node.Node):
   match took:
     case (door, Ready{Done{sock}}):
       +addr = {net.Addr{0, (taken + 1 : U32)} : net.Addr}
-      +n = Wire.met(n, addr, False{})
-      open = List.append(&1, net.Stream, open, {[net.Stream{addr, sock, Nil{}}] : List<&1, net.Stream>})
-      Wire.reads(dir, STREAMS_MOST(), door, (taken + 1 : U32), open, (Nil{}, n))
+      do IO<net.Wire & node.Node>:
+        acc : Wire.Acc() <- Wire.take(n, open, addr, sock, False{})
+        Wire.took.read(dir, door, (taken + 1 : U32), acc)
     case (door, _):
       Wire.reads(dir, STREAMS_MOST(), door, taken, open, (Nil{}, n))
 
@@ -2073,8 +2094,9 @@ def Wire.dial.end(
 ) -> IO(net.Wire & node.Node):
   match w sock:
     case net.Wire{door, open, taken} Done{sock}:
-      w = {net.Wire{door, List.append(&1, net.Stream, open, {[net.Stream{addr, sock, Nil{}}] : List<&1, net.Stream>}), taken} : net.Wire}
-      IO.pure(net.Wire & node.Node, (w, Wire.met(n, addr, True{})))
+      do IO<net.Wire & node.Node>:
+        acc : Wire.Acc() <- Wire.take(n, open, addr, sock, True{})
+        return Wire.put(door, taken, acc)
     case w Fail{why}:
       IO.pure(net.Wire & node.Node, (w, n))
 
