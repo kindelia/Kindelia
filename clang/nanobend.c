@@ -131,9 +131,9 @@ enum {
 static const u64 RUNGS[][2] = {
   {(u64)1 << 13, 1},
   {(u64)1 << 16, 3},
-  {(u64)1 << 19, 7},
-  {(u64)1 << 22, 48},
-  {(u64)1 << 40, 68},
+  {(u64)1 << 19, 6},
+  {(u64)1 << 22, 43},
+  {(u64)1 << 40, 56},
 };
 
 // A type. NIL is no type: what a constant takes.
@@ -2077,10 +2077,10 @@ static void stack_main(void* (*work)(void*), void* arg) {
 
 // What a file reached pays: REACH_WORK, two cold pages (its entry's word
 // and its text's first: twice Keep's FIRST_WORK, 2^17), and REACH_BYTE a
-// byte of its text (a cold load's worst ns a byte over 1.4, rounded up:
+// byte of its text (a cold load's worst ns a byte over the unit, 1.5, rounded up:
 // the reach rows, a Book far past memory, M4 and PC, Fri Dec 11 23:26).
 #define REACH_WORK ((u64)1 << 18)
-#define REACH_BYTE 14
+#define REACH_BYTE 13
 
 // Reaches each file that `text` names: a "@" and a number under
 // book_len(), out of its comments (what is past it is the parser's to

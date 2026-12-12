@@ -383,7 +383,7 @@ each step before it is taken:
     / and %                                             3
     an erasure of a pair or choice; each cell freed     7; 3
     a use of a shared pair or choice but the last       1
-    a read of a run's own cell                          1 to 68, by how
+    a read of a run's own cell                          1 to 56, by how
                                                         many it holds
     each call of a main                                 2,560
     a read of a kept cell                               2^17 for a page's
@@ -391,11 +391,11 @@ each step before it is taken:
 
 Every cell is made by a step that counts, so a run's memory is bounded by its
 work, and every call that deepens the stack counts, so its stack is too. Each
-action is priced before it checks anything: Send 16, Inst 2^13, Hash 21 a
-number; a Tx pays 2^18 and 14 per byte for each kept file it reaches, once,
-before its load (a Defn, for its own file). The prices are set in nanoseconds: a unit is 1.4 ns, and
+action is priced before it checks anything: Send 16, Inst 2^13, Hash 23 a
+number; a Tx pays 2^18 and 13 per byte for each kept file it reaches, once,
+before its load (a Defn, for its own file). The prices are set in nanoseconds: a unit is 1.5 ns, and
 each price is the worst time measured of what it pays for, on one M4 core or
-one Ryzen 9 7900X core, the slower, over 1.4 ns, rounded up. The block's 2^24
+one Ryzen 9 7900X core, the slower, over 1.5 ns, rounded up. The block's 2^24
 is half the largest power of two whose worst block stays under 0.2 s on
 both: at 2^25 a Bend build's worst block took over 4 s on the Ryzen, past
 the 4 s block; at 2^24, built with the public Bend 2.0.40, 3.30 s. The

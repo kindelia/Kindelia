@@ -114,7 +114,7 @@ static u32 node_open(Val* v) {
 }
 
 // What Hash counts a number that it hashes (exec.c).
-#define WORK_HASH ((u64)21)
+#define WORK_HASH ((u64)23)
 
 // The key that places addr in the map, H(addr) (SPEC 5): a deep path costs
 // its maker hashes. A walk pays it as 4 numbers hashed.

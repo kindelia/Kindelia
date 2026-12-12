@@ -256,8 +256,8 @@ Numbers are unsigned, modulo 2^64, and total. An operation's operands are
 
 A run counts its work, one count before what it counts [T]. Each language
 operation has a price [M]: the worst ns measured for one of it, on one M4
-core or one Ryzen 9 7900X core, the slower, over 1.4 ns (a plain step's),
-rounded up (`file/kindelia/final/costs.md`).
+core or one Ryzen 9 7900X core, the slower, over the unit, 1.5 ns (the
+densest program's ns a unit, the slower machine's), rounded up (`file/kindelia/final/costs.md`).
 
 | what | work |
 |---|---|
@@ -267,7 +267,7 @@ rounded up (`file/kindelia/final/costs.md`).
 | `/`; `%` | 3 |
 | a use of a shared (`λ+x.`) pair or sum but its last | 1 |
 | an erasure of a pair or a sum (a `λ-x.`, a `λ+x.` that a body does not use); each cell it lets go | 7; 3 |
-| a read of a run's cell, by the run's peak of held cells: up to 2^13; 2^16; 2^19; 2^22; more | 1; 3; 7; 48; 68 |
+| a read of a run's cell, by the run's peak of held cells: up to 2^13; 2^16; 2^19; 2^22; more | 1; 3; 6; 43; 56 |
 | a cell built past the run's peak | 2 |
 | a unit of the stack's weight past the run's deepest | 1 |
 
@@ -299,8 +299,8 @@ rounded up (`file/kindelia/final/costs.md`).
 - **Kept** (Defn): each Alias and Def takes the Book's next number, in the
   file's order. The Book keeps its text on the disk. A Tx loads a kept file
   that it reaches (by its body, a main or init it calls, or a file it
-  loads) once, paying 2^18 work (two cold pages) and 14 per byte of its
-  text (a cold load's worst ns a byte over 1.4, M4 and PC, with Books far
+  loads) once, paying 2^18 work (two cold pages) and 13 per byte of its
+  text (a cold load's worst ns a byte over the unit, M4 and PC, with Books far
   past memory) first; the load is forgotten after the Tx, and a start
   loads nothing.
 - **Body** (a Tx's): takes no number and is forgotten after its Tx. It
@@ -440,7 +440,7 @@ the state's own prices [M].
 - A busy contract: fails. So no contract runs inside itself [T].
 
 **Hash(data).** Answer: the 4 numbers of H of the
-numbers' bytes, 8 each [T]. Hash costs 21 work a number [M].
+numbers' bytes, 8 each [T]. Hash costs 23 work a number [M].
 
 An action's work is paid before the action checks anything (Inst: before
 its Book entries; Send: before the coin). That only picks which failure a
@@ -760,9 +760,9 @@ of gap 4: no other was tried. The tests are not in the repository.
   the PC (the C: 0.032 s and 0.061 s).
   Price: payments fell from 4 to 2 a block (1 to 0.5 a second), and the
   growth of full payment blocks halved.
-- **The prices** [M]: a unit of work is 1.4 ns; each price is the worst ns
-  measured for what it pays, on one M4 core or one Ryzen 9 7900X core, the
-  slower, over 1.4, rounded up. A price per language operation, so a
+- **The prices** [M]: each price is the worst ns measured for what it
+  pays, on one M4 core or one Ryzen 9 7900X core, the slower, over the
+  unit (Work), rounded up. A price per language operation, so a
   second client counts the same work by counting operations.
 - **D0 = 2^32** [T]: with D0 = 1 whoever starts first mines about 1,024
   blocks per doubling of his power in the first seconds: a hidden premine.
