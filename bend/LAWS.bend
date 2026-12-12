@@ -33,20 +33,16 @@
 # Txns.apply.go), and Chain.lay lays what it gave. What carries the ten to
 # the disk state is far_done, below, and the run law: a block's run, given
 # the cells and files its parent's state holds, gives what Chain.apply gives
-# on that state in memory. Of these, PROVED: engine_far, the engine's part of
-# far_done (a run whose argument has a far part, a kept cell read in there,
-# ends as it did with it on disk unless it stopped for that cell), and
-# engine_resume, the engine's half of the run law (a run stopped for a cell
-# and resumed with it, as Fun.resume does, ends as the run with that cell read
-# in from its start). STATED, NOT PROVED: far_done and tx_resume (the Tx's
-# half: Tx.resume ends as Tx.apply on the root with that cell, or on the Book
-# with that file, read in; a file of an entry the Tx has not read, as the
-# driver reads only what a Tx waits for: Read.fresh), with three gaps: a contract read from the files
-# and not yet sent to (state.Cold: what its word's cell read in is, needs its
-# main's type, which no reading of the state has); a file read (Again,
-# PFile: the files loaded before the wait, reach_held); and the rest of an
-# Inst's resumed run, whose call of the main that asked may wait for that
-# main's file (Exec.call reaches it; its Send reached it before). Tested by
+# on that state in memory. Of these, PROVED: far_done; engine_far, the
+# engine's part of far_done (a run whose argument has a far part, a kept cell
+# read in there, ends as it did with it on disk unless it stopped for that
+# cell); and engine_resume, the engine's half of the run law (a run stopped for
+# a cell and resumed with it, as Fun.resume does, ends as the run with that
+# cell read in from its start). STATED, NOT PROVED: tx_resume (the Tx's half:
+# Tx.resume ends as Tx.apply on the root with that cell, or on the Book with
+# that file, read in; a file of an entry the Tx has not read, as the driver
+# reads only what a Tx waits for: Read.fresh), with one gap: a file read
+# (Again, PFile: the files loaded before the wait, reach_held). Tested by
 # the node's rows (the vectors, the kit's chains: 0 differing from the C). Under
 # no law: that the node's driver (kindelia.bend, Node.run.drive) gives
 # Run.go the cell that the state's files hold at the number it waits for,
@@ -458,15 +454,17 @@ def Land.load(l: exec.Land, +at: Nat, +r: exec.Read) -> exec.Land:
       exec.Land{book, Tree.load_all(root, at, r), why, left}
 
 # The Book with the read r in: a file's read among the files the driver read
-# for the Tx at hand (as Tx.resume puts it); a cell's read leaves it.
-def Read.book(book: vm.Vm, r: exec.Read) -> vm.Vm:
+# for the Tx at hand (as Tx.resume puts it); a value's cell among the cells
+# read in for it (vm.Got.Cell: a contract read from the files reads them into
+# its state at its Send); a map's cell leaves it.
+def Read.book(book: vm.Vm, +at: Nat, r: exec.Read) -> vm.Vm:
   match r:
     case exec.ReadFile{f}:
       vm.Vm.read.put(book, f)
     case exec.ReadMap{n}:
       book
     case exec.ReadVal{v}:
-      book
+      vm.Vm.cell.put(book, at, v)
 
 # A file read is of an entry the Tx at hand has not read (the driver reads only
 # what a Tx waits for); a cell's read, any.
@@ -479,24 +477,25 @@ def Read.fresh(book: vm.Vm, r: exec.Read) -> Type:
     case exec.ReadVal{v}:
       Unit
 
-# far_done (STATED, NOT PROVED; see the head): a Tx that lands on a state
+# far_done (PROVED): a Tx that lands on a state
 # partly on disk lands on that state with one of its cells, or that file of
 # the Book, read in (as the state file holds a cell: a map's cell in the map;
-# a value's, a kept cell, in the values; a file, of an entry it has not read),
-# with the same Book, failure words and work left, and leaves the state it
-# left with that cell read in; a Tx that fails in words w there fails in w on
-# it. Cells read in one at a time, so for any of them: the ten carry to the
-# disk state. (A Tx that waits decides nothing yet: Tx.resume goes on with the
-# cell read.)
+# a value's, a kept cell, in the values and among the cells the Book holds for
+# the Tx, which a contract read from the files reads into its state at its
+# Send; a file, of an entry it has not read), with the same Book, failure
+# words and work left, and leaves the state it left with that cell read in; a
+# Tx that fails in words w there fails in w on it. Cells read in one at a
+# time, so for any of them: the ten carry to the disk state. (A Tx that waits
+# decides nothing yet: Tx.resume goes on with the cell read.)
 def Laws.far_done() -> Type:
   -R = Result<&2, &2, exec.Stop, exec.Land>
   @net: tx.Net -> @book: vm.Vm -> @root: state.Tree -> @t: tx.Tx -> @high: word.U64 -> @at: Nat -> @r: exec.Read ->
   @land: exec.Land -> @why: String ->
   {Read.kept(r) == True{} : Bool} -> Read.fresh(book, r) ->
   ({exec.Tx.apply(net, book, root, t, high) == Done{land} : R} ->
-    {exec.Tx.apply(net, Read.book(book, r), Tree.load_all(root, at, r), t, high) == Done{Land.load(land, at, r)} : R}) &
+    {exec.Tx.apply(net, Read.book(book, at, r), Tree.load_all(root, at, r), t, high) == Done{Land.load(land, at, r)} : R}) &
   ({exec.Tx.apply(net, book, root, t, high) == Fail{exec.Why{why}} : R} ->
-    {exec.Tx.apply(net, Read.book(book, r), Tree.load_all(root, at, r), t, high) == Fail{exec.Why{why}} : R})
+    {exec.Tx.apply(net, Read.book(book, at, r), Tree.load_all(root, at, r), t, high) == Fail{exec.Why{why}} : R})
 
 # The read is of the kind the waiting Tx asks for: a map's cell for a wait on
 # a walk (on its account's path, Anew; in a step, PMap), a value's for one on a
@@ -513,7 +512,7 @@ def Rest.fits(k: exec.Rest, r: exec.Read) -> Bool:
       True{}
     case exec.Rest{book, root, from, user, room, exec.PRun{t, ran, e, th}, turns} exec.ReadVal{v}:
       True{}
-    case exec.Again{net, book, root, t, high, n} exec.ReadFile{vm.Read{m, from, text}}:
+    case exec.Again{net, book, held, root, t, high, n} exec.ReadFile{vm.Read{m, from, text}}:
       word.U64.is_eq(n, m)
     case exec.Rest{book, root, from, user, room, exec.PFile{n, e}, turns} exec.ReadFile{vm.Read{m, f, text}}:
       word.U64.is_eq(n, m)
@@ -546,9 +545,9 @@ def Laws.tx_resume() -> Type:
   {Read.kept(r) == True{} : Bool} -> Read.self(r, at) -> Read.fresh(book, r) -> {Rest.fits(k, r) == True{} : Bool} ->
   {exec.Tx.apply(net, book, root, t, high) == Fail{exec.Wants{at, k}} : R} ->
   ({exec.Tx.resume(k, r) == Done{land} : R} ->
-    {exec.Tx.apply(net, Read.book(book, r), Tree.load_all(root, at, r), t, high) == Done{Land.load(land, at, r)} : R}) &
+    {exec.Tx.apply(net, Read.book(book, at, r), Tree.load_all(root, at, r), t, high) == Done{Land.load(land, at, r)} : R}) &
   ({exec.Tx.resume(k, r) == Fail{exec.Why{why}} : R} ->
-    {exec.Tx.apply(net, Read.book(book, r), Tree.load_all(root, at, r), t, high) == Fail{exec.Why{why}} : R})
+    {exec.Tx.apply(net, Read.book(book, at, r), Tree.load_all(root, at, r), t, high) == Fail{exec.Why{why}} : R})
 
 # reach_held (STATED, NOT PROVED): the files a Tx loaded before it waited for a
 # file change nothing of it. A Tx that waits for a file its body names (Wants
@@ -563,10 +562,10 @@ def Laws.reach_held() -> Type:
   -R = Result<&2, &2, exec.Stop, exec.Land>
   @net: tx.Net -> @book: vm.Vm -> @root: state.Tree -> @t: tx.Tx -> @high: word.U64 -> @at: Nat -> @n: word.U64 ->
   @held: vm.Vm -> @f: vm.Read -> @land: exec.Land -> @why: String ->
-  {exec.Tx.apply(net, book, root, t, high) == Fail{exec.Wants{at, exec.Again{net, held, root, t, high, n}}} : R} ->
-  ({exec.Tx.apply(net, vm.Vm.read.put(held, f), root, t, high) == Done{land} : R} ->
+  {exec.Tx.apply(net, book, root, t, high) == Fail{exec.Wants{at, exec.Again{net, book, held, root, t, high, n}}} : R} ->
+  ({exec.Tx.resume(exec.Again{net, book, held, root, t, high, n}, exec.ReadFile{f}) == Done{land} : R} ->
     {exec.Tx.apply(net, vm.Vm.read.put(book, f), root, t, high) == Done{land} : R}) &
-  ({exec.Tx.apply(net, vm.Vm.read.put(held, f), root, t, high) == Fail{exec.Why{why}} : R} ->
+  ({exec.Tx.resume(exec.Again{net, book, held, root, t, high, n}, exec.ReadFile{f}) == Fail{exec.Why{why}} : R} ->
     {exec.Tx.apply(net, vm.Vm.read.put(book, f), root, t, high) == Fail{exec.Why{why}} : R})
 
 # NanoBend

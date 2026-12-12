@@ -59,18 +59,29 @@ type Read is Data:
 # hand: the files it reached (`reach`, by first number: each is paid once a
 # Tx) and those the driver read for it (`read`). `fresh`: the files kept
 # since the files were last written. `fill`: the state's file's next cell.
+# Among what the driver read (`read`), value cells too (Got.Cell), which a
+# contract read from the files (state.Cold) reads into its state at its Send
+# (exec.Exec.stat): the driver gives none (it resumes the run that stopped for
+# a cell); the run from the Tx's start that the laws speak of is given them
+# (LAWS.bend: Read.book).
 type Vm is Data:
   Vm{
     book: nanobend.Book,
     first: word.Tab<word.U64>,
     held: Map<&2, Held>,
     reach: List<&2, word.U64>,
-    read: List<&2, Read>,
+    read: List<&2, Got>,
     kept: word.U64,
     text: Nat,
     fresh: List<&2, Fresh>,
     fill: Nat
   }
+
+# What the driver read for the Tx at hand: a file, or a value cell (its number
+# and the cell).
+type Got is Data:
+  File{r: Read}
+  Cell{at: Nat, v: nanobend.Val}
 
 # Constants
 # ---------
@@ -166,11 +177,13 @@ def Vm.reach(vm: Vm, from: word.U64) -> Vm:
     case Vm{book, first, held, reach, read, kept, text, fresh, fill}:
       Vm{book, first, held, from <> reach, read, kept, text, fresh, fill}
 
-def Read.find(rs: List<&2, Read>, +n: word.U64) -> Maybe<&2, Read>:
+def Read.find(rs: List<&2, Got>, +n: word.U64) -> Maybe<&2, Read>:
   match rs:
     case Nil{}:
       None{}
-    case Read{+m, from, text} <> rs:
+    case Cell{at, v} <> rs:
+      Read.find(rs, n)
+    case File{Read{+m, from, text}} <> rs:
       word.Bool.if(
         Maybe<&2, Read>,
         word.U64.is_eq(n, m),
@@ -184,10 +197,20 @@ def Vm.read(vm: Vm, +n: word.U64) -> Maybe<&2, Read>:
     case Vm{book, first, held, reach, read, kept, text, fresh, fill}:
       Read.find(read, n)
 
+def Vm.reads(vm: Vm) -> List<&2, Got>:
+  match vm:
+    case Vm{book, first, held, reach, read, kept, text, fresh, fill}:
+      read
+
+def Vm.cell.put(vm: Vm, +at: Nat, v: nanobend.Val) -> Vm:
+  match vm:
+    case Vm{book, first, held, reach, read, kept, text, fresh, fill}:
+      Vm{book, first, held, reach, Cell{at, v} <> read, kept, text, fresh, fill}
+
 def Vm.read.put(vm: Vm, r: Read) -> Vm:
   match vm:
     case Vm{book, first, held, reach, read, kept, text, fresh, fill}:
-      Vm{book, first, held, reach, r <> read, kept, text, fresh, fill}
+      Vm{book, first, held, reach, File{r} <> read, kept, text, fresh, fill}
 
 # vm with the Book in memory of v (a reach that stopped for a file: the files
 # it loaded before stay, so the step that runs again loads none twice), all

@@ -3911,8 +3911,8 @@ def At.go(
   -nodes: Nat = state.State.get.met(root, from)
   -toll: nanobend.Toll = nanobend.Seen.reads(state.State.get.reads(root, from), nanobend.Seen.none(), 0n)
   -entry: Maybe<&2, state.Entry> = state.State.get(root, from)
-  {exec.Tx.apply.at(net, book, root, t, high, from, key, far, True{}) == Done{land} : R} ->
-  {exec.Tx.apply.go(net, book, root, t, high, entry, nodes, toll, True{}) == Done{land} : R}
+  {exec.Tx.apply.at(net, book, book, root, t, high, from, key, far, True{}) == Done{land} : R} ->
+  {exec.Tx.apply.go(net, book, book, root, t, high, entry, nodes, toll, True{}) == Done{land} : R}
 ):
   match far:
     case Some{at}:
@@ -3920,7 +3920,7 @@ def At.go(
       -nodes = state.State.get.met(root, from)
       -toll = nanobend.Seen.reads(state.State.get.reads(root, from), nanobend.Seen.none(), 0n)
       -entry = state.State.get(root, from)
-      -G = {exec.Tx.apply.go(net, book, root, t, high, entry, nodes, toll, True{}) == Done{land} : R}
+      -G = {exec.Tx.apply.go(net, book, book, root, t, high, entry, nodes, toll, True{}) == Done{land} : R}
       e => Empty.absurd(G, Result.clash(&2, &2, exec.Stop, exec.Land, exec.Wants{at, exec.Anew{net, book, root, t, high, key}}, land, e))
     case None{}:
       e => e
@@ -3950,7 +3950,7 @@ def Tx.go_signed(
   -t: tx.Tx = tx.Tx{from, next, fees, work, size, salt, body, sign.Sign{link}, name}
   -R: Type = Result<&2, &2, exec.Stop, exec.Land>
   -user: Maybe<&2, state.Entry> = Some{state.User{key, coin}}
-  -go: R = exec.Tx.apply.go(net, book, root, t, high, user, nodes, toll, True{})
+  -go: R = exec.Tx.apply.go(net, book, book, root, t, high, user, nodes, toll, True{})
   {go == Done{land} : R} -> {tx.Tx.signed(net, t, key) == True{} : Bool}
 ):
   match toll:
@@ -3965,7 +3965,7 @@ def Tx.go_signed(
       +unpaid = Nat.is_lt(w, o)
       -left = Nat.sub(w, o)
       +c = tx.Tx.signed(net, t, key)
-      -done = {u => exec.Tx.apply.paid(net, book, root, t, high, coin, left, room, seen) : Unit -> R}
+      -done = {u => exec.Tx.apply.paid(net, book, book, root, t, high, coin, left, room, seen) : Unit -> R}
       -w3 = {exec.Why{"the signature is not of the account's key"} : exec.Stop}
       -sig = {u => word.Bool.if(R, c, done, u => Fail{w3}) : Unit -> R}
       -w2 = {exec.Why{"the work or the size is under a Tx's least"} : exec.Stop}
@@ -4042,7 +4042,7 @@ def laws.tx_signed(
     signed = Tx.go_signed(
       net, book, root, from, next, fees, work, size, salt, body, link, name, high, key, coin, nodes, toll, land
     )((
-      %payer : {exec.Tx.apply.go(net, book, root, t, high, _, nodes, toll, True{}) == Done{land} : R}
+      %payer : {exec.Tx.apply.go(net, book, book, root, t, high, _, nodes, toll, True{}) == Done{land} : R}
       At.go(net, book, root, t, high, from, state.Hash.key(from), state.Tree.wants(root, state.Hash.key(from)), land)(lands)
     ))
     Tx.signed_opens(from, next, fees, work, size, salt, body, s, name, key, digest, fits)(signed)
@@ -5363,12 +5363,8 @@ def RW.reach_all(+e: exec.Exec, +ns: List<&2, word.U64>, -L: Nat, h: W(e, L)) ->
 def RW.call(+e: exec.Exec, +then: exec.Then, -L: Nat, h: W(e, L)) -> RW(exec.Exec.call(e, then), L):
   -R = Result<&2, &2, exec.Stop, exec.Exec>
   -k2 = {y => exec.Exec.after(exec.Exec.call.go(y, then), then) : exec.Exec -> R}
-  -k1 = {x => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.reach.all(x, exec.Call.main(exec.Exec.calls(x))), k2) : exec.Exec -> R}
-  RW.bind(exec.Exec.pay(e, exec.WORK_CALL()), k1, L, RW.pay(e, exec.WORK_CALL(), L, h),
-    +x => hx => RW.bind(exec.Exec.reach.all(x, exec.Call.main(exec.Exec.calls(x))), k2, L,
-      RW.reach_all(x, exec.Call.main(exec.Exec.calls(x)), L, hx),
-      +y => hy => RW.after(exec.Exec.call.go(y, then), then, L, RW.call_go(y, then, L, hy)))
-  )
+  RW.bind(exec.Exec.pay(e, exec.WORK_CALL()), k2, L, RW.pay(e, exec.WORK_CALL(), L, h),
+    +y => hy => RW.after(exec.Exec.call.go(y, then), then, L, RW.call_go(y, then, L, hy)))
 
 # A step that reads a value in memory: what holds of the step holds of it.
 def RW.near_val(
@@ -6183,7 +6179,7 @@ def Fails.paid(
   -t: tx.Tx = tx.Tx{from, next, fees, asked, size, salt, body, sign.Sign{link}, name}
   -user: state.Entry = state.User{next, word.U64.sub(coin, fees)}
   -G: state.Grown = state.Tree.kept(state.State.set(root, from, user), vm.Vm.fill(book))
-  All.land(exec.Tx.apply.paid(net, book, root, t, high, coin, work, room, seen), x => Fails.is(book, room, work, G, x))
+  All.land(exec.Tx.apply.paid(net, book, book, root, t, high, coin, work, room, seen), x => Fails.is(book, room, work, G, x))
 ):
   +t = {tx.Tx{from, next, fees, asked, size, salt, body, sign.Sign{link}, name} : tx.Tx}
   +user = {state.User{next, word.U64.sub(coin, fees)} : state.Entry}
@@ -6219,7 +6215,7 @@ def Fails.go(
   -t: tx.Tx = tx.Tx{from, next, fees, work, size, salt, body, sign.Sign{link}, name}
   -R: Type = Result<&2, &2, exec.Stop, exec.Land>
   -who: Maybe<&2, state.Entry> = Some{state.User{key, coin}}
-  -go: R = exec.Tx.apply.go(net, book, root, t, high, who, nodes, toll, True{})
+  -go: R = exec.Tx.apply.go(net, book, book, root, t, high, who, nodes, toll, True{})
   -user: state.Entry = state.User{next, word.U64.sub(coin, fees)}
   -G: state.Grown = state.Tree.kept(state.State.set(root, from, user), vm.Vm.fill(book))
   -room: Nat = exec.Tx.room(size, word.U64.from_nat(tx.Tx.bytes(t)))
@@ -6238,7 +6234,7 @@ def Fails.go(
       +unpaid = Nat.is_lt(w, o)
       +left = Nat.sub(w, o)
       +c = tx.Tx.signed(net, t, key)
-      +x = exec.Tx.apply.paid(net, book, root, t, high, coin, left, room, seen)
+      +x = exec.Tx.apply.paid(net, book, book, root, t, high, coin, left, room, seen)
       -done = {u => x : Unit -> R}
       -w3 = {exec.Why{"the signature is not of the account's key"} : exec.Stop}
       -sig = {u => word.Bool.if(R, c, done, u => Fail{w3}) : Unit -> R}
@@ -6388,7 +6384,7 @@ def laws.tx_failed(
     f = Fails.go(
       net, book, root, from, next, fees, work, size, salt, body, link, name, high, key, coin, nodes, toll, land
     )((
-      %payer : {exec.Tx.apply.go(net, book, root, t, high, _, nodes, toll, True{}) == Done{land} : R}
+      %payer : {exec.Tx.apply.go(net, book, book, root, t, high, _, nodes, toll, True{}) == Done{land} : R}
       At.go(net, book, root, t, high, from, state.Hash.key(from), state.Tree.wants(root, state.Hash.key(from)), land)(lands)
     ))
     user = {state.User{next, word.U64.sub(coin, fees)} : state.Entry}
@@ -6429,7 +6425,7 @@ def laws.chain_pays(
     f = Fails.go(
       net, book, root, from, next, fees, work, size, salt, body, link, name, high, key, coin, nodes, toll, land
     )((
-      %payer : {exec.Tx.apply.go(net, book, root, t, high, _, nodes, toll, True{}) == Done{land} : R}
+      %payer : {exec.Tx.apply.go(net, book, book, root, t, high, _, nodes, toll, True{}) == Done{land} : R}
       At.go(net, book, root, t, high, from, state.Hash.key(from), state.Tree.wants(root, state.Hash.key(from)), land)(lands)
     ))
     user = {state.User{next, word.U64.sub(coin, fees)} : state.Entry}
@@ -6479,7 +6475,7 @@ def Bound.entry(
   -land: exec.Land = exec.Land{left, after, why, rest}
   -nodes: Nat = state.State.get.met(root, from)
   -toll: nanobend.Toll = nanobend.Seen.reads(state.State.get.reads(root, from), nanobend.Seen.none(), 0n)
-  {exec.Tx.apply.go(net, book, root, t, high, e, nodes, toll, True{}) == Done{land} : R} -> laws.Nat.le(rest, word.U64.size(work))
+  {exec.Tx.apply.go(net, book, book, root, t, high, e, nodes, toll, True{}) == Done{land} : R} -> laws.Nat.le(rest, word.U64.size(work))
 ):
   match e:
     case Some{state.User{+key, +coin}}:
@@ -7828,7 +7824,7 @@ def Signed.of(
         Tx.go_signed(
           net, book, root, from, next, fees, work, size, salt, body, link, name, high, key, coin, nodes, toll, land
         )((
-          %payer : {exec.Tx.apply.go(net, book, root, t, high, _, nodes, toll, True{}) == Done{land} : R}
+          %payer : {exec.Tx.apply.go(net, book, book, root, t, high, _, nodes, toll, True{}) == Done{land} : R}
           At.go(net, book, root, t, high, from, state.Hash.key(from), state.Tree.wants(root, state.Hash.key(from)), land)(lands)
         ))
 
@@ -7858,7 +7854,7 @@ def Signed.user(
       -toll = nanobend.Seen.reads(reads, nanobend.Seen.none(), 0n)
       -w = {exec.Why{"the account cannot pay the fee"} : exec.Stop}
       eqe => eql => Result.clash(&2, &2, exec.Stop, exec.Land, w, land, (
-        %eqe : {exec.Tx.apply.go(net, book, root, t, high, _, nodes, toll, True{}) == Done{land} : R}
+        %eqe : {exec.Tx.apply.go(net, book, book, root, t, high, _, nodes, toll, True{}) == Done{land} : R}
         At.go(net, book, root, t, high, from, state.Hash.key(from), state.Tree.wants(root, state.Hash.key(from)), land)(eql)
       ))
     case tx.Tx{+from, +next, +fees, +work, +size, +salt, +body, +s, +name} Some{state.Cont{c, m, v}}:
@@ -7869,7 +7865,7 @@ def Signed.user(
       -toll = nanobend.Seen.reads(reads, nanobend.Seen.none(), 0n)
       -w = {exec.Why{"the account cannot pay the fee"} : exec.Stop}
       eqe => eql => Result.clash(&2, &2, exec.Stop, exec.Land, w, land, (
-        %eqe : {exec.Tx.apply.go(net, book, root, t, high, _, nodes, toll, True{}) == Done{land} : R}
+        %eqe : {exec.Tx.apply.go(net, book, book, root, t, high, _, nodes, toll, True{}) == Done{land} : R}
         At.go(net, book, root, t, high, from, state.Hash.key(from), state.Tree.wants(root, state.Hash.key(from)), land)(eql)
       ))
     case tx.Tx{+from, +next, +fees, +work, +size, +salt, +body, +s, +name} Some{state.Cold{c, m, v}}:
@@ -7880,7 +7876,7 @@ def Signed.user(
       -toll = nanobend.Seen.reads(reads, nanobend.Seen.none(), 0n)
       -w = {exec.Why{"the account cannot pay the fee"} : exec.Stop}
       eqe => eql => Result.clash(&2, &2, exec.Stop, exec.Land, w, land, (
-        %eqe : {exec.Tx.apply.go(net, book, root, t, high, _, nodes, toll, True{}) == Done{land} : R}
+        %eqe : {exec.Tx.apply.go(net, book, book, root, t, high, _, nodes, toll, True{}) == Done{land} : R}
         At.go(net, book, root, t, high, from, state.Hash.key(from), state.Tree.wants(root, state.Hash.key(from)), land)(eql)
       ))
     case tx.Tx{+from, +next, +fees, +work, +size, +salt, +body, +s, +name} Some{state.Busy{}}:
@@ -7891,7 +7887,7 @@ def Signed.user(
       -toll = nanobend.Seen.reads(reads, nanobend.Seen.none(), 0n)
       -w = {exec.Why{"the account cannot pay the fee"} : exec.Stop}
       eqe => eql => Result.clash(&2, &2, exec.Stop, exec.Land, w, land, (
-        %eqe : {exec.Tx.apply.go(net, book, root, t, high, _, nodes, toll, True{}) == Done{land} : R}
+        %eqe : {exec.Tx.apply.go(net, book, book, root, t, high, _, nodes, toll, True{}) == Done{land} : R}
         At.go(net, book, root, t, high, from, state.Hash.key(from), state.Tree.wants(root, state.Hash.key(from)), land)(eql)
       ))
 
@@ -8243,7 +8239,7 @@ def Tx.go_why(
   -t: tx.Tx = tx.Tx{from, next, fees, work, size, salt, body, s, name}
   -user: Maybe<&2, state.Entry> = Some{state.User{key, coin}}
   {tx.Tx.signed(net, t, key) == False{} : Bool} ->
-  Res.why(exec.Tx.apply.go(net, book, root, t, high, user, nodes, toll, True{}))
+  Res.why(exec.Tx.apply.go(net, book, book, root, t, high, user, nodes, toll, True{}))
 ):
   match toll:
     case nanobend.Toll{owed, seen}:
@@ -8257,7 +8253,7 @@ def Tx.go_why(
       +unpaid = Nat.is_lt(w, o)
       -left = Nat.sub(w, o)
       +c = tx.Tx.signed(net, t, key)
-      -done = {u => exec.Tx.apply.paid(net, book, root, t, high, coin, left, room, seen) : Unit -> R}
+      -done = {u => exec.Tx.apply.paid(net, book, book, root, t, high, coin, left, room, seen) : Unit -> R}
       -w1 = Bool.pick(String, unpaid, "the work does not pay its account's walk", "the account cannot pay the fee")
       +first = unpaid || word.U64.is_lt(coin, fees)
       Go.why(first, least, c, done, w1, "the work or the size is under a Tx's least", "the signature is not of the account's key")
@@ -8280,9 +8276,9 @@ def Tx.apply_why(
       +payer => stranger =>
         nw = Get.wants(root, from, state.User{key, coin})(payer)
         g = Tx.go_why(net, book, root, from, next, fees, work, size, salt, body, s, name, high, key, coin, nodes, toll)(stranger)
-        -P = {x => Res.why(exec.Tx.apply.at(net, book, root, t, high, from, k, x, True{})) : M -> Type}
+        -P = {x => Res.why(exec.Tx.apply.at(net, book, book, root, t, high, from, k, x, True{})) : M -> Type}
         Equal.move(M, P, None{}, state.Tree.wants(root, k), Equal.sym(M, state.Tree.wants(root, k), None{}, nw), (
-          %Equal.sym(Maybe<&2, state.Entry>, state.State.get(root, from), Some{state.User{key, coin}}, payer) : Res.why(exec.Tx.apply.go(net, book, root, t, high, _, nodes, toll, True{}))
+          %Equal.sym(Maybe<&2, state.Entry>, state.State.get(root, from), Some{state.User{key, coin}}, payer) : Res.why(exec.Tx.apply.go(net, book, book, root, t, high, _, nodes, toll, True{}))
           g
         ))
 
@@ -13296,21 +13292,16 @@ def Exec.call_all(+e: exec.Exec, +then: exec.Then, -q: Exec.Q(), m: Then.main(th
   -E = exec.Exec
   -O = Exec.Out()
   -go = {x => exec.Exec.after(exec.Exec.call.go(x, then), then) : E -> O}
-  -re = {x => Result.bind(&2, &2, exec.Stop, E, E, exec.Exec.reach.all(x, exec.Call.main(exec.Exec.calls(x))), go) : E -> O}
-  a => Exec.bind_all(exec.Exec.pay(e, exec.WORK_CALL()), re, q, q)(
+  a => Exec.bind_all(exec.Exec.pay(e, exec.WORK_CALL()), go, q, q)(
     Exec.pay_all(e, exec.WORK_CALL(), q)(a)
   )(
-    +x0 => b0 =>
-    Exec.bind_all(exec.Exec.reach.all(x0, exec.Call.main(exec.Exec.calls(x0))), go, q, q)(
-      Exec.reach_all(x0, exec.Call.main(exec.Exec.calls(x0)), q)(b0)
-    )(
     +x => b =>
     +y = exec.Exec.born(x, exec.CALL_CELLS())
     Exec.after_all(exec.Exec.call.go(x, then), then, q, m)(
       Exec.run_all(y, exec.Exec.call.code(x), exec.Exec.call.arg(x), then, q)(
         Exec.born_at(x, exec.CALL_CELLS(), q)(b)
       )
-    ))
+    )
   )
 
 # So does a check, and a failure's why said again.
@@ -15348,7 +15339,7 @@ def Coins.paid(
 ) -> (
   -t: tx.Tx = tx.Tx{from, next, fees, asked, size, salt, body, sign.Sign{link}, name}
   -user: state.Entry = state.User{next, word.U64.sub(coin, fees)}
-  All.land(exec.Tx.apply.paid(net, book, root, t, high, coin, work, room, seen), x => Coin.is(laws.Tree.coin(state.State.set(root, from, user)), x))
+  All.land(exec.Tx.apply.paid(net, book, book, root, t, high, coin, work, room, seen), x => Coin.is(laws.Tree.coin(state.State.set(root, from, user)), x))
 ):
   +t = {tx.Tx{from, next, fees, asked, size, salt, body, sign.Sign{link}, name} : tx.Tx}
   +user = {state.User{next, word.U64.sub(coin, fees)} : state.Entry}
@@ -15385,7 +15376,7 @@ def Coins.go(
   -t: tx.Tx = tx.Tx{from, next, fees, work, size, salt, body, sign.Sign{link}, name}
   -R: Type = Result<&2, &2, exec.Stop, exec.Land>
   -who: Maybe<&2, state.Entry> = Some{state.User{key, coin}}
-  -go: R = exec.Tx.apply.go(net, book, root, t, high, who, nodes, toll, True{})
+  -go: R = exec.Tx.apply.go(net, book, book, root, t, high, who, nodes, toll, True{})
   -user: state.Entry = state.User{next, word.U64.sub(coin, fees)}
   {go == Done{land} : R} -> Coin.is(laws.Tree.coin(state.State.set(root, from, user)), land)
 ):
@@ -15402,7 +15393,7 @@ def Coins.go(
       +unpaid = Nat.is_lt(w, o)
       +left = Nat.sub(w, o)
       +c = tx.Tx.signed(net, t, key)
-      +x = exec.Tx.apply.paid(net, book, root, t, high, coin, left, room, seen)
+      +x = exec.Tx.apply.paid(net, book, book, root, t, high, coin, left, room, seen)
       -done = {u => x : Unit -> R}
       -w3 = {exec.Why{"the signature is not of the account's key"} : exec.Stop}
       -sig = {u => word.Bool.if(R, c, done, u => Fail{w3}) : Unit -> R}
@@ -15470,7 +15461,7 @@ def laws.tx_coin(
     cg = Coins.go(
       net, book, root, from, next, fees, work, size, salt, body, link, name, high, key, coin, nodes, toll, land, r
     )((
-      %p1 : {exec.Tx.apply.go(net, book, root, t, high, _, nodes, toll, True{}) == Done{land} : R}
+      %p1 : {exec.Tx.apply.go(net, book, book, root, t, high, _, nodes, toll, True{}) == Done{land} : R}
       At.go(net, book, root, t, high, from, state.Hash.key(from), state.Tree.wants(root, state.Hash.key(from)), land)(lands)
     ))
     sc = S.coin(root, from, user, r)
@@ -18092,6 +18083,523 @@ def Load.tree_kept(t: state.Tree, +end: Nat, +at: Nat, +r: exec.Read, h: {laws.R
 # Exec
 # ----
 
+# RX: a reach whose Vm has among its reads a file f of the entry n, of which
+# it read no file before, goes as the reach without f: f among the reads of
+# every Vm it gives, unless that reach stops Unread for n (where the other
+# reads f). x the reach without f, y with it; rd the reads without f.
+def RX.R(+n: word.U64, -f: vm.Read, -rd: List<&2, vm.Got>, x: Result<&2, &2, exec.Stop, exec.Reaching>, -y: Result<&2, &2, exec.Stop, exec.Reaching>) -> Type:
+  match x:
+    case Done{exec.Reaching{vm.Vm{b, fi, h, rc, read, k, t, fs, fl}, l, j}}:
+      {y == Done{exec.Reaching{vm.Vm{b, fi, h, rc, vm.File{f} <> read, k, t, fs, fl}, l, j}} : Result<&2, &2, exec.Stop, exec.Reaching>} & {read == rd : List<&2, vm.Got>}
+    case Fail{exec.Unread{m, v}}:
+      {word.U64.is_eq(m, n) == False{} : Bool} -> {y == Fail{exec.Unread{m, vm.Vm.read.put(v, f)}} : Result<&2, &2, exec.Stop, exec.Reaching>}
+    case Fail{s}:
+      {y == Fail{s} : Result<&2, &2, exec.Stop, exec.Reaching>}
+
+# A pay, then the reach going on with jobs J.
+def RX.pay(c: Bool, -x: Nat, +b: nanobend.Book, +fi: word.Tab<word.U64>, +h: Map<&2, vm.Held>, +rc: List<&2, word.U64>, +rd: List<&2, vm.Got>, +k: word.U64, +t: Nat, +fs: List<&2, vm.Fresh>, +fl: Nat, -n: word.U64, -f: vm.Read, -J: List<&2, exec.Job>) ->
+  RX.R(n, f, rd,
+    Result.bind(&2, &2, exec.Stop, Nat, exec.Reaching, Bool.pick(Result<&2, &2, exec.Stop, Nat>, c, Done{x}, Fail{exec.Why{"out of work"}}), l => Done{exec.Reaching{vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, l, J}}),
+    Result.bind(&2, &2, exec.Stop, Nat, exec.Reaching, Bool.pick(Result<&2, &2, exec.Stop, Nat>, c, Done{x}, Fail{exec.Why{"out of work"}}), l => Done{exec.Reaching{vm.Vm{b, fi, h, rc, vm.File{f} <> rd, k, t, fs, fl}, l, J}})):
+  match c:
+    case True{}:
+      ({==}, {==})
+    case False{}:
+      {==}
+
+# A file read by the driver for the entry m (r): the same on both Vms.
+def RX.read(r: Maybe<&2, vm.Read>, +b: nanobend.Book, +fi: word.Tab<word.U64>, +h: Map<&2, vm.Held>, +rc: List<&2, word.U64>, +rd: List<&2, vm.Got>, +k: word.U64, +t: Nat, +fs: List<&2, vm.Fresh>, +fl: Nat, +left: Nat, +m: word.U64, +J: List<&2, exec.Job>, -n: word.U64, -f: vm.Read) ->
+  RX.R(n, f, rd, exec.Reach.read(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, left, m, J, r), exec.Reach.read(vm.Vm{b, fi, h, rc, vm.File{f} <> rd, k, t, fs, fl}, left, m, J, r)):
+  match r:
+    case None{}:
+      u => {==}
+    case Some{vm.Read{mm, +from, text}}:
+      +src = nanobend.String.cut(text)
+      +size = String.length(src)
+      +names = exec.Names.under(nanobend.Book.names(src), word.U64.add(vm.BASE(), k))
+      +price = exec.Reach.price(size)
+      RX.pay(Nat.is_le(price, left), Nat.sub(left, price), b, fi, h, rc, rd, k, t, fs, fl, n, f,
+        exec.Jobs.finds(names, exec.Load{from, src, size, names} <> J))
+
+# A file the Book holds: the same on both Vms.
+def RX.hpay(hd: vm.Held, +b: nanobend.Book, +fi: word.Tab<word.U64>, +h: Map<&2, vm.Held>, +rc: List<&2, word.U64>, +rd: List<&2, vm.Got>, +k: word.U64, +t: Nat, +fs: List<&2, vm.Fresh>, +fl: Nat, +from: word.U64, +left: Nat, +J: List<&2, exec.Job>, -n: word.U64, -f: vm.Read) ->
+  RX.R(n, f, rd, exec.Reach.held.pay(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, from, hd, left, J), exec.Reach.held.pay(vm.Vm{b, fi, h, rc, vm.File{f} <> rd, k, t, fs, fl}, from, hd, left, J)):
+  match hd:
+    case vm.Held{+size, +names}:
+      +price = exec.Reach.price(size)
+      RX.pay(Nat.is_le(price, left), Nat.sub(left, price), b, fi, h, rc, rd, k, t, fs, fl, n, f,
+        exec.Jobs.finds(names, exec.Mark{from} <> J))
+
+def RX.held(c: Bool, +b: nanobend.Book, +fi: word.Tab<word.U64>, +h: Map<&2, vm.Held>, +rc: List<&2, word.U64>, +rd: List<&2, vm.Got>, +k: word.U64, +t: Nat, +fs: List<&2, vm.Fresh>, +fl: Nat, +from: word.U64, +left: Nat, +J: List<&2, exec.Job>, -n: word.U64, -f: vm.Read) ->
+  RX.R(n, f, rd,
+    word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, c, u => Done{exec.Reaching{vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, left, J}}, u => exec.Reach.held.pay(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, from, vm.Vm.held(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, from), left, J)),
+    word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, c, u => Done{exec.Reaching{vm.Vm{b, fi, h, rc, vm.File{f} <> rd, k, t, fs, fl}, left, J}}, u => exec.Reach.held.pay(vm.Vm{b, fi, h, rc, vm.File{f} <> rd, k, t, fs, fl}, from, vm.Vm.held(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, from), left, J))):
+  match c:
+    case True{}:
+      ({==}, {==})
+    case False{}:
+      RX.hpay(vm.Vm.held(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, from), b, fi, h, rc, rd, k, t, fs, fl, from, left, J, n, f)
+
+# The file the driver read for m: if m is n, the one without f read none (hn),
+# so that reach stops Unread for n.
+def RX.sel(c: Bool, +b: nanobend.Book, +fi: word.Tab<word.U64>, +h: Map<&2, vm.Held>, +rc: List<&2, word.U64>, +rd: List<&2, vm.Got>, +k: word.U64, +t: Nat, +fs: List<&2, vm.Fresh>, +fl: Nat, +left: Nat, +m: word.U64, +J: List<&2, exec.Job>, +n: word.U64, +fr: word.U64, +tx: String,
+  +e: {word.U64.is_eq(m, n) == c : Bool}, hn: {vm.Read.find(rd, n) == None{} : Maybe<&2, vm.Read>}
+) -> RX.R(n, vm.Read{n, fr, tx}, rd, exec.Reach.read(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, left, m, J, vm.Read.find(rd, m)),
+    exec.Reach.read(vm.Vm{b, fi, h, rc, vm.File{vm.Read{n, fr, tx}} <> rd, k, t, fs, fl}, left, m, J, word.Bool.if(Maybe<&2, vm.Read>, c, u => Some{vm.Read{n, fr, tx}}, u => vm.Read.find(rd, m)))):
+  match c:
+    case False{}:
+      RX.read(vm.Read.find(rd, m), b, fi, h, rc, rd, k, t, fs, fl, left, m, J, n, vm.Read{n, fr, tx})
+    case True{}:
+      -B = Bool
+      -y = {exec.Reach.read(vm.Vm{b, fi, h, rc, vm.File{vm.Read{n, fr, tx}} <> rd, k, t, fs, fl}, left, m, J, Some{vm.Read{n, fr, tx}}) : Result<&2, &2, exec.Stop, exec.Reaching>}
+      emn = U64.is_eq.is(m, n, Equal.sym(B, word.U64.is_eq(m, n), True{}, e))
+      e1 = Equal.trans(Maybe<&2, vm.Read>, vm.Read.find(rd, m), vm.Read.find(rd, n), None{},
+        Equal.cong(word.U64, Maybe<&2, vm.Read>, z => vm.Read.find(rd, z), m, n, emn), hn)
+      %Equal.sym(Maybe<&2, vm.Read>, vm.Read.find(rd, m), None{}, e1) :
+        RX.R(n, vm.Read{n, fr, tx}, rd, exec.Reach.read(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, left, m, J, _), y)
+      hf => Empty.absurd({y == Fail{exec.Unread{m, vm.Vm.read.put(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, vm.Read{n, fr, tx})}} : Result<&2, &2, exec.Stop, exec.Reaching>},
+        Bool.clash(Equal.trans(B, False{}, word.U64.is_eq(m, n), True{}, Equal.sym(B, word.U64.is_eq(m, n), False{}, hf), e)))
+
+def RX.find.go(c1: Bool, c2: Bool, c3: Bool, +b: nanobend.Book, +fi: word.Tab<word.U64>, +h: Map<&2, vm.Held>, +rc: List<&2, word.U64>, +rd: List<&2, vm.Got>, +k: word.U64, +t: Nat, +fs: List<&2, vm.Fresh>, +fl: Nat, +left: Nat, +m: word.U64, +J: List<&2, exec.Job>, +i: U32, +n: word.U64, +fr: word.U64, +tx: String,
+  hn: {vm.Read.find(rd, n) == None{} : Maybe<&2, vm.Read>}
+) -> RX.R(n, vm.Read{n, fr, tx}, rd,
+    word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, c1, u => Fail{exec.Why{"the Book has no such entry"}}, u => word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, c2, u => Done{exec.Reaching{vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, left, J}},
+      u => word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, c3, u => exec.Reach.read(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, left, m, J, vm.Vm.read(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, m)), u => exec.Reach.held(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, left, vm.Vm.first(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, i), J)))),
+    word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, c1, u => Fail{exec.Why{"the Book has no such entry"}}, u => word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, c2, u => Done{exec.Reaching{vm.Vm{b, fi, h, rc, vm.File{vm.Read{n, fr, tx}} <> rd, k, t, fs, fl}, left, J}},
+      u => word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, c3, u => exec.Reach.read(vm.Vm{b, fi, h, rc, vm.File{vm.Read{n, fr, tx}} <> rd, k, t, fs, fl}, left, m, J, vm.Vm.read(vm.Vm{b, fi, h, rc, vm.File{vm.Read{n, fr, tx}} <> rd, k, t, fs, fl}, m)), u => exec.Reach.held(vm.Vm{b, fi, h, rc, vm.File{vm.Read{n, fr, tx}} <> rd, k, t, fs, fl}, left, vm.Vm.first(vm.Vm{b, fi, h, rc, vm.File{vm.Read{n, fr, tx}} <> rd, k, t, fs, fl}, i), J))))):
+  match c1:
+    case True{}:
+      {==}
+    case False{}:
+      match c2:
+        case True{}:
+          ({==}, {==})
+        case False{}:
+          match c3:
+            case True{}:
+              RX.sel(word.U64.is_eq(m, n), b, fi, h, rc, rd, k, t, fs, fl, left, m, J, n, fr, tx, {==}, hn)
+            case False{}:
+              +from = vm.Vm.first(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, i)
+              RX.held(vm.Vm.reached(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, from), b, fi, h, rc, rd, k, t, fs, fl, from, left, J, n, vm.Read{n, fr, tx})
+
+def RX.find(+b: nanobend.Book, +fi: word.Tab<word.U64>, +h: Map<&2, vm.Held>, +rc: List<&2, word.U64>, +rd: List<&2, vm.Got>, +k: word.U64, +t: Nat, +fs: List<&2, vm.Fresh>, +fl: Nat, +left: Nat, +m: word.U64, +J: List<&2, exec.Job>, +n: word.U64, +fr: word.U64, +tx: String,
+  hn: {vm.Read.find(rd, n) == None{} : Maybe<&2, vm.Read>}
+) -> RX.R(n, vm.Read{n, fr, tx}, rd, exec.Reach.find(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, left, m, J), exec.Reach.find(vm.Vm{b, fi, h, rc, vm.File{vm.Read{n, fr, tx}} <> rd, k, t, fs, fl}, left, m, J)):
+  +len = word.U64.add(vm.BASE(), k)
+  +i = nanobend.Book.find(b, m)
+  RX.find.go(word.U64.is_le(len, m), word.U64.is_lt(m, vm.BASE()), U32.is_eq(i, nanobend.ABSENT()), b, fi, h, rc, rd, k, t, fs, fl, left, m, J, i, n, fr, tx, hn)
+
+# A reach's step, with f among the Vm's reads (RX.R).
+def RX.loaded(r: Result<&2, &2, String, nanobend.Book>, +b: nanobend.Book, +fi: word.Tab<word.U64>, +h: Map<&2, vm.Held>, +rc: List<&2, word.U64>, +rd: List<&2, vm.Got>, +k: word.U64, +t: Nat, +fs: List<&2, vm.Fresh>, +fl: Nat, +i: U32, +from: word.U64, +size: Nat, +names: List<&2, word.U64>, +left: Nat, +J: List<&2, exec.Job>, -n: word.U64, -f: vm.Read) ->
+  RX.R(n, f, rd, exec.Reach.loaded(r, vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, i, from, size, names, left, J), exec.Reach.loaded(r, vm.Vm{b, fi, h, rc, vm.File{f} <> rd, k, t, fs, fl}, i, from, size, names, left, J)):
+  match r:
+    case Fail{why}:
+      {==}
+    case Done{next}:
+      ({==}, {==})
+
+def RX.step(+b: nanobend.Book, +fi: word.Tab<word.U64>, +h: Map<&2, vm.Held>, +rc: List<&2, word.U64>, +rd: List<&2, vm.Got>, +kk: word.U64, +t: Nat, +fs: List<&2, vm.Fresh>, +fl: Nat, +left: Nat, jobs: List<&2, exec.Job>, +n: word.U64, +fr: word.U64, +tx: String, hn: {vm.Read.find(rd, n) == None{} : Maybe<&2, vm.Read>}) ->
+  RX.R(n, vm.Read{n, fr, tx}, rd, exec.Reach.step(exec.Reaching{vm.Vm{b, fi, h, rc, rd, kk, t, fs, fl}, left, jobs}), exec.Reach.step(exec.Reaching{vm.Vm{b, fi, h, rc, vm.File{vm.Read{n, fr, tx}} <> rd, kk, t, fs, fl}, left, jobs})):
+  match jobs:
+    case Nil{}:
+      ({==}, {==})
+    case exec.Find{+m} <> +js:
+      RX.find(b, fi, h, rc, rd, kk, t, fs, fl, left, m, js, n, fr, tx, hn)
+    case exec.Load{+from, +src, +size, +names} <> +js:
+      RX.loaded(nanobend.Book.load(b, src, from), b, fi, h, rc, rd, kk, t, fs, fl, nanobend.Book.size(b), from, size, names, left, js, n, vm.Read{n, fr, tx})
+    case exec.Mark{+from} <> +js:
+      ({==}, {==})
+
+# A whole reach (Reach.go), with f among the Vm's reads.
+def RX.D(+n: word.U64, -f: vm.Read, -rd: List<&2, vm.Got>, x: Result<&2, &2, exec.Stop, exec.Reached>, -y: Result<&2, &2, exec.Stop, exec.Reached>) -> Type:
+  match x:
+    case Done{exec.Reached{vm.Vm{b, fi, h, rc, read, k, t, fs, fl}, l}}:
+      {y == Done{exec.Reached{vm.Vm{b, fi, h, rc, vm.File{f} <> read, k, t, fs, fl}, l}} : Result<&2, &2, exec.Stop, exec.Reached>} & {read == rd : List<&2, vm.Got>}
+    case Fail{exec.Unread{m, v}}:
+      {word.U64.is_eq(m, n) == False{} : Bool} -> {y == Fail{exec.Unread{m, vm.Vm.read.put(v, f)}} : Result<&2, &2, exec.Stop, exec.Reached>}
+    case Fail{s}:
+      {y == Fail{s} : Result<&2, &2, exec.Stop, exec.Reached>}
+
+def RX.bind(k: Nat, x: Result<&2, &2, exec.Stop, exec.Reaching>, -y: Result<&2, &2, exec.Stop, exec.Reaching>, +n: word.U64, +fr: word.U64, +tx: String, -rd: List<&2, vm.Got>,
+  hn: {vm.Read.find(rd, n) == None{} : Maybe<&2, vm.Read>}, hxy: RX.R(n, vm.Read{n, fr, tx}, rd, x, y),
+  ih: @b: nanobend.Book -> @fi: word.Tab<word.U64> -> @h: Map<&2, vm.Held> -> @rc: List<&2, word.U64> -> @rd: List<&2, vm.Got> -> @kk: word.U64 -> @t: Nat -> @fs: List<&2, vm.Fresh> -> @fl: Nat -> @l: Nat -> @j: List<&2, exec.Job> -> {vm.Read.find(rd, n) == None{} : Maybe<&2, vm.Read>} ->
+    RX.D(n, vm.Read{n, fr, tx}, rd, exec.Reach.go(k, exec.Reaching{vm.Vm{b, fi, h, rc, rd, kk, t, fs, fl}, l, j}), exec.Reach.go(k, exec.Reaching{vm.Vm{b, fi, h, rc, vm.File{vm.Read{n, fr, tx}} <> rd, kk, t, fs, fl}, l, j}))
+) -> RX.D(n, vm.Read{n, fr, tx}, rd, Result.bind(&2, &2, exec.Stop, exec.Reaching, exec.Reached, x, s2 => exec.Reach.go(k, s2)),
+    Result.bind(&2, &2, exec.Stop, exec.Reaching, exec.Reached, y, s2 => exec.Reach.go(k, s2))):
+  match x:
+    case Done{exec.Reaching{vm.Vm{+b, +fi, +h, +rc, +read, +kk, +t, +fs, +fl}, +l, +j}}:
+      (ey, +er) = hxy
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reaching>, y, Done{exec.Reaching{vm.Vm{b, fi, h, rc, vm.File{vm.Read{n, fr, tx}} <> read, kk, t, fs, fl}, l, j}}, ey) :
+        RX.D(n, vm.Read{n, fr, tx}, rd, exec.Reach.go(k, exec.Reaching{vm.Vm{b, fi, h, rc, read, kk, t, fs, fl}, l, j}),
+          Result.bind(&2, &2, exec.Stop, exec.Reaching, exec.Reached, _, s2 => exec.Reach.go(k, s2)))
+      %er : RX.D(n, vm.Read{n, fr, tx}, _, exec.Reach.go(k, exec.Reaching{vm.Vm{b, fi, h, rc, read, kk, t, fs, fl}, l, j}),
+          exec.Reach.go(k, exec.Reaching{vm.Vm{b, fi, h, rc, vm.File{vm.Read{n, fr, tx}} <> read, kk, t, fs, fl}, l, j}))
+      ih(b, fi, h, rc, read, kk, t, fs, fl, l, j,
+        %Equal.sym(List<&2, vm.Got>, read, rd, er) : {vm.Read.find(_, n) == None{} : Maybe<&2, vm.Read>}
+        hn)
+    case Fail{exec.Unread{m, v}}:
+      hf =>
+        %Equal.sym(Result<&2, &2, exec.Stop, exec.Reaching>, y, Fail{exec.Unread{m, vm.Vm.read.put(v, vm.Read{n, fr, tx})}}, hxy(hf)) :
+          {Result.bind(&2, &2, exec.Stop, exec.Reaching, exec.Reached, _, s2 => exec.Reach.go(k, s2)) == Fail{exec.Unread{m, vm.Vm.read.put(v, vm.Read{n, fr, tx})}} : Result<&2, &2, exec.Stop, exec.Reached>}
+        {==}
+    case Fail{exec.Why{w}}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reaching>, y, Fail{exec.Why{w}}, hxy) : {Result.bind(&2, &2, exec.Stop, exec.Reaching, exec.Reached, _, s2 => exec.Reach.go(k, s2)) == Fail{exec.Why{w}} : Result<&2, &2, exec.Stop, exec.Reached>}
+      {==}
+    case Fail{exec.Want{a, kk}}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reaching>, y, Fail{exec.Want{a, kk}}, hxy) : {Result.bind(&2, &2, exec.Stop, exec.Reaching, exec.Reached, _, s2 => exec.Reach.go(k, s2)) == Fail{exec.Want{a, kk}} : Result<&2, &2, exec.Stop, exec.Reached>}
+      {==}
+    case Fail{exec.Lack{a, tt}}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reaching>, y, Fail{exec.Lack{a, tt}}, hxy) : {Result.bind(&2, &2, exec.Stop, exec.Reaching, exec.Reached, _, s2 => exec.Reach.go(k, s2)) == Fail{exec.Lack{a, tt}} : Result<&2, &2, exec.Stop, exec.Reached>}
+      {==}
+    case Fail{exec.Stall{a, tt, ran, e, th}}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reaching>, y, Fail{exec.Stall{a, tt, ran, e, th}}, hxy) : {Result.bind(&2, &2, exec.Stop, exec.Reaching, exec.Reached, _, s2 => exec.Reach.go(k, s2)) == Fail{exec.Stall{a, tt, ran, e, th}} : Result<&2, &2, exec.Stop, exec.Reached>}
+      {==}
+    case Fail{exec.Hold{a, w, tu}}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reaching>, y, Fail{exec.Hold{a, w, tu}}, hxy) : {Result.bind(&2, &2, exec.Stop, exec.Reaching, exec.Reached, _, s2 => exec.Reach.go(k, s2)) == Fail{exec.Hold{a, w, tu}} : Result<&2, &2, exec.Stop, exec.Reached>}
+      {==}
+    case Fail{exec.Wants{a, kk}}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reaching>, y, Fail{exec.Wants{a, kk}}, hxy) : {Result.bind(&2, &2, exec.Stop, exec.Reaching, exec.Reached, _, s2 => exec.Reach.go(k, s2)) == Fail{exec.Wants{a, kk}} : Result<&2, &2, exec.Stop, exec.Reached>}
+      {==}
+
+def RX.go(k: Nat, +b: nanobend.Book, +fi: word.Tab<word.U64>, +h: Map<&2, vm.Held>, +rc: List<&2, word.U64>, +rd: List<&2, vm.Got>, +kk: word.U64, +t: Nat, +fs: List<&2, vm.Fresh>, +fl: Nat, +left: Nat, jobs: List<&2, exec.Job>, +n: word.U64, +fr: word.U64, +tx: String, +hn: {vm.Read.find(rd, n) == None{} : Maybe<&2, vm.Read>}) ->
+  RX.D(n, vm.Read{n, fr, tx}, rd, exec.Reach.go(k, exec.Reaching{vm.Vm{b, fi, h, rc, rd, kk, t, fs, fl}, left, jobs}), exec.Reach.go(k, exec.Reaching{vm.Vm{b, fi, h, rc, vm.File{vm.Read{n, fr, tx}} <> rd, kk, t, fs, fl}, left, jobs})):
+  match k jobs:
+    case 0n jobs:
+      {==}
+    case 1n+(+k2) Nil{}:
+      ({==}, {==})
+    case 1n+(+k2) +j <> +js:
+      RX.bind(k2, exec.Reach.step(exec.Reaching{vm.Vm{b, fi, h, rc, rd, kk, t, fs, fl}, left, j <> js}), exec.Reach.step(exec.Reaching{vm.Vm{b, fi, h, rc, vm.File{vm.Read{n, fr, tx}} <> rd, kk, t, fs, fl}, left, j <> js}), n, fr, tx, rd, hn,
+        RX.step(b, fi, h, rc, rd, kk, t, fs, fl, left, j <> js, n, fr, tx, hn),
+        b => fi => h => rc => rd => kk => t => fs => fl => l => j => h2 => RX.go(k2, b, fi, h, rc, rd, kk, t, fs, fl, l, j, n, fr, tx, h2))
+
+# RX of a Tx's reach of files (Reach.all): a file f of the entry n among the
+# Vm's reads, n read by none before, changes nothing of it but f among the
+# reads, unless the reach without f stops Unread for n.
+def RX.all(+b: nanobend.Book, +fi: word.Tab<word.U64>, +h: Map<&2, vm.Held>, +rc: List<&2, word.U64>, +rd: List<&2, vm.Got>, +k: word.U64, +t: Nat, +fs: List<&2, vm.Fresh>, +fl: Nat, +left: Nat, +ns: List<&2, word.U64>, +n: word.U64, +fr: word.U64, +tx: String,
+  hn: {vm.Read.find(rd, n) == None{} : Maybe<&2, vm.Read>}
+) -> RX.D(n, vm.Read{n, fr, tx}, rd, exec.Reach.all(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, left, ns), exec.Reach.all(vm.Vm{b, fi, h, rc, vm.File{vm.Read{n, fr, tx}} <> rd, k, t, fs, fl}, left, ns)):
+  +kk = Nat.add(Nat.add(2n, left), List.length(&2, word.U64, ns))
+  RX.go(kk, b, fi, h, rc, rd, k, t, fs, fl, left, exec.Jobs.finds(ns, Nil{}), n, fr, tx, hn)
+
+# KR: a reach keeps the Vm's reads (the driver's files): every Vm it gives
+# holds the reads it started with.
+def KR.R(-rd0: List<&2, vm.Got>, x: Result<&2, &2, exec.Stop, exec.Reaching>) -> Type:
+  match x:
+    case Done{exec.Reaching{vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, l, j}}:
+      {rd == rd0 : List<&2, vm.Got>}
+    case Fail{exec.Unread{m, vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}}}:
+      {rd == rd0 : List<&2, vm.Got>}
+    case Fail{s}:
+      Unit
+
+def KR.pay(c: Bool, -x: Nat, +b: nanobend.Book, +fi: word.Tab<word.U64>, +h: Map<&2, vm.Held>, +rc: List<&2, word.U64>, +rd: List<&2, vm.Got>, +k: word.U64, +t: Nat, +fs: List<&2, vm.Fresh>, +fl: Nat, -J: List<&2, exec.Job>) ->
+  KR.R(rd, Result.bind(&2, &2, exec.Stop, Nat, exec.Reaching, Bool.pick(Result<&2, &2, exec.Stop, Nat>, c, Done{x}, Fail{exec.Why{"out of work"}}), l => Done{exec.Reaching{vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, l, J}})):
+  match c:
+    case True{}:
+      {==}
+    case False{}:
+      Unit{}
+
+def KR.read(r: Maybe<&2, vm.Read>, +b: nanobend.Book, +fi: word.Tab<word.U64>, +h: Map<&2, vm.Held>, +rc: List<&2, word.U64>, +rd: List<&2, vm.Got>, +k: word.U64, +t: Nat, +fs: List<&2, vm.Fresh>, +fl: Nat, +left: Nat, +m: word.U64, +J: List<&2, exec.Job>) ->
+  KR.R(rd, exec.Reach.read(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, left, m, J, r)):
+  match r:
+    case None{}:
+      {==}
+    case Some{vm.Read{mm, +from, text}}:
+      +src = nanobend.String.cut(text)
+      +size = String.length(src)
+      +names = exec.Names.under(nanobend.Book.names(src), word.U64.add(vm.BASE(), k))
+      +price = exec.Reach.price(size)
+      KR.pay(Nat.is_le(price, left), Nat.sub(left, price), b, fi, h, rc, rd, k, t, fs, fl,
+        exec.Jobs.finds(names, exec.Load{from, src, size, names} <> J))
+
+def KR.hpay(hd: vm.Held, +b: nanobend.Book, +fi: word.Tab<word.U64>, +h: Map<&2, vm.Held>, +rc: List<&2, word.U64>, +rd: List<&2, vm.Got>, +k: word.U64, +t: Nat, +fs: List<&2, vm.Fresh>, +fl: Nat, +from: word.U64, +left: Nat, +J: List<&2, exec.Job>) ->
+  KR.R(rd, exec.Reach.held.pay(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, from, hd, left, J)):
+  match hd:
+    case vm.Held{+size, +names}:
+      +price = exec.Reach.price(size)
+      KR.pay(Nat.is_le(price, left), Nat.sub(left, price), b, fi, h, rc, rd, k, t, fs, fl,
+        exec.Jobs.finds(names, exec.Mark{from} <> J))
+
+def KR.held(c: Bool, +b: nanobend.Book, +fi: word.Tab<word.U64>, +h: Map<&2, vm.Held>, +rc: List<&2, word.U64>, +rd: List<&2, vm.Got>, +k: word.U64, +t: Nat, +fs: List<&2, vm.Fresh>, +fl: Nat, +from: word.U64, +left: Nat, +J: List<&2, exec.Job>) ->
+  KR.R(rd, word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, c, u => Done{exec.Reaching{vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, left, J}}, u => exec.Reach.held.pay(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, from, vm.Vm.held(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, from), left, J))):
+  match c:
+    case True{}:
+      {==}
+    case False{}:
+      KR.hpay(vm.Vm.held(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, from), b, fi, h, rc, rd, k, t, fs, fl, from, left, J)
+
+def KR.find.go(c1: Bool, c2: Bool, c3: Bool, +b: nanobend.Book, +fi: word.Tab<word.U64>, +h: Map<&2, vm.Held>, +rc: List<&2, word.U64>, +rd: List<&2, vm.Got>, +k: word.U64, +t: Nat, +fs: List<&2, vm.Fresh>, +fl: Nat, +left: Nat, +m: word.U64, +J: List<&2, exec.Job>, +i: U32) ->
+  KR.R(rd, word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, c1, u => Fail{exec.Why{"the Book has no such entry"}}, u => word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, c2, u => Done{exec.Reaching{vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, left, J}},
+      u => word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, c3, u => exec.Reach.read(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, left, m, J, vm.Vm.read(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, m)), u => exec.Reach.held(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, left, vm.Vm.first(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, i), J))))):
+  match c1:
+    case True{}:
+      Unit{}
+    case False{}:
+      match c2:
+        case True{}:
+          {==}
+        case False{}:
+          match c3:
+            case True{}:
+              KR.read(vm.Read.find(rd, m), b, fi, h, rc, rd, k, t, fs, fl, left, m, J)
+            case False{}:
+              +from = vm.Vm.first(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, i)
+              KR.held(vm.Vm.reached(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, from), b, fi, h, rc, rd, k, t, fs, fl, from, left, J)
+
+def KR.find(+b: nanobend.Book, +fi: word.Tab<word.U64>, +h: Map<&2, vm.Held>, +rc: List<&2, word.U64>, +rd: List<&2, vm.Got>, +k: word.U64, +t: Nat, +fs: List<&2, vm.Fresh>, +fl: Nat, +left: Nat, +m: word.U64, +J: List<&2, exec.Job>) ->
+  KR.R(rd, exec.Reach.find(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, left, m, J)):
+  +len = word.U64.add(vm.BASE(), k)
+  +i = nanobend.Book.find(b, m)
+  KR.find.go(word.U64.is_le(len, m), word.U64.is_lt(m, vm.BASE()), U32.is_eq(i, nanobend.ABSENT()), b, fi, h, rc, rd, k, t, fs, fl, left, m, J, i)
+
+def KR.loaded(r: Result<&2, &2, String, nanobend.Book>, +b: nanobend.Book, +fi: word.Tab<word.U64>, +h: Map<&2, vm.Held>, +rc: List<&2, word.U64>, +rd: List<&2, vm.Got>, +k: word.U64, +t: Nat, +fs: List<&2, vm.Fresh>, +fl: Nat, +i: U32, +from: word.U64, +size: Nat, +names: List<&2, word.U64>, +left: Nat, +J: List<&2, exec.Job>) ->
+  KR.R(rd, exec.Reach.loaded(r, vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, i, from, size, names, left, J)):
+  match r:
+    case Fail{why}:
+      Unit{}
+    case Done{next}:
+      {==}
+
+def KR.S(s: exec.Reaching) -> Type:
+  match s:
+    case exec.Reaching{vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, left, jobs}:
+      KR.R(rd, exec.Reach.step(exec.Reaching{vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, left, jobs}))
+
+def KR.step(s: exec.Reaching) -> KR.S(s):
+  match s:
+    case exec.Reaching{vm.Vm{+b, +fi, +h, +rc, +rd, +k, +t, +fs, +fl}, +left, jobs}:
+      match jobs:
+        case Nil{}:
+          {==}
+        case exec.Find{+m} <> +js:
+          KR.find(b, fi, h, rc, rd, k, t, fs, fl, left, m, js)
+        case exec.Load{+from, +src, +size, +names} <> +js:
+          KR.loaded(nanobend.Book.load(b, src, from), b, fi, h, rc, rd, k, t, fs, fl, nanobend.Book.size(b), from, size, names, left, js)
+        case exec.Mark{+from} <> +js:
+          {==}
+
+def KR.D(-rd0: List<&2, vm.Got>, x: Result<&2, &2, exec.Stop, exec.Reached>) -> Type:
+  match x:
+    case Done{exec.Reached{vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, l}}:
+      {rd == rd0 : List<&2, vm.Got>}
+    case Fail{exec.Unread{m, vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}}}:
+      {rd == rd0 : List<&2, vm.Got>}
+    case Fail{s}:
+      Unit
+
+def KR.G(k: Nat, s: exec.Reaching) -> Type:
+  match s:
+    case exec.Reaching{vm.Vm{b, fi, h, rc, rd, kk, t, fs, fl}, left, jobs}:
+      KR.D(rd, exec.Reach.go(k, exec.Reaching{vm.Vm{b, fi, h, rc, rd, kk, t, fs, fl}, left, jobs}))
+
+def KR.bind(k: Nat, x: Result<&2, &2, exec.Stop, exec.Reaching>, -rd0: List<&2, vm.Got>, hx: KR.R(rd0, x), ih: @s2: exec.Reaching -> KR.G(k, s2)) ->
+  KR.D(rd0, Result.bind(&2, &2, exec.Stop, exec.Reaching, exec.Reached, x, s2 => exec.Reach.go(k, s2))):
+  match x:
+    case Done{exec.Reaching{vm.Vm{+b, +fi, +h, +rc, +rd, +kk, +t, +fs, +fl}, +l, +j}}:
+      %hx : KR.D(_, exec.Reach.go(k, exec.Reaching{vm.Vm{b, fi, h, rc, rd, kk, t, fs, fl}, l, j}))
+      ih(exec.Reaching{vm.Vm{b, fi, h, rc, rd, kk, t, fs, fl}, l, j})
+    case Fail{exec.Unread{m, vm.Vm{+b, +fi, +h, +rc, +rd, +kk, +t, +fs, +fl}}}:
+      hx
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Want{a, kk}}:
+      Unit{}
+    case Fail{exec.Lack{a, tt}}:
+      Unit{}
+    case Fail{exec.Stall{a, tt, ran, e, th}}:
+      Unit{}
+    case Fail{exec.Hold{a, w, tu}}:
+      Unit{}
+    case Fail{exec.Wants{a, kk}}:
+      Unit{}
+
+def KR.go(k: Nat, s: exec.Reaching) -> KR.G(k, s):
+  match k s:
+    case 0n exec.Reaching{vm.Vm{b, fi, h, rc, rd, kk, t, fs, fl}, left, jobs}:
+      Unit{}
+    case 1n+(+k2) exec.Reaching{vm.Vm{+b, +fi, +h, +rc, +rd, +kk, +t, +fs, +fl}, +left, jobs}:
+      match jobs:
+        case Nil{}:
+          {==}
+        case +j <> +js:
+          +s1 = {exec.Reaching{vm.Vm{b, fi, h, rc, rd, kk, t, fs, fl}, left, j <> js} : exec.Reaching}
+          KR.bind(k2, exec.Reach.step(s1), rd, KR.step(s1), s3 => KR.go(k2, s3))
+
+def KR.all(+b: nanobend.Book, +fi: word.Tab<word.U64>, +h: Map<&2, vm.Held>, +rc: List<&2, word.U64>, +rd: List<&2, vm.Got>, +k: word.U64, +t: Nat, +fs: List<&2, vm.Fresh>, +fl: Nat, +left: Nat, +ns: List<&2, word.U64>) ->
+  KR.D(rd, exec.Reach.all(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, left, ns)):
+  +kk = Nat.add(Nat.add(2n, left), List.length(&2, word.U64, ns))
+  KR.go(kk, exec.Reaching{vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, left, exec.Jobs.finds(ns, Nil{})})
+
+# CX: a value cell among the Vm's reads changes no reach (Read.find skips it):
+# the reach of a Vm with the cell first among its reads goes as the one
+# without, the cell first among the reads of every Vm it gives. x without, y
+# with; rd0 the reads without.
+def CX.R(-rd0: List<&2, vm.Got>, +ca: Nat, -cv: nanobend.Val, x: Result<&2, &2, exec.Stop, exec.Reaching>, -y: Result<&2, &2, exec.Stop, exec.Reaching>) -> Type:
+  match x:
+    case Done{exec.Reaching{vm.Vm{b, fi, h, rc, read, k, t, fs, fl}, l, j}}:
+      {y == Done{exec.Reaching{vm.Vm{b, fi, h, rc, vm.Cell{ca, cv} <> read, k, t, fs, fl}, l, j}} : Result<&2, &2, exec.Stop, exec.Reaching>} & {read == rd0 : List<&2, vm.Got>}
+    case Fail{exec.Unread{m, vm.Vm{b, fi, h, rc, read, k, t, fs, fl}}}:
+      {y == Fail{exec.Unread{m, vm.Vm{b, fi, h, rc, vm.Cell{ca, cv} <> read, k, t, fs, fl}}} : Result<&2, &2, exec.Stop, exec.Reaching>} & {read == rd0 : List<&2, vm.Got>}
+    case Fail{s}:
+      {y == Fail{s} : Result<&2, &2, exec.Stop, exec.Reaching>}
+
+def CX.pay(c: Bool, -x: Nat, +b: nanobend.Book, +fi: word.Tab<word.U64>, +h: Map<&2, vm.Held>, +rc: List<&2, word.U64>, +rd: List<&2, vm.Got>, +k: word.U64, +t: Nat, +fs: List<&2, vm.Fresh>, +fl: Nat, +ca: Nat, +cv: nanobend.Val, -J: List<&2, exec.Job>) ->
+  CX.R(rd, ca, cv,
+    Result.bind(&2, &2, exec.Stop, Nat, exec.Reaching, Bool.pick(Result<&2, &2, exec.Stop, Nat>, c, Done{x}, Fail{exec.Why{"out of work"}}), l => Done{exec.Reaching{vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, l, J}}),
+    Result.bind(&2, &2, exec.Stop, Nat, exec.Reaching, Bool.pick(Result<&2, &2, exec.Stop, Nat>, c, Done{x}, Fail{exec.Why{"out of work"}}), l => Done{exec.Reaching{vm.Vm{b, fi, h, rc, vm.Cell{ca, cv} <> rd, k, t, fs, fl}, l, J}})):
+  match c:
+    case True{}:
+      ({==}, {==})
+    case False{}:
+      {==}
+
+def CX.read(r: Maybe<&2, vm.Read>, +b: nanobend.Book, +fi: word.Tab<word.U64>, +h: Map<&2, vm.Held>, +rc: List<&2, word.U64>, +rd: List<&2, vm.Got>, +k: word.U64, +t: Nat, +fs: List<&2, vm.Fresh>, +fl: Nat, +ca: Nat, +cv: nanobend.Val, +left: Nat, +m: word.U64, +J: List<&2, exec.Job>) ->
+  CX.R(rd, ca, cv, exec.Reach.read(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, left, m, J, r), exec.Reach.read(vm.Vm{b, fi, h, rc, vm.Cell{ca, cv} <> rd, k, t, fs, fl}, left, m, J, r)):
+  match r:
+    case None{}:
+      ({==}, {==})
+    case Some{vm.Read{mm, +from, text}}:
+      +src = nanobend.String.cut(text)
+      +size = String.length(src)
+      +names = exec.Names.under(nanobend.Book.names(src), word.U64.add(vm.BASE(), k))
+      +price = exec.Reach.price(size)
+      CX.pay(Nat.is_le(price, left), Nat.sub(left, price), b, fi, h, rc, rd, k, t, fs, fl, ca, cv,
+        exec.Jobs.finds(names, exec.Load{from, src, size, names} <> J))
+
+def CX.hpay(hd: vm.Held, +b: nanobend.Book, +fi: word.Tab<word.U64>, +h: Map<&2, vm.Held>, +rc: List<&2, word.U64>, +rd: List<&2, vm.Got>, +k: word.U64, +t: Nat, +fs: List<&2, vm.Fresh>, +fl: Nat, +ca: Nat, +cv: nanobend.Val, +from: word.U64, +left: Nat, +J: List<&2, exec.Job>) ->
+  CX.R(rd, ca, cv, exec.Reach.held.pay(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, from, hd, left, J), exec.Reach.held.pay(vm.Vm{b, fi, h, rc, vm.Cell{ca, cv} <> rd, k, t, fs, fl}, from, hd, left, J)):
+  match hd:
+    case vm.Held{+size, +names}:
+      +price = exec.Reach.price(size)
+      CX.pay(Nat.is_le(price, left), Nat.sub(left, price), b, fi, h, rc, rd, k, t, fs, fl, ca, cv,
+        exec.Jobs.finds(names, exec.Mark{from} <> J))
+
+def CX.held(c: Bool, +b: nanobend.Book, +fi: word.Tab<word.U64>, +h: Map<&2, vm.Held>, +rc: List<&2, word.U64>, +rd: List<&2, vm.Got>, +k: word.U64, +t: Nat, +fs: List<&2, vm.Fresh>, +fl: Nat, +ca: Nat, +cv: nanobend.Val, +from: word.U64, +left: Nat, +J: List<&2, exec.Job>) ->
+  CX.R(rd, ca, cv,
+    word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, c, u => Done{exec.Reaching{vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, left, J}}, u => exec.Reach.held.pay(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, from, vm.Vm.held(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, from), left, J)),
+    word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, c, u => Done{exec.Reaching{vm.Vm{b, fi, h, rc, vm.Cell{ca, cv} <> rd, k, t, fs, fl}, left, J}}, u => exec.Reach.held.pay(vm.Vm{b, fi, h, rc, vm.Cell{ca, cv} <> rd, k, t, fs, fl}, from, vm.Vm.held(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, from), left, J))):
+  match c:
+    case True{}:
+      ({==}, {==})
+    case False{}:
+      CX.hpay(vm.Vm.held(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, from), b, fi, h, rc, rd, k, t, fs, fl, ca, cv, from, left, J)
+
+def CX.find.go(c1: Bool, c2: Bool, c3: Bool, +b: nanobend.Book, +fi: word.Tab<word.U64>, +h: Map<&2, vm.Held>, +rc: List<&2, word.U64>, +rd: List<&2, vm.Got>, +k: word.U64, +t: Nat, +fs: List<&2, vm.Fresh>, +fl: Nat, +ca: Nat, +cv: nanobend.Val, +left: Nat, +m: word.U64, +J: List<&2, exec.Job>, +i: U32) ->
+  CX.R(rd, ca, cv,
+    word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, c1, u => Fail{exec.Why{"the Book has no such entry"}}, u => word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, c2, u => Done{exec.Reaching{vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, left, J}},
+      u => word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, c3, u => exec.Reach.read(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, left, m, J, vm.Vm.read(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, m)), u => exec.Reach.held(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, left, vm.Vm.first(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, i), J)))),
+    word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, c1, u => Fail{exec.Why{"the Book has no such entry"}}, u => word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, c2, u => Done{exec.Reaching{vm.Vm{b, fi, h, rc, vm.Cell{ca, cv} <> rd, k, t, fs, fl}, left, J}},
+      u => word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, c3, u => exec.Reach.read(vm.Vm{b, fi, h, rc, vm.Cell{ca, cv} <> rd, k, t, fs, fl}, left, m, J, vm.Vm.read(vm.Vm{b, fi, h, rc, vm.Cell{ca, cv} <> rd, k, t, fs, fl}, m)), u => exec.Reach.held(vm.Vm{b, fi, h, rc, vm.Cell{ca, cv} <> rd, k, t, fs, fl}, left, vm.Vm.first(vm.Vm{b, fi, h, rc, vm.Cell{ca, cv} <> rd, k, t, fs, fl}, i), J))))):
+  match c1:
+    case True{}:
+      {==}
+    case False{}:
+      match c2:
+        case True{}:
+          ({==}, {==})
+        case False{}:
+          match c3:
+            case True{}:
+              CX.read(vm.Read.find(rd, m), b, fi, h, rc, rd, k, t, fs, fl, ca, cv, left, m, J)
+            case False{}:
+              +from = vm.Vm.first(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, i)
+              CX.held(vm.Vm.reached(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, from), b, fi, h, rc, rd, k, t, fs, fl, ca, cv, from, left, J)
+
+def CX.find(+b: nanobend.Book, +fi: word.Tab<word.U64>, +h: Map<&2, vm.Held>, +rc: List<&2, word.U64>, +rd: List<&2, vm.Got>, +k: word.U64, +t: Nat, +fs: List<&2, vm.Fresh>, +fl: Nat, +ca: Nat, +cv: nanobend.Val, +left: Nat, +m: word.U64, +J: List<&2, exec.Job>) ->
+  CX.R(rd, ca, cv, exec.Reach.find(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, left, m, J), exec.Reach.find(vm.Vm{b, fi, h, rc, vm.Cell{ca, cv} <> rd, k, t, fs, fl}, left, m, J)):
+  +len = word.U64.add(vm.BASE(), k)
+  +i = nanobend.Book.find(b, m)
+  CX.find.go(word.U64.is_le(len, m), word.U64.is_lt(m, vm.BASE()), U32.is_eq(i, nanobend.ABSENT()), b, fi, h, rc, rd, k, t, fs, fl, ca, cv, left, m, J, i)
+
+def CX.loaded(r: Result<&2, &2, String, nanobend.Book>, +b: nanobend.Book, +fi: word.Tab<word.U64>, +h: Map<&2, vm.Held>, +rc: List<&2, word.U64>, +rd: List<&2, vm.Got>, +k: word.U64, +t: Nat, +fs: List<&2, vm.Fresh>, +fl: Nat, +ca: Nat, +cv: nanobend.Val, +i: U32, +from: word.U64, +size: Nat, +names: List<&2, word.U64>, +left: Nat, +J: List<&2, exec.Job>) ->
+  CX.R(rd, ca, cv, exec.Reach.loaded(r, vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, i, from, size, names, left, J), exec.Reach.loaded(r, vm.Vm{b, fi, h, rc, vm.Cell{ca, cv} <> rd, k, t, fs, fl}, i, from, size, names, left, J)):
+  match r:
+    case Fail{why}:
+      {==}
+    case Done{next}:
+      ({==}, {==})
+
+def CX.step(+b: nanobend.Book, +fi: word.Tab<word.U64>, +h: Map<&2, vm.Held>, +rc: List<&2, word.U64>, +rd: List<&2, vm.Got>, +k: word.U64, +t: Nat, +fs: List<&2, vm.Fresh>, +fl: Nat, +ca: Nat, +cv: nanobend.Val, +left: Nat, jobs: List<&2, exec.Job>) ->
+  CX.R(rd, ca, cv, exec.Reach.step(exec.Reaching{vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, left, jobs}), exec.Reach.step(exec.Reaching{vm.Vm{b, fi, h, rc, vm.Cell{ca, cv} <> rd, k, t, fs, fl}, left, jobs})):
+  match jobs:
+    case Nil{}:
+      ({==}, {==})
+    case exec.Find{+m} <> +js:
+      CX.find(b, fi, h, rc, rd, k, t, fs, fl, ca, cv, left, m, js)
+    case exec.Load{+from, +src, +size, +names} <> +js:
+      CX.loaded(nanobend.Book.load(b, src, from), b, fi, h, rc, rd, k, t, fs, fl, ca, cv, nanobend.Book.size(b), from, size, names, left, js)
+    case exec.Mark{+from} <> +js:
+      ({==}, {==})
+
+# A whole reach (Reach.go), with the cell among the reads.
+def CX.D(-rd0: List<&2, vm.Got>, +ca: Nat, -cv: nanobend.Val, x: Result<&2, &2, exec.Stop, exec.Reached>, -y: Result<&2, &2, exec.Stop, exec.Reached>) -> Type:
+  match x:
+    case Done{exec.Reached{vm.Vm{b, fi, h, rc, read, k, t, fs, fl}, l}}:
+      {y == Done{exec.Reached{vm.Vm{b, fi, h, rc, vm.Cell{ca, cv} <> read, k, t, fs, fl}, l}} : Result<&2, &2, exec.Stop, exec.Reached>} & {read == rd0 : List<&2, vm.Got>}
+    case Fail{exec.Unread{m, vm.Vm{b, fi, h, rc, read, k, t, fs, fl}}}:
+      {y == Fail{exec.Unread{m, vm.Vm{b, fi, h, rc, vm.Cell{ca, cv} <> read, k, t, fs, fl}}} : Result<&2, &2, exec.Stop, exec.Reached>} & {read == rd0 : List<&2, vm.Got>}
+    case Fail{s}:
+      {y == Fail{s} : Result<&2, &2, exec.Stop, exec.Reached>}
+
+def CX.bind(k: Nat, x: Result<&2, &2, exec.Stop, exec.Reaching>, -y: Result<&2, &2, exec.Stop, exec.Reaching>, -rd: List<&2, vm.Got>, +ca: Nat, +cv: nanobend.Val,
+  hxy: CX.R(rd, ca, cv, x, y),
+  ih: @b: nanobend.Book -> @fi: word.Tab<word.U64> -> @h: Map<&2, vm.Held> -> @rc: List<&2, word.U64> -> @rd: List<&2, vm.Got> -> @kk: word.U64 -> @t: Nat -> @fs: List<&2, vm.Fresh> -> @fl: Nat -> @l: Nat -> @j: List<&2, exec.Job> ->
+    CX.D(rd, ca, cv, exec.Reach.go(k, exec.Reaching{vm.Vm{b, fi, h, rc, rd, kk, t, fs, fl}, l, j}), exec.Reach.go(k, exec.Reaching{vm.Vm{b, fi, h, rc, vm.Cell{ca, cv} <> rd, kk, t, fs, fl}, l, j}))
+) -> CX.D(rd, ca, cv, Result.bind(&2, &2, exec.Stop, exec.Reaching, exec.Reached, x, s2 => exec.Reach.go(k, s2)),
+    Result.bind(&2, &2, exec.Stop, exec.Reaching, exec.Reached, y, s2 => exec.Reach.go(k, s2))):
+  match x:
+    case Done{exec.Reaching{vm.Vm{+b, +fi, +h, +rc, +read, +kk, +t, +fs, +fl}, +l, +j}}:
+      (ey, +er) = hxy
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reaching>, y, Done{exec.Reaching{vm.Vm{b, fi, h, rc, vm.Cell{ca, cv} <> read, kk, t, fs, fl}, l, j}}, ey) :
+        CX.D(rd, ca, cv, exec.Reach.go(k, exec.Reaching{vm.Vm{b, fi, h, rc, read, kk, t, fs, fl}, l, j}),
+          Result.bind(&2, &2, exec.Stop, exec.Reaching, exec.Reached, _, s2 => exec.Reach.go(k, s2)))
+      %er : CX.D(_, ca, cv, exec.Reach.go(k, exec.Reaching{vm.Vm{b, fi, h, rc, read, kk, t, fs, fl}, l, j}),
+          exec.Reach.go(k, exec.Reaching{vm.Vm{b, fi, h, rc, vm.Cell{ca, cv} <> read, kk, t, fs, fl}, l, j}))
+      ih(b, fi, h, rc, read, kk, t, fs, fl, l, j)
+    case Fail{exec.Unread{+m, vm.Vm{+b, +fi, +h, +rc, +read, +kk, +t, +fs, +fl}}}:
+      (ey, er) = hxy
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reaching>, y, Fail{exec.Unread{m, vm.Vm{b, fi, h, rc, vm.Cell{ca, cv} <> read, kk, t, fs, fl}}}, ey) :
+        CX.D(rd, ca, cv, Fail{exec.Unread{m, vm.Vm{b, fi, h, rc, read, kk, t, fs, fl}}}, Result.bind(&2, &2, exec.Stop, exec.Reaching, exec.Reached, _, s2 => exec.Reach.go(k, s2)))
+      ({==}, er)
+    case Fail{exec.Why{w}}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reaching>, y, Fail{exec.Why{w}}, hxy) : {Result.bind(&2, &2, exec.Stop, exec.Reaching, exec.Reached, _, s2 => exec.Reach.go(k, s2)) == Fail{exec.Why{w}} : Result<&2, &2, exec.Stop, exec.Reached>}
+      {==}
+    case Fail{exec.Want{a, kk}}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reaching>, y, Fail{exec.Want{a, kk}}, hxy) : {Result.bind(&2, &2, exec.Stop, exec.Reaching, exec.Reached, _, s2 => exec.Reach.go(k, s2)) == Fail{exec.Want{a, kk}} : Result<&2, &2, exec.Stop, exec.Reached>}
+      {==}
+    case Fail{exec.Lack{a, tt}}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reaching>, y, Fail{exec.Lack{a, tt}}, hxy) : {Result.bind(&2, &2, exec.Stop, exec.Reaching, exec.Reached, _, s2 => exec.Reach.go(k, s2)) == Fail{exec.Lack{a, tt}} : Result<&2, &2, exec.Stop, exec.Reached>}
+      {==}
+    case Fail{exec.Stall{a, tt, ran, e, th}}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reaching>, y, Fail{exec.Stall{a, tt, ran, e, th}}, hxy) : {Result.bind(&2, &2, exec.Stop, exec.Reaching, exec.Reached, _, s2 => exec.Reach.go(k, s2)) == Fail{exec.Stall{a, tt, ran, e, th}} : Result<&2, &2, exec.Stop, exec.Reached>}
+      {==}
+    case Fail{exec.Hold{a, w, tu}}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reaching>, y, Fail{exec.Hold{a, w, tu}}, hxy) : {Result.bind(&2, &2, exec.Stop, exec.Reaching, exec.Reached, _, s2 => exec.Reach.go(k, s2)) == Fail{exec.Hold{a, w, tu}} : Result<&2, &2, exec.Stop, exec.Reached>}
+      {==}
+    case Fail{exec.Wants{a, kk}}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reaching>, y, Fail{exec.Wants{a, kk}}, hxy) : {Result.bind(&2, &2, exec.Stop, exec.Reaching, exec.Reached, _, s2 => exec.Reach.go(k, s2)) == Fail{exec.Wants{a, kk}} : Result<&2, &2, exec.Stop, exec.Reached>}
+      {==}
+
+def CX.go(k: Nat, +b: nanobend.Book, +fi: word.Tab<word.U64>, +h: Map<&2, vm.Held>, +rc: List<&2, word.U64>, +rd: List<&2, vm.Got>, +kk: word.U64, +t: Nat, +fs: List<&2, vm.Fresh>, +fl: Nat, +ca: Nat, +cv: nanobend.Val, +left: Nat, jobs: List<&2, exec.Job>) ->
+  CX.D(rd, ca, cv, exec.Reach.go(k, exec.Reaching{vm.Vm{b, fi, h, rc, rd, kk, t, fs, fl}, left, jobs}), exec.Reach.go(k, exec.Reaching{vm.Vm{b, fi, h, rc, vm.Cell{ca, cv} <> rd, kk, t, fs, fl}, left, jobs})):
+  match k jobs:
+    case 0n jobs:
+      {==}
+    case 1n+(+k2) Nil{}:
+      ({==}, {==})
+    case 1n+(+k2) +j <> +js:
+      CX.bind(k2, exec.Reach.step(exec.Reaching{vm.Vm{b, fi, h, rc, rd, kk, t, fs, fl}, left, j <> js}), exec.Reach.step(exec.Reaching{vm.Vm{b, fi, h, rc, vm.Cell{ca, cv} <> rd, kk, t, fs, fl}, left, j <> js}), rd, ca, cv,
+        CX.step(b, fi, h, rc, rd, kk, t, fs, fl, ca, cv, left, j <> js),
+        b => fi => h => rc => rd => kk => t => fs => fl => l => j => CX.go(k2, b, fi, h, rc, rd, kk, t, fs, fl, ca, cv, l, j))
+
+# CX of a Tx's reach of files (Reach.all).
+def CX.all(+b: nanobend.Book, +fi: word.Tab<word.U64>, +h: Map<&2, vm.Held>, +rc: List<&2, word.U64>, +rd: List<&2, vm.Got>, +k: word.U64, +t: Nat, +fs: List<&2, vm.Fresh>, +fl: Nat, +ca: Nat, +cv: nanobend.Val, +left: Nat, +ns: List<&2, word.U64>) ->
+  CX.D(rd, ca, cv, exec.Reach.all(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, left, ns), exec.Reach.all(vm.Vm{b, fi, h, rc, vm.Cell{ca, cv} <> rd, k, t, fs, fl}, left, ns)):
+  +kk = Nat.add(Nat.add(2n, left), List.length(&2, word.U64, ns))
+  CX.go(kk, b, fi, h, rc, rd, k, t, fs, fl, ca, cv, left, exec.Jobs.finds(ns, Nil{}))
+
 def Calls.load(w: List<&2, exec.Call>, +at: Nat, +r: exec.Read) -> List<&2, exec.Call>:
   match w:
     case Nil{}:
@@ -18104,35 +18612,70 @@ def Calls.load1(c: exec.Call, +at: Nat, +r: exec.Read) -> exec.Call:
     case exec.Call{self, from, main, coin, stat}:
       exec.Call{self, from, main, coin, laws.Read.load(stat, at, r)}
 
+def Maybe.none(m: Maybe<&2, vm.Read>) -> Bool:
+  match m:
+    case None{}:
+      True{}
+    case Some{f}:
+      False{}
+
+# The reads rd with r's: a file of an entry they hold no file of, first among
+# them (as Tx.resume puts it); else as they are.
+def Reads.put(+rd: List<&2, vm.Got>, +at: Nat, r: exec.Read) -> List<&2, vm.Got>:
+  match r:
+    case exec.ReadFile{vm.Read{+n, fr, tx}}:
+      Bool.pick(List<&2, vm.Got>, Maybe.none(vm.Read.find(rd, n)), vm.File{vm.Read{n, fr, tx}} <> rd, rd)
+    case exec.ReadMap{t}:
+      rd
+    case exec.ReadVal{c}:
+      vm.Cell{at, c} <> rd
+
+def Vm.load(v: vm.Vm, +at: Nat, +r: exec.Read) -> vm.Vm:
+  match v:
+    case vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}:
+      vm.Vm{b, fi, h, rc, Reads.put(rd, at, r), k, t, fs, fl}
+
 def Exec.load(e: exec.Exec, +at: Nat, +r: exec.Read) -> exec.Exec:
   match e:
     case exec.Exec{book, root, high, heat, code, wait, main, gave, sent}:
-      exec.Exec{book, laws.Tree.load_all(root, at, r), high, heat, code, Calls.load(wait, at, r), main, laws.Read.load(gave, at, r), sent}
+      exec.Exec{Vm.load(book, at, r), laws.Tree.load_all(root, at, r), high, heat, code, Calls.load(wait, at, r), main, laws.Read.load(gave, at, r), sent}
 
 def Res.load(x: Result<&2, &2, exec.Stop, exec.Exec>, +at: Nat, +r: exec.Read) -> Result<&2, &2, exec.Stop, exec.Exec>:
   match x:
     case Done{e}:
       Done{Exec.load(e, at, r)}
+    case Fail{exec.Unread{n, v}}:
+      Fail{exec.Unread{n, Vm.load(v, at, r)}}
     case Fail{s}:
       Fail{s}
 
-# A step ended: it gave its Exec, or failed (Why), or stopped for a file not
-# in memory (Unread: the same with a cell read in, the Book being the same);
-# not a stop for a cell.
-def Res.ends(x: Result<&2, &2, exec.Stop, exec.Exec>) -> Type:
+# The entry m is not the one of the file read r (any entry, for a cell's read).
+def Read.other(r: exec.Read, +m: word.U64) -> Type:
+  match r:
+    case exec.ReadFile{vm.Read{n, fr, tx}}:
+      {word.U64.is_eq(m, n) == False{} : Bool}
+    case exec.ReadMap{t}:
+      Unit
+    case exec.ReadVal{v}:
+      Unit
+
+# A step ended, as far as the read r tells: it gave its Exec, or failed (Why),
+# or stopped for a file not in memory (Unread) other than r's; not a stop for
+# a cell, nor for r's own file (which the step with r read goes past).
+def Res.ends(x: Result<&2, &2, exec.Stop, exec.Exec>, +r: exec.Read) -> Type:
   match x:
     case Done{e}:
       Unit
     case Fail{exec.Why{w}}:
       Unit
     case Fail{exec.Unread{n, v}}:
-      Unit
+      Read.other(r, n)
     case Fail{s}:
       Empty
 
 # y is x with the cell read in, if x ended.
 def Comm(x: Result<&2, &2, exec.Stop, exec.Exec>, y: Result<&2, &2, exec.Stop, exec.Exec>, +at: Nat, +r: exec.Read) -> Type:
-  Res.ends(x) -> {y == Res.load(x, at, r) : Result<&2, &2, exec.Stop, exec.Exec>}
+  Res.ends(x, r) -> {y == Res.load(x, at, r) : Result<&2, &2, exec.Stop, exec.Exec>}
 
 def Comm.bind(
   x: Result<&2, &2, exec.Stop, exec.Exec>, -y: Result<&2, &2, exec.Stop, exec.Exec>,
@@ -18166,7 +18709,7 @@ def Comm.bind(
 
     case Fail{exec.Unread{un, uv}}:
       h =>
-        %Equal.sym(Result<&2, &2, exec.Stop, exec.Exec>, y, Fail{exec.Unread{un, uv}}, hx(Unit{})) : {Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, _, k2) == Fail{exec.Unread{un, uv}} : Result<&2, &2, exec.Stop, exec.Exec>}
+        %Equal.sym(Result<&2, &2, exec.Stop, exec.Exec>, y, Fail{exec.Unread{un, Vm.load(uv, at, r)}}, hx(h)) : {Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, _, k2) == Fail{exec.Unread{un, Vm.load(uv, at, r)}} : Result<&2, &2, exec.Stop, exec.Exec>}
         {==}
 
 def Comm.done(-e: exec.Exec, -e2: exec.Exec, +at: Nat, +r: exec.Read, h: {e2 == Exec.load(e, at, r) : exec.Exec}) ->
@@ -18253,7 +18796,9 @@ def Load.book(e: exec.Exec, +at: Nat, +r: exec.Read) ->
   {exec.Exec.book(Exec.load(e, at, r)) == exec.Exec.book(e) : nanobend.Book}:
   match e:
     case exec.Exec{book, root, high, heat, code, wait, main, gave, sent}:
-      {==}
+      match book:
+        case vm.Vm{b0, fi0, h0, rc0, rd0, k0, t0, fs0, fl0}:
+          {==}
 
 def Load.call_end(e: exec.Exec, +at: Nat, +r: exec.Read) ->
   {exec.Exec.call.end(Exec.load(e, at, r)) == Exec.load(exec.Exec.call.end(e), at, r) : exec.Exec}:
@@ -18262,7 +18807,7 @@ def Load.call_end(e: exec.Exec, +at: Nat, +r: exec.Read) ->
       {==}
 
 def Load.defn_put(e: exec.Exec, -b: vm.Vm, -m: Nat, +at: Nat, +r: exec.Read) ->
-  {exec.Exec.defn.put(Exec.load(e, at, r), b, m) == Exec.load(exec.Exec.defn.put(e, b, m), at, r) : exec.Exec}:
+  {exec.Exec.defn.put(Exec.load(e, at, r), Vm.load(b, at, r), m) == Exec.load(exec.Exec.defn.put(e, b, m), at, r) : exec.Exec}:
   match e:
     case exec.Exec{book, root, high, heat, code, wait, main, gave, sent}:
       {==}
@@ -18337,7 +18882,7 @@ def Load.call_arg(e: exec.Exec, +at: Nat, +r: exec.Read) ->
 def Load.call_code(e: exec.Exec, +at: Nat, +r: exec.Read) ->
   {exec.Exec.call.code(Exec.load(e, at, r)) == exec.Exec.call.code(e) : nanobend.Fun}:
   match e:
-    case exec.Exec{book, root, high, heat, code, wait, main, gave, sent}:
+    case exec.Exec{vm.Vm{b0, fi0, h0, rc0, rd0, k0, t0, fs0, fl0}, root, high, heat, code, wait, main, gave, sent}:
       match wait:
         case exec.Call{self, from, word.U64{x, y}, coin, stat} <> exec.Call{s2, f2, n2, c2, st2} <> w2:
           {==}
@@ -18999,27 +19544,217 @@ def Comm.hash(+e: exec.Exec, +data: nanobend.Val, +at: Nat, +r: exec.Read) ->
 # A reach changes neither the state nor the calls: it ends on e with the cell
 # read in as it ends on e, the same Vm and work.
 def Load.reached(e: exec.Exec, -v: vm.Vm, -left: Nat, +at: Nat, +r: exec.Read) ->
-  {exec.Exec.left(exec.Exec.vm.put(Exec.load(e, at, r), v), left) == Exec.load(exec.Exec.left(exec.Exec.vm.put(e, v), left), at, r) : exec.Exec}:
+  {exec.Exec.left(exec.Exec.vm.put(Exec.load(e, at, r), Vm.load(v, at, r)), left) == Exec.load(exec.Exec.left(exec.Exec.vm.put(e, v), left), at, r) : exec.Exec}:
   match e:
     case exec.Exec{book, root, high, heat, code, wait, main, gave, sent}:
       {==}
 
-def Comm.reached(+e: exec.Exec, rr: Result<&2, &2, exec.Stop, exec.Reached>, +at: Nat, +r: exec.Read) ->
-  Comm(exec.Exec.reached(e, rr), exec.Exec.reached(Exec.load(e, at, r), rr), at, r):
-  match rr:
+# A reach's end with the read r in its Vm (Vm.load), as Res.load does.
+def RLoad(x: Result<&2, &2, exec.Stop, exec.Reached>, +at: Nat, +r: exec.Read) -> Result<&2, &2, exec.Stop, exec.Reached>:
+  match x:
+    case Done{exec.Reached{v, l}}:
+      Done{exec.Reached{Vm.load(v, at, r), l}}
+    case Fail{exec.Unread{n, v}}:
+      Fail{exec.Unread{n, Vm.load(v, at, r)}}
     case Fail{s}:
+      Fail{s}
+
+# y is the reach x with the read r in its Vm, as far as r tells: what x gives,
+# each Vm with r in (Vm.load); x's stop for r's own file, nothing.
+def VRel(x: Result<&2, &2, exec.Stop, exec.Reached>, y: Result<&2, &2, exec.Stop, exec.Reached>, +at: Nat, +r: exec.Read) -> Type:
+  match x:
+    case Done{exec.Reached{v, l}}:
+      {y == Done{exec.Reached{Vm.load(v, at, r), l}} : Result<&2, &2, exec.Stop, exec.Reached>}
+    case Fail{exec.Unread{m, v}}:
+      Read.other(r, m) -> {y == Fail{exec.Unread{m, Vm.load(v, at, r)}} : Result<&2, &2, exec.Stop, exec.Reached>}
+    case Fail{s}:
+      {y == Fail{s} : Result<&2, &2, exec.Stop, exec.Reached>}
+
+def Maybe.none_is(m: Maybe<&2, vm.Read>, e: {True{} == Maybe.none(m) : Bool}) -> {m == None{} : Maybe<&2, vm.Read>}:
+  match m:
+    case None{}:
+      {==}
+    case Some{f}:
+      Empty.absurd({Some{f} == None{} : Maybe<&2, vm.Read>}, Bool.clash(Equal.sym(Bool, True{}, False{}, e)))
+
+# A value's cell: CX.
+def VX.cxv(-rd: List<&2, vm.Got>, x: Result<&2, &2, exec.Stop, exec.Reached>, -y: Result<&2, &2, exec.Stop, exec.Reached>, +at: Nat, +c: nanobend.Val, hh: CX.D(rd, at, c, x, y)) -> VRel(x, y, at, exec.ReadVal{c}):
+  match x:
+    case Done{exec.Reached{vm.Vm{b, fi, h, rc, read, k, t, fs, fl}, l}}:
+      (ey, er) = hh
+      ey
+    case Fail{exec.Unread{m, vm.Vm{b, fi, h, rc, read, k, t, fs, fl}}}:
+      (ey, er) = hh
+      u => ey
+    case Fail{exec.Why{w}}:
+      hh
+    case Fail{exec.Want{a, kk}}:
+      hh
+    case Fail{exec.Lack{a, tt}}:
+      hh
+    case Fail{exec.Stall{a, tt, ran, e2, th}}:
+      hh
+    case Fail{exec.Hold{a, w, tu}}:
+      hh
+    case Fail{exec.Wants{a, kk}}:
+      hh
+
+# A map's cell: the reach as it is.
+def VX.idm(x: Result<&2, &2, exec.Stop, exec.Reached>, +at: Nat, +node: state.Tree) -> VRel(x, x, at, exec.ReadMap{node}):
+  match x:
+    case Done{exec.Reached{vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, l}}:
+      {==}
+    case Fail{exec.Unread{m, vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}}}:
       u => {==}
+    case Fail{exec.Why{w}}:
+      {==}
+    case Fail{exec.Want{a, kk}}:
+      {==}
+    case Fail{exec.Lack{a, tt}}:
+      {==}
+    case Fail{exec.Stall{a, tt, ran, e2, th}}:
+      {==}
+    case Fail{exec.Hold{a, w, tu}}:
+      {==}
+    case Fail{exec.Wants{a, kk}}:
+      {==}
+
+# A file of an entry the reads hold none of: RX, the reads kept (KR).
+def VX.rx(+n: word.U64, +fr: word.U64, +tx: String, -rd: List<&2, vm.Got>, x: Result<&2, &2, exec.Stop, exec.Reached>, -y: Result<&2, &2, exec.Stop, exec.Reached>, +at: Nat,
+  +hn: {vm.Read.find(rd, n) == None{} : Maybe<&2, vm.Read>}, hd: RX.D(n, vm.Read{n, fr, tx}, rd, x, y), hk: KR.D(rd, x)
+) -> VRel(x, y, at, exec.ReadFile{vm.Read{n, fr, tx}}):
+  match x:
+    case Done{exec.Reached{vm.Vm{+b, +fi, +h, +rc, +rd2, +k, +t, +fs, +fl}, +l}}:
+      (ey, er) = hd
+      e1 = Equal.trans(Maybe<&2, vm.Read>, vm.Read.find(rd2, n), vm.Read.find(rd, n), None{}, Equal.cong(List<&2, vm.Got>, Maybe<&2, vm.Read>, z => vm.Read.find(z, n), rd2, rd, er), hn)
+      %Equal.sym(Maybe<&2, vm.Read>, vm.Read.find(rd2, n), None{}, e1) : {y == Done{exec.Reached{vm.Vm{b, fi, h, rc, Bool.pick(List<&2, vm.Got>, Maybe.none(_), vm.File{vm.Read{n, fr, tx}} <> rd2, rd2), k, t, fs, fl}, l}} : Result<&2, &2, exec.Stop, exec.Reached>}
+      ey
+    case Fail{exec.Unread{+m, vm.Vm{+b, +fi, +h, +rc, +rd2, +k, +t, +fs, +fl}}}:
+      ho =>
+        e1 = Equal.trans(Maybe<&2, vm.Read>, vm.Read.find(rd2, n), vm.Read.find(rd, n), None{}, Equal.cong(List<&2, vm.Got>, Maybe<&2, vm.Read>, z => vm.Read.find(z, n), rd2, rd, hk), hn)
+        %Equal.sym(Maybe<&2, vm.Read>, vm.Read.find(rd2, n), None{}, e1) : {y == Fail{exec.Unread{m, vm.Vm{b, fi, h, rc, Bool.pick(List<&2, vm.Got>, Maybe.none(_), vm.File{vm.Read{n, fr, tx}} <> rd2, rd2), k, t, fs, fl}}} : Result<&2, &2, exec.Stop, exec.Reached>}
+        hd(ho)
+    case Fail{exec.Why{w}}:
+      hd
+    case Fail{exec.Want{a, kk}}:
+      hd
+    case Fail{exec.Lack{a, tt}}:
+      hd
+    case Fail{exec.Stall{a, tt, ran, e2, th}}:
+      hd
+    case Fail{exec.Hold{a, w, tu}}:
+      hd
+    case Fail{exec.Wants{a, kk}}:
+      hd
+
+# A file of an entry the reads hold one of: the reach as it is (KR).
+def VX.nf(+n: word.U64, +fr: word.U64, +tx: String, -rd: List<&2, vm.Got>, x: Result<&2, &2, exec.Stop, exec.Reached>, +at: Nat,
+  +e: {False{} == Maybe.none(vm.Read.find(rd, n)) : Bool}, hk: KR.D(rd, x)
+) -> VRel(x, x, at, exec.ReadFile{vm.Read{n, fr, tx}}):
+  match x:
+    case Done{exec.Reached{vm.Vm{+b, +fi, +h, +rc, +rd2, +k, +t, +fs, +fl}, +l}}:
+      e2 = Equal.trans(Bool, False{}, Maybe.none(vm.Read.find(rd, n)), Maybe.none(vm.Read.find(rd2, n)), e, Equal.cong(List<&2, vm.Got>, Bool, z => Maybe.none(vm.Read.find(z, n)), rd, rd2, Equal.sym(List<&2, vm.Got>, rd2, rd, hk)))
+      %e2 : {Done{exec.Reached{vm.Vm{b, fi, h, rc, rd2, k, t, fs, fl}, l}} == Done{exec.Reached{vm.Vm{b, fi, h, rc, Bool.pick(List<&2, vm.Got>, _, vm.File{vm.Read{n, fr, tx}} <> rd2, rd2), k, t, fs, fl}, l}} : Result<&2, &2, exec.Stop, exec.Reached>}
+      {==}
+    case Fail{exec.Unread{+m, vm.Vm{+b, +fi, +h, +rc, +rd2, +k, +t, +fs, +fl}}}:
+      ho =>
+        e2 = Equal.trans(Bool, False{}, Maybe.none(vm.Read.find(rd, n)), Maybe.none(vm.Read.find(rd2, n)), e, Equal.cong(List<&2, vm.Got>, Bool, z => Maybe.none(vm.Read.find(z, n)), rd, rd2, Equal.sym(List<&2, vm.Got>, rd2, rd, hk)))
+        %e2 : {Fail{exec.Unread{m, vm.Vm{b, fi, h, rc, rd2, k, t, fs, fl}}} == Fail{exec.Unread{m, vm.Vm{b, fi, h, rc, Bool.pick(List<&2, vm.Got>, _, vm.File{vm.Read{n, fr, tx}} <> rd2, rd2), k, t, fs, fl}}} : Result<&2, &2, exec.Stop, exec.Reached>}
+        {==}
+    case Fail{exec.Why{w}}:
+      {==}
+    case Fail{exec.Want{a, kk}}:
+      {==}
+    case Fail{exec.Lack{a, tt}}:
+      {==}
+    case Fail{exec.Stall{a, tt, ran, e2, th}}:
+      {==}
+    case Fail{exec.Hold{a, w, tu}}:
+      {==}
+    case Fail{exec.Wants{a, kk}}:
+      {==}
+
+def VX.fresh(+b: nanobend.Book, +fi: word.Tab<word.U64>, +h: Map<&2, vm.Held>, +rc: List<&2, word.U64>, +rd: List<&2, vm.Got>, +k: word.U64, +t: Nat, +fs: List<&2, vm.Fresh>, +fl: Nat, +w: Nat, +ns: List<&2, word.U64>, +at: Nat, +n: word.U64, +fr: word.U64, +tx: String,
+  e: {True{} == Maybe.none(vm.Read.find(rd, n)) : Bool}
+) -> VRel(exec.Reach.all(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, w, ns), exec.Reach.all(vm.Vm{b, fi, h, rc, vm.File{vm.Read{n, fr, tx}} <> rd, k, t, fs, fl}, w, ns), at, exec.ReadFile{vm.Read{n, fr, tx}}):
+  +hn = Maybe.none_is(vm.Read.find(rd, n), e)
+  VX.rx(n, fr, tx, rd, exec.Reach.all(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, w, ns), exec.Reach.all(vm.Vm{b, fi, h, rc, vm.File{vm.Read{n, fr, tx}} <> rd, k, t, fs, fl}, w, ns), at, hn,
+    RX.all(b, fi, h, rc, rd, k, t, fs, fl, w, ns, n, fr, tx, hn), KR.all(b, fi, h, rc, rd, k, t, fs, fl, w, ns))
+
+# VX: a Tx's reach of files on a Vm with the read r in (Vm.load) is the reach
+# on the Vm with r in each Vm it gives (VRel).
+def VX.all(v: vm.Vm, +w: Nat, +ns: List<&2, word.U64>, +at: Nat, +r: exec.Read) ->
+  VRel(exec.Reach.all(v, w, ns), exec.Reach.all(Vm.load(v, at, r), w, ns), at, r):
+  match v r:
+    case vm.Vm{+b, +fi, +h, +rc, +rd, +k, +t, +fs, +fl} exec.ReadVal{+c}:
+      VX.cxv(rd, exec.Reach.all(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, w, ns), exec.Reach.all(vm.Vm{b, fi, h, rc, vm.Cell{at, c} <> rd, k, t, fs, fl}, w, ns), at, c,
+        CX.all(b, fi, h, rc, rd, k, t, fs, fl, at, c, w, ns))
+    case vm.Vm{+b, +fi, +h, +rc, +rd, +k, +t, +fs, +fl} exec.ReadMap{+node}:
+      VX.idm(exec.Reach.all(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, w, ns), at, node)
+    case vm.Vm{+b, +fi, +h, +rc, +rd, +k, +t, +fs, +fl} exec.ReadFile{vm.Read{+n, +fr, +tx}}:
+      Bool.case(Maybe.none(vm.Read.find(rd, n)),
+        q => VRel(exec.Reach.all(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, w, ns), exec.Reach.all(vm.Vm{b, fi, h, rc, Bool.pick(List<&2, vm.Got>, q, vm.File{vm.Read{n, fr, tx}} <> rd, rd), k, t, fs, fl}, w, ns), at, exec.ReadFile{vm.Read{n, fr, tx}}),
+        e => VX.fresh(b, fi, h, rc, rd, k, t, fs, fl, w, ns, at, n, fr, tx, e),
+        e => VX.nf(n, fr, tx, rd, exec.Reach.all(vm.Vm{b, fi, h, rc, rd, k, t, fs, fl}, w, ns), at, e, KR.all(b, fi, h, rc, rd, k, t, fs, fl, w, ns)))
+
+# VRel of a read whose every Unread is another's (a cell's): RLoad.
+def VRel.eq(x: Result<&2, &2, exec.Stop, exec.Reached>, -y: Result<&2, &2, exec.Stop, exec.Reached>, +at: Nat, +r: exec.Read, hc: @m: word.U64 -> Read.other(r, m), h: VRel(x, y, at, r)) -> {y == RLoad(x, at, r) : Result<&2, &2, exec.Stop, exec.Reached>}:
+  match x:
+    case Done{exec.Reached{v, l}}:
+      h
+    case Fail{exec.Unread{+m, v}}:
+      h(hc(m))
+    case Fail{exec.Why{w}}:
+      h
+    case Fail{exec.Want{a, kk}}:
+      h
+    case Fail{exec.Lack{a, tt}}:
+      h
+    case Fail{exec.Stall{a, tt, ran, e2, th}}:
+      h
+    case Fail{exec.Hold{a, w, tu}}:
+      h
+    case Fail{exec.Wants{a, kk}}:
+      h
+
+def Comm.reached(+e: exec.Exec, rr: Result<&2, &2, exec.Stop, exec.Reached>, -rr2: Result<&2, &2, exec.Stop, exec.Reached>, +at: Nat, +r: exec.Read, h: VRel(rr, rr2, at, r)) ->
+  Comm(exec.Exec.reached(e, rr), exec.Exec.reached(Exec.load(e, at, r), rr2), at, r):
+  match rr:
     case Done{exec.Reached{+v, +left}}:
-      -X = exec.Exec
-      Comm.done(exec.Exec.left(exec.Exec.vm.put(e, v), left), exec.Exec.left(exec.Exec.vm.put(Exec.load(e, at, r), v), left), at, r,
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reached>, rr2, Done{exec.Reached{Vm.load(v, at, r), left}}, h) : Comm(Done{exec.Exec.left(exec.Exec.vm.put(e, v), left)}, exec.Exec.reached(Exec.load(e, at, r), _), at, r)
+      Comm.done(exec.Exec.left(exec.Exec.vm.put(e, v), left), exec.Exec.left(exec.Exec.vm.put(Exec.load(e, at, r), Vm.load(v, at, r)), left), at, r,
         Load.reached(e, v, left, at, r))
+    case Fail{exec.Unread{+n, +v}}:
+      ho =>
+        %Equal.sym(Result<&2, &2, exec.Stop, exec.Reached>, rr2, Fail{exec.Unread{n, Vm.load(v, at, r)}}, h(ho)) : {exec.Exec.reached(Exec.load(e, at, r), _) == Fail{exec.Unread{n, Vm.load(v, at, r)}} : Result<&2, &2, exec.Stop, exec.Exec>}
+        {==}
+    case Fail{exec.Why{w}}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reached>, rr2, Fail{exec.Why{w}}, h) : Comm(Fail{exec.Why{w}}, exec.Exec.reached(Exec.load(e, at, r), _), at, r)
+      u => {==}
+    case Fail{exec.Want{a, kk}}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reached>, rr2, Fail{exec.Want{a, kk}}, h) : Comm(Fail{exec.Want{a, kk}}, exec.Exec.reached(Exec.load(e, at, r), _), at, r)
+      u => {==}
+    case Fail{exec.Lack{a, tt}}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reached>, rr2, Fail{exec.Lack{a, tt}}, h) : Comm(Fail{exec.Lack{a, tt}}, exec.Exec.reached(Exec.load(e, at, r), _), at, r)
+      u => {==}
+    case Fail{exec.Stall{a, tt, ran, e2, th}}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reached>, rr2, Fail{exec.Stall{a, tt, ran, e2, th}}, h) : Comm(Fail{exec.Stall{a, tt, ran, e2, th}}, exec.Exec.reached(Exec.load(e, at, r), _), at, r)
+      u => {==}
+    case Fail{exec.Hold{a, w, tu}}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reached>, rr2, Fail{exec.Hold{a, w, tu}}, h) : Comm(Fail{exec.Hold{a, w, tu}}, exec.Exec.reached(Exec.load(e, at, r), _), at, r)
+      u => {==}
+    case Fail{exec.Wants{a, kk}}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reached>, rr2, Fail{exec.Wants{a, kk}}, h) : Comm(Fail{exec.Wants{a, kk}}, exec.Exec.reached(Exec.load(e, at, r), _), at, r)
+      u => {==}
 
 def Comm.reach_all(e: exec.Exec, +ns: List<&2, word.U64>, +at: Nat, +r: exec.Read) ->
   Comm(exec.Exec.reach.all(e, ns), exec.Exec.reach.all(Exec.load(e, at, r), ns), at, r):
   match e:
-    case exec.Exec{+book, +root, +high, +heat, +code, +wait, +main, +gave, +sent}:
+    case exec.Exec{vm.Vm{+b, +fi, +h, +rc, +rd, +k, +t, +fs, +fl}, +root, +high, +heat, +code, +wait, +main, +gave, +sent}:
+      +book = {vm.Vm{b, fi, h, rc, rd, k, t, fs, fl} : vm.Vm}
       +e = {exec.Exec{book, root, high, heat, code, wait, main, gave, sent} : exec.Exec}
-      Comm.reached(e, exec.Reach.all(book, nanobend.Heat.left(heat), ns), at, r)
+      +w = nanobend.Heat.left(heat)
+      Comm.reached(e, exec.Reach.all(book, w, ns), exec.Reach.all(Vm.load(book, at, r), w, ns), at, r, VX.all(book, w, ns, at, r))
 
 def Comm.defn_end(
   e: exec.Exec, +src: String, +from: word.U64, names: List<&2, word.U64>, +i: U32,
@@ -19029,21 +19764,23 @@ def Comm.defn_end(
   match e kept:
     case exec.Exec{book, root, high, heat, code, wait, main, gave, sent} Fail{why}:
       Comm.why(String.append("Defn: ", why), at, r)
-    case exec.Exec{+book, +root, +high, +heat, +code, +wait, +main, +gave, +sent} Done{+next}:
+    case exec.Exec{vm.Vm{+b0, +fi0, +h0, +rc0, +rd0, +k0, +t0, +fs0, +fl0}, +root, +high, +heat, +code, +wait, +main, +gave, +sent} Done{+next}:
       -X = exec.Exec
+      +book = {vm.Vm{b0, fi0, h0, rc0, rd0, k0, t0, fs0, fl0} : vm.Vm}
       +e = {exec.Exec{book, root, high, heat, code, wait, main, gave, sent} : X}
       +k = U32.to_nat((nanobend.Book.size(next) - i : U32))
       +size = String.length(src)
       +v = vm.Vm.keep(vm.Vm.hold(book, next, i, from, size, names), size, from, k, src)
       +more = vm.Defn.cells(size, k)
-      %Equal.sym(X, exec.Exec.defn.put(Exec.load(e, at, r), v, more), Exec.load(exec.Exec.defn.put(e, v, more), at, r), Load.defn_put(e, v, more, at, r)) :
+      %Equal.sym(X, exec.Exec.defn.put(Exec.load(e, at, r), Vm.load(v, at, r), more), Exec.load(exec.Exec.defn.put(e, v, more), at, r), Load.defn_put(e, v, more, at, r)) :
         Comm(Done{exec.Exec.answer(exec.Exec.defn.put(e, v, more), [from])}, Done{exec.Exec.answer(_, [from])}, at, r)
       Comm.answer(exec.Exec.defn.put(e, v, more), [from], at, r)
 
 def Comm.defn_load(e: exec.Exec, +src: String, +from: word.U64, +names: List<&2, word.U64>, +at: Nat, +r: exec.Read) ->
   Comm(exec.Exec.defn.load(e, src, from, names), exec.Exec.defn.load(Exec.load(e, at, r), src, from, names), at, r):
   match e:
-    case exec.Exec{+book, +root, +high, +heat, +code, +wait, +main, +gave, +sent}:
+    case exec.Exec{vm.Vm{+book0, +book1, +book2, +book3, +book4, +book5, +book6, +book7, +book8}, +root, +high, +heat, +code, +wait, +main, +gave, +sent}:
+      +book = {vm.Vm{book0, book1, book2, book3, book4, book5, book6, book7, book8} : vm.Vm}
       +e = {exec.Exec{book, root, high, heat, code, wait, main, gave, sent} : exec.Exec}
       +was = vm.Vm.book(book)
       Comm.defn_end(e, src, from, names, nanobend.Book.size(was), nanobend.Book.load(was, src, from), at, r)
@@ -19051,7 +19788,8 @@ def Comm.defn_load(e: exec.Exec, +src: String, +from: word.U64, +names: List<&2,
 def Comm.defn_go(e: exec.Exec, +numbs: List<&2, word.U64>, +at: Nat, +r: exec.Read) ->
   Comm(exec.Exec.defn.go(e, numbs), exec.Exec.defn.go(Exec.load(e, at, r), numbs), at, r):
   match e:
-    case exec.Exec{+book, +root, +high, +heat, +code, +wait, +main, +gave, +sent}:
+    case exec.Exec{vm.Vm{+book0, +book1, +book2, +book3, +book4, +book5, +book6, +book7, +book8}, +root, +high, +heat, +code, +wait, +main, +gave, +sent}:
+      +book = {vm.Vm{book0, book1, book2, book3, book4, book5, book6, book7, book8} : vm.Vm}
       +e = {exec.Exec{book, root, high, heat, code, wait, main, gave, sent} : exec.Exec}
       +src = nanobend.String.cut(exec.Bytes.text(exec.Data.bytes(numbs, bytes.BNil{})))
       +from = vm.Vm.len(book)
@@ -19185,7 +19923,7 @@ def Comm.bindd(
 
     case Fail{exec.Unread{un, uv}}:
       h =>
-        %Equal.sym(Result<&2, &2, exec.Stop, exec.Exec>, y, Fail{exec.Unread{un, uv}}, hx(Unit{})) : {Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, _, k2) == Fail{exec.Unread{un, uv}} : Result<&2, &2, exec.Stop, exec.Exec>}
+        %Equal.sym(Result<&2, &2, exec.Stop, exec.Exec>, y, Fail{exec.Unread{un, Vm.load(uv, at, r)}}, hx(h)) : {Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, _, k2) == Fail{exec.Unread{un, Vm.load(uv, at, r)}} : Result<&2, &2, exec.Stop, exec.Exec>}
         {==}
 
 def Res.isdone2(x: Result<&2, &2, exec.Stop, exec.Exec>) -> Bool:
@@ -19339,7 +20077,7 @@ def Comm.why_pre(-what: String, x: Result<&2, &2, exec.Stop, exec.Exec>, -y: Res
 
     case Fail{exec.Unread{un, uv}}:
       u =>
-        %Equal.sym(Result<&2, &2, exec.Stop, exec.Exec>, y, Fail{exec.Unread{un, uv}}, hx(Unit{})) : {exec.Exec.why(what, _) == Fail{exec.Unread{un, uv}} : Result<&2, &2, exec.Stop, exec.Exec>}
+        %Equal.sym(Result<&2, &2, exec.Stop, exec.Exec>, y, Fail{exec.Unread{un, Vm.load(uv, at, r)}}, hx(u)) : {exec.Exec.why(what, _) == Fail{exec.Unread{un, Vm.load(uv, at, r)}} : Result<&2, &2, exec.Stop, exec.Exec>}
         {==}
 
 def Comm.inst_end(+e: exec.Exec, +addr: hash.Hash, +coin: word.U64, +main: word.U64, +at: Nat, +r: exec.Read) ->
@@ -19372,40 +20110,16 @@ def Comm.call_k(+x: exec.Exec, +then: exec.Then, +at: Nat, +r: exec.Read, eng: {
   Comm(exec.Exec.after(exec.Exec.call.go(x, then), then), exec.Exec.after(exec.Exec.call.go(Exec.load(x, at, r), then), then), at, r):
   Comm.after(exec.Exec.call.go(x, then), exec.Exec.call.go(Exec.load(x, at, r), then), then, at, r, Comm.call_go(x, then, at, r, eng))
 
-# The main that a call reaches is the same with the cell read in.
-def Load.main(w: List<&2, exec.Call>, +at: Nat, +r: exec.Read) ->
-  {exec.Call.main(Calls.load(w, at, r)) == exec.Call.main(w) : List<&2, word.U64>}:
-  match w:
-    case Nil{}:
-      {==}
-    case c <> Nil{}:
-      {==}
-    case exec.Call{s1, f1, n1, c1, t1} <> exec.Call{s2, f2, n2, c2, t2} <> w:
-      {==}
 
-def Comm.reach_main(e: exec.Exec, +at: Nat, +r: exec.Read) ->
-  Comm(exec.Exec.reach.all(e, exec.Call.main(exec.Exec.calls(e))), exec.Exec.reach.all(Exec.load(e, at, r), exec.Call.main(exec.Exec.calls(Exec.load(e, at, r)))), at, r):
-  match e:
-    case exec.Exec{+book, +root, +high, +heat, +code, +wait, +main, +gave, +sent}:
-      -L = List<&2, word.U64>
-      +e = {exec.Exec{book, root, high, heat, code, wait, main, gave, sent} : exec.Exec}
-      +m = exec.Call.main(wait)
-      %Equal.sym(L, exec.Call.main(Calls.load(wait, at, r)), m, Load.main(wait, at, r)) :
-        Comm(exec.Exec.reach.all(e, m), exec.Exec.reach.all(Exec.load(e, at, r), _), at, r)
-      Comm.reach_all(e, m, at, r)
 
 def Comm.call(+e: exec.Exec, +then: exec.Then, +at: Nat, +r: exec.Read, eng: {laws.Read.kept(r) == True{} : Bool}) ->
   Comm(exec.Exec.call(e, then), exec.Exec.call(Exec.load(e, at, r), then), at, r):
   -X = exec.Exec
   -R = Result<&2, &2, exec.Stop, exec.Exec>
   -go = {y => exec.Exec.after(exec.Exec.call.go(y, then), then) : X -> R}
-  -re = {x => Result.bind(&2, &2, exec.Stop, X, X, exec.Exec.reach.all(x, exec.Call.main(exec.Exec.calls(x))), go) : X -> R}
-  Comm.bind(exec.Exec.pay(e, exec.WORK_CALL()), exec.Exec.pay(Exec.load(e, at, r), exec.WORK_CALL()), re, re, at, r,
+  Comm.bind(exec.Exec.pay(e, exec.WORK_CALL()), exec.Exec.pay(Exec.load(e, at, r), exec.WORK_CALL()), go, go, at, r,
     Comm.pay(e, exec.WORK_CALL(), at, r),
-    +x => Comm.bind(exec.Exec.reach.all(x, exec.Call.main(exec.Exec.calls(x))),
-      exec.Exec.reach.all(Exec.load(x, at, r), exec.Call.main(exec.Exec.calls(Exec.load(x, at, r)))), go, go, at, r,
-      Comm.reach_main(x, at, r),
-      y => Comm.call_k(y, then, at, r, eng)))
+    y => Comm.call_k(y, then, at, r, eng))
 
 def Comm.finish(+x: Result<&2, &2, exec.Stop, exec.Exec>, -y: Result<&2, &2, exec.Stop, exec.Exec>, then: exec.Then, +at: Nat, +r: exec.Read,
   hx: Comm(x, y, at, r), eng: {laws.Read.kept(r) == True{} : Bool}
@@ -19738,6 +20452,32 @@ def Comm.give_answer(+e: exec.Exec, +addr: hash.Hash, +entry: state.Entry, +at: 
     Comm.put(e, addr, entry, at, r),
     x => Comm.answer(x, [], at, r))
 
+# A Cold contract's state decoded by the run with a read in (its cells among
+# the Vm's: Exec.stat) is the state decoded without it, with the read in.
+# A file among the reads changes no Cold contract's state (Cells.load skips it).
+def CL.file(+d: nanobend.Val, +rd: List<&2, vm.Got>, +at: Nat, +n: word.U64, +fr: word.U64, +tx: String) ->
+  {exec.Cells.load(d, Reads.put(rd, at, exec.ReadFile{vm.Read{n, fr, tx}})) == exec.Cells.load(d, rd) : nanobend.Val}:
+  Pick.both(List<&2, vm.Got>, Maybe.none(vm.Read.find(rd, n)), vm.File{vm.Read{n, fr, tx}} <> rd, rd,
+    q => {exec.Cells.load(d, q) == exec.Cells.load(d, rd) : nanobend.Val}, {==}, {==})
+
+def Load.stat(e: exec.Exec, +n: word.U64, +w: word.U64, +at: Nat, +r: exec.Read) ->
+  {laws.Read.load(exec.Exec.stat(e, n, w), at, r) == exec.Exec.stat(Exec.load(e, at, r), n, w) : nanobend.Val}:
+  match e r:
+    case exec.Exec{vm.Vm{+b0, +b1, +b2, +b3, +b4, +b5, +b6, +b7, +b8}, +root, +high, +heat, +code, +wait, +main, +gave, +sent} exec.ReadVal{+c}:
+      +x = exec.Exec.stat(exec.Exec{vm.Vm{b0, b1, b2, b3, b4, b5, b6, b7, b8}, root, high, heat, code, wait, main, gave, sent}, n, w)
+      Equal.sym(nanobend.Val, exec.Val.load(x, at, c), laws.Read.load(x, at, exec.ReadVal{c}), Read.load_val(x, at, c))
+    case exec.Exec{vm.Vm{+b0, +b1, +b2, +b3, +b4, +b5, +b6, +b7, +b8}, +root, +high, +heat, +code, +wait, +main, +gave, +sent} exec.ReadMap{+m}:
+      +x = exec.Exec.stat(exec.Exec{vm.Vm{b0, b1, b2, b3, b4, b5, b6, b7, b8}, root, high, heat, code, wait, main, gave, sent}, n, w)
+      Equal.sym(nanobend.Val, x, laws.Read.load(x, at, exec.ReadMap{m}), Read.load_still(x, at, exec.ReadMap{m}, {==}))
+    case exec.Exec{vm.Vm{+b0, +b1, +b2, +b3, +b4, +b5, +b6, +b7, +b8}, +root, +high, +heat, +code, +wait, +main, +gave, +sent} exec.ReadFile{vm.Read{+fn, +ffr, +ftx}}:
+      -V = nanobend.Val
+      +x = exec.Exec.stat(exec.Exec{vm.Vm{b0, b1, b2, b3, b4, b5, b6, b7, b8}, root, high, heat, code, wait, main, gave, sent}, n, w)
+      +d = disk.Disk.part(b0, Maybe.default(&2, U32, vm.Def.main(b0, exec.Exec.def(exec.Exec{vm.Vm{b0, b1, b2, b3, b4, b5, b6, b7, b8}, root, high, heat, code, wait, main, gave, sent}, n)), 0), w)
+      +f = {exec.ReadFile{vm.Read{fn, ffr, ftx}} : exec.Read}
+      Equal.trans(V, laws.Read.load(x, at, f), x, exec.Cells.load(d, Reads.put(b4, at, f)),
+        Equal.sym(V, x, laws.Read.load(x, at, f), Read.load_still(x, at, f, {==})),
+        Equal.sym(V, exec.Cells.load(d, Reads.put(b4, at, f)), x, CL.file(d, b4, at, fn, ffr, ftx)))
+
 # The contract entered, with a cell read in.
 def Comm.send_cont(+e: exec.Exec, +addr: hash.Hash, +coin: word.U64, +argm: nanobend.Val, +have: word.U64, +n: word.U64, +stat: nanobend.Val, +at: Nat, +r: exec.Read) ->
   Comm(exec.Exec.send.cont(e, addr, coin, argm, have, n, stat),
@@ -19747,6 +20487,160 @@ def Comm.send_cont(+e: exec.Exec, +addr: hash.Hash, +coin: word.U64, +argm: nano
     Comm(exec.Exec.send.in(e, addr, coin, argm, exec.Call{addr, self, n, have, stat}),
       exec.Exec.send.in(Exec.load(e, at, r), addr, coin, laws.Read.load(argm, at, r), exec.Call{addr, _, n, have, laws.Read.load(stat, at, r)}), at, r)
   Comm.send_in(e, addr, coin, argm, exec.Call{addr, self, n, have, stat}, at, r)
+
+def Comm.send_give(+e: exec.Exec, +addr: hash.Hash, +coin: word.U64, +argm: nanobend.Val, to: Maybe<&2, state.Entry>, +at: Nat, +r: exec.Read) ->
+  Comm(exec.Exec.send.give(e, addr, coin, argm, to), exec.Exec.send.give(Exec.load(e, at, r), addr, coin, laws.Read.load(argm, at, r), Entry.mload(to, at, r)), at, r):
+  match to:
+    case None{}:
+      Comm.give_answer(e, addr, state.User{addr, coin}, at, r)
+    case Some{state.User{+key, +have}}:
+      Comm.give_answer(e, addr, state.User{key, word.U64.add(have, coin)}, at, r)
+    case Some{state.Cont{+have, +n, +stat}}:
+      -X = exec.Exec
+      +h2 = word.U64.add(have, coin)
+      +la = laws.Read.load(argm, at, r)
+      +ls = laws.Read.load(stat, at, r)
+      Comm.bind(exec.Exec.reach(e, n), exec.Exec.reach(Exec.load(e, at, r), n),
+        y => exec.Exec.send.cont(y, addr, coin, argm, h2, n, stat), y => exec.Exec.send.cont(y, addr, coin, la, h2, n, ls), at, r,
+        Comm.reach_all(e, [n], at, r),
+        y => Comm.send_cont(y, addr, coin, argm, h2, n, stat, at, r))
+    case Some{state.Cold{+have, +n, +w}}:
+      -X = exec.Exec
+      +h2 = word.U64.add(have, coin)
+      +la = laws.Read.load(argm, at, r)
+      Comm.bind(exec.Exec.reach(e, n), exec.Exec.reach(Exec.load(e, at, r), n),
+        y => exec.Exec.send.cont(y, addr, coin, argm, h2, n, exec.Exec.stat(y, n, w)), y => exec.Exec.send.cont(y, addr, coin, la, h2, n, exec.Exec.stat(y, n, w)), at, r,
+        Comm.reach_all(e, [n], at, r),
+        +y =>
+          %Load.stat(y, n, w, at, r) :
+            Comm(exec.Exec.send.cont(y, addr, coin, argm, h2, n, exec.Exec.stat(y, n, w)), exec.Exec.send.cont(Exec.load(y, at, r), addr, coin, la, h2, n, _), at, r)
+          Comm.send_cont(y, addr, coin, argm, h2, n, exec.Exec.stat(y, n, w), at, r))
+    case Some{state.Busy{}}:
+      Comm.why("Send: the contract is waiting", at, r)
+
+def Comm.send_to(+e: exec.Exec, +addr: hash.Hash, +coin: word.U64, +argm: nanobend.Val, +at: Nat, +r: exec.Read) ->
+  Comm(exec.Exec.send.to(e, addr, coin, argm), exec.Exec.send.to(Exec.load(e, at, r), addr, coin, laws.Read.load(argm, at, r)), at, r):
+  +root = exec.Exec.tree(e)
+  +key = state.Hash.key(addr)
+  +to = state.State.get(root, addr)
+  -X = exec.Exec
+  %Equal.sym(state.Tree, exec.Exec.tree(Exec.load(e, at, r)), laws.Tree.load_all(root, at, r), Load.tree(e, at, r)) : Comm(
+    Result.bind(&2, &2, exec.Stop, X, X, exec.Exec.get(e, addr), x => exec.Exec.send.give(x, addr, coin, argm, to)),
+    Result.bind(&2, &2, exec.Stop, X, X, exec.Exec.get(Exec.load(e, at, r), addr), x => exec.Exec.send.give(x, addr, coin, laws.Read.load(argm, at, r), state.State.get(_, addr))), at, r)
+  Comm.getk(e, addr,
+    x => exec.Exec.send.give(x, addr, coin, argm, to),
+    x => exec.Exec.send.give(x, addr, coin, laws.Read.load(argm, at, r), state.State.get(laws.Tree.load_all(root, at, r), addr)), at, r,
+    h => x =>
+      %Equal.sym(Maybe<&2, state.Entry>, state.State.get(laws.Tree.load_all(root, at, r), addr), Entry.mload(to, at, r), Load.get(root, key, addr, at, r)(h)) :
+        Comm(exec.Exec.send.give(x, addr, coin, argm, to), exec.Exec.send.give(Exec.load(x, at, r), addr, coin, laws.Read.load(argm, at, r), _), at, r)
+      Comm.send_give(x, addr, coin, argm, to, at, r))
+
+def Comm.send_k(+x: exec.Exec, +addr: hash.Hash, +coin: word.U64, +argm: nanobend.Val, +at: Nat, +r: exec.Read) -> Comm(
+  Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.send.take(x, coin), y => exec.Exec.send.to(y, addr, coin, argm)),
+  Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.send.take(Exec.load(x, at, r), coin), y => exec.Exec.send.to(y, addr, coin, laws.Read.load(argm, at, r))), at, r):
+  Comm.bind(exec.Exec.send.take(x, coin), exec.Exec.send.take(Exec.load(x, at, r), coin),
+    y => exec.Exec.send.to(y, addr, coin, argm), y => exec.Exec.send.to(y, addr, coin, laws.Read.load(argm, at, r)), at, r,
+    Comm.take(x, coin, at, r),
+    y => Comm.send_to(y, addr, coin, argm, at, r))
+
+def Comm.send_go(+e: exec.Exec, +addr: hash.Hash, +coin: word.U64, +argm: nanobend.Val, +at: Nat, +r: exec.Read) ->
+  Comm(exec.Exec.send.go(e, addr, coin, argm), exec.Exec.send.go(Exec.load(e, at, r), addr, coin, laws.Read.load(argm, at, r)), at, r):
+  -X = exec.Exec
+  Comm.bind(exec.Exec.pay(e, exec.WORK_SEND()), exec.Exec.pay(Exec.load(e, at, r), exec.WORK_SEND()),
+    x => Result.bind(&2, &2, exec.Stop, X, X, exec.Exec.send.take(x, coin), y => exec.Exec.send.to(y, addr, coin, argm)),
+    x => Result.bind(&2, &2, exec.Stop, X, X, exec.Exec.send.take(x, coin), y => exec.Exec.send.to(y, addr, coin, laws.Read.load(argm, at, r))), at, r,
+    Comm.pay(e, exec.WORK_SEND(), at, r),
+    x => Comm.send_k(x, addr, coin, argm, at, r))
+
+def Comm.send_three(+e: exec.Exec, +a: nanobend.Val, +co: nanobend.Val, +m: nanobend.Val, +at: Nat, +r: exec.Read, hc: {laws.Val.top_kept(laws.Read.val(r)) == True{} : Bool}) -> Comm(
+  Result.bind(&2, &2, exec.Stop, Unit, exec.Exec, exec.Val.near(a), u => exec.Exec.send.go(e, vm.Val.hash(a), nanobend.Val.numb(co), m)),
+  Result.bind(&2, &2, exec.Stop, Unit, exec.Exec, exec.Val.near(laws.Read.load(a, at, r)), u =>
+    exec.Exec.send.go(Exec.load(e, at, r), vm.Val.hash(laws.Read.load(a, at, r)), nanobend.Val.numb(laws.Read.load(co, at, r)), laws.Read.load(m, at, r))), at, r):
+  Comm.vnear(a, u => exec.Exec.send.go(e, vm.Val.hash(a), nanobend.Val.numb(co), m),
+    u => exec.Exec.send.go(Exec.load(e, at, r), vm.Val.hash(laws.Read.load(a, at, r)), nanobend.Val.numb(laws.Read.load(co, at, r)), laws.Read.load(m, at, r)), at, r,
+    h =>
+      %Equal.sym(nanobend.Val, laws.Read.load(a, at, r), a, Load.no_far(a, at, r)(h)) :
+        Comm(exec.Exec.send.go(e, vm.Val.hash(a), nanobend.Val.numb(co), m), exec.Exec.send.go(Exec.load(e, at, r), vm.Val.hash(_), nanobend.Val.numb(laws.Read.load(co, at, r)), laws.Read.load(m, at, r)), at, r)
+      %Equal.sym(word.U64, nanobend.Val.numb(laws.Read.load(co, at, r)), nanobend.Val.numb(co), Load.numb(co, at, r, hc)) :
+        Comm(exec.Exec.send.go(e, vm.Val.hash(a), nanobend.Val.numb(co), m), exec.Exec.send.go(Exec.load(e, at, r), vm.Val.hash(a), _, laws.Read.load(m, at, r)), at, r)
+      Comm.send_go(e, vm.Val.hash(a), nanobend.Val.numb(co), m, at, r))
+
+def Comm.send_vs(+e: exec.Exec, vs: List<&2, nanobend.Val>, +at: Nat, +r: exec.Read, hc: {laws.Val.top_kept(laws.Read.val(r)) == True{} : Bool}) ->
+  Comm(exec.Exec.send.of(e, Done{vs}), exec.Exec.send.of(Exec.load(e, at, r), Done{Vals.load(vs, at, r)}), at, r):
+  match vs:
+    case a <> co <> m <> Nil{}:
+      Comm.send_three(e, a, co, m, at, r, hc)
+    case a <> co <> m <> b <> rest:
+      Comm.why("Send: no such action", at, r)
+    case a <> co <> Nil{}:
+      Comm.why("Send: no such action", at, r)
+    case a <> Nil{}:
+      Comm.why("Send: no such action", at, r)
+    case Nil{}:
+      Comm.why("Send: no such action", at, r)
+
+def Comm.send_of(
+  +e: exec.Exec, p: Result<&2, &2, exec.Stop, List<&2, nanobend.Val>>, -p2: Result<&2, &2, exec.Stop, List<&2, nanobend.Val>>, +at: Nat, +r: exec.Read,
+  hc: {laws.Val.top_kept(laws.Read.val(r)) == True{} : Bool}, hp: Parts.rel(p, p2, at, r)
+) -> Comm(exec.Exec.send.of(e, p), exec.Exec.send.of(Exec.load(e, at, r), p2), at, r):
+  match p:
+    case Done{vs}:
+      %Equal.sym(Result<&2, &2, exec.Stop, List<&2, nanobend.Val>>, p2, Done{Vals.load(vs, at, r)}, hp) :
+        Comm(exec.Exec.send.of(e, Done{vs}), exec.Exec.send.of(Exec.load(e, at, r), _), at, r)
+      Comm.send_vs(e, vs, at, r, hc)
+    case Fail{exec.Lack{a, t}}:
+      u => Empty.absurd({exec.Exec.send.of(Exec.load(e, at, r), p2) == Fail{exec.Lack{a, t}} : Result<&2, &2, exec.Stop, exec.Exec>}, u)
+    case Fail{exec.Why{w}}:
+      Empty.absurd(Comm(Fail{exec.Why{w}}, exec.Exec.send.of(Exec.load(e, at, r), p2), at, r), hp)
+    case Fail{exec.Want{a, k1}}:
+      Empty.absurd(Comm(Fail{exec.Want{a, k1}}, exec.Exec.send.of(Exec.load(e, at, r), p2), at, r), hp)
+    case Fail{exec.Stall{a, t, ran, e1, th}}:
+      Empty.absurd(Comm(Fail{exec.Stall{a, t, ran, e1, th}}, exec.Exec.send.of(Exec.load(e, at, r), p2), at, r), hp)
+    case Fail{exec.Hold{a, w, tu}}:
+      Empty.absurd(Comm(Fail{exec.Hold{a, w, tu}}, exec.Exec.send.of(Exec.load(e, at, r), p2), at, r), hp)
+    case Fail{exec.Wants{a, k1}}:
+      Empty.absurd(Comm(Fail{exec.Wants{a, k1}}, exec.Exec.send.of(Exec.load(e, at, r), p2), at, r), hp)
+
+    case Fail{exec.Unread{un, uv}}:
+      Empty.absurd(Comm(Fail{exec.Unread{un, uv}}, exec.Exec.send.of(Exec.load(e, at, r), p2), at, r), hp)
+
+def Comm.send(+e: exec.Exec, +v: nanobend.Val, +at: Nat, +r: exec.Read, hc: {laws.Val.top_kept(laws.Read.val(r)) == True{} : Bool}) ->
+  Comm(exec.Exec.send(e, v), exec.Exec.send(Exec.load(e, at, r), laws.Read.load(v, at, r)), at, r):
+  Comm.send_of(e, exec.Val.parts(2n, v), exec.Val.parts(2n, laws.Read.load(v, at, r)), at, r, hc, Load.parts(2n, v, at, r))
+
+# Steps
+# -----
+
+def Comm.actn(
+  actn: nanobend.Val, +e: exec.Exec, way: Nat, +at: Nat, +r: exec.Read, eng: {laws.Read.kept(r) == True{} : Bool}, hc: {laws.Val.top_kept(laws.Read.val(r)) == True{} : Bool}
+) -> Comm(exec.Exec.actn(actn, e, way), exec.Exec.actn(laws.Read.load(actn, at, r), Exec.load(e, at, r), way), at, r):
+  match actn way:
+    case nanobend.VInj{c, False{}, +v} 0n:
+      Comm.defn(e, v, at, r)
+    case nanobend.VInj{c, False{}, +v} 1n:
+      Comm.inst(e, v, at, r, eng, hc)
+    case nanobend.VInj{c, False{}, +v} 2n:
+      Comm.send(e, v, at, r, hc)
+    case nanobend.VInj{c, True{}, +v} 2n:
+      Comm.hash(e, v, at, r)
+    case nanobend.VInj{c, True{}, v} 0n:
+      Comm.actn(v, e, 1n, at, r, eng, hc)
+    case nanobend.VInj{c, True{}, v} 1n:
+      Comm.actn(v, e, 2n, at, r, eng, hc)
+    case nanobend.VInj{c, True{}, v} 3n+w:
+      Comm.actn(v, e, 4n+w, at, r, eng, hc)
+    case nanobend.VInj{c, False{}, v} 3n+w:
+      Comm.why("no such action", at, r)
+    case nanobend.VFar{b, t} way:
+      u => Empty.absurd({exec.Exec.actn(laws.Read.load(nanobend.VFar{b, t}, at, r), Exec.load(e, at, r), way) == Fail{exec.Lack{b, t}} : Result<&2, &2, exec.Stop, exec.Exec>}, u)
+    case nanobend.VTup{c, a, b} way:
+      Comm.why("no such action", at, r)
+    case nanobend.VNum{x} way:
+      Comm.why("no such action", at, r)
+    case nanobend.VOne{} way:
+      Comm.why("no such action", at, r)
+    case nanobend.VRow{n, bits, a} way:
+      Comm.why("no such action", at, r)
 
 def Load.call_keep(w: List<&2, exec.Call>, -stat: nanobend.Val, +at: Nat, +r: exec.Read) ->
   {exec.Call.keep(Calls.load(w, at, r), laws.Read.load(stat, at, r)) == Calls.load(exec.Call.keep(w, stat), at, r) : List<&2, exec.Call>}:
@@ -19767,6 +20661,20 @@ def Load.keep(+e: exec.Exec, +stat: nanobend.Val, +at: Nat, +r: exec.Read) ->
 
 def Eng.twice(+at: Nat, +r: exec.Read, +eng: {laws.Read.kept(r) == True{} : Bool}, -P: Type, k: {laws.Read.kept(r) == True{} : Bool} -> {laws.Read.kept(r) == True{} : Bool} -> P) -> P:
   k(eng, eng)
+
+def Comm.step_exec(+e: exec.Exec, +actn: nanobend.Val, +stat: nanobend.Val, +at: Nat, +r: exec.Read, eng: {laws.Read.kept(r) == True{} : Bool}, hc: {laws.Val.top_kept(laws.Read.val(r)) == True{} : Bool}) ->
+  Comm(exec.Exec.step.exec(e, actn, stat), exec.Exec.step.exec(Exec.load(e, at, r), laws.Read.load(actn, at, r), laws.Read.load(stat, at, r)), at, r):
+  -X = exec.Exec
+  +k = exec.Exec.keep(e, stat)
+  %Equal.sym(X, exec.Exec.keep(Exec.load(e, at, r), laws.Read.load(stat, at, r)), Exec.load(k, at, r), Load.keep(e, stat, at, r)) :
+    Comm(exec.Exec.step.exec(e, actn, stat),
+      Result.bind(&2, &2, exec.Stop, X, X, exec.Exec.actn(laws.Read.load(actn, at, r), _, 0n), x => exec.Exec.call(x, exec.ThenCall{})), at, r)
+  Eng.twice(at, r, eng, Comm(exec.Exec.step.exec(e, actn, stat),
+      Result.bind(&2, &2, exec.Stop, X, X, exec.Exec.actn(laws.Read.load(actn, at, r), Exec.load(k, at, r), 0n), x => exec.Exec.call(x, exec.ThenCall{})), at, r), e1 => e2 =>
+    Comm.bind(exec.Exec.actn(actn, k, 0n), exec.Exec.actn(laws.Read.load(actn, at, r), Exec.load(k, at, r), 0n),
+      x => exec.Exec.call(x, exec.ThenCall{}), x => exec.Exec.call(x, exec.ThenCall{}), at, r,
+      Comm.actn(actn, k, 0n, at, r, e1, hc),
+      x => Comm.call(x, exec.ThenCall{}, at, r, e2)))
 
 def Comm.done_k(+x: exec.Exec, +w: List<&2, exec.Call>, +retr: nanobend.Val, +at: Nat, +r: exec.Read, eng: {laws.Read.kept(r) == True{} : Bool}) ->
   Comm(exec.Exec.call(exec.Exec.give(exec.Exec.wait(x, w), retr), exec.ThenCall{}),
@@ -19799,8 +20707,42 @@ def Comm.io_done(+e: exec.Exec, +stat: nanobend.Val, +retr: nanobend.Val, +at: N
     Comm(exec.Exec.done(e, stat, retr), exec.Exec.done.go(Exec.load(e, at, r), laws.Read.load(stat, at, r), laws.Read.load(retr, at, r), _), at, r)
   Comm.done_go(e, stat, retr, exec.Exec.calls(e), at, r, eng)
 
+def Comm.step_go(+e: exec.Exec, io: nanobend.Val, +at: Nat, +r: exec.Read, eng: {laws.Read.kept(r) == True{} : Bool}, hc: {laws.Val.top_kept(laws.Read.val(r)) == True{} : Bool}) ->
+  Comm(exec.Exec.step.go(e, io), exec.Exec.step.go(Exec.load(e, at, r), laws.Read.load(io, at, r)), at, r):
+  match io:
+    case nanobend.VInj{c, True{}, nanobend.VTup{c2, +actn, +stat}}:
+      Comm.step_exec(e, actn, stat, at, r, eng, hc)
+    case nanobend.VInj{c, False{}, nanobend.VTup{c2, +stat, +retr}}:
+      Comm.io_done(e, stat, retr, at, r, eng)
+    case nanobend.VInj{c, x, nanobend.VFar{b, t}}:
+      u => Empty.absurd({exec.Exec.step.go(Exec.load(e, at, r), laws.Read.load(nanobend.VInj{c, x, nanobend.VFar{b, t}}, at, r)) == Fail{exec.Lack{b, t}} : Result<&2, &2, exec.Stop, exec.Exec>}, u)
+    case nanobend.VInj{c, x, nanobend.VNum{n}}:
+      Comm.why("no such IO", at, r)
+    case nanobend.VInj{c, x, nanobend.VOne{}}:
+      Comm.why("no such IO", at, r)
+    case nanobend.VInj{c, x, nanobend.VInj{c2, y, a}}:
+      Comm.why("no such IO", at, r)
+    case nanobend.VInj{c, x, nanobend.VRow{n, bits, a}}:
+      Comm.why("no such IO", at, r)
+    case nanobend.VFar{b, t}:
+      u => Empty.absurd({exec.Exec.step.go(Exec.load(e, at, r), laws.Read.load(nanobend.VFar{b, t}, at, r)) == Fail{exec.Lack{b, t}} : Result<&2, &2, exec.Stop, exec.Exec>}, u)
+    case nanobend.VTup{c, a, b}:
+      Comm.why("no such IO", at, r)
+    case nanobend.VNum{n}:
+      Comm.why("no such IO", at, r)
+    case nanobend.VOne{}:
+      Comm.why("no such IO", at, r)
+    case nanobend.VRow{n, bits, a}:
+      Comm.why("no such IO", at, r)
+
+def Comm.step(+e: exec.Exec, +at: Nat, +r: exec.Read, eng: {laws.Read.kept(r) == True{} : Bool}, hc: {laws.Val.top_kept(laws.Read.val(r)) == True{} : Bool}) ->
+  Comm(exec.Exec.step(e), exec.Exec.step(Exec.load(e, at, r)), at, r):
+  %Equal.sym(nanobend.Val, exec.Exec.gave(Exec.load(e, at, r)), laws.Read.load(exec.Exec.gave(e), at, r), Load.gave(e, at, r)) :
+    Comm(exec.Exec.step(e), exec.Exec.step.go(Exec.load(e, at, r), _), at, r)
+  Comm.step_go(e, exec.Exec.gave(e), at, r, eng, hc)
+
 # A run that stops for a cell has not ended: Comm holds of it, whatever y is.
-def Comm.stop(-x: Result<&2, &2, exec.Stop, exec.Exec>, -y: Result<&2, &2, exec.Stop, exec.Exec>, +at: Nat, +r: exec.Read, h: Res.ends(x) -> Empty) -> Comm(x, y, at, r):
+def Comm.stop(-x: Result<&2, &2, exec.Stop, exec.Exec>, -y: Result<&2, &2, exec.Stop, exec.Exec>, +at: Nat, +r: exec.Read, h: Res.ends(x, r) -> Empty) -> Comm(x, y, at, r):
   u => Empty.absurd({y == Res.load(x, at, r) : Result<&2, &2, exec.Stop, exec.Exec>}, h(u))
 
 def Comm.loop_done(
@@ -19843,6 +20785,19 @@ def Comm.loop_go(
     case Fail{exec.Unread{un, uv}}:
       Comm.stop(exec.Exec.loop.go(Fail{exec.Unread{un, uv}}, rest, from, left), exec.Exec.loop.go(y, rest2, from2, left), at, r, u => u)
 
+# A body's loop, with a cell read in.
+def Comm.loop(turns: Nat, +e: exec.Exec, +at: Nat, +r: exec.Read, eng: {laws.Read.kept(r) == True{} : Bool}, hc: {laws.Val.top_kept(laws.Read.val(r)) == True{} : Bool}) ->
+  Comm(exec.Exec.loop(turns, e), exec.Exec.loop(turns, Exec.load(e, at, r)), at, r):
+  match turns:
+    case 0n:
+      Comm.why("out of work", at, r)
+    case 1n+(+t):
+      Eng.twice(at, r, eng, Comm(exec.Exec.loop(1n+t, e), exec.Exec.loop(1n+t, Exec.load(e, at, r)), at, r), e1 => e2 =>
+        Equal.twice(Bool, laws.Val.top_kept(laws.Read.val(r)), True{}, Comm(exec.Exec.loop(1n+t, e), exec.Exec.loop(1n+t, Exec.load(e, at, r)), at, r), hc)(h1 => h2 =>
+          Comm.loop_go(exec.Exec.step(e), exec.Exec.step(Exec.load(e, at, r)), x => exec.Exec.loop(t, x), x => exec.Exec.loop(t, x), e, Exec.load(e, at, r), t, at, r,
+            Comm.step(e, at, r, e1, h1),
+            x => Comm.loop(t, x, at, r, e2, h2))))
+
 def Comm.first(
   x: Result<&2, &2, exec.Stop, exec.Exec>, -y: Result<&2, &2, exec.Stop, exec.Exec>,
   -rest: exec.Exec -> Result<&2, &2, exec.Stop, exec.Exec>, -rest2: exec.Exec -> Result<&2, &2, exec.Stop, exec.Exec>, -turns: Nat, +at: Nat, +r: exec.Read,
@@ -19870,8 +20825,26 @@ def Comm.first(
 
     case Fail{exec.Unread{un, uv}}:
       u =>
-        %Equal.sym(Result<&2, &2, exec.Stop, exec.Exec>, y, Fail{exec.Unread{un, uv}}, hx(Unit{})) : {exec.Exec.first(_, rest2, turns) == Fail{exec.Unread{un, uv}} : Result<&2, &2, exec.Stop, exec.Exec>}
+        %Equal.sym(Result<&2, &2, exec.Stop, exec.Exec>, y, Fail{exec.Unread{un, Vm.load(uv, at, r)}}, hx(u)) : {exec.Exec.first(_, rest2, turns) == Fail{exec.Unread{un, Vm.load(uv, at, r)}} : Result<&2, &2, exec.Stop, exec.Exec>}
         {==}
+
+def Comm.run_k(+x: exec.Exec, +turns: Nat, +at: Nat, +r: exec.Read, eng: {laws.Read.kept(r) == True{} : Bool}, hc: {laws.Val.top_kept(laws.Read.val(r)) == True{} : Bool}) ->
+  Comm(exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns),
+    exec.Exec.first(exec.Exec.call(Exec.load(x, at, r), exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), at, r):
+  Eng.twice(at, r, eng, Comm(exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns),
+    exec.Exec.first(exec.Exec.call(Exec.load(x, at, r), exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), at, r), e1 => e2 =>
+    Comm.first(exec.Exec.call(x, exec.ThenFirst{}), exec.Exec.call(Exec.load(x, at, r), exec.ThenFirst{}), y => exec.Exec.loop(turns, y), y => exec.Exec.loop(turns, y), turns, at, r,
+      Comm.call(x, exec.ThenFirst{}, at, r, e1),
+      y => Comm.loop(turns, y, at, r, e2, hc)))
+
+# A Tx's body run (its fee's walks paid, the first call, the loop), with a cell read in.
+def Comm.tx_run(+e: exec.Exec, +owed: Nat, +turns: Nat, +at: Nat, +r: exec.Read, eng: {laws.Read.kept(r) == True{} : Bool}, hc: {laws.Val.top_kept(laws.Read.val(r)) == True{} : Bool}) ->
+  Comm(exec.Tx.apply.run(e, owed, turns), exec.Tx.apply.run(Exec.load(e, at, r), owed, turns), at, r):
+  Comm.bind(exec.Exec.pay(e, owed), exec.Exec.pay(Exec.load(e, at, r), owed),
+    x => exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns),
+    x => exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), at, r,
+    Comm.pay(e, owed, at, r),
+    x => Comm.run_k(x, turns, at, r, eng, hc))
 
 # What a body's run can give: an Exec, a failure, or a wait the Tx makes Wants;
 # never a stop for a cell that the Tx would take for a failure.
@@ -20006,23 +20979,14 @@ def Ok.bind_reached(
     case Done{exec.Reached{v, left}}:
       hk(exec.Exec.left(exec.Exec.vm.put(e, v), left))
 
-# A call reaches its main's file first (Ok.bind_reached).
-def Ok.call_reach(+x: exec.Exec, +then: exec.Then, -P: Result<&2, &2, exec.Stop, exec.Exec> -> Type,
-  pw: @w: String -> P(Fail{exec.Why{w}}), pu: @n: word.U64 -> @v: vm.Vm -> P(Fail{exec.Unread{n, v}}),
-  hk: @y: exec.Exec -> P(exec.Exec.after(exec.Exec.call.go(y, then), then))
-) -> P(Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.reach.all(x, exec.Call.main(exec.Exec.calls(x))), y => exec.Exec.after(exec.Exec.call.go(y, then), then))):
-  +ns = exec.Call.main(exec.Exec.calls(x))
-  +v = exec.Exec.vm(x)
-  +w = exec.Exec.work(x)
-  Ok.bind_reached(x, exec.Reach.all(v, w, ns), w, Reach.all_le(v, w, ns), y => exec.Exec.after(exec.Exec.call.go(y, then), then), P, pw, pu, hk)
 
 def Ok.call_first(+e: exec.Exec) -> CallOk(exec.Exec.call(e, exec.ThenFirst{})):
   -X = exec.Exec
   -R = Result<&2, &2, exec.Stop, exec.Exec>
   -go = {y => exec.Exec.after(exec.Exec.call.go(y, exec.ThenFirst{}), exec.ThenFirst{}) : X -> R}
-  Ok.bind_pay(exec.Exec.pay(e, exec.WORK_CALL()), x => Result.bind(&2, &2, exec.Stop, X, X, exec.Exec.reach.all(x, exec.Call.main(exec.Exec.calls(x))), go), q => CallOk(q),
+  Ok.bind_pay(exec.Exec.pay(e, exec.WORK_CALL()), go, q => CallOk(q),
     w => Unit{}, PayOk.pay(e, exec.WORK_CALL()),
-    +x => Ok.call_reach(x, exec.ThenFirst{}, q => CallOk(q), w => Unit{}, n => v => Unit{}, y => Ok.call_k(y)))
+    +y => Ok.call_k(y))
 
 def Ok.loop_done(e1: exec.Exec, -rest: exec.Exec -> Result<&2, &2, exec.Stop, exec.Exec>, -left: Nat, hrest: @x: exec.Exec -> RunOk(rest(x))) ->
   RunOk(exec.Exec.loop.next(Done{e1}, rest, left)):
@@ -20124,92 +21088,501 @@ def Load.tx_kept(+book: vm.Vm, -why: String, g: state.Grown, +at: Nat, +r: exec.
     case state.Grown{t, end}:
       {==}
 
+# A Vm's Book, with a read in: the same.
+def VL.book(v: vm.Vm, +at: Nat, +r: exec.Read) -> {vm.Vm.book(Vm.load(v, at, r)) == vm.Vm.book(v) : nanobend.Book}:
+  match v:
+    case vm.Vm{b0, b1, b2, b3, b4, b5, b6, b7, b8}:
+      {==}
+
+def VL.len(v: vm.Vm, +at: Nat, +r: exec.Read) -> {vm.Vm.len(Vm.load(v, at, r)) == vm.Vm.len(v) : word.U64}:
+  match v:
+    case vm.Vm{b0, b1, b2, b3, b4, b5, b6, b7, b8}:
+      {==}
+
+# A reach of a Vm with a read whose every Unread is another's (a cell's): the
+# reach of the Vm, the read in each Vm it gives (VX).
+def CX.vload(+v: vm.Vm, +w: Nat, +ns: List<&2, word.U64>, +at: Nat, +r: exec.Read, hc: @m: word.U64 -> Read.other(r, m)) ->
+  {exec.Reach.all(Vm.load(v, at, r), w, ns) == RLoad(exec.Reach.all(v, w, ns), at, r) : Result<&2, &2, exec.Stop, exec.Reached>}:
+  VRel.eq(exec.Reach.all(v, w, ns), exec.Reach.all(Vm.load(v, at, r), w, ns), at, r, hc, VX.all(v, w, ns, at, r))
+
+# A Tx's Land keeps no cell read in for it (Vm.tx forgets them).
+def VL.kept(+book: vm.Vm, -why: String, g: state.Grown, +at: Nat, +r: exec.Read) ->
+  {exec.Tx.apply.kept(Vm.load(book, at, r), why, g) == exec.Tx.apply.kept(book, why, g) : exec.Land}:
+  match book g:
+    case vm.Vm{b0, b1, b2, b3, b4, b5, b6, b7, b8} state.Grown{t, end}:
+      {==}
+
+def VL.fail(+book: vm.Vm, +root: state.Tree, +from: hash.Hash, +user: state.Entry, -why: String, +at: Nat, +r: exec.Read) ->
+  {exec.Tx.apply.fail(Vm.load(book, at, r), root, from, user, why) == exec.Tx.apply.fail(book, root, from, user, why) : exec.Land}:
+  match book:
+    case vm.Vm{+b0, +b1, +b2, +b3, +b4, +b5, +b6, +b7, +b8}:
+      VL.kept(vm.Vm{b0, b1, b2, b3, b4, b5, b6, b7, b8}, why, state.Tree.kept(state.State.set(root, from, user), b8), at, r)
+
 # A Tx's failure with its fee's set, with a cell read in.
 def Load.tx_fail(
   +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +key: hash.Hash, +coin: word.U64, -why: String, +at: Nat, +r: exec.Read,
   hr: {laws.Read.kept(r) == True{} : Bool}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
-) -> {exec.Tx.apply.fail(book, laws.Tree.load_all(root, at, r), from, state.User{key, coin}, why) == laws.Land.load(exec.Tx.apply.fail(book, root, from, state.User{key, coin}, why), at, r) : exec.Land}:
+) -> {exec.Tx.apply.fail(Vm.load(book, at, r), laws.Tree.load_all(root, at, r), from, state.User{key, coin}, why) == laws.Land.load(exec.Tx.apply.fail(book, root, from, state.User{key, coin}, why), at, r) : exec.Land}:
   -L = exec.Land
   +set = state.State.set(root, from, state.User{key, coin})
   +fill = vm.Vm.fill(book)
+  %Equal.sym(L, exec.Tx.apply.fail(Vm.load(book, at, r), laws.Tree.load_all(root, at, r), from, state.User{key, coin}, why), exec.Tx.apply.fail(book, laws.Tree.load_all(root, at, r), from, state.User{key, coin}, why),
+    VL.fail(book, laws.Tree.load_all(root, at, r), from, state.User{key, coin}, why, at, r)) :
+    {_ == laws.Land.load(exec.Tx.apply.fail(book, root, from, state.User{key, coin}, why), at, r) : L}
   %Equal.sym(state.Tree, state.State.set(laws.Tree.load_all(root, at, r), from, laws.Entry.load(state.User{key, coin}, at, r)), laws.Tree.load_all(set, at, r), Load.set(root, from, state.User{key, coin}, at, r)(hw)) :
     {exec.Tx.apply.kept(book, why, state.Tree.kept(_, fill)) == laws.Land.load(exec.Tx.apply.kept(book, why, state.Tree.kept(set, fill)), at, r) : L}
   %Equal.sym(state.Grown, state.Tree.kept(laws.Tree.load_all(set, at, r), fill), Grown.load(state.Tree.kept(set, fill), at, r), Load.tree_kept(set, fill, at, r, hr)) :
     {exec.Tx.apply.kept(book, why, _) == laws.Land.load(exec.Tx.apply.kept(book, why, state.Tree.kept(set, fill)), at, r) : L}
   Load.tx_kept(book, why, state.Tree.kept(set, fill), at, r)
 
+# A Tx's Land keeps no reads nor cells read in for it (Vm.tx forgets them).
+def Load.sized_cells(+book: vm.Vm, root: state.Tree, from: hash.Hash, user: state.Entry,
+  +n0: nanobend.Book, +n1: word.Tab<word.U64>, +n2: Map<&2, vm.Held>, +n3: List<&2, word.U64>, -n4: List<&2, vm.Got>, -n4b: List<&2, vm.Got>, +n5: word.U64, +n6: Nat, +n7: List<&2, vm.Fresh>, +n8: Nat,
+  +room: Nat, +code: Nat, work: Nat, g: state.Grown
+) -> {exec.Tx.apply.sized(book, root, from, user, vm.Vm{n0, n1, n2, n3, n4, n5, n6, n7, n8}, room, code, work, g)
+    == exec.Tx.apply.sized(book, root, from, user, vm.Vm{n0, n1, n2, n3, n4b, n5, n6, n7, n8}, room, code, work, g) : exec.Land}:
+  match g:
+    case state.Grown{tree, end}:
+      {==}
+
 def Load.sized(
   +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +key: hash.Hash, +coin: word.U64, +next: vm.Vm, +room: Nat, +code: Nat, +work: Nat, g: state.Grown,
   +at: Nat, +r: exec.Read, hr: {laws.Read.kept(r) == True{} : Bool}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
-) -> {exec.Tx.apply.sized(book, laws.Tree.load_all(root, at, r), from, state.User{key, coin}, next, room, code, work, Grown.load(g, at, r))
+) -> {exec.Tx.apply.sized(Vm.load(book, at, r), laws.Tree.load_all(root, at, r), from, state.User{key, coin}, next, room, code, work, Grown.load(g, at, r))
   == laws.Land.load(exec.Tx.apply.sized(book, root, from, state.User{key, coin}, next, room, code, work, g), at, r) : exec.Land}:
-  match g:
-    case state.Grown{tree, +end}:
+  match book g:
+    case vm.Vm{+b0, +b1, +b2, +b3, +b4, +b5, +b6, +b7, +b8} state.Grown{tree, +end}:
       -L = exec.Land
+      +book = {vm.Vm{b0, b1, b2, b3, b4, b5, b6, b7, b8} : vm.Vm}
       +wrote = Nat.sub(end, vm.Vm.fill(book))
       Bool.case(
         Nat.is_le(code, room) && Nat.is_le(wrote, Nat.sub(room, code)),
-        q => {word.Bool.if(L, q, u => exec.Land{vm.Vm.tx(vm.Vm.fill.put(next, end)), laws.Tree.load_all(tree, at, r), "", work}, u => exec.Tx.apply.fail(book, laws.Tree.load_all(root, at, r), from, state.User{key, coin}, "out of size"))
+        q => {word.Bool.if(L, q, u => exec.Land{vm.Vm.tx(vm.Vm.fill.put(next, end)), laws.Tree.load_all(tree, at, r), "", work}, u => exec.Tx.apply.fail(Vm.load(book, at, r), laws.Tree.load_all(root, at, r), from, state.User{key, coin}, "out of size"))
           == laws.Land.load(word.Bool.if(L, q, u => exec.Land{vm.Vm.tx(vm.Vm.fill.put(next, end)), tree, "", work}, u => exec.Tx.apply.fail(book, root, from, state.User{key, coin}, "out of size")), at, r) : L},
         e => {==},
         e => Load.tx_fail(book, root, from, key, coin, "out of size", at, r, hr, hw)
       )
 
+# A body's run stops for no file of the read r's entry (any, for a cell's
+# read): its Tx would take such a stop for a failure.
+def RunU(x: Result<&2, &2, exec.Stop, exec.Exec>, +r: exec.Read) -> Type:
+  match x:
+    case Fail{exec.Unread{m, v}}:
+      Read.other(r, m)
+    case _:
+      Unit
+
+def RunU.cell(x: Result<&2, &2, exec.Stop, exec.Exec>, +r: exec.Read, hc: @m: word.U64 -> Read.other(r, m)) -> RunU(x, r):
+  match x:
+    case Done{e}:
+      Unit{}
+    case Fail{exec.Unread{+m, v}}:
+      hc(m)
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Want{a, kk}}:
+      Unit{}
+    case Fail{exec.Lack{a, tt}}:
+      Unit{}
+    case Fail{exec.Stall{a, tt, ran, e2, th}}:
+      Unit{}
+    case Fail{exec.Hold{a, w, tu}}:
+      Unit{}
+    case Fail{exec.Wants{a, kk}}:
+      Unit{}
+
+# A body's first run never stops for a file (NoU): a call reaches no file,
+# and the loop after it holds at a file a step did not find (PFile).
+def NoU(x: Result<&2, &2, exec.Stop, exec.Exec>) -> Type:
+  match x:
+    case Fail{exec.Unread{m, v}}:
+      Empty
+    case _:
+      Unit
+
+def NU.runu(x: Result<&2, &2, exec.Stop, exec.Exec>, +r: exec.Read, h: NoU(x)) -> RunU(x, r):
+  match x:
+    case Done{e}:
+      Unit{}
+    case Fail{exec.Unread{+m, v}}:
+      Empty.absurd(Read.other(r, m), h)
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Want{a, kk}}:
+      Unit{}
+    case Fail{exec.Lack{a, tt}}:
+      Unit{}
+    case Fail{exec.Stall{a, tt, ran, e2, th}}:
+      Unit{}
+    case Fail{exec.Hold{a, w, tu}}:
+      Unit{}
+    case Fail{exec.Wants{a, kk}}:
+      Unit{}
+
+def NU.run_go(-e: exec.Exec, x: Result<&2, &2, nanobend.Ran, nanobend.Run>) ->
+  NoU(exec.Exec.after(exec.Exec.run.go(e, x, exec.ThenFirst{}), exec.ThenFirst{})):
+  match x:
+    case Done{nanobend.Run{g, h}}:
+      Unit{}
+    case Fail{nanobend.Miss{a, t, s, ks, mg, mf}}:
+      Unit{}
+    case Fail{nanobend.End{w}}:
+      Unit{}
+    case Fail{nanobend.Has{v, h}}:
+      Unit{}
+    case Fail{nanobend.Tired{s, ks}}:
+      Unit{}
+
+def NU.call_k(+x: exec.Exec) -> NoU(exec.Exec.after(exec.Exec.call.go(x, exec.ThenFirst{}), exec.ThenFirst{})):
+  NU.run_go(exec.Exec.born(x, exec.CALL_CELLS()), nanobend.Fun.call(exec.Exec.call.code(x), exec.Exec.call.arg(x), exec.Exec.heat(exec.Exec.born(x, exec.CALL_CELLS()))))
+
+def NU.loop_done(e1: exec.Exec, -rest: exec.Exec -> Result<&2, &2, exec.Stop, exec.Exec>, -left: Nat, hrest: @x: exec.Exec -> NoU(rest(x))) ->
+  NoU(exec.Exec.loop.next(Done{e1}, rest, left)):
+  match e1:
+    case exec.Exec{book, root, high, heat, code, wait, main, gave, sent}:
+      match wait:
+        case Nil{}:
+          Unit{}
+        case c <> w:
+          hrest(exec.Exec{book, root, high, heat, code, c <> w, main, gave, sent})
+
+def NU.loop_go(x: Result<&2, &2, exec.Stop, exec.Exec>, -rest: exec.Exec -> Result<&2, &2, exec.Stop, exec.Exec>, -from: exec.Exec, -left: Nat, hrest: @e: exec.Exec -> NoU(rest(e))) ->
+  NoU(exec.Exec.loop.go(x, rest, from, left)):
+  match x:
+    case Done{e1}:
+      NU.loop_done(e1, rest, left, hrest)
+    case Fail{exec.Unread{un, uv}}:
+      Unit{}
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Want{a, kk}}:
+      Unit{}
+    case Fail{exec.Lack{a, tt}}:
+      Unit{}
+    case Fail{exec.Stall{a, tt, ran, e2, th}}:
+      Unit{}
+    case Fail{exec.Hold{a, w, tu}}:
+      Unit{}
+    case Fail{exec.Wants{a, kk}}:
+      Unit{}
+
+def NU.loop(turns: Nat, +e: exec.Exec) -> NoU(exec.Exec.loop(turns, e)):
+  match turns:
+    case 0n:
+      Unit{}
+    case 1n+(+t):
+      NU.loop_go(exec.Exec.step(e), x => exec.Exec.loop(t, x), e, t, x => NU.loop(t, x))
+
+def NU.first(x: Result<&2, &2, exec.Stop, exec.Exec>, -rest: exec.Exec -> Result<&2, &2, exec.Stop, exec.Exec>, -turns: Nat, hx: NoU(x), hrest: @e: exec.Exec -> NoU(rest(e))) ->
+  NoU(exec.Exec.first(x, rest, turns)):
+  match x:
+    case Done{e1}:
+      hrest(e1)
+    case Fail{exec.Unread{un, uv}}:
+      hx
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Want{a, kk}}:
+      Unit{}
+    case Fail{exec.Lack{a, tt}}:
+      Unit{}
+    case Fail{exec.Stall{a, tt, ran, e2, th}}:
+      Unit{}
+    case Fail{exec.Hold{a, w, tu}}:
+      Unit{}
+    case Fail{exec.Wants{a, kk}}:
+      Unit{}
+
+# The Tx's first call: the call waiting alone, so it reaches no file.
+def NU.first_call(+book: vm.Vm, +root: state.Tree, +high: word.U64, +heat: nanobend.Heat, +code: Nat, +s1: hash.Hash, +f1: hash.Hash, +n1: word.U64, +c1: word.U64, +st1: nanobend.Val, +main: nanobend.Fun, +gave: nanobend.Val, +sent: word.U64) -> NoU(exec.Exec.call(exec.Exec{book, root, high, heat, code, [exec.Call{s1, f1, n1, c1, st1}], main, gave, sent}, exec.ThenFirst{})):
+  +e0 = {exec.Exec{book, root, high, heat, code, [exec.Call{s1, f1, n1, c1, st1}], main, gave, sent} : exec.Exec}
+  +w = exec.Exec.work(e0)
+  +e1 = exec.Exec.left(e0, Nat.sub(w, exec.WORK_CALL()))
+  -K = {e => exec.Exec.after(exec.Exec.call.go(e, exec.ThenFirst{}), exec.ThenFirst{}) : exec.Exec -> Result<&2, &2, exec.Stop, exec.Exec>}
+  Bool.case(Nat.is_le(exec.WORK_CALL(), w),
+    q => NoU(Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, Bool.pick(Result<&2, &2, exec.Stop, exec.Exec>, q, Done{e1}, Fail{exec.Why{"out of work"}}), K)),
+    e => NU.call_k(e1),
+    e => Unit{})
+
+def NU.run(+book: vm.Vm, +root: state.Tree, +high: word.U64, +heat: nanobend.Heat, +code: Nat, +s1: hash.Hash, +f1: hash.Hash, +n1: word.U64, +c1: word.U64, +st1: nanobend.Val, +main: nanobend.Fun, +gave: nanobend.Val, +sent: word.U64, +owed: Nat, +turns: Nat) -> NoU(exec.Tx.apply.run(exec.Exec{book, root, high, heat, code, [exec.Call{s1, f1, n1, c1, st1}], main, gave, sent}, owed, turns)):
+  +e0 = {exec.Exec{book, root, high, heat, code, [exec.Call{s1, f1, n1, c1, st1}], main, gave, sent} : exec.Exec}
+  +w = exec.Exec.work(e0)
+  +e1 = exec.Exec.left(e0, Nat.sub(w, owed))
+  Bool.case(Nat.is_le(owed, w),
+    q => NoU(Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, Bool.pick(Result<&2, &2, exec.Stop, exec.Exec>, q, Done{e1}, Fail{exec.Why{"out of work"}}),
+      x => exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns))),
+    e => NU.first(exec.Exec.call(e1, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns,
+      NU.first_call(book, root, high, nanobend.Heat.left.put(heat, Nat.sub(w, owed)), code, s1, f1, n1, c1, st1, main, gave, sent), y => NU.loop(turns, y)),
+    e => Unit{})
+
 # A Tx's end after its body's run, with a cell read in.
 def TComm.end(
   +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +key: hash.Hash, +coin: word.U64, +room: Nat,
   x: Result<&2, &2, exec.Stop, exec.Exec>, -y: Result<&2, &2, exec.Stop, exec.Exec>, +at: Nat, +r: exec.Read,
-  hx: Comm(x, y, at, r), hok: RunOk(x),
+  hx: Comm(x, y, at, r), hok: RunOk(x), hu: RunU(x, r),
   hr: {laws.Read.kept(r) == True{} : Bool}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
-) -> TComm(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, x), exec.Tx.apply.end(book, laws.Tree.load_all(root, at, r), from, state.User{key, coin}, room, y), at, r):
+) -> TComm(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, x), exec.Tx.apply.end(Vm.load(book, at, r), laws.Tree.load_all(root, at, r), from, state.User{key, coin}, room, y), at, r):
   match x:
-    case Done{exec.Exec{+next, +tree, high, +heat, +code, wait, fun, gave, sent}}:
+    case Done{exec.Exec{vm.Vm{+next0, +next1, +next2, +next3, +next4, +next5, +next6, +next7, +next8}, +tree, high, +heat, +code, wait, fun, gave, sent}}:
+      +next = {vm.Vm{next0, next1, next2, next3, next4, next5, next6, next7, next8} : vm.Vm}
       -X = exec.Exec
       -R = Result<&2, &2, exec.Stop, exec.Exec>
       -e1 = {exec.Exec{next, tree, high, heat, code, wait, fun, gave, sent} : X}
       +fill = vm.Vm.fill(next)
       +work = nanobend.Heat.left(heat)
       %Equal.sym(R, y, Done{Exec.load(e1, at, r)}, hx(Unit{})) :
-        TComm(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, Done{e1}), exec.Tx.apply.end(book, laws.Tree.load_all(root, at, r), from, state.User{key, coin}, room, _), at, r)
-      Equal.twice(Bool, laws.Read.kept(r), True{}, TComm(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, Done{e1}), exec.Tx.apply.end(book, laws.Tree.load_all(root, at, r), from, state.User{key, coin}, room, Done{Exec.load(e1, at, r)}), at, r), hr)(h1 => h2 =>
+        TComm(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, Done{e1}), exec.Tx.apply.end(Vm.load(book, at, r), laws.Tree.load_all(root, at, r), from, state.User{key, coin}, room, _), at, r)
+      Equal.twice(Bool, laws.Read.kept(r), True{}, TComm(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, Done{e1}), exec.Tx.apply.end(Vm.load(book, at, r), laws.Tree.load_all(root, at, r), from, state.User{key, coin}, room, Done{Exec.load(e1, at, r)}), at, r), hr)(h1 => h2 =>
         %Equal.sym(state.Grown, state.Tree.kept(laws.Tree.load_all(tree, at, r), fill), Grown.load(state.Tree.kept(tree, fill), at, r), Load.tree_kept(tree, fill, at, r, h1)) :
           TComm(Done{exec.Tx.apply.sized(book, root, from, state.User{key, coin}, next, room, code, work, state.Tree.kept(tree, fill))},
-            Done{exec.Tx.apply.sized(book, laws.Tree.load_all(root, at, r), from, state.User{key, coin}, next, room, code, work, _)}, at, r)
+            Done{exec.Tx.apply.sized(Vm.load(book, at, r), laws.Tree.load_all(root, at, r), from, state.User{key, coin}, vm.Vm{next0, next1, next2, next3, Reads.put(next4, at, r), next5, next6, next7, next8}, room, code, work, _)}, at, r)
+        %Load.sized_cells(Vm.load(book, at, r), laws.Tree.load_all(root, at, r), from, state.User{key, coin}, next0, next1, next2, next3, next4, Reads.put(next4, at, r), next5, next6, next7, next8, room, code, work, Grown.load(state.Tree.kept(tree, fill), at, r)) :
+          TComm(Done{exec.Tx.apply.sized(book, root, from, state.User{key, coin}, next, room, code, work, state.Tree.kept(tree, fill))}, Done{_}, at, r)
         TComm.done(exec.Tx.apply.sized(book, root, from, state.User{key, coin}, next, room, code, work, state.Tree.kept(tree, fill)),
-          exec.Tx.apply.sized(book, laws.Tree.load_all(root, at, r), from, state.User{key, coin}, next, room, code, work, Grown.load(state.Tree.kept(tree, fill), at, r)), at, r,
+          exec.Tx.apply.sized(Vm.load(book, at, r), laws.Tree.load_all(root, at, r), from, state.User{key, coin}, next, room, code, work, Grown.load(state.Tree.kept(tree, fill), at, r)), at, r,
           Load.sized(book, root, from, key, coin, next, room, code, work, state.Tree.kept(tree, fill), at, r, h2, hw)))
     case Fail{exec.Why{w}}:
       %Equal.sym(Result<&2, &2, exec.Stop, exec.Exec>, y, Fail{exec.Why{w}}, hx(Unit{})) :
-        TComm(Done{exec.Tx.apply.fail(book, root, from, state.User{key, coin}, w)}, exec.Tx.apply.end(book, laws.Tree.load_all(root, at, r), from, state.User{key, coin}, room, _), at, r)
-      TComm.done(exec.Tx.apply.fail(book, root, from, state.User{key, coin}, w), exec.Tx.apply.fail(book, laws.Tree.load_all(root, at, r), from, state.User{key, coin}, w), at, r,
+        TComm(Done{exec.Tx.apply.fail(book, root, from, state.User{key, coin}, w)}, exec.Tx.apply.end(Vm.load(book, at, r), laws.Tree.load_all(root, at, r), from, state.User{key, coin}, room, _), at, r)
+      TComm.done(exec.Tx.apply.fail(book, root, from, state.User{key, coin}, w), exec.Tx.apply.fail(Vm.load(book, at, r), laws.Tree.load_all(root, at, r), from, state.User{key, coin}, w), at, r,
         Load.tx_fail(book, root, from, key, coin, w, at, r, hr, hw))
     case Fail{exec.Hold{a, w, tu}}:
-      u => Empty.absurd({exec.Tx.apply.end(book, laws.Tree.load_all(root, at, r), from, state.User{key, coin}, room, y) == Fail{exec.Wants{a, exec.Rest{book, root, from, state.User{key, coin}, room, w, tu}}} : Result<&2, &2, exec.Stop, exec.Land>}, u)
+      u => Empty.absurd({exec.Tx.apply.end(Vm.load(book, at, r), laws.Tree.load_all(root, at, r), from, state.User{key, coin}, room, y) == Fail{exec.Wants{a, exec.Rest{book, root, from, state.User{key, coin}, room, w, tu}}} : Result<&2, &2, exec.Stop, exec.Land>}, u)
     case Fail{exec.Wants{a, k}}:
-      u => Empty.absurd({exec.Tx.apply.end(book, laws.Tree.load_all(root, at, r), from, state.User{key, coin}, room, y) == Fail{exec.Wants{a, k}} : Result<&2, &2, exec.Stop, exec.Land>}, u)
+      u => Empty.absurd({exec.Tx.apply.end(Vm.load(book, at, r), laws.Tree.load_all(root, at, r), from, state.User{key, coin}, room, y) == Fail{exec.Wants{a, k}} : Result<&2, &2, exec.Stop, exec.Land>}, u)
     case Fail{exec.Unread{un, uv}}:
       +w = {"a read met the file outside a step" : String}
-      %Equal.sym(Result<&2, &2, exec.Stop, exec.Exec>, y, Fail{exec.Unread{un, uv}}, hx(Unit{})) :
-        TComm(Done{exec.Tx.apply.fail(book, root, from, state.User{key, coin}, w)}, exec.Tx.apply.end(book, laws.Tree.load_all(root, at, r), from, state.User{key, coin}, room, _), at, r)
-      TComm.done(exec.Tx.apply.fail(book, root, from, state.User{key, coin}, w), exec.Tx.apply.fail(book, laws.Tree.load_all(root, at, r), from, state.User{key, coin}, w), at, r,
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Exec>, y, Fail{exec.Unread{un, Vm.load(uv, at, r)}}, hx(hu)) :
+        TComm(Done{exec.Tx.apply.fail(book, root, from, state.User{key, coin}, w)}, exec.Tx.apply.end(Vm.load(book, at, r), laws.Tree.load_all(root, at, r), from, state.User{key, coin}, room, _), at, r)
+      TComm.done(exec.Tx.apply.fail(book, root, from, state.User{key, coin}, w), exec.Tx.apply.fail(Vm.load(book, at, r), laws.Tree.load_all(root, at, r), from, state.User{key, coin}, w), at, r,
         Load.tx_fail(book, root, from, key, coin, w, at, r, hr, hw))
     case Fail{exec.Want{a, k}}:
-      Empty.absurd(TComm(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, Fail{exec.Want{a, k}}), exec.Tx.apply.end(book, laws.Tree.load_all(root, at, r), from, state.User{key, coin}, room, y), at, r), hok)
+      Empty.absurd(TComm(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, Fail{exec.Want{a, k}}), exec.Tx.apply.end(Vm.load(book, at, r), laws.Tree.load_all(root, at, r), from, state.User{key, coin}, room, y), at, r), hok)
     case Fail{exec.Lack{a, t}}:
-      Empty.absurd(TComm(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, Fail{exec.Lack{a, t}}), exec.Tx.apply.end(book, laws.Tree.load_all(root, at, r), from, state.User{key, coin}, room, y), at, r), hok)
+      Empty.absurd(TComm(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, Fail{exec.Lack{a, t}}), exec.Tx.apply.end(Vm.load(book, at, r), laws.Tree.load_all(root, at, r), from, state.User{key, coin}, room, y), at, r), hok)
     case Fail{exec.Stall{a, t, ran, e1, th}}:
-      Empty.absurd(TComm(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, Fail{exec.Stall{a, t, ran, e1, th}}), exec.Tx.apply.end(book, laws.Tree.load_all(root, at, r), from, state.User{key, coin}, room, y), at, r), hok)
+      Empty.absurd(TComm(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, Fail{exec.Stall{a, t, ran, e1, th}}), exec.Tx.apply.end(Vm.load(book, at, r), laws.Tree.load_all(root, at, r), from, state.User{key, coin}, room, y), at, r), hok)
+
+def TComm.reached_go(
+  +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +key: hash.Hash, +coin: word.U64, +room: Nat, +e: exec.Exec, +owed: Nat, +turns: Nat, main: Bool,
+  +at: Nat, +r: exec.Read, eng: {laws.Read.kept(r) == True{} : Bool},
+  hr: {laws.Read.kept(r) == True{} : Bool}, hc: {laws.Val.top_kept(laws.Read.val(r)) == True{} : Bool}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>},
+  hu: RunU(exec.Tx.apply.run(e, owed, turns), r)
+) -> TComm(
+  word.Bool.if(Result<&2, &2, exec.Stop, exec.Land>, main,
+    u => exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, exec.Tx.apply.run(e, owed, turns)),
+    u => Done{exec.Tx.apply.fail(book, root, from, state.User{key, coin}, "body: its last definition is not a main")}),
+  word.Bool.if(Result<&2, &2, exec.Stop, exec.Land>, main,
+    u => exec.Tx.apply.end(Vm.load(book, at, r), laws.Tree.load_all(root, at, r), from, state.User{key, coin}, room, exec.Tx.apply.run(Exec.load(e, at, r), owed, turns)),
+    u => Done{exec.Tx.apply.fail(Vm.load(book, at, r), laws.Tree.load_all(root, at, r), from, state.User{key, coin}, "body: its last definition is not a main")}), at, r):
+  match main:
+    case True{}:
+      TComm.end(book, root, from, key, coin, room, exec.Tx.apply.run(e, owed, turns), exec.Tx.apply.run(Exec.load(e, at, r), owed, turns), at, r,
+        Comm.tx_run(e, owed, turns, at, r, eng, hc), Ok.run(e, owed, turns), hu, hr, hw)
+    case False{}:
+      TComm.done(exec.Tx.apply.fail(book, root, from, state.User{key, coin}, "body: its last definition is not a main"),
+        exec.Tx.apply.fail(Vm.load(book, at, r), laws.Tree.load_all(root, at, r), from, state.User{key, coin}, "body: its last definition is not a main"), at, r,
+        Load.tx_fail(book, root, from, key, coin, "body: its last definition is not a main", at, r, hr, hw))
+
+def TComm.reached(
+  +book: vm.Vm, +v: vm.Vm, +root: state.Tree, +from: hash.Hash, +key: hash.Hash, +coin: word.U64, +paid: state.Tree, +owed: Nat, +born: Nat, +seen: nanobend.Seen,
+  +high: word.U64, +work: Nat, +room: Nat, body: nanobend.Body,
+  +at: Nat, +r: exec.Read, eng: {laws.Read.kept(r) == True{} : Bool},
+  hr: {laws.Read.kept(r) == True{} : Bool}, hc: {laws.Val.top_kept(laws.Read.val(r)) == True{} : Bool}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
+) -> TComm(
+  exec.Tx.apply.reached(book, v, exec.Paid{root, from, state.User{key, coin}, paid, owed, born, seen}, high, work, room, body),
+  exec.Tx.apply.reached(Vm.load(book, at, r), Vm.load(v, at, r), exec.Paid{laws.Tree.load_all(root, at, r), from, state.User{key, coin}, laws.Tree.load_all(paid, at, r), owed, born, seen}, high, work, room, body), at, r):
+  match v body:
+    case vm.Vm{+v0, +v1, +v2, +v3, +v4, +v5, +v6, +v7, +v8} nanobend.Body{b, None{}}:
+      TComm.done(exec.Tx.apply.fail(book, root, from, state.User{key, coin}, "body: its last definition is not a main"),
+        exec.Tx.apply.fail(Vm.load(book, at, r), laws.Tree.load_all(root, at, r), from, state.User{key, coin}, "body: its last definition is not a main"), at, r,
+        Load.tx_fail(book, root, from, key, coin, "body: its last definition is not a main", at, r, hr, hw))
+    case vm.Vm{+v0, +v1, +v2, +v3, +v4, +v5, +v6, +v7, +v8} nanobend.Body{+b, Some{+last}}:
+      +v = {vm.Vm{v0, v1, v2, v3, v4, v5, v6, v7, v8} : vm.Vm}
+      +next = vm.Vm.body(v, b)
+      +main = exec.Tx.apply.main(b, vm.Def.main(b, last))
+      +zero = word.U64.zero()
+      +stat = nanobend.Val.sign(nanobend.VOne{}, False{})
+      +wait = {[exec.Call{from, from, zero, zero, stat}] : List<&2, exec.Call>}
+      +turns = Nat.add(2n, Nat.div(work, exec.WORK_CALL()))
+      +fun = nanobend.Def.fun(last)
+      +none = vm.Data.val([], 0n)
+      +heat = nanobend.Heat.hand(nanobend.Heat.new(work, seen), born)
+      +e = {exec.Exec{next, paid, high, heat, 0n, wait, fun, none, zero} : exec.Exec}
+      TComm.reached_go(book, root, from, key, coin, room, e, owed, turns, main, at, r, eng, hr, hc, hw,
+        NU.runu(exec.Tx.apply.run(e, owed, turns), r, NU.run(next, paid, high, heat, 0n, from, from, zero, zero, stat, fun, none, zero, owed, turns)))
+
+def TComm.body(
+  +book: vm.Vm, +v: vm.Vm, +root: state.Tree, +from: hash.Hash, +key: hash.Hash, +coin: word.U64, +paid: state.Tree, +owed: Nat, +born: Nat, +seen: nanobend.Seen,
+  +high: word.U64, +work: Nat, +room: Nat, load: Result<&2, &2, String, nanobend.Body>,
+  +at: Nat, +r: exec.Read, eng: {laws.Read.kept(r) == True{} : Bool},
+  hr: {laws.Read.kept(r) == True{} : Bool}, hc: {laws.Val.top_kept(laws.Read.val(r)) == True{} : Bool}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
+) -> TComm(
+  exec.Tx.apply.body(book, v, exec.Paid{root, from, state.User{key, coin}, paid, owed, born, seen}, high, work, room, load),
+  exec.Tx.apply.body(Vm.load(book, at, r), Vm.load(v, at, r), exec.Paid{laws.Tree.load_all(root, at, r), from, state.User{key, coin}, laws.Tree.load_all(paid, at, r), owed, born, seen}, high, work, room, load), at, r):
+  match load:
+    case Fail{why}:
+      TComm.done(exec.Tx.apply.fail(book, root, from, state.User{key, coin}, String.append("body: ", why)),
+        exec.Tx.apply.fail(Vm.load(book, at, r), laws.Tree.load_all(root, at, r), from, state.User{key, coin}, String.append("body: ", why)), at, r,
+        Load.tx_fail(book, root, from, key, coin, String.append("body: ", why), at, r, hr, hw))
+    case Done{nanobend.Body{+b, +last}}:
+      TComm.reached(book, v, root, from, key, coin, paid, owed, born, seen, high, work, room, nanobend.Body{b, last}, at, r, eng, hr, hc, hw)
 
 # A failure of the Tx after its fee, the same with a cell read in.
 def TComm.fail(+book: vm.Vm, +root: state.Tree, +from: hash.Hash, +key: hash.Hash, +coin: word.U64, +w: String, +at: Nat, +r: exec.Read,
   hr: {laws.Read.kept(r) == True{} : Bool}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
-) -> TComm(Done{exec.Tx.apply.fail(book, root, from, state.User{key, coin}, w)}, Done{exec.Tx.apply.fail(book, laws.Tree.load_all(root, at, r), from, state.User{key, coin}, w)}, at, r):
-  TComm.done(exec.Tx.apply.fail(book, root, from, state.User{key, coin}, w), exec.Tx.apply.fail(book, laws.Tree.load_all(root, at, r), from, state.User{key, coin}, w), at, r,
+) -> TComm(Done{exec.Tx.apply.fail(book, root, from, state.User{key, coin}, w)}, Done{exec.Tx.apply.fail(Vm.load(book, at, r), laws.Tree.load_all(root, at, r), from, state.User{key, coin}, w)}, at, r):
+  TComm.done(exec.Tx.apply.fail(book, root, from, state.User{key, coin}, w), exec.Tx.apply.fail(Vm.load(book, at, r), laws.Tree.load_all(root, at, r), from, state.User{key, coin}, w), at, r,
     Load.tx_fail(book, root, from, key, coin, w, at, r, hr, hw))
 
 # A Tx that waits for a cell has not ended: TComm holds of it, whatever y is.
 def TComm.stop(-x: Result<&2, &2, exec.Stop, exec.Land>, -y: Result<&2, &2, exec.Stop, exec.Land>, +at: Nat, +r: exec.Read, h: TRes.ends(x) -> Empty) -> TComm(x, y, at, r):
   u => Empty.absurd({y == TRes.load(x, at, r) : Result<&2, &2, exec.Stop, exec.Land>}, h(u))
+
+# The files that the body names reached, with a cell read in: the same reach
+# (the Book is the same); a file not in memory, a wait; else the body's load.
+def TComm.named(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: word.U64, +from: hash.Hash, +key: hash.Hash, +coin: word.U64,
+  +paid: state.Tree, +owed: Nat, +born: Nat, +seen: nanobend.Seen, +room: Nat, +src: String, rr: Result<&2, &2, exec.Stop, exec.Reached>, -rr2: Result<&2, &2, exec.Stop, exec.Reached>,
+  +at: Nat, +r: exec.Read, eng: {laws.Read.kept(r) == True{} : Bool},
+  hr: {laws.Read.kept(r) == True{} : Bool}, hc: {laws.Val.top_kept(laws.Read.val(r)) == True{} : Bool}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>},
+  hrel: VRel(rr, rr2, at, r)
+) -> (
+  -lr = laws.Tree.load_all(root, at, r)
+  -p1 = {exec.Paid{root, from, state.User{key, coin}, paid, owed, born, seen} : exec.Paid}
+  -p2 = {exec.Paid{lr, from, state.User{key, coin}, laws.Tree.load_all(paid, at, r), owed, born, seen} : exec.Paid}
+  TComm(exec.Tx.apply.named(net, book, root, t, high, p1, room, src, rr), exec.Tx.apply.named(net, Vm.load(book, at, r), lr, t, high, p2, room, src, rr2), at, r)
+):
+  match rr:
+    case Fail{exec.Unread{+n, +v}}:
+      +lr = laws.Tree.load_all(root, at, r)
+      +p1 = {exec.Paid{root, from, state.User{key, coin}, paid, owed, born, seen} : exec.Paid}
+      +p2 = {exec.Paid{lr, from, state.User{key, coin}, laws.Tree.load_all(paid, at, r), owed, born, seen} : exec.Paid}
+      TComm.stop(exec.Tx.apply.named(net, book, root, t, high, p1, room, src, Fail{exec.Unread{n, v}}),
+        exec.Tx.apply.named(net, Vm.load(book, at, r), lr, t, high, p2, room, src, rr2), at, r, u => u)
+    case Fail{exec.Why{why}}:
+      +lr = laws.Tree.load_all(root, at, r)
+      +p1 = {exec.Paid{root, from, state.User{key, coin}, paid, owed, born, seen} : exec.Paid}
+      +p2 = {exec.Paid{lr, from, state.User{key, coin}, laws.Tree.load_all(paid, at, r), owed, born, seen} : exec.Paid}
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reached>, rr2, Fail{exec.Why{why}}, hrel) :
+        TComm(exec.Tx.apply.named(net, book, root, t, high, p1, room, src, Fail{exec.Why{why}}), exec.Tx.apply.named(net, Vm.load(book, at, r), lr, t, high, p2, room, src, _), at, r)
+      TComm.fail(book, root, from, key, coin, String.append("body: ", why), at, r, hr, hw)
+    case Fail{exec.Want{a, k}}:
+      +lr = laws.Tree.load_all(root, at, r)
+      +p1 = {exec.Paid{root, from, state.User{key, coin}, paid, owed, born, seen} : exec.Paid}
+      +p2 = {exec.Paid{lr, from, state.User{key, coin}, laws.Tree.load_all(paid, at, r), owed, born, seen} : exec.Paid}
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reached>, rr2, Fail{exec.Want{a, k}}, hrel) :
+        TComm(exec.Tx.apply.named(net, book, root, t, high, p1, room, src, Fail{exec.Want{a, k}}), exec.Tx.apply.named(net, Vm.load(book, at, r), lr, t, high, p2, room, src, _), at, r)
+      TComm.fail(book, root, from, key, coin, "body: a read met the file outside a step", at, r, hr, hw)
+    case Fail{exec.Lack{a, lt}}:
+      +lr = laws.Tree.load_all(root, at, r)
+      +p1 = {exec.Paid{root, from, state.User{key, coin}, paid, owed, born, seen} : exec.Paid}
+      +p2 = {exec.Paid{lr, from, state.User{key, coin}, laws.Tree.load_all(paid, at, r), owed, born, seen} : exec.Paid}
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reached>, rr2, Fail{exec.Lack{a, lt}}, hrel) :
+        TComm(exec.Tx.apply.named(net, book, root, t, high, p1, room, src, Fail{exec.Lack{a, lt}}), exec.Tx.apply.named(net, Vm.load(book, at, r), lr, t, high, p2, room, src, _), at, r)
+      TComm.fail(book, root, from, key, coin, "body: a read met the file outside a step", at, r, hr, hw)
+    case Fail{exec.Stall{a, st, sr, se, sn}}:
+      +lr = laws.Tree.load_all(root, at, r)
+      +p1 = {exec.Paid{root, from, state.User{key, coin}, paid, owed, born, seen} : exec.Paid}
+      +p2 = {exec.Paid{lr, from, state.User{key, coin}, laws.Tree.load_all(paid, at, r), owed, born, seen} : exec.Paid}
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reached>, rr2, Fail{exec.Stall{a, st, sr, se, sn}}, hrel) :
+        TComm(exec.Tx.apply.named(net, book, root, t, high, p1, room, src, Fail{exec.Stall{a, st, sr, se, sn}}), exec.Tx.apply.named(net, Vm.load(book, at, r), lr, t, high, p2, room, src, _), at, r)
+      TComm.fail(book, root, from, key, coin, "body: a read met the file outside a step", at, r, hr, hw)
+    case Fail{exec.Hold{a, hw2, ht}}:
+      +lr = laws.Tree.load_all(root, at, r)
+      +p1 = {exec.Paid{root, from, state.User{key, coin}, paid, owed, born, seen} : exec.Paid}
+      +p2 = {exec.Paid{lr, from, state.User{key, coin}, laws.Tree.load_all(paid, at, r), owed, born, seen} : exec.Paid}
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reached>, rr2, Fail{exec.Hold{a, hw2, ht}}, hrel) :
+        TComm(exec.Tx.apply.named(net, book, root, t, high, p1, room, src, Fail{exec.Hold{a, hw2, ht}}), exec.Tx.apply.named(net, Vm.load(book, at, r), lr, t, high, p2, room, src, _), at, r)
+      TComm.fail(book, root, from, key, coin, "body: a read met the file outside a step", at, r, hr, hw)
+    case Fail{exec.Wants{a, k}}:
+      +lr = laws.Tree.load_all(root, at, r)
+      +p1 = {exec.Paid{root, from, state.User{key, coin}, paid, owed, born, seen} : exec.Paid}
+      +p2 = {exec.Paid{lr, from, state.User{key, coin}, laws.Tree.load_all(paid, at, r), owed, born, seen} : exec.Paid}
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reached>, rr2, Fail{exec.Wants{a, k}}, hrel) :
+        TComm(exec.Tx.apply.named(net, book, root, t, high, p1, room, src, Fail{exec.Wants{a, k}}), exec.Tx.apply.named(net, Vm.load(book, at, r), lr, t, high, p2, room, src, _), at, r)
+      TComm.fail(book, root, from, key, coin, "body: a read met the file outside a step", at, r, hr, hw)
+    case Done{exec.Reached{+v, +left}}:
+      +lr = laws.Tree.load_all(root, at, r)
+      +p1 = {exec.Paid{root, from, state.User{key, coin}, paid, owed, born, seen} : exec.Paid}
+      +p2 = {exec.Paid{lr, from, state.User{key, coin}, laws.Tree.load_all(paid, at, r), owed, born, seen} : exec.Paid}
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reached>, rr2, Done{exec.Reached{Vm.load(v, at, r), left}}, hrel) :
+        TComm(exec.Tx.apply.named(net, book, root, t, high, p1, room, src, Done{exec.Reached{v, left}}), exec.Tx.apply.named(net, Vm.load(book, at, r), lr, t, high, p2, room, src, _), at, r)
+      %Equal.sym(nanobend.Book, vm.Vm.book(Vm.load(v, at, r)), vm.Vm.book(v), VL.book(v, at, r)) :
+        TComm(exec.Tx.apply.named(net, book, root, t, high, p1, room, src, Done{exec.Reached{v, left}}),
+          exec.Tx.apply.body(Vm.load(book, at, r), Vm.load(v, at, r), p2, high, left, room, nanobend.Book.body(_, src)), at, r)
+      TComm.body(book, v, root, from, key, coin, paid, owed, born, seen, high, left, room, nanobend.Book.body(vm.Vm.book(v), src), at, r, eng, hr, hc, hw)
+
+def TComm.toll(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +from: hash.Hash, +key: hash.Hash, +coin: word.U64, +paid: state.Tree, +nodes: Nat, +born: Nat, toll: nanobend.Toll,
+  +high: word.U64, +work: Nat, +room: Nat, +src: String, +names: List<&2, word.U64>,
+  +at: Nat, +r: exec.Read, eng: {laws.Read.kept(r) == True{} : Bool},
+  hr: {laws.Read.kept(r) == True{} : Bool}, hc: {laws.Val.top_kept(laws.Read.val(r)) == True{} : Bool}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
+) -> TComm(
+  exec.Tx.apply.named(net, book, root, t, high, exec.Tx.apply.put(root, from, state.User{key, coin}, paid, nodes, born, toll), room, src, exec.Reach.all(book, work, names)),
+  exec.Tx.apply.named(net, Vm.load(book, at, r), laws.Tree.load_all(root, at, r), t, high, exec.Tx.apply.put(laws.Tree.load_all(root, at, r), from, state.User{key, coin}, laws.Tree.load_all(paid, at, r), nodes, born, toll), room, src, exec.Reach.all(Vm.load(book, at, r), work, names)), at, r):
+  match toll:
+    case nanobend.Toll{+w, +seen}:
+      TComm.named(net, book, root, t, high, from, key, coin, paid, Nat.add(w, nodes), born, seen, room, src, exec.Reach.all(book, work, names), exec.Reach.all(Vm.load(book, at, r), work, names), at, r, eng, hr, hc, hw, VX.all(book, work, names, at, r))
+
+def TComm.paid(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +next: hash.Hash, +fees: word.U64, +w0: word.U64, +size: word.U64, +salt: word.U64, +body: bytes.Bytes, +sign: sign.Sign, +name: hash.Hash,
+  +high: word.U64, +coin: word.U64, +work: Nat, +room: Nat, +seen: nanobend.Seen,
+  +at: Nat, +r: exec.Read, eng: {laws.Read.kept(r) == True{} : Bool},
+  hr: {laws.Read.kept(r) == True{} : Bool}, hc: {laws.Val.top_kept(laws.Read.val(r)) == True{} : Bool}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
+) -> TComm(
+  exec.Tx.apply.paid(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen),
+  exec.Tx.apply.paid(net, Vm.load(book, at, r), Vm.load(book, at, r), laws.Tree.load_all(root, at, r), tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen), at, r):
+  match book:
+    case vm.Vm{+b0, +b1, +b2, +b3, +b4, +b5, +b6, +b7, +b8}:
+      +book = {vm.Vm{b0, b1, b2, b3, b4, b5, b6, b7, b8} : vm.Vm}
+      +left = word.U64.sub(coin, fees)
+      +user = {state.User{next, left} : state.Entry}
+      +lr = laws.Tree.load_all(root, at, r)
+      +paid = state.State.set(root, from, user)
+      +nodes = exec.Walk.work(state.State.set.met(root, from), state.State.set.hashed(root, from))
+      +born = state.State.set.cells(root, from, user)
+      +reads = state.State.set.reads(root, from)
+      +t = {tx.Tx{from, next, fees, w0, size, salt, body, sign, name} : tx.Tx}
+      +src = nanobend.String.cut(exec.Bytes.text(body))
+      +names = exec.Names.under(nanobend.Book.names(src), vm.Vm.len(book))
+      -M = Maybe<&2, Nat>
+      Equal.twice(M, state.Tree.wants(root, state.Hash.key(from)), None{}, TComm(
+        exec.Tx.apply.paid(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen),
+        exec.Tx.apply.paid(net, Vm.load(book, at, r), Vm.load(book, at, r), lr, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen), at, r), hw)(h1 => h2 =>
+      Equal.twice(M, state.Tree.wants(root, state.Hash.key(from)), None{}, TComm(
+        exec.Tx.apply.paid(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen),
+        exec.Tx.apply.paid(net, Vm.load(book, at, r), Vm.load(book, at, r), lr, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen), at, r), h2)(h2 => h3 =>
+      Equal.twice(M, state.Tree.wants(root, state.Hash.key(from)), None{}, TComm(
+        exec.Tx.apply.paid(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen),
+        exec.Tx.apply.paid(net, Vm.load(book, at, r), Vm.load(book, at, r), lr, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen), at, r), h3)(h3 => h4 =>
+      Equal.twice(M, state.Tree.wants(root, state.Hash.key(from)), None{}, TComm(
+        exec.Tx.apply.paid(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen),
+        exec.Tx.apply.paid(net, Vm.load(book, at, r), Vm.load(book, at, r), lr, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen), at, r), h4)(h4 => h5 =>
+      Equal.twice(M, state.Tree.wants(root, state.Hash.key(from)), None{}, TComm(
+        exec.Tx.apply.paid(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen),
+        exec.Tx.apply.paid(net, Vm.load(book, at, r), Vm.load(book, at, r), lr, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen), at, r), h5)(h5 => h6 =>
+        %Equal.sym(state.Tree, state.State.set(lr, from, user), laws.Tree.load_all(paid, at, r), Load.set(root, from, user, at, r)(h1)) :
+          TComm(exec.Tx.apply.named(net, book, root, t, high, exec.Tx.apply.put(root, from, user, paid, nodes, born, nanobend.Seen.reads(reads, seen, 0n)), room, src, exec.Reach.all(book, work, names)),
+            exec.Tx.apply.named(net, Vm.load(book, at, r), lr, t, high, exec.Tx.apply.put(lr, from, user, _,
+              exec.Walk.work(state.State.set.met(lr, from), state.State.set.hashed(lr, from)), state.State.set.cells(lr, from, user), nanobend.Seen.reads(state.State.set.reads(lr, from), seen, 0n)), room, src, exec.Reach.all(Vm.load(book, at, r), work, names)), at, r)
+        %Equal.sym(Nat, state.State.set.met(lr, from), state.State.set.met(root, from), Load.set_met_all(root, from, at, r)(h2)) :
+          TComm(exec.Tx.apply.named(net, book, root, t, high, exec.Tx.apply.put(root, from, user, paid, nodes, born, nanobend.Seen.reads(reads, seen, 0n)), room, src, exec.Reach.all(book, work, names)),
+            exec.Tx.apply.named(net, Vm.load(book, at, r), lr, t, high, exec.Tx.apply.put(lr, from, user, laws.Tree.load_all(paid, at, r),
+              exec.Walk.work(_, state.State.set.hashed(lr, from)), state.State.set.cells(lr, from, user), nanobend.Seen.reads(state.State.set.reads(lr, from), seen, 0n)), room, src, exec.Reach.all(Vm.load(book, at, r), work, names)), at, r)
+        %Equal.sym(Nat, state.State.set.hashed(lr, from), state.State.set.hashed(root, from), Load.keys(root, state.Hash.key(from), from, at, r)(h3)) :
+          TComm(exec.Tx.apply.named(net, book, root, t, high, exec.Tx.apply.put(root, from, user, paid, nodes, born, nanobend.Seen.reads(reads, seen, 0n)), room, src, exec.Reach.all(book, work, names)),
+            exec.Tx.apply.named(net, Vm.load(book, at, r), lr, t, high, exec.Tx.apply.put(lr, from, user, laws.Tree.load_all(paid, at, r),
+              exec.Walk.work(state.State.set.met(root, from), _), state.State.set.cells(lr, from, user), nanobend.Seen.reads(state.State.set.reads(lr, from), seen, 0n)), room, src, exec.Reach.all(Vm.load(book, at, r), work, names)), at, r)
+        %Equal.sym(Nat, state.State.set.cells(lr, from, user), born, Load.set_cells(root, from, user, at, r)(h4)) :
+          TComm(exec.Tx.apply.named(net, book, root, t, high, exec.Tx.apply.put(root, from, user, paid, nodes, born, nanobend.Seen.reads(reads, seen, 0n)), room, src, exec.Reach.all(book, work, names)),
+            exec.Tx.apply.named(net, Vm.load(book, at, r), lr, t, high, exec.Tx.apply.put(lr, from, user, laws.Tree.load_all(paid, at, r),
+              nodes, _, nanobend.Seen.reads(state.State.set.reads(lr, from), seen, 0n)), room, src, exec.Reach.all(Vm.load(book, at, r), work, names)), at, r)
+        %Equal.sym(List<&2, Nat>, state.State.set.reads(lr, from), reads, Load.set_reads_all(root, from, at, r)(h5)) :
+          TComm(exec.Tx.apply.named(net, book, root, t, high, exec.Tx.apply.put(root, from, user, paid, nodes, born, nanobend.Seen.reads(reads, seen, 0n)), room, src, exec.Reach.all(book, work, names)),
+            exec.Tx.apply.named(net, Vm.load(book, at, r), lr, t, high, exec.Tx.apply.put(lr, from, user, laws.Tree.load_all(paid, at, r),
+              nodes, born, nanobend.Seen.reads(_, seen, 0n)), room, src, exec.Reach.all(Vm.load(book, at, r), work, names)), at, r)
+        TComm.toll(net, book, root, t, from, next, left, paid, nodes, born, nanobend.Seen.reads(reads, seen, 0n), high, work, room, src, names, at, r, eng, hr, hc, h6))))))
 
 def TComm.why(-w: String, +at: Nat, +r: exec.Read) -> TComm(Fail{exec.Why{w}}, Fail{exec.Why{w}}, at, r):
   u => {==}
@@ -20224,6 +21597,221 @@ def TComm.if(
       hx
     case False{}:
       hy
+
+def TComm.go(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +next: hash.Hash, +fees: word.U64, +w0: word.U64, +size: word.U64, +salt: word.U64, +body: bytes.Bytes, +sign: sign.Sign, +name: hash.Hash,
+  +high: word.U64, m: Maybe<&2, state.Entry>, +nodes: Nat, toll: nanobend.Toll,
+  +at: Nat, +r: exec.Read, eng: {laws.Read.kept(r) == True{} : Bool},
+  hr: {laws.Read.kept(r) == True{} : Bool}, hc: {laws.Val.top_kept(laws.Read.val(r)) == True{} : Bool}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
+) -> TComm(
+  exec.Tx.apply.go(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, m, nodes, toll, True{}),
+  exec.Tx.apply.go(net, Vm.load(book, at, r), Vm.load(book, at, r), laws.Tree.load_all(root, at, r), tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, Entry.mload(m, at, r), nodes, toll, True{}), at, r):
+  match m toll:
+    case Some{state.User{+key, +coin}} nanobend.Toll{+owed, +seen}:
+      -LR = Result<&2, &2, exec.Stop, exec.Land>
+      +t = {tx.Tx{from, next, fees, w0, size, salt, body, sign, name} : tx.Tx}
+      +bytes = word.U64.from_nat(tx.Tx.bytes(t))
+      +room = exec.Tx.room(size, bytes)
+      +work = word.U64.size(w0)
+      +owed = Nat.add(owed, exec.Walk.work(nodes, 1n))
+      +least = Nat.is_lt(work, exec.LEAST_WORK()) || Nat.is_lt(room, exec.LEAST_ROOM())
+      +unpaid = Nat.is_lt(work, owed)
+      +left = Nat.sub(work, owed)
+      +lr = laws.Tree.load_all(root, at, r)
+      TComm.if(unpaid || word.U64.is_lt(coin, fees),
+        u => Fail{exec.Why{Bool.pick(String, unpaid, "the work does not pay its account's walk", "the account cannot pay the fee")}},
+        u => word.Bool.if(LR, least, u => Fail{exec.Why{"the work or the size is under a Tx's least"}},
+          u => word.Bool.if(LR, tx.Tx.signed(net, t, key), u => exec.Tx.apply.paid(net, book, book, root, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}})),
+        u => Fail{exec.Why{Bool.pick(String, unpaid, "the work does not pay its account's walk", "the account cannot pay the fee")}},
+        u => word.Bool.if(LR, least, u => Fail{exec.Why{"the work or the size is under a Tx's least"}},
+          u => word.Bool.if(LR, tx.Tx.signed(net, t, key), u => exec.Tx.apply.paid(net, Vm.load(book, at, r), Vm.load(book, at, r), lr, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}})),
+        at, r,
+        TComm.why(Bool.pick(String, unpaid, "the work does not pay its account's walk", "the account cannot pay the fee"), at, r),
+        TComm.if(least,
+          u => Fail{exec.Why{"the work or the size is under a Tx's least"}},
+          u => word.Bool.if(LR, tx.Tx.signed(net, t, key), u => exec.Tx.apply.paid(net, book, book, root, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}}),
+          u => Fail{exec.Why{"the work or the size is under a Tx's least"}},
+          u => word.Bool.if(LR, tx.Tx.signed(net, t, key), u => exec.Tx.apply.paid(net, Vm.load(book, at, r), Vm.load(book, at, r), lr, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}}),
+          at, r,
+          TComm.why("the work or the size is under a Tx's least", at, r),
+          TComm.if(tx.Tx.signed(net, t, key),
+            u => exec.Tx.apply.paid(net, book, book, root, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}},
+            u => exec.Tx.apply.paid(net, Vm.load(book, at, r), Vm.load(book, at, r), lr, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}},
+            at, r,
+            TComm.paid(net, book, root, from, next, fees, w0, size, salt, body, sign, name, high, coin, left, room, seen, at, r, eng, hr, hc, hw),
+            TComm.why("the signature is not of the account's key", at, r))))
+    case Some{state.Cont{a, b, c}} toll:
+      TComm.why("the account cannot pay the fee", at, r)
+    case Some{state.Cold{a, b, c}} toll:
+      TComm.why("the account cannot pay the fee", at, r)
+    case Some{state.Busy{}} toll:
+      TComm.why("the account cannot pay the fee", at, r)
+    case None{} toll:
+      TComm.why("the account cannot pay the fee", at, r)
+
+def TComm.at_none(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +next: hash.Hash, +fees: word.U64, +w0: word.U64, +size: word.U64, +salt: word.U64, +body: bytes.Bytes, +sign: sign.Sign, +name: hash.Hash,
+  +high: word.U64, +at: Nat, +r: exec.Read, eng: {laws.Read.kept(r) == True{} : Bool},
+  hr: {laws.Read.kept(r) == True{} : Bool}, hc: {laws.Val.top_kept(laws.Read.val(r)) == True{} : Bool}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
+) -> TComm(
+  exec.Tx.apply.at(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, state.Hash.key(from), None{}, True{}),
+  exec.Tx.apply.at(net, Vm.load(book, at, r), Vm.load(book, at, r), laws.Tree.load_all(root, at, r), tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, state.Hash.key(from), None{}, True{}), at, r):
+  +key = state.Hash.key(from)
+  +lr = laws.Tree.load_all(root, at, r)
+  +t = {tx.Tx{from, next, fees, w0, size, salt, body, sign, name} : tx.Tx}
+  +m = state.State.get(root, from)
+  +nodes = state.State.get.met(root, from)
+  +reads = state.State.get.reads(root, from)
+  -M = Maybe<&2, Nat>
+  Equal.twice(M, state.Tree.wants(root, key), None{}, TComm(exec.Tx.apply.at(net, book, book, root, t, high, from, key, None{}, True{}), exec.Tx.apply.at(net, Vm.load(book, at, r), Vm.load(book, at, r), lr, t, high, from, key, None{}, True{}), at, r), hw)(h1 => h2 =>
+  Equal.twice(M, state.Tree.wants(root, key), None{}, TComm(exec.Tx.apply.at(net, book, book, root, t, high, from, key, None{}, True{}), exec.Tx.apply.at(net, Vm.load(book, at, r), Vm.load(book, at, r), lr, t, high, from, key, None{}, True{}), at, r), h2)(h2 => h3 =>
+  Equal.twice(M, state.Tree.wants(root, key), None{}, TComm(exec.Tx.apply.at(net, book, book, root, t, high, from, key, None{}, True{}), exec.Tx.apply.at(net, Vm.load(book, at, r), Vm.load(book, at, r), lr, t, high, from, key, None{}, True{}), at, r), h3)(h3 => h4 =>
+    %Equal.sym(Nat, state.State.get.met(lr, from), nodes, Load.met(root, key, at, r)(h1)) :
+      TComm(exec.Tx.apply.go(net, book, book, root, t, high, m, nodes, nanobend.Seen.reads(reads, nanobend.Seen.none(), 0n), True{}),
+        exec.Tx.apply.go(net, Vm.load(book, at, r), Vm.load(book, at, r), lr, t, high, state.State.get(lr, from), _, nanobend.Seen.reads(state.State.get.reads(lr, from), nanobend.Seen.none(), 0n), True{}), at, r)
+    %Equal.sym(List<&2, Nat>, state.State.get.reads(lr, from), reads, Load.reads(root, key, from, True{}, at, r)(h2)) :
+      TComm(exec.Tx.apply.go(net, book, book, root, t, high, m, nodes, nanobend.Seen.reads(reads, nanobend.Seen.none(), 0n), True{}),
+        exec.Tx.apply.go(net, Vm.load(book, at, r), Vm.load(book, at, r), lr, t, high, state.State.get(lr, from), nodes, nanobend.Seen.reads(_, nanobend.Seen.none(), 0n), True{}), at, r)
+    %Equal.sym(Maybe<&2, state.Entry>, state.State.get(lr, from), Entry.mload(m, at, r), Load.get(root, key, from, at, r)(h3)) :
+      TComm(exec.Tx.apply.go(net, book, book, root, t, high, m, nodes, nanobend.Seen.reads(reads, nanobend.Seen.none(), 0n), True{}),
+        exec.Tx.apply.go(net, Vm.load(book, at, r), Vm.load(book, at, r), lr, t, high, _, nodes, nanobend.Seen.reads(reads, nanobend.Seen.none(), 0n), True{}), at, r)
+    TComm.go(net, book, root, from, next, fees, w0, size, salt, body, sign, name, high, m, nodes, nanobend.Seen.reads(reads, nanobend.Seen.none(), 0n), at, r, eng, hr, hc, h4))))
+
+def TComm.at_w(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +next: hash.Hash, +fees: word.U64, +w0: word.U64, +size: word.U64, +salt: word.U64, +body: bytes.Bytes, +sign: sign.Sign, +name: hash.Hash,
+  +high: word.U64, w: Maybe<&2, Nat>, +at: Nat, +r: exec.Read, eng: {laws.Read.kept(r) == True{} : Bool},
+  hr: {laws.Read.kept(r) == True{} : Bool}, hc: {laws.Val.top_kept(laws.Read.val(r)) == True{} : Bool}, eqw: {state.Tree.wants(root, state.Hash.key(from)) == w : Maybe<&2, Nat>}
+) -> TComm(
+  exec.Tx.apply.at(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, state.Hash.key(from), w, True{}),
+  exec.Tx.apply.at(net, Vm.load(book, at, r), Vm.load(book, at, r), laws.Tree.load_all(root, at, r), tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, state.Hash.key(from), state.Tree.wants(laws.Tree.load_all(root, at, r), state.Hash.key(from)), True{}), at, r):
+  match w:
+    case None{}:
+      +key = state.Hash.key(from)
+      -M = Maybe<&2, Nat>
+      Equal.twice(M, state.Tree.wants(root, key), None{}, TComm(
+        exec.Tx.apply.at(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, key, None{}, True{}),
+        exec.Tx.apply.at(net, Vm.load(book, at, r), Vm.load(book, at, r), laws.Tree.load_all(root, at, r), tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, key, state.Tree.wants(laws.Tree.load_all(root, at, r), key), True{}), at, r), eqw)(h1 => h2 =>
+        %Equal.sym(M, state.Tree.wants(laws.Tree.load_all(root, at, r), key), None{}, Load.wants(root, key, at, r)(h1)) :
+          TComm(exec.Tx.apply.at(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, key, None{}, True{}),
+            exec.Tx.apply.at(net, Vm.load(book, at, r), Vm.load(book, at, r), laws.Tree.load_all(root, at, r), tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, key, _, True{}), at, r)
+        TComm.at_none(net, book, root, from, next, fees, w0, size, salt, body, sign, name, high, at, r, eng, hr, hc, h2))
+    case Some{+b}:
+      +key = state.Hash.key(from)
+      u => Empty.absurd({exec.Tx.apply.at(net, Vm.load(book, at, r), Vm.load(book, at, r), laws.Tree.load_all(root, at, r), tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, key, state.Tree.wants(laws.Tree.load_all(root, at, r), key), True{})
+        == Fail{exec.Wants{b, exec.Anew{net, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, key}}} : Result<&2, &2, exec.Stop, exec.Land>}, u)
+
+# far_done for one cell, given engine_far: a Tx that ends on a state with the
+# cell `at` on disk ends the same on that state with the cell read in.
+def TComm.apply(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, t: tx.Tx, +high: word.U64, +at: Nat, +r: exec.Read, eng: {laws.Read.kept(r) == True{} : Bool},
+  hr: {laws.Read.kept(r) == True{} : Bool}
+) -> TComm(exec.Tx.apply(net, book, root, t, high), exec.Tx.apply(net, Vm.load(book, at, r), laws.Tree.load_all(root, at, r), t, high), at, r):
+  match t:
+    case tx.Tx{+from, +next, +fees, +w0, +size, +salt, +body, +sign, +name}:
+      Equal.twice(Bool, laws.Read.kept(r), True{}, TComm(exec.Tx.apply(net, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high),
+        exec.Tx.apply(net, Vm.load(book, at, r), laws.Tree.load_all(root, at, r), tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high), at, r), hr)(h1 => h2 =>
+        TComm.at_w(net, book, root, from, next, fees, w0, size, salt, body, sign, name, high, state.Tree.wants(root, state.Hash.key(from)), at, r, eng, h1, Read.kept_val(r)(h2), {==}))
+
+def far_done.go(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: word.U64, +at: Nat, +r: exec.Read, -land: exec.Land, -why: String,
+  eng: {laws.Read.kept(r) == True{} : Bool}, hr: {laws.Read.kept(r) == True{} : Bool}
+) -> (
+  ({exec.Tx.apply(net, book, root, t, high) == Done{land} : Result<&2, &2, exec.Stop, exec.Land>} ->
+    {exec.Tx.apply(net, Vm.load(book, at, r), laws.Tree.load_all(root, at, r), t, high) == Done{laws.Land.load(land, at, r)} : Result<&2, &2, exec.Stop, exec.Land>}) &
+  ({exec.Tx.apply(net, book, root, t, high) == Fail{exec.Why{why}} : Result<&2, &2, exec.Stop, exec.Land>} ->
+    {exec.Tx.apply(net, Vm.load(book, at, r), laws.Tree.load_all(root, at, r), t, high) == Fail{exec.Why{why}} : Result<&2, &2, exec.Stop, exec.Land>})
+):
+  -R = Result<&2, &2, exec.Stop, exec.Land>
+  +x = exec.Tx.apply(net, book, root, t, high)
+  +y = exec.Tx.apply(net, Vm.load(book, at, r), laws.Tree.load_all(root, at, r), t, high)
+  Eng.twice(at, r, eng, ({x == Done{land} : R} -> {y == Done{laws.Land.load(land, at, r)} : R}) & ({x == Fail{exec.Why{why}} : R} -> {y == Fail{exec.Why{why}} : R}), e1 => e2 =>
+    Equal.twice(Bool, laws.Read.kept(r), True{}, ({x == Done{land} : R} -> {y == Done{laws.Land.load(land, at, r)} : R}) & ({x == Fail{exec.Why{why}} : R} -> {y == Fail{exec.Why{why}} : R}), hr)(h1 => h2 =>
+      (q => Equal.move(R, z => (TRes.ends(z) -> {y == TRes.load(z, at, r) : R}), x, Done{land}, q, TComm.apply(net, book, root, t, high, at, r, e1, h1))(Unit{}),
+       q => Equal.move(R, z => (TRes.ends(z) -> {y == TRes.load(z, at, r) : R}), x, Fail{exec.Why{why}}, q, TComm.apply(net, book, root, t, high, at, r, e2, h2))(Unit{}))))
+
+# far_done for one cell, from engine_far (the cell read as the file holds it).
+def far_done.at(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: word.U64, +at: Nat, +r: exec.Read, -land: exec.Land, -why: String,
+  +hr: {laws.Read.kept(r) == True{} : Bool}
+) -> (
+  ({exec.Tx.apply(net, book, root, t, high) == Done{land} : Result<&2, &2, exec.Stop, exec.Land>} ->
+    {exec.Tx.apply(net, Vm.load(book, at, r), laws.Tree.load_all(root, at, r), t, high) == Done{laws.Land.load(land, at, r)} : Result<&2, &2, exec.Stop, exec.Land>}) &
+  ({exec.Tx.apply(net, book, root, t, high) == Fail{exec.Why{why}} : Result<&2, &2, exec.Stop, exec.Land>} ->
+    {exec.Tx.apply(net, Vm.load(book, at, r), laws.Tree.load_all(root, at, r), t, high) == Fail{exec.Why{why}} : Result<&2, &2, exec.Stop, exec.Land>})
+):
+  far_done.go(net, book, root, t, high, at, r, land, why, hr, hr)
+
+# A file's read changes no part of the state: the tree and a Land with it read
+# in are as they were (a file is no cell of the state).
+def Load.file_entry(e: state.Entry, +at: Nat, +f: vm.Read) -> {laws.Entry.load(e, at, exec.ReadFile{f}) == e : state.Entry}:
+  match e:
+    case state.Cont{+c, +m, +stat}:
+      %Read.load_still(stat, at, exec.ReadFile{f}, {==}) :
+        {state.Cont{c, m, _} == state.Cont{c, m, stat} : state.Entry}
+      {==}
+    case state.User{k, c}:
+      {==}
+    case state.Cold{c, m, w}:
+      {==}
+    case state.Busy{}:
+      {==}
+
+def Load.file_tree(t: state.Tree, +at: Nat, +f: vm.Read) -> {laws.Tree.load_all(t, at, exec.ReadFile{f}) == t : state.Tree}:
+  match t:
+    case state.Far{+b}:
+      Bool.case(Nat.is_eq(at, b), q => {Bool.pick(state.Tree, q, state.Far{b}, state.Far{b}) == state.Far{b} : state.Tree}, e => {==}, e => {==})
+    case state.Node{+age, +bit, +z, +o}:
+      -T = state.Tree
+      -r = {exec.ReadFile{f} : exec.Read}
+      %Equal.sym(T, laws.Tree.load_all(z, at, r), z, Load.file_tree(z, at, f)) :
+        {state.Node{age, bit, _, laws.Tree.load_all(o, at, r)} == state.Node{age, bit, z, o} : T}
+      %Equal.sym(T, laws.Tree.load_all(o, at, r), o, Load.file_tree(o, at, f)) :
+        {state.Node{age, bit, z, _} == state.Node{age, bit, z, o} : T}
+      {==}
+    case state.Leaf{+age, +addr, +body}:
+      %Equal.sym(state.Entry, laws.Entry.load(body, at, exec.ReadFile{f}), body, Load.file_entry(body, at, f)) :
+        {state.Leaf{age, addr, _} == state.Leaf{age, addr, body} : state.Tree}
+      {==}
+    case state.Void{}:
+      {==}
+
+def Load.file_land(l: exec.Land, +at: Nat, +f: vm.Read) -> {laws.Land.load(l, at, exec.ReadFile{f}) == l : exec.Land}:
+  match l:
+    case exec.Land{+book, +root, +why, +left}:
+      %Equal.sym(state.Tree, laws.Tree.load_all(root, at, exec.ReadFile{f}), root, Load.file_tree(root, at, f)) :
+        {exec.Land{book, _, why, left} == exec.Land{book, root, why, left} : exec.Land}
+      {==}
+
+# What far_done says of the read r.
+def FD.goal(+net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: word.U64, +at: Nat, r: exec.Read, -land: exec.Land, -why: String) -> Type:
+  -R = Result<&2, &2, exec.Stop, exec.Land>
+  ({exec.Tx.apply(net, book, root, t, high) == Done{land} : R} ->
+    {exec.Tx.apply(net, laws.Read.book(book, at, r), laws.Tree.load_all(root, at, r), t, high) == Done{laws.Land.load(land, at, r)} : R}) &
+  ({exec.Tx.apply(net, book, root, t, high) == Fail{exec.Why{why}} : R} ->
+    {exec.Tx.apply(net, laws.Read.book(book, at, r), laws.Tree.load_all(root, at, r), t, high) == Fail{exec.Why{why}} : R})
+
+# far_done of a cell's read (the Book as it is), and of a file's.
+def far_done.read(+net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: word.U64, +at: Nat, r: exec.Read, -land: exec.Land, -why: String,
+  +hr: {laws.Read.kept(r) == True{} : Bool}, hfr: laws.Read.fresh(book, r)) -> FD.goal(net, book, root, t, high, at, r, land, why):
+  match book r:
+    case vm.Vm{+b0, +b1, +b2, +b3, +b4, +b5, +b6, +b7, +b8} exec.ReadMap{+n}:
+      far_done.at(net, vm.Vm{b0, b1, b2, b3, b4, b5, b6, b7, b8}, root, t, high, at, exec.ReadMap{n}, land, why, hr)
+    case vm.Vm{+b0, +b1, +b2, +b3, +b4, +b5, +b6, +b7, +b8} exec.ReadVal{+v}:
+      far_done.at(net, vm.Vm{b0, b1, b2, b3, b4, b5, b6, b7, b8}, root, t, high, at, exec.ReadVal{v}, land, why, hr)
+    case vm.Vm{+b0, +b1, +b2, +b3, +b4, +b5, +b6, +b7, +b8} exec.ReadFile{vm.Read{+n, +fr, +tx}}:
+      +book = {vm.Vm{b0, b1, b2, b3, b4, b5, b6, b7, b8} : vm.Vm}
+      +r = {exec.ReadFile{vm.Read{n, fr, tx}} : exec.Read}
+      Equal.move(Maybe<&2, vm.Read>, z =>
+        (({exec.Tx.apply(net, book, root, t, high) == Done{land} : Result<&2, &2, exec.Stop, exec.Land>} ->
+          {exec.Tx.apply(net, vm.Vm{b0, b1, b2, b3, Bool.pick(List<&2, vm.Got>, Maybe.none(z), vm.File{vm.Read{n, fr, tx}} <> b4, b4), b5, b6, b7, b8}, laws.Tree.load_all(root, at, r), t, high) == Done{laws.Land.load(land, at, r)} : Result<&2, &2, exec.Stop, exec.Land>}) &
+        ({exec.Tx.apply(net, book, root, t, high) == Fail{exec.Why{why}} : Result<&2, &2, exec.Stop, exec.Land>} ->
+          {exec.Tx.apply(net, vm.Vm{b0, b1, b2, b3, Bool.pick(List<&2, vm.Got>, Maybe.none(z), vm.File{vm.Read{n, fr, tx}} <> b4, b4), b5, b6, b7, b8}, laws.Tree.load_all(root, at, r), t, high) == Fail{exec.Why{why}} : Result<&2, &2, exec.Stop, exec.Land>})),
+        vm.Read.find(b4, n), None{}, hfr,
+        far_done.at(net, book, root, t, high, at, r, land, why, hr))
+
+# far_done (LAWS.bend): from engine_far.
+def far_done.proof() -> laws.Laws.far_done():
+  net => book => root => t => high => at => r => land => why => hr => hfr => far_done.read(net, book, root, t, high, at, r, land, why, hr, hfr)
 
 # A map's cell loaded on a walk that met it, then read in everywhere, is the
 # tree with it read in everywhere (the cell names not its own number).
@@ -20257,6 +21845,35 @@ def Load.absorb(t: state.Tree, +key: hash.Hash, +node: state.Tree, +at: Nat,
     case state.Void{}:
       h => Empty.absurd({state.Void{} == state.Void{} : state.Tree},
         Bool.clash(Equal.cong(Maybe<&2, Nat>, Bool, x => Maybe.some(x), None{}, Some{at}, h)))
+
+# tx_resume (LAWS.bend) for a Tx that waited on its account's path (Anew): it
+# is applied again from its start on the state with that cell loaded on the
+# walk, which read in everywhere is the state with it read in (Load.absorb);
+# so far_done carries it.
+def tx_resume.anew(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: word.U64, +key: hash.Hash, +at: Nat, +node: state.Tree,
+  -land: exec.Land, -why: String,
+  +hr: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool},
+  +hs: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree},
+  +hw: {state.Tree.wants(root, key) == Some{at} : Maybe<&2, Nat>}
+) -> (
+  ({exec.Tx.resume(exec.Anew{net, book, root, t, high, key}, exec.ReadMap{node}) == Done{land} : Result<&2, &2, exec.Stop, exec.Land>} ->
+    {exec.Tx.apply(net, Vm.load(book, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}), t, high) == Done{laws.Land.load(land, at, exec.ReadMap{node})} : Result<&2, &2, exec.Stop, exec.Land>}) &
+  ({exec.Tx.resume(exec.Anew{net, book, root, t, high, key}, exec.ReadMap{node}) == Fail{exec.Why{why}} : Result<&2, &2, exec.Stop, exec.Land>} ->
+    {exec.Tx.apply(net, Vm.load(book, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}), t, high) == Fail{exec.Why{why}} : Result<&2, &2, exec.Stop, exec.Land>})
+):
+  -R = Result<&2, &2, exec.Stop, exec.Land>
+  +root2 = state.Tree.load(root, key, node)
+  Equal.move(state.Tree, x => (({exec.Tx.apply(net, book, root2, t, high) == Done{land} : R} ->
+      {exec.Tx.apply(net, Vm.load(book, at, exec.ReadMap{node}), x, t, high) == Done{laws.Land.load(land, at, exec.ReadMap{node})} : R}) &
+    ({exec.Tx.apply(net, book, root2, t, high) == Fail{exec.Why{why}} : R} ->
+      {exec.Tx.apply(net, Vm.load(book, at, exec.ReadMap{node}), x, t, high) == Fail{exec.Why{why}} : R})),
+    laws.Tree.load_all(root2, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}),
+    Load.absorb(root, key, node, at, hs)(hw),
+    far_done.at(net, book, root2, t, high, at, exec.ReadMap{node}, land, why, hr))
+
+# A step never holds
+# ------------------
 
 # What a step can give: an Exec, a failure, a stop for a cell (Want, Lack,
 # Stall) or for a file (Unread); never a Hold or a Wants, which only the loop
@@ -20518,9 +22135,8 @@ def So.call(+e: exec.Exec, +then: exec.Then) -> StopOk(exec.Exec, exec.Exec.call
   -X = exec.Exec
   -R = Result<&2, &2, exec.Stop, exec.Exec>
   -go = {y => exec.Exec.after(exec.Exec.call.go(y, then), then) : X -> R}
-  So.bind(X, X, exec.Exec.pay(e, exec.WORK_CALL()), x => Result.bind(&2, &2, exec.Stop, X, X, exec.Exec.reach.all(x, exec.Call.main(exec.Exec.calls(x))), go), So.pay(e, exec.WORK_CALL()),
-    +x => So.bind(X, X, exec.Exec.reach.all(x, exec.Call.main(exec.Exec.calls(x))), go, So.reach_all(x, exec.Call.main(exec.Exec.calls(x))),
-      y => So.call_k(y, then)))
+  So.bind(X, X, exec.Exec.pay(e, exec.WORK_CALL()), go, So.pay(e, exec.WORK_CALL()),
+    y => So.call_k(y, then))
 
 # Defn.
 def So.defn_end(+e: exec.Exec, +src: String, +from: word.U64, names: List<&2, word.U64>, +i: U32, kept: Result<&2, &2, String, nanobend.Book>) ->
@@ -20859,8 +22475,9 @@ def Vl.give(+g: nanobend.Val, +at: Nat, +v: nanobend.Val, +hv: {exec.Val.load(v,
 def Load.give_val(e: exec.Exec, +at: Nat, +v: nanobend.Val, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}) ->
   {Exec.load(exec.Exec.give(e, exec.Val.load(exec.Exec.gave(e), at, v)), at, exec.ReadVal{v}) == Exec.load(e, at, exec.ReadVal{v}) : exec.Exec}:
   match e:
-    case exec.Exec{book, root, high, heat, code, wait, main, +gave, sent}:
-      Equal.cong(nanobend.Val, exec.Exec, z => exec.Exec{book, laws.Tree.load_all(root, at, exec.ReadVal{v}), high, heat, code, Calls.load(wait, at, exec.ReadVal{v}), main, z, sent},
+    case exec.Exec{vm.Vm{+book0, +book1, +book2, +book3, +book4, +book5, +book6, +book7, +book8}, root, high, heat, code, wait, main, +gave, sent}:
+      +book = {vm.Vm{book0, book1, book2, book3, book4, book5, book6, book7, book8} : vm.Vm}
+      Equal.cong(nanobend.Val, exec.Exec, z => exec.Exec{Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), high, heat, code, Calls.load(wait, at, exec.ReadVal{v}), main, z, sent},
         laws.Read.load(exec.Val.load(gave, at, v), at, exec.ReadVal{v}), laws.Read.load(gave, at, exec.ReadVal{v}), Vl.give(gave, at, v, hv))
 
 # What a body's loop that held for the value `at` in a step's io gives, once
@@ -20891,6 +22508,17 @@ def PWait(x: Result<&2, &2, exec.Stop, exec.Exec>, -y: Result<&2, &2, exec.Stop,
     case Done{e}:
       Unit
 
+# The step that held: its loop from its start, the value read in its io.
+def PWait.lack(+e: exec.Exec, +t: Nat, +a: Nat, +tt: U32, +at: Nat, +v: nanobend.Val,
+  eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}
+) -> PWait(Fail{exec.Hold{a, exec.PVal{a, tt, e}, 1n+t}}, exec.Exec.loop(1n+t, Exec.load(e, at, exec.ReadVal{v})), at, v):
+  h => Equal.move(Nat, b => Comm(exec.Tx.resume.run(exec.PVal{b, tt, e}, exec.ReadVal{v}, 1n+t), exec.Exec.loop(1n+t, Exec.load(e, at, exec.ReadVal{v})), at, exec.ReadVal{v}), at, a,
+    Equal.sym(Nat, a, at, h),
+    Equal.move(exec.Exec, z => Comm(exec.Exec.loop(1n+t, exec.Exec.give(e, exec.Val.load(exec.Exec.gave(e), at, v))), exec.Exec.loop(1n+t, z), at, exec.ReadVal{v}),
+      Exec.load(exec.Exec.give(e, exec.Val.load(exec.Exec.gave(e), at, v)), at, exec.ReadVal{v}), Exec.load(e, at, exec.ReadVal{v}),
+      Load.give_val(e, at, v, hv),
+      Comm.loop(1n+t, exec.Exec.give(e, exec.Val.load(exec.Exec.gave(e), at, v)), at, exec.ReadVal{v}, eng, hc)))
+
 def PW.loop_done(e1: exec.Exec, +t: Nat, +at: Nat, +v: nanobend.Val,
   hrest: @x: exec.Exec -> PWait(exec.Exec.loop(t, x), exec.Exec.loop(t, Exec.load(x, at, exec.ReadVal{v})), at, v)
 ) -> PWait(exec.Exec.loop.next(Done{e1}, x => exec.Exec.loop(t, x), t), exec.Exec.loop.next(Done{Exec.load(e1, at, exec.ReadVal{v})}, x => exec.Exec.loop(t, x), t), at, v):
@@ -20901,6 +22529,110 @@ def PW.loop_done(e1: exec.Exec, +t: Nat, +at: Nat, +v: nanobend.Val,
           Unit{}
         case exec.Call{s, f, n, c, st} <> w:
           hrest(exec.Exec{book, root, high, heat, code, exec.Call{s, f, n, c, st} <> w, main, gave, sent})
+
+def PW.loop_go(x: Result<&2, &2, exec.Stop, exec.Exec>, +e: exec.Exec, +t: Nat, +at: Nat, +v: nanobend.Val,
+  +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val},
+  hx: Comm(x, exec.Exec.step(Exec.load(e, at, exec.ReadVal{v})), at, exec.ReadVal{v}), hs: StopOk(exec.Exec, x),
+  hrest: @y: exec.Exec -> PWait(exec.Exec.loop(t, y), exec.Exec.loop(t, Exec.load(y, at, exec.ReadVal{v})), at, v)
+) -> PWait(exec.Exec.loop.go(x, z => exec.Exec.loop(t, z), e, t), exec.Exec.loop.go(exec.Exec.step(Exec.load(e, at, exec.ReadVal{v})), z => exec.Exec.loop(t, z), Exec.load(e, at, exec.ReadVal{v}), t), at, v):
+  match x:
+    case Done{e1}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Exec>, exec.Exec.step(Exec.load(e, at, exec.ReadVal{v})), Done{Exec.load(e1, at, exec.ReadVal{v})}, hx(Unit{})) :
+        PWait(exec.Exec.loop.go(Done{e1}, z => exec.Exec.loop(t, z), e, t), exec.Exec.loop.go(_, z => exec.Exec.loop(t, z), Exec.load(e, at, exec.ReadVal{v}), t), at, v)
+      PW.loop_done(e1, t, at, v, hrest)
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Want{a, k}}:
+      Unit{}
+    case Fail{exec.Lack{+a, +tt}}:
+      PWait.lack(e, t, a, tt, at, v, eng, hc, hv)
+    case Fail{exec.Stall{a, tt, ran, e1, th}}:
+      Unit{}
+    case Fail{exec.Hold{a, w, tu}}:
+      Empty.absurd(PWait(exec.Exec.loop.go(Fail{exec.Hold{a, w, tu}}, z => exec.Exec.loop(t, z), e, t), exec.Exec.loop.go(exec.Exec.step(Exec.load(e, at, exec.ReadVal{v})), z => exec.Exec.loop(t, z), Exec.load(e, at, exec.ReadVal{v}), t), at, v), hs)
+    case Fail{exec.Wants{a, k}}:
+      Empty.absurd(PWait(exec.Exec.loop.go(Fail{exec.Wants{a, k}}, z => exec.Exec.loop(t, z), e, t), exec.Exec.loop.go(exec.Exec.step(Exec.load(e, at, exec.ReadVal{v})), z => exec.Exec.loop(t, z), Exec.load(e, at, exec.ReadVal{v}), t), at, v), hs)
+
+    case Fail{exec.Unread{un, uv}}:
+      Unit{}
+
+# A body's loop that held for a value in a step's io, resumed with it, ends as
+# the loop on the state with it read in (if it ends).
+def PW.loop(turns: Nat, +e: exec.Exec, +at: Nat, +v: nanobend.Val,
+  +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}
+) -> PWait(exec.Exec.loop(turns, e), exec.Exec.loop(turns, Exec.load(e, at, exec.ReadVal{v})), at, v):
+  match turns:
+    case 0n:
+      Unit{}
+    case 1n+(+t):
+      PW.loop_go(exec.Exec.step(e), e, t, at, v, eng, hc, hv, Comm.step(e, at, exec.ReadVal{v}, eng, hc), So.step(e), y => PW.loop(t, y, at, v, eng, hc, hv))
+
+def PW.first(x: Result<&2, &2, exec.Stop, exec.Exec>, +x0: exec.Exec, +turns: Nat, +at: Nat, +v: nanobend.Val,
+  +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val},
+  hx: Comm(x, exec.Exec.call(Exec.load(x0, at, exec.ReadVal{v}), exec.ThenFirst{}), at, exec.ReadVal{v}), hk: CallOk(x)
+) -> PWait(exec.Exec.first(x, y => exec.Exec.loop(turns, y), turns), exec.Exec.first(exec.Exec.call(Exec.load(x0, at, exec.ReadVal{v}), exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), at, v):
+  match x:
+    case Done{e1}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Exec>, exec.Exec.call(Exec.load(x0, at, exec.ReadVal{v}), exec.ThenFirst{}), Done{Exec.load(e1, at, exec.ReadVal{v})}, hx(Unit{})) :
+        PWait(exec.Exec.loop(turns, e1), exec.Exec.first(_, y => exec.Exec.loop(turns, y), turns), at, v)
+      PW.loop(turns, e1, at, v, eng, hc, hv)
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Stall{a, t, ran, e1, th}}:
+      Unit{}
+    case Fail{exec.Want{a, k}}:
+      Empty.absurd(PWait(exec.Exec.first(Fail{exec.Want{a, k}}, y => exec.Exec.loop(turns, y), turns), exec.Exec.first(exec.Exec.call(Exec.load(x0, at, exec.ReadVal{v}), exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), at, v), hk)
+    case Fail{exec.Lack{a, t}}:
+      Empty.absurd(PWait(exec.Exec.first(Fail{exec.Lack{a, t}}, y => exec.Exec.loop(turns, y), turns), exec.Exec.first(exec.Exec.call(Exec.load(x0, at, exec.ReadVal{v}), exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), at, v), hk)
+    case Fail{exec.Hold{a, w, tu}}:
+      Empty.absurd(PWait(exec.Exec.first(Fail{exec.Hold{a, w, tu}}, y => exec.Exec.loop(turns, y), turns), exec.Exec.first(exec.Exec.call(Exec.load(x0, at, exec.ReadVal{v}), exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), at, v), hk)
+    case Fail{exec.Wants{a, k}}:
+      Empty.absurd(PWait(exec.Exec.first(Fail{exec.Wants{a, k}}, y => exec.Exec.loop(turns, y), turns), exec.Exec.first(exec.Exec.call(Exec.load(x0, at, exec.ReadVal{v}), exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), at, v), hk)
+
+    case Fail{exec.Unread{un, uv}}:
+      Unit{}
+
+def PW.run_k(+x0: exec.Exec, +turns: Nat, +at: Nat, +v: nanobend.Val,
+  +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}
+) -> PWait(exec.Exec.first(exec.Exec.call(x0, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns),
+  exec.Exec.first(exec.Exec.call(Exec.load(x0, at, exec.ReadVal{v}), exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), at, v):
+  PW.first(exec.Exec.call(x0, exec.ThenFirst{}), x0, turns, at, v, eng, hc, hv, Comm.call(x0, exec.ThenFirst{}, at, exec.ReadVal{v}, eng), Ok.call_first(x0))
+
+def PW.bind_pay(p: Result<&2, &2, exec.Stop, exec.Exec>, +e: exec.Exec, +owed: Nat, +turns: Nat, +at: Nat, +v: nanobend.Val,
+  +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val},
+  hp: Comm(p, exec.Exec.pay(Exec.load(e, at, exec.ReadVal{v}), owed), at, exec.ReadVal{v}), ho: PayOk(p)
+) -> PWait(Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, p, x => exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns)), Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.pay(Exec.load(e, at, exec.ReadVal{v}), owed), x => exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns)), at, v):
+  match p:
+    case Done{x}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Exec>, exec.Exec.pay(Exec.load(e, at, exec.ReadVal{v}), owed), Done{Exec.load(x, at, exec.ReadVal{v})}, hp(Unit{})) :
+        PWait(exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, _, x => exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns)), at, v)
+      PW.run_k(x, turns, at, v, eng, hc, hv)
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Want{a, k}}:
+      Unit{}
+    case Fail{exec.Lack{a, t}}:
+      Unit{}
+    case Fail{exec.Stall{a, t, ran, e1, th}}:
+      Unit{}
+    case Fail{exec.Hold{a, w, tu}}:
+      Empty.absurd(PWait(Fail{exec.Hold{a, w, tu}}, Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.pay(Exec.load(e, at, exec.ReadVal{v}), owed), x => exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns)), at, v), ho)
+    case Fail{exec.Wants{a, k}}:
+      Empty.absurd(PWait(Fail{exec.Wants{a, k}}, Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.pay(Exec.load(e, at, exec.ReadVal{v}), owed), x => exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns)), at, v), ho)
+
+    case Fail{exec.Unread{un, uv}}:
+      Empty.absurd(PWait(Fail{exec.Unread{un, uv}}, Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.pay(Exec.load(e, at, exec.ReadVal{v}), owed), x => exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns)), at, v), ho)
+
+# A body's run (its fee's walks paid, the first call, the loop) that held for
+# a value in a step's io, resumed with it: as the run on the state with it
+# read in, if it ends.
+def PW.tx_run(+e: exec.Exec, +owed: Nat, +turns: Nat, +at: Nat, +v: nanobend.Val,
+  +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}
+) -> PWait(exec.Tx.apply.run(e, owed, turns), exec.Tx.apply.run(Exec.load(e, at, exec.ReadVal{v}), owed, turns), at, v):
+  PW.bind_pay(exec.Exec.pay(e, owed), e, owed, turns, at, v, eng, hc, hv, Comm.pay(e, owed, at, exec.ReadVal{v}), PayOk.pay(e, owed))
+
+# A wait in a step's io (PVal), for a Tx
+# --------------------------------------
 
 # What a Tx that waits for the value `at` in a step's io (a Rest of PVal) gives
 # once resumed with v (Tx.resume): what the Tx gives on the state with v read
@@ -20915,7 +22647,7 @@ def TWait(x: Result<&2, &2, exec.Stop, exec.Land>, -y: Result<&2, &2, exec.Stop,
       Unit
     case Fail{exec.Wants{a, exec.Anew{net, book, root, t, high, key}}}:
       Unit
-    case Fail{exec.Wants{a, exec.Again{net, book, root, t, high, n}}}:
+    case Fail{exec.Wants{a, exec.Again{net, book, bookw, root, t, high, n}}}:
       Unit
     case Fail{exec.Wants{a, exec.Rest{book, root, from, user, room, exec.PFile{n, e}, tu}}}:
       Unit
@@ -20952,7 +22684,7 @@ def TW.end(
   x: Result<&2, &2, exec.Stop, exec.Exec>, -y: Result<&2, &2, exec.Stop, exec.Exec>, +at: Nat, +v: nanobend.Val,
   hx: Comm(x, y, at, exec.ReadVal{v}), hp: PWait(x, y, at, v), hok: RunOk(x),
   hr: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
-) -> TWait(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, x), exec.Tx.apply.end(book, laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, room, y), at, v):
+) -> TWait(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, x), exec.Tx.apply.end(Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, room, y), at, v):
   match x:
     case Done{exec.Exec{next, tree, high, heat, code, wait, fun, gave, sent}}:
       Unit{}
@@ -20960,7 +22692,7 @@ def TW.end(
       Unit{}
     case Fail{exec.Hold{a, exec.PVal{+a2, +t, +e3}, +tu}}:
       h => TComm.end(book, root, from, key, coin, room, exec.Tx.resume.run(exec.PVal{a2, t, e3}, exec.ReadVal{v}, tu), y, at, exec.ReadVal{v},
-        hp(h), Ok.loop(tu, exec.Exec.give(e3, exec.Val.load(exec.Exec.gave(e3), a2, v))), hr, hw)
+        hp(h), Ok.loop(tu, exec.Exec.give(e3, exec.Val.load(exec.Exec.gave(e3), a2, v))), RunU.cell(exec.Tx.resume.run(exec.PVal{a2, t, e3}, exec.ReadVal{v}, tu), exec.ReadVal{v}, m => Unit{}), hr, hw)
     case Fail{exec.Hold{a, exec.PMap{k, e3}, tu}}:
       Unit{}
     case Fail{exec.Hold{a, exec.PFile{n, e3}, tu}}:
@@ -20968,15 +22700,286 @@ def TW.end(
     case Fail{exec.Hold{a, exec.PRun{t, ran, e3, th}, tu}}:
       Unit{}
     case Fail{exec.Wants{a, k}}:
-      Empty.absurd(TWait(Fail{exec.Wants{a, k}}, exec.Tx.apply.end(book, laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, room, y), at, v), hp)
+      Empty.absurd(TWait(Fail{exec.Wants{a, k}}, exec.Tx.apply.end(Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, room, y), at, v), hp)
     case Fail{exec.Unread{un, uv}}:
       Unit{}
     case Fail{exec.Want{a, k}}:
-      Empty.absurd(TWait(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, Fail{exec.Want{a, k}}), exec.Tx.apply.end(book, laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, room, y), at, v), hok)
+      Empty.absurd(TWait(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, Fail{exec.Want{a, k}}), exec.Tx.apply.end(Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, room, y), at, v), hok)
     case Fail{exec.Lack{a, t}}:
-      Empty.absurd(TWait(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, Fail{exec.Lack{a, t}}), exec.Tx.apply.end(book, laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, room, y), at, v), hok)
+      Empty.absurd(TWait(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, Fail{exec.Lack{a, t}}), exec.Tx.apply.end(Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, room, y), at, v), hok)
     case Fail{exec.Stall{a, t, ran, e3, th}}:
-      Empty.absurd(TWait(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, Fail{exec.Stall{a, t, ran, e3, th}}), exec.Tx.apply.end(book, laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, room, y), at, v), hok)
+      Empty.absurd(TWait(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, Fail{exec.Stall{a, t, ran, e3, th}}), exec.Tx.apply.end(Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, room, y), at, v), hok)
+
+def TW.reached_go(
+  +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +key: hash.Hash, +coin: word.U64, +room: Nat, +e: exec.Exec, +owed: Nat, +turns: Nat, main: Bool,
+  +at: Nat, +v: nanobend.Val, +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool},
+  hr: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
+) -> TWait(
+  word.Bool.if(Result<&2, &2, exec.Stop, exec.Land>, main,
+    u => exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, exec.Tx.apply.run(e, owed, turns)),
+    u => Done{exec.Tx.apply.fail(book, root, from, state.User{key, coin}, "body: its last definition is not a main")}),
+  word.Bool.if(Result<&2, &2, exec.Stop, exec.Land>, main,
+    u => exec.Tx.apply.end(Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, room, exec.Tx.apply.run(Exec.load(e, at, exec.ReadVal{v}), owed, turns)),
+    u => Done{exec.Tx.apply.fail(Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, "body: its last definition is not a main")}), at, v):
+  match main:
+    case True{}:
+      TW.end(book, root, from, key, coin, room, exec.Tx.apply.run(e, owed, turns), exec.Tx.apply.run(Exec.load(e, at, exec.ReadVal{v}), owed, turns), at, v,
+        Comm.tx_run(e, owed, turns, at, exec.ReadVal{v}, eng, hc), PW.tx_run(e, owed, turns, at, v, eng, hc, hv), Ok.run(e, owed, turns), hr, hw)
+    case False{}:
+      Unit{}
+
+def TW.reached(
+  +book: vm.Vm, +bv: vm.Vm, +root: state.Tree, +from: hash.Hash, +key: hash.Hash, +coin: word.U64, +paid: state.Tree, +owed: Nat, +born: Nat, +seen: nanobend.Seen,
+  +high: word.U64, +work: Nat, +room: Nat, body: nanobend.Body,
+  +at: Nat, +v: nanobend.Val, +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool},
+  hr: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
+) -> TWait(
+  exec.Tx.apply.reached(book, bv, exec.Paid{root, from, state.User{key, coin}, paid, owed, born, seen}, high, work, room, body),
+  exec.Tx.apply.reached(Vm.load(book, at, exec.ReadVal{v}), Vm.load(bv, at, exec.ReadVal{v}), exec.Paid{laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, laws.Tree.load_all(paid, at, exec.ReadVal{v}), owed, born, seen}, high, work, room, body), at, v):
+  match bv body:
+    case vm.Vm{+bv0, +bv1, +bv2, +bv3, +bv4, +bv5, +bv6, +bv7, +bv8} nanobend.Body{b, None{}}:
+      Unit{}
+    case vm.Vm{+bv0, +bv1, +bv2, +bv3, +bv4, +bv5, +bv6, +bv7, +bv8} nanobend.Body{+b, Some{+last}}:
+      +bv = {vm.Vm{bv0, bv1, bv2, bv3, bv4, bv5, bv6, bv7, bv8} : vm.Vm}
+      +next = vm.Vm.body(bv, b)
+      +main = exec.Tx.apply.main(b, vm.Def.main(b, last))
+      +zero = word.U64.zero()
+      +stat = nanobend.Val.sign(nanobend.VOne{}, False{})
+      +wait = {[exec.Call{from, from, zero, zero, stat}] : List<&2, exec.Call>}
+      +turns = Nat.add(2n, Nat.div(work, exec.WORK_CALL()))
+      +fun = nanobend.Def.fun(last)
+      +none = vm.Data.val([], 0n)
+      +heat = nanobend.Heat.hand(nanobend.Heat.new(work, seen), born)
+      +e = {exec.Exec{next, paid, high, heat, 0n, wait, fun, none, zero} : exec.Exec}
+      TW.reached_go(book, root, from, key, coin, room, e, owed, turns, main, at, v, eng, hr, hc, hv, hw)
+
+def TW.body(
+  +book: vm.Vm, +bv: vm.Vm, +root: state.Tree, +from: hash.Hash, +key: hash.Hash, +coin: word.U64, +paid: state.Tree, +owed: Nat, +born: Nat, +seen: nanobend.Seen,
+  +high: word.U64, +work: Nat, +room: Nat, load: Result<&2, &2, String, nanobend.Body>,
+  +at: Nat, +v: nanobend.Val, +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool},
+  hr: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
+) -> TWait(
+  exec.Tx.apply.body(book, bv, exec.Paid{root, from, state.User{key, coin}, paid, owed, born, seen}, high, work, room, load),
+  exec.Tx.apply.body(Vm.load(book, at, exec.ReadVal{v}), Vm.load(bv, at, exec.ReadVal{v}), exec.Paid{laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, laws.Tree.load_all(paid, at, exec.ReadVal{v}), owed, born, seen}, high, work, room, load), at, v):
+  match load:
+    case Fail{why}:
+      Unit{}
+    case Done{nanobend.Body{+b, +last}}:
+      TW.reached(book, bv, root, from, key, coin, paid, owed, born, seen, high, work, room, nanobend.Body{b, last}, at, v, eng, hr, hc, hv, hw)
+
+def TW.named(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: word.U64, +from: hash.Hash, +key: hash.Hash, +coin: word.U64,
+  +paid: state.Tree, +owed: Nat, +born: Nat, +seen: nanobend.Seen, +room: Nat, +src: String, rr: Result<&2, &2, exec.Stop, exec.Reached>,
+  +at: Nat, +v: nanobend.Val, +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool},
+  hr: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
+) -> TWait(
+  exec.Tx.apply.named(net, book, root, t, high, exec.Paid{root, from, state.User{key, coin}, paid, owed, born, seen}, room, src, rr),
+  exec.Tx.apply.named(net, Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), t, high, exec.Paid{laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, laws.Tree.load_all(paid, at, exec.ReadVal{v}), owed, born, seen}, room, src, RLoad(rr, at, exec.ReadVal{v})), at, v):
+  match rr:
+    case Fail{exec.Unread{n, uv}}:
+      Unit{}
+    case Fail{exec.Why{why}}:
+      Unit{}
+    case Fail{exec.Want{a, k}}:
+      Unit{}
+    case Fail{exec.Lack{a, lt}}:
+      Unit{}
+    case Fail{exec.Stall{a, st, sr, se, sn}}:
+      Unit{}
+    case Fail{exec.Hold{a, hw2, ht}}:
+      Unit{}
+    case Fail{exec.Wants{a, k}}:
+      Unit{}
+    case Done{exec.Reached{+bv, +left}}:
+      %Equal.sym(nanobend.Book, vm.Vm.book(Vm.load(bv, at, exec.ReadVal{v})), vm.Vm.book(bv), VL.book(bv, at, exec.ReadVal{v})) :
+        TWait(exec.Tx.apply.named(net, book, root, t, high, exec.Paid{root, from, state.User{key, coin}, paid, owed, born, seen}, room, src, Done{exec.Reached{bv, left}}),
+          exec.Tx.apply.body(Vm.load(book, at, exec.ReadVal{v}), Vm.load(bv, at, exec.ReadVal{v}), exec.Paid{laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, laws.Tree.load_all(paid, at, exec.ReadVal{v}), owed, born, seen}, high, left, room, nanobend.Book.body(_, src)), at, v)
+      TW.body(book, bv, root, from, key, coin, paid, owed, born, seen, high, left, room, nanobend.Book.body(vm.Vm.book(bv), src), at, v, eng, hr, hc, hv, hw)
+
+def TW.toll(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +from: hash.Hash, +key: hash.Hash, +coin: word.U64, +paid: state.Tree, +nodes: Nat, +born: Nat, toll: nanobend.Toll,
+  +high: word.U64, +work: Nat, +room: Nat, +src: String, +names: List<&2, word.U64>,
+  +at: Nat, +v: nanobend.Val, +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool},
+  hr: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
+) -> TWait(
+  exec.Tx.apply.named(net, book, root, t, high, exec.Tx.apply.put(root, from, state.User{key, coin}, paid, nodes, born, toll), room, src, exec.Reach.all(book, work, names)),
+  exec.Tx.apply.named(net, Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), t, high, exec.Tx.apply.put(laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, laws.Tree.load_all(paid, at, exec.ReadVal{v}), nodes, born, toll), room, src, exec.Reach.all(Vm.load(book, at, exec.ReadVal{v}), work, names)), at, v):
+  match toll:
+    case nanobend.Toll{+w, +seen}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.all(Vm.load(book, at, exec.ReadVal{v}), work, names), RLoad(exec.Reach.all(book, work, names), at, exec.ReadVal{v}), CX.vload(book, work, names, at, exec.ReadVal{v}, m => Unit{})) :
+        TWait(exec.Tx.apply.named(net, book, root, t, high, exec.Tx.apply.put(root, from, state.User{key, coin}, paid, nodes, born, nanobend.Toll{w, seen}), room, src, exec.Reach.all(book, work, names)),
+          exec.Tx.apply.named(net, Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), t, high, exec.Tx.apply.put(laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, laws.Tree.load_all(paid, at, exec.ReadVal{v}), nodes, born, nanobend.Toll{w, seen}), room, src, _), at, v)
+      TW.named(net, book, root, t, high, from, key, coin, paid, Nat.add(w, nodes), born, seen, room, src, exec.Reach.all(book, work, names), at, v, eng, hr, hc, hv, hw)
+
+def TW.paid(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +next: hash.Hash, +fees: word.U64, +w0: word.U64, +size: word.U64, +salt: word.U64, +body: bytes.Bytes, +sign: sign.Sign, +name: hash.Hash,
+  +high: word.U64, +coin: word.U64, +work: Nat, +room: Nat, +seen: nanobend.Seen,
+  +at: Nat, +v: nanobend.Val, +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool},
+  hr: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
+) -> TWait(
+  exec.Tx.apply.paid(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen),
+  exec.Tx.apply.paid(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen), at, v):
+  match book:
+    case vm.Vm{+b0, +b1, +b2, +b3, +b4, +b5, +b6, +b7, +b8}:
+      +book = {vm.Vm{b0, b1, b2, b3, b4, b5, b6, b7, b8} : vm.Vm}
+      +left = word.U64.sub(coin, fees)
+      +user = {state.User{next, left} : state.Entry}
+      +lr = laws.Tree.load_all(root, at, exec.ReadVal{v})
+      +paid = state.State.set(root, from, user)
+      +nodes = exec.Walk.work(state.State.set.met(root, from), state.State.set.hashed(root, from))
+      +born = state.State.set.cells(root, from, user)
+      +reads = state.State.set.reads(root, from)
+      +t = {tx.Tx{from, next, fees, w0, size, salt, body, sign, name} : tx.Tx}
+      +src = nanobend.String.cut(exec.Bytes.text(body))
+      +names = exec.Names.under(nanobend.Book.names(src), vm.Vm.len(book))
+      -M = Maybe<&2, Nat>
+      Equal.twice(M, state.Tree.wants(root, state.Hash.key(from)), None{}, TWait(
+        exec.Tx.apply.paid(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen),
+        exec.Tx.apply.paid(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), lr, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen), at, v), hw)(h1 => h2 =>
+      Equal.twice(M, state.Tree.wants(root, state.Hash.key(from)), None{}, TWait(
+        exec.Tx.apply.paid(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen),
+        exec.Tx.apply.paid(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), lr, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen), at, v), h2)(h2 => h3 =>
+      Equal.twice(M, state.Tree.wants(root, state.Hash.key(from)), None{}, TWait(
+        exec.Tx.apply.paid(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen),
+        exec.Tx.apply.paid(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), lr, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen), at, v), h3)(h3 => h4 =>
+      Equal.twice(M, state.Tree.wants(root, state.Hash.key(from)), None{}, TWait(
+        exec.Tx.apply.paid(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen),
+        exec.Tx.apply.paid(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), lr, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen), at, v), h4)(h4 => h5 =>
+      Equal.twice(M, state.Tree.wants(root, state.Hash.key(from)), None{}, TWait(
+        exec.Tx.apply.paid(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen),
+        exec.Tx.apply.paid(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), lr, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen), at, v), h5)(h5 => h6 =>
+        %Equal.sym(state.Tree, state.State.set(lr, from, user), laws.Tree.load_all(paid, at, exec.ReadVal{v}), Load.set(root, from, user, at, exec.ReadVal{v})(h1)) :
+          TWait(exec.Tx.apply.named(net, book, root, t, high, exec.Tx.apply.put(root, from, user, paid, nodes, born, nanobend.Seen.reads(reads, seen, 0n)), room, src, exec.Reach.all(book, work, names)),
+            exec.Tx.apply.named(net, Vm.load(book, at, exec.ReadVal{v}), lr, t, high, exec.Tx.apply.put(lr, from, user, _,
+              exec.Walk.work(state.State.set.met(lr, from), state.State.set.hashed(lr, from)), state.State.set.cells(lr, from, user), nanobend.Seen.reads(state.State.set.reads(lr, from), seen, 0n)), room, src, exec.Reach.all(Vm.load(book, at, exec.ReadVal{v}), work, names)), at, v)
+        %Equal.sym(Nat, state.State.set.met(lr, from), state.State.set.met(root, from), Load.set_met_all(root, from, at, exec.ReadVal{v})(h2)) :
+          TWait(exec.Tx.apply.named(net, book, root, t, high, exec.Tx.apply.put(root, from, user, paid, nodes, born, nanobend.Seen.reads(reads, seen, 0n)), room, src, exec.Reach.all(book, work, names)),
+            exec.Tx.apply.named(net, Vm.load(book, at, exec.ReadVal{v}), lr, t, high, exec.Tx.apply.put(lr, from, user, laws.Tree.load_all(paid, at, exec.ReadVal{v}),
+              exec.Walk.work(_, state.State.set.hashed(lr, from)), state.State.set.cells(lr, from, user), nanobend.Seen.reads(state.State.set.reads(lr, from), seen, 0n)), room, src, exec.Reach.all(Vm.load(book, at, exec.ReadVal{v}), work, names)), at, v)
+        %Equal.sym(Nat, state.State.set.hashed(lr, from), state.State.set.hashed(root, from), Load.keys(root, state.Hash.key(from), from, at, exec.ReadVal{v})(h3)) :
+          TWait(exec.Tx.apply.named(net, book, root, t, high, exec.Tx.apply.put(root, from, user, paid, nodes, born, nanobend.Seen.reads(reads, seen, 0n)), room, src, exec.Reach.all(book, work, names)),
+            exec.Tx.apply.named(net, Vm.load(book, at, exec.ReadVal{v}), lr, t, high, exec.Tx.apply.put(lr, from, user, laws.Tree.load_all(paid, at, exec.ReadVal{v}),
+              exec.Walk.work(state.State.set.met(root, from), _), state.State.set.cells(lr, from, user), nanobend.Seen.reads(state.State.set.reads(lr, from), seen, 0n)), room, src, exec.Reach.all(Vm.load(book, at, exec.ReadVal{v}), work, names)), at, v)
+        %Equal.sym(Nat, state.State.set.cells(lr, from, user), born, Load.set_cells(root, from, user, at, exec.ReadVal{v})(h4)) :
+          TWait(exec.Tx.apply.named(net, book, root, t, high, exec.Tx.apply.put(root, from, user, paid, nodes, born, nanobend.Seen.reads(reads, seen, 0n)), room, src, exec.Reach.all(book, work, names)),
+            exec.Tx.apply.named(net, Vm.load(book, at, exec.ReadVal{v}), lr, t, high, exec.Tx.apply.put(lr, from, user, laws.Tree.load_all(paid, at, exec.ReadVal{v}),
+              nodes, _, nanobend.Seen.reads(state.State.set.reads(lr, from), seen, 0n)), room, src, exec.Reach.all(Vm.load(book, at, exec.ReadVal{v}), work, names)), at, v)
+        %Equal.sym(List<&2, Nat>, state.State.set.reads(lr, from), reads, Load.set_reads_all(root, from, at, exec.ReadVal{v})(h5)) :
+          TWait(exec.Tx.apply.named(net, book, root, t, high, exec.Tx.apply.put(root, from, user, paid, nodes, born, nanobend.Seen.reads(reads, seen, 0n)), room, src, exec.Reach.all(book, work, names)),
+            exec.Tx.apply.named(net, Vm.load(book, at, exec.ReadVal{v}), lr, t, high, exec.Tx.apply.put(lr, from, user, laws.Tree.load_all(paid, at, exec.ReadVal{v}),
+              nodes, born, nanobend.Seen.reads(_, seen, 0n)), room, src, exec.Reach.all(Vm.load(book, at, exec.ReadVal{v}), work, names)), at, v)
+        TW.toll(net, book, root, t, from, next, left, paid, nodes, born, nanobend.Seen.reads(reads, seen, 0n), high, work, room, src, names, at, v, eng, hr, hc, hv, h6))))))
+
+def TW.go(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +next: hash.Hash, +fees: word.U64, +w0: word.U64, +size: word.U64, +salt: word.U64, +body: bytes.Bytes, +sign: sign.Sign, +name: hash.Hash,
+  +high: word.U64, m: Maybe<&2, state.Entry>, +nodes: Nat, toll: nanobend.Toll,
+  +at: Nat, +v: nanobend.Val, +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool},
+  hr: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
+) -> TWait(
+  exec.Tx.apply.go(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, m, nodes, toll, True{}),
+  exec.Tx.apply.go(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, Entry.mload(m, at, exec.ReadVal{v}), nodes, toll, True{}), at, v):
+  match m toll:
+    case Some{state.User{+key, +coin}} nanobend.Toll{+owed, +seen}:
+      -LR = Result<&2, &2, exec.Stop, exec.Land>
+      +t = {tx.Tx{from, next, fees, w0, size, salt, body, sign, name} : tx.Tx}
+      +bytes = word.U64.from_nat(tx.Tx.bytes(t))
+      +room = exec.Tx.room(size, bytes)
+      +work = word.U64.size(w0)
+      +owed = Nat.add(owed, exec.Walk.work(nodes, 1n))
+      +least = Nat.is_lt(work, exec.LEAST_WORK()) || Nat.is_lt(room, exec.LEAST_ROOM())
+      +unpaid = Nat.is_lt(work, owed)
+      +left = Nat.sub(work, owed)
+      +lr = laws.Tree.load_all(root, at, exec.ReadVal{v})
+      TW.if(unpaid || word.U64.is_lt(coin, fees),
+        u => Fail{exec.Why{Bool.pick(String, unpaid, "the work does not pay its account's walk", "the account cannot pay the fee")}},
+        u => word.Bool.if(LR, least, u => Fail{exec.Why{"the work or the size is under a Tx's least"}},
+          u => word.Bool.if(LR, tx.Tx.signed(net, t, key), u => exec.Tx.apply.paid(net, book, book, root, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}})),
+        u => Fail{exec.Why{Bool.pick(String, unpaid, "the work does not pay its account's walk", "the account cannot pay the fee")}},
+        u => word.Bool.if(LR, least, u => Fail{exec.Why{"the work or the size is under a Tx's least"}},
+          u => word.Bool.if(LR, tx.Tx.signed(net, t, key), u => exec.Tx.apply.paid(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), lr, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}})),
+        at, v,
+        Unit{},
+        TW.if(least,
+          u => Fail{exec.Why{"the work or the size is under a Tx's least"}},
+          u => word.Bool.if(LR, tx.Tx.signed(net, t, key), u => exec.Tx.apply.paid(net, book, book, root, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}}),
+          u => Fail{exec.Why{"the work or the size is under a Tx's least"}},
+          u => word.Bool.if(LR, tx.Tx.signed(net, t, key), u => exec.Tx.apply.paid(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), lr, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}}),
+          at, v,
+          Unit{},
+          TW.if(tx.Tx.signed(net, t, key),
+            u => exec.Tx.apply.paid(net, book, book, root, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}},
+            u => exec.Tx.apply.paid(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), lr, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}},
+            at, v,
+            TW.paid(net, book, root, from, next, fees, w0, size, salt, body, sign, name, high, coin, left, room, seen, at, v, eng, hr, hc, hv, hw),
+            Unit{})))
+    case Some{state.Cont{a, b, c}} toll:
+      Unit{}
+    case Some{state.Cold{a, b, c}} toll:
+      Unit{}
+    case Some{state.Busy{}} toll:
+      Unit{}
+    case None{} toll:
+      Unit{}
+
+def TW.at_none(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +next: hash.Hash, +fees: word.U64, +w0: word.U64, +size: word.U64, +salt: word.U64, +body: bytes.Bytes, +sign: sign.Sign, +name: hash.Hash,
+  +high: word.U64, +at: Nat, +v: nanobend.Val, +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool},
+  hr: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
+) -> TWait(
+  exec.Tx.apply.at(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, state.Hash.key(from), None{}, True{}),
+  exec.Tx.apply.at(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, state.Hash.key(from), None{}, True{}), at, v):
+  +key = state.Hash.key(from)
+  +lr = laws.Tree.load_all(root, at, exec.ReadVal{v})
+  +t = {tx.Tx{from, next, fees, w0, size, salt, body, sign, name} : tx.Tx}
+  +m = state.State.get(root, from)
+  +nodes = state.State.get.met(root, from)
+  +reads = state.State.get.reads(root, from)
+  -M = Maybe<&2, Nat>
+  Equal.twice(M, state.Tree.wants(root, key), None{}, TWait(exec.Tx.apply.at(net, book, book, root, t, high, from, key, None{}, True{}), exec.Tx.apply.at(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), lr, t, high, from, key, None{}, True{}), at, v), hw)(h1 => h2 =>
+  Equal.twice(M, state.Tree.wants(root, key), None{}, TWait(exec.Tx.apply.at(net, book, book, root, t, high, from, key, None{}, True{}), exec.Tx.apply.at(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), lr, t, high, from, key, None{}, True{}), at, v), h2)(h2 => h3 =>
+  Equal.twice(M, state.Tree.wants(root, key), None{}, TWait(exec.Tx.apply.at(net, book, book, root, t, high, from, key, None{}, True{}), exec.Tx.apply.at(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), lr, t, high, from, key, None{}, True{}), at, v), h3)(h3 => h4 =>
+    %Equal.sym(Nat, state.State.get.met(lr, from), nodes, Load.met(root, key, at, exec.ReadVal{v})(h1)) :
+      TWait(exec.Tx.apply.go(net, book, book, root, t, high, m, nodes, nanobend.Seen.reads(reads, nanobend.Seen.none(), 0n), True{}),
+        exec.Tx.apply.go(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), lr, t, high, state.State.get(lr, from), _, nanobend.Seen.reads(state.State.get.reads(lr, from), nanobend.Seen.none(), 0n), True{}), at, v)
+    %Equal.sym(List<&2, Nat>, state.State.get.reads(lr, from), reads, Load.reads(root, key, from, True{}, at, exec.ReadVal{v})(h2)) :
+      TWait(exec.Tx.apply.go(net, book, book, root, t, high, m, nodes, nanobend.Seen.reads(reads, nanobend.Seen.none(), 0n), True{}),
+        exec.Tx.apply.go(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), lr, t, high, state.State.get(lr, from), nodes, nanobend.Seen.reads(_, nanobend.Seen.none(), 0n), True{}), at, v)
+    %Equal.sym(Maybe<&2, state.Entry>, state.State.get(lr, from), Entry.mload(m, at, exec.ReadVal{v}), Load.get(root, key, from, at, exec.ReadVal{v})(h3)) :
+      TWait(exec.Tx.apply.go(net, book, book, root, t, high, m, nodes, nanobend.Seen.reads(reads, nanobend.Seen.none(), 0n), True{}),
+        exec.Tx.apply.go(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), lr, t, high, _, nodes, nanobend.Seen.reads(reads, nanobend.Seen.none(), 0n), True{}), at, v)
+    TW.go(net, book, root, from, next, fees, w0, size, salt, body, sign, name, high, m, nodes, nanobend.Seen.reads(reads, nanobend.Seen.none(), 0n), at, v, eng, hr, hc, hv, h4))))
+
+def TW.at_w(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +next: hash.Hash, +fees: word.U64, +w0: word.U64, +size: word.U64, +salt: word.U64, +body: bytes.Bytes, +sign: sign.Sign, +name: hash.Hash,
+  +high: word.U64, w: Maybe<&2, Nat>, +at: Nat, +v: nanobend.Val, +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool},
+  hr: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}, eqw: {state.Tree.wants(root, state.Hash.key(from)) == w : Maybe<&2, Nat>}
+) -> TWait(
+  exec.Tx.apply.at(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, state.Hash.key(from), w, True{}),
+  exec.Tx.apply.at(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, state.Hash.key(from), state.Tree.wants(laws.Tree.load_all(root, at, exec.ReadVal{v}), state.Hash.key(from)), True{}), at, v):
+  match w:
+    case None{}:
+      +key = state.Hash.key(from)
+      -M = Maybe<&2, Nat>
+      Equal.twice(M, state.Tree.wants(root, key), None{}, TWait(
+        exec.Tx.apply.at(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, key, None{}, True{}),
+        exec.Tx.apply.at(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, key, state.Tree.wants(laws.Tree.load_all(root, at, exec.ReadVal{v}), key), True{}), at, v), eqw)(h1 => h2 =>
+        %Equal.sym(M, state.Tree.wants(laws.Tree.load_all(root, at, exec.ReadVal{v}), key), None{}, Load.wants(root, key, at, exec.ReadVal{v})(h1)) :
+          TWait(exec.Tx.apply.at(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, key, None{}, True{}),
+            exec.Tx.apply.at(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, key, _, True{}), at, v)
+        TW.at_none(net, book, root, from, next, fees, w0, size, salt, body, sign, name, high, at, v, eng, hr, hc, hv, h2))
+    case Some{+b}:
+      Unit{}
+
+def TW.apply(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, t: tx.Tx, +high: word.U64, +at: Nat, +v: nanobend.Val, +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool},
+  hr: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}
+) -> TWait(exec.Tx.apply(net, book, root, t, high), exec.Tx.apply(net, Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), t, high), at, v):
+  match t:
+    case tx.Tx{+from, +next, +fees, +w0, +size, +salt, +body, +sign, +name}:
+      Equal.twice(Bool, laws.Read.kept(exec.ReadVal{v}), True{}, TWait(exec.Tx.apply(net, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high),
+        exec.Tx.apply(net, Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high), at, v), hr)(h1 => h2 =>
+        TW.at_w(net, book, root, from, next, fees, w0, size, salt, body, sign, name, high, state.Tree.wants(root, state.Hash.key(from)), at, v, eng, h1, Read.kept_val(exec.ReadVal{v})(h2), hv, {==}))
+
 
 def tx_resume.pval_go(-x: Result<&2, &2, exec.Stop, exec.Land>, -y: Result<&2, &2, exec.Stop, exec.Land>, +at: Nat, +v: nanobend.Val, -land: exec.Land, -why: String,
   tc1: TComm(x, y, at, exec.ReadVal{v}), tc2: TComm(x, y, at, exec.ReadVal{v})
@@ -20988,6 +22991,41 @@ def tx_resume.pval_go(-x: Result<&2, &2, exec.Stop, exec.Land>, -y: Result<&2, &
   (q => Equal.move(R, z => (TRes.ends(z) -> {y == TRes.load(z, at, exec.ReadVal{v}) : R}), x, Done{land}, q, tc1)(Unit{}),
    q => Equal.move(R, z => (TRes.ends(z) -> {y == TRes.load(z, at, exec.ReadVal{v}) : R}), x, Fail{exec.Why{why}}, q, tc2)(Unit{}))
 
+
+def tx_resume.pval_tc(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: word.U64, +at: Nat, +v: nanobend.Val,
+  +b2: vm.Vm, +r2: state.Tree, +f2: hash.Hash, +u2: state.Entry, +rm2: Nat, +a2: Nat, +tt: U32, +e2: exec.Exec, +tu: Nat,
+  +hr: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val},
+  +hx: {exec.Tx.apply(net, book, root, t, high) == Fail{exec.Wants{at, exec.Rest{b2, r2, f2, u2, rm2, exec.PVal{a2, tt, e2}, tu}}} : Result<&2, &2, exec.Stop, exec.Land>}
+) -> {at == at : Nat} -> TComm(exec.Tx.resume(exec.Rest{b2, r2, f2, u2, rm2, exec.PVal{a2, tt, e2}, tu}, exec.ReadVal{v}), exec.Tx.apply(net, Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), t, high), at, exec.ReadVal{v}):
+  Equal.move(Result<&2, &2, exec.Stop, exec.Land>, z => TWait(z, exec.Tx.apply(net, Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), t, high), at, v),
+    exec.Tx.apply(net, book, root, t, high), Fail{exec.Wants{at, exec.Rest{b2, r2, f2, u2, rm2, exec.PVal{a2, tt, e2}, tu}}}, hx,
+    TW.apply(net, book, root, t, high, at, v, hr, hr, hv))
+
+# tx_resume (LAWS.bend) for a Tx that waited for a value in a step's io (a
+# Rest of PVal): resumed with the value as the file holds it, it lands as the
+# Tx from its start on the state with that value read in, or fails in the same
+# words (unless it waits again).
+def tx_resume.pval(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: word.U64, +at: Nat, +v: nanobend.Val, -land: exec.Land, -why: String,
+  +b2: vm.Vm, +r2: state.Tree, +f2: hash.Hash, +u2: state.Entry, +rm2: Nat, +a2: Nat, +tt: U32, +e2: exec.Exec, +tu: Nat,
+  +hr: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val},
+  +hx: {exec.Tx.apply(net, book, root, t, high) == Fail{exec.Wants{at, exec.Rest{b2, r2, f2, u2, rm2, exec.PVal{a2, tt, e2}, tu}}} : Result<&2, &2, exec.Stop, exec.Land>}
+) -> (
+  ({exec.Tx.resume(exec.Rest{b2, r2, f2, u2, rm2, exec.PVal{a2, tt, e2}, tu}, exec.ReadVal{v}) == Done{land} : Result<&2, &2, exec.Stop, exec.Land>} ->
+    {exec.Tx.apply(net, Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), t, high) == Done{laws.Land.load(land, at, exec.ReadVal{v})} : Result<&2, &2, exec.Stop, exec.Land>}) &
+  ({exec.Tx.resume(exec.Rest{b2, r2, f2, u2, rm2, exec.PVal{a2, tt, e2}, tu}, exec.ReadVal{v}) == Fail{exec.Why{why}} : Result<&2, &2, exec.Stop, exec.Land>} ->
+    {exec.Tx.apply(net, Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), t, high) == Fail{exec.Why{why}} : Result<&2, &2, exec.Stop, exec.Land>})
+):
+  -R = Result<&2, &2, exec.Stop, exec.Land>
+  +k = {exec.Rest{b2, r2, f2, u2, rm2, exec.PVal{a2, tt, e2}, tu} : exec.Rest}
+  +y = exec.Tx.apply(net, Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), t, high)
+  +x = exec.Tx.resume(k, exec.ReadVal{v})
+  tx_resume.pval_go(x, y, at, v, land, why, tx_resume.pval_tc(net, book, root, t, high, at, v, b2, r2, f2, u2, rm2, a2, tt, e2, tu, hr, hv, hx)({==}), tx_resume.pval_tc(net, book, root, t, high, at, v, b2, r2, f2, u2, rm2, a2, tt, e2, tu, hr, hv, hx)({==}))
+
+
+# PMap.start: a wait's cell is the first far cell of its walk at the start
+# -----------------------------------------------------------------------
 
 # No walk's first far cell is one that a Tree with none has.
 def Nw.absurd(-P: Type, +a: Nat, h: {None{} == Some{a} : Maybe<&2, Nat>}) -> P:
@@ -21508,9 +23546,8 @@ def Wo.call(+e: exec.Exec, +then: exec.Then, +t0: state.Tree, g: Grow(t0, exec.E
   -X = exec.Exec
   -R = Result<&2, &2, exec.Stop, exec.Exec>
   -go = {y => exec.Exec.after(exec.Exec.call.go(y, then), then) : X -> R}
-  Wo.bind(t0, exec.Exec.pay(e, exec.WORK_CALL()), x => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.reach.all(x, exec.Call.main(exec.Exec.calls(x))), go), Wo.pay(e, exec.WORK_CALL(), t0, g),
-    +x => gx => Wo.bind(t0, exec.Exec.reach.all(x, exec.Call.main(exec.Exec.calls(x))), go, Wo.reach_all(x, exec.Call.main(exec.Exec.calls(x)), t0, gx),
-      y => gy => Wo.call_k(y, then, t0, gy)))
+  Wo.bind(t0, exec.Exec.pay(e, exec.WORK_CALL()), go, Wo.pay(e, exec.WORK_CALL(), t0, g),
+    y => gy => Wo.call_k(y, then, t0, gy))
 
 def Wo.defn_end(+e: exec.Exec, +src: String, +from: word.U64, +names: List<&2, word.U64>, +i: U32, kept: Result<&2, &2, String, nanobend.Book>, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) ->
   WX(t0, exec.Exec.defn.end(e, src, from, names, i, kept)):
@@ -21967,7 +24004,8 @@ def Load.root_map(e: exec.Exec, +k: hash.Hash, +node: state.Tree, +at: Nat,
   {Exec.load(exec.Exec.root(e, state.Tree.load(exec.Exec.tree(e), k, node)), at, exec.ReadMap{node}) == Exec.load(e, at, exec.ReadMap{node}) : exec.Exec}
 ):
   match e:
-    case exec.Exec{book, +root, high, heat, code, wait, main, gave, sent}:
+    case exec.Exec{vm.Vm{+book0, +book1, +book2, +book3, +book4, +book5, +book6, +book7, +book8}, +root, high, heat, code, wait, main, gave, sent}:
+      +book = {vm.Vm{book0, book1, book2, book3, book4, book5, book6, book7, book8} : vm.Vm}
       h => Equal.cong(state.Tree, exec.Exec,
         z => exec.Exec{book, z, high, heat, code, Calls.load(wait, at, exec.ReadMap{node}), main, laws.Read.load(gave, at, exec.ReadMap{node}), sent},
         laws.Tree.load_all(state.Tree.load(root, k, node), at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}),
@@ -22003,6 +24041,17 @@ def PMWait(x: Result<&2, &2, exec.Stop, exec.Exec>, -y: Result<&2, &2, exec.Stop
     case Done{e}:
       Unit
 
+# The step that held: its loop from its start, the cell loaded on the walk.
+def PMWait.want(+e: exec.Exec, +t: Nat, +a: Nat, +k: hash.Hash, +at: Nat, +node: state.Tree,
+  eng: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, hc: {laws.Val.top_kept(laws.Read.val(exec.ReadMap{node})) == True{} : Bool},
+  +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree}
+) -> PMWait(Fail{exec.Hold{a, exec.PMap{k, e}, 1n+t}}, exec.Exec.loop(1n+t, Exec.load(e, at, exec.ReadMap{node})), at, node):
+  +e2 = exec.Exec.root(e, state.Tree.load(exec.Exec.tree(e), k, node))
+  h => Equal.move(exec.Exec, z => Comm(exec.Exec.loop(1n+t, e2), exec.Exec.loop(1n+t, z), at, exec.ReadMap{node}),
+    Exec.load(e2, at, exec.ReadMap{node}), Exec.load(e, at, exec.ReadMap{node}),
+    Load.root_map(e, k, node, at, hv)(h),
+    Comm.loop(1n+t, e2, at, exec.ReadMap{node}, eng, hc))
+
 def PM.loop_done(e1: exec.Exec, +t: Nat, +at: Nat, +node: state.Tree,
   hrest: @x: exec.Exec -> PMWait(exec.Exec.loop(t, x), exec.Exec.loop(t, Exec.load(x, at, exec.ReadMap{node})), at, node)
 ) -> PMWait(exec.Exec.loop.next(Done{e1}, x => exec.Exec.loop(t, x), t), exec.Exec.loop.next(Done{Exec.load(e1, at, exec.ReadMap{node})}, x => exec.Exec.loop(t, x), t), at, node):
@@ -22013,6 +24062,102 @@ def PM.loop_done(e1: exec.Exec, +t: Nat, +at: Nat, +node: state.Tree,
           Unit{}
         case exec.Call{s, f, n, c, st} <> w:
           hrest(exec.Exec{book, root, high, heat, code, exec.Call{s, f, n, c, st} <> w, main, gave, sent})
+
+def PM.loop_go(x: Result<&2, &2, exec.Stop, exec.Exec>, +e: exec.Exec, +t: Nat, +at: Nat, +node: state.Tree,
+  +eng: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hc: {laws.Val.top_kept(laws.Read.val(exec.ReadMap{node})) == True{} : Bool}, +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree},
+  hx: Comm(x, exec.Exec.step(Exec.load(e, at, exec.ReadMap{node})), at, exec.ReadMap{node}), hs: StopOk(exec.Exec, x),
+  hrest: @y: exec.Exec -> PMWait(exec.Exec.loop(t, y), exec.Exec.loop(t, Exec.load(y, at, exec.ReadMap{node})), at, node)
+) -> PMWait(exec.Exec.loop.go(x, z => exec.Exec.loop(t, z), e, t), exec.Exec.loop.go(exec.Exec.step(Exec.load(e, at, exec.ReadMap{node})), z => exec.Exec.loop(t, z), Exec.load(e, at, exec.ReadMap{node}), t), at, node):
+  match x:
+    case Done{e1}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Exec>, exec.Exec.step(Exec.load(e, at, exec.ReadMap{node})), Done{Exec.load(e1, at, exec.ReadMap{node})}, hx(Unit{})) :
+        PMWait(exec.Exec.loop.go(Done{e1}, z => exec.Exec.loop(t, z), e, t), exec.Exec.loop.go(_, z => exec.Exec.loop(t, z), Exec.load(e, at, exec.ReadMap{node}), t), at, node)
+      PM.loop_done(e1, t, at, node, hrest)
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Want{+a, +k}}:
+      PMWait.want(e, t, a, k, at, node, eng, hc, hv)
+    case Fail{exec.Lack{a, tt}}:
+      Unit{}
+    case Fail{exec.Stall{a, tt, ran, e1, th}}:
+      Unit{}
+    case Fail{exec.Hold{a, w, tu}}:
+      Empty.absurd(PMWait(exec.Exec.loop.go(Fail{exec.Hold{a, w, tu}}, z => exec.Exec.loop(t, z), e, t), exec.Exec.loop.go(exec.Exec.step(Exec.load(e, at, exec.ReadMap{node})), z => exec.Exec.loop(t, z), Exec.load(e, at, exec.ReadMap{node}), t), at, node), hs)
+    case Fail{exec.Wants{a, k}}:
+      Empty.absurd(PMWait(exec.Exec.loop.go(Fail{exec.Wants{a, k}}, z => exec.Exec.loop(t, z), e, t), exec.Exec.loop.go(exec.Exec.step(Exec.load(e, at, exec.ReadMap{node})), z => exec.Exec.loop(t, z), Exec.load(e, at, exec.ReadMap{node}), t), at, node), hs)
+
+    case Fail{exec.Unread{un, uv}}:
+      Unit{}
+
+def PM.loop(turns: Nat, +e: exec.Exec, +at: Nat, +node: state.Tree,
+  +eng: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hc: {laws.Val.top_kept(laws.Read.val(exec.ReadMap{node})) == True{} : Bool}, +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree}
+) -> PMWait(exec.Exec.loop(turns, e), exec.Exec.loop(turns, Exec.load(e, at, exec.ReadMap{node})), at, node):
+  match turns:
+    case 0n:
+      Unit{}
+    case 1n+(+t):
+      PM.loop_go(exec.Exec.step(e), e, t, at, node, eng, hc, hv, Comm.step(e, at, exec.ReadMap{node}, eng, hc), So.step(e), y => PM.loop(t, y, at, node, eng, hc, hv))
+
+def PM.first(x: Result<&2, &2, exec.Stop, exec.Exec>, +x0: exec.Exec, +turns: Nat, +at: Nat, +node: state.Tree,
+  +eng: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hc: {laws.Val.top_kept(laws.Read.val(exec.ReadMap{node})) == True{} : Bool}, +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree},
+  hx: Comm(x, exec.Exec.call(Exec.load(x0, at, exec.ReadMap{node}), exec.ThenFirst{}), at, exec.ReadMap{node}), hk: CallOk(x)
+) -> PMWait(exec.Exec.first(x, y => exec.Exec.loop(turns, y), turns), exec.Exec.first(exec.Exec.call(Exec.load(x0, at, exec.ReadMap{node}), exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), at, node):
+  match x:
+    case Done{e1}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Exec>, exec.Exec.call(Exec.load(x0, at, exec.ReadMap{node}), exec.ThenFirst{}), Done{Exec.load(e1, at, exec.ReadMap{node})}, hx(Unit{})) :
+        PMWait(exec.Exec.loop(turns, e1), exec.Exec.first(_, y => exec.Exec.loop(turns, y), turns), at, node)
+      PM.loop(turns, e1, at, node, eng, hc, hv)
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Stall{a, t, ran, e1, th}}:
+      Unit{}
+    case Fail{exec.Want{a, k}}:
+      Empty.absurd(PMWait(exec.Exec.first(Fail{exec.Want{a, k}}, y => exec.Exec.loop(turns, y), turns), exec.Exec.first(exec.Exec.call(Exec.load(x0, at, exec.ReadMap{node}), exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), at, node), hk)
+    case Fail{exec.Lack{a, t}}:
+      Empty.absurd(PMWait(exec.Exec.first(Fail{exec.Lack{a, t}}, y => exec.Exec.loop(turns, y), turns), exec.Exec.first(exec.Exec.call(Exec.load(x0, at, exec.ReadMap{node}), exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), at, node), hk)
+    case Fail{exec.Hold{a, w, tu}}:
+      Empty.absurd(PMWait(exec.Exec.first(Fail{exec.Hold{a, w, tu}}, y => exec.Exec.loop(turns, y), turns), exec.Exec.first(exec.Exec.call(Exec.load(x0, at, exec.ReadMap{node}), exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), at, node), hk)
+    case Fail{exec.Wants{a, k}}:
+      Empty.absurd(PMWait(exec.Exec.first(Fail{exec.Wants{a, k}}, y => exec.Exec.loop(turns, y), turns), exec.Exec.first(exec.Exec.call(Exec.load(x0, at, exec.ReadMap{node}), exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), at, node), hk)
+
+    case Fail{exec.Unread{un, uv}}:
+      Unit{}
+
+def PM.run_k(+x0: exec.Exec, +turns: Nat, +at: Nat, +node: state.Tree,
+  +eng: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hc: {laws.Val.top_kept(laws.Read.val(exec.ReadMap{node})) == True{} : Bool}, +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree}
+) -> PMWait(exec.Exec.first(exec.Exec.call(x0, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns),
+  exec.Exec.first(exec.Exec.call(Exec.load(x0, at, exec.ReadMap{node}), exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), at, node):
+  PM.first(exec.Exec.call(x0, exec.ThenFirst{}), x0, turns, at, node, eng, hc, hv, Comm.call(x0, exec.ThenFirst{}, at, exec.ReadMap{node}, eng), Ok.call_first(x0))
+
+def PM.bind_pay(p: Result<&2, &2, exec.Stop, exec.Exec>, +e: exec.Exec, +owed: Nat, +turns: Nat, +at: Nat, +node: state.Tree,
+  +eng: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hc: {laws.Val.top_kept(laws.Read.val(exec.ReadMap{node})) == True{} : Bool}, +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree},
+  hp: Comm(p, exec.Exec.pay(Exec.load(e, at, exec.ReadMap{node}), owed), at, exec.ReadMap{node}), ho: PayOk(p)
+) -> PMWait(Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, p, x => exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns)), Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.pay(Exec.load(e, at, exec.ReadMap{node}), owed), x => exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns)), at, node):
+  match p:
+    case Done{x}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Exec>, exec.Exec.pay(Exec.load(e, at, exec.ReadMap{node}), owed), Done{Exec.load(x, at, exec.ReadMap{node})}, hp(Unit{})) :
+        PMWait(exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, _, x => exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns)), at, node)
+      PM.run_k(x, turns, at, node, eng, hc, hv)
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Want{a, k}}:
+      Unit{}
+    case Fail{exec.Lack{a, t}}:
+      Unit{}
+    case Fail{exec.Stall{a, t, ran, e1, th}}:
+      Unit{}
+    case Fail{exec.Hold{a, w, tu}}:
+      Empty.absurd(PMWait(Fail{exec.Hold{a, w, tu}}, Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.pay(Exec.load(e, at, exec.ReadMap{node}), owed), x => exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns)), at, node), ho)
+    case Fail{exec.Wants{a, k}}:
+      Empty.absurd(PMWait(Fail{exec.Wants{a, k}}, Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.pay(Exec.load(e, at, exec.ReadMap{node}), owed), x => exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns)), at, node), ho)
+
+    case Fail{exec.Unread{un, uv}}:
+      Empty.absurd(PMWait(Fail{exec.Unread{un, uv}}, Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.pay(Exec.load(e, at, exec.ReadMap{node}), owed), x => exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns)), at, node), ho)
+
+def PM.tx_run(+e: exec.Exec, +owed: Nat, +turns: Nat, +at: Nat, +node: state.Tree,
+  +eng: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hc: {laws.Val.top_kept(laws.Read.val(exec.ReadMap{node})) == True{} : Bool}, +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree}
+) -> PMWait(exec.Tx.apply.run(e, owed, turns), exec.Tx.apply.run(Exec.load(e, at, exec.ReadMap{node}), owed, turns), at, node):
+  PM.bind_pay(exec.Exec.pay(e, owed), e, owed, turns, at, node, eng, hc, hv, Comm.pay(e, owed, at, exec.ReadMap{node}), PayOk.pay(e, owed))
 
 # What a Tx that waits for the map's cell `at` on the walk of k in a step (a
 # Rest of PMap) gives once resumed with it (Tx.resume): what the Tx gives on
@@ -22027,7 +24172,7 @@ def TMWait(x: Result<&2, &2, exec.Stop, exec.Land>, -y: Result<&2, &2, exec.Stop
       Unit
     case Fail{exec.Wants{a, exec.Anew{net, book, root, t, high, key}}}:
       Unit
-    case Fail{exec.Wants{a, exec.Again{net, book, root, t, high, n}}}:
+    case Fail{exec.Wants{a, exec.Again{net, book, bookw, root, t, high, n}}}:
       Unit
     case Fail{exec.Wants{a, exec.Rest{book, root, from, user, room, exec.PFile{n, e}, tu}}}:
       Unit
@@ -22060,7 +24205,7 @@ def TM.pmap(
   hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}, +h: {a == at : Nat},
   hl: {state.Tree.wants(exec.Exec.tree(e3), k) == Some{a} : Maybe<&2, Nat>} & {state.Tree.wants(root, k) == Some{a} : Maybe<&2, Nat>}
 ) -> TComm(exec.Tx.resume(exec.Rest{book, root, from, state.User{key, coin}, room, exec.PMap{k, e3}, tu}, exec.ReadMap{node}),
-  exec.Tx.apply.end(book, laws.Tree.load_all(root, at, exec.ReadMap{node}), from, state.User{key, coin}, room, y), at, exec.ReadMap{node}):
+  exec.Tx.apply.end(Vm.load(book, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}), from, state.User{key, coin}, room, y), at, exec.ReadMap{node}):
   match hl:
     case (he1, h01):
       -M = Maybe<&2, Nat>
@@ -22069,10 +24214,10 @@ def TM.pmap(
       +run = exec.Tx.resume.run(exec.PMap{k, e3}, r, tu)
       he = Equal.move(Nat, z => {state.Tree.wants(exec.Exec.tree(e3), k) == Some{z} : M}, a, at, h, he1)
       h0 = Equal.move(Nat, z => {state.Tree.wants(root, k) == Some{z} : M}, a, at, h, h01)
-      Equal.move(state.Tree, z => TComm(exec.Tx.apply.end(book, root2, from, state.User{key, coin}, room, run), exec.Tx.apply.end(book, z, from, state.User{key, coin}, room, y), at, r),
+      Equal.move(state.Tree, z => TComm(exec.Tx.apply.end(book, root2, from, state.User{key, coin}, room, run), exec.Tx.apply.end(Vm.load(book, at, r), z, from, state.User{key, coin}, room, y), at, r),
         laws.Tree.load_all(root2, at, r), laws.Tree.load_all(root, at, r), Load.absorb(root, k, node, at, hv)(h0),
         TComm.end(book, root2, from, key, coin, room, run, y, at, r,
-          hp(he), Ok.loop(tu, exec.Exec.root(e3, state.Tree.load(exec.Exec.tree(e3), k, node))), hr, Load.none(root, k, node, state.Hash.key(from))(hw)))
+          hp(he), Ok.loop(tu, exec.Exec.root(e3, state.Tree.load(exec.Exec.tree(e3), k, node))), RunU.cell(run, r, m => Unit{}), hr, Load.none(root, k, node, state.Hash.key(from))(hw)))
 
 def TM.end(
   +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +key: hash.Hash, +coin: word.U64, +room: Nat,
@@ -22080,7 +24225,7 @@ def TM.end(
   hx: Comm(x, y, at, exec.ReadMap{node}), hp: PMWait(x, y, at, node), hok: RunOk(x), hl: LX(root, x),
   hr: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree},
   hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
-) -> TMWait(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, x), exec.Tx.apply.end(book, laws.Tree.load_all(root, at, exec.ReadMap{node}), from, state.User{key, coin}, room, y), at, node):
+) -> TMWait(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, x), exec.Tx.apply.end(Vm.load(book, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}), from, state.User{key, coin}, room, y), at, node):
   match x:
     case Done{exec.Exec{next, tree, high, heat, code, wait, fun, gave, sent}}:
       Unit{}
@@ -22095,15 +24240,15 @@ def TM.end(
     case Fail{exec.Hold{a, exec.PRun{t, ran, e3, th}, tu}}:
       Unit{}
     case Fail{exec.Wants{a, k}}:
-      Empty.absurd(TMWait(Fail{exec.Wants{a, k}}, exec.Tx.apply.end(book, laws.Tree.load_all(root, at, exec.ReadMap{node}), from, state.User{key, coin}, room, y), at, node), hp)
+      Empty.absurd(TMWait(Fail{exec.Wants{a, k}}, exec.Tx.apply.end(Vm.load(book, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}), from, state.User{key, coin}, room, y), at, node), hp)
     case Fail{exec.Unread{un, uv}}:
       Unit{}
     case Fail{exec.Want{a, k}}:
-      Empty.absurd(TMWait(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, Fail{exec.Want{a, k}}), exec.Tx.apply.end(book, laws.Tree.load_all(root, at, exec.ReadMap{node}), from, state.User{key, coin}, room, y), at, node), hok)
+      Empty.absurd(TMWait(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, Fail{exec.Want{a, k}}), exec.Tx.apply.end(Vm.load(book, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}), from, state.User{key, coin}, room, y), at, node), hok)
     case Fail{exec.Lack{a, t}}:
-      Empty.absurd(TMWait(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, Fail{exec.Lack{a, t}}), exec.Tx.apply.end(book, laws.Tree.load_all(root, at, exec.ReadMap{node}), from, state.User{key, coin}, room, y), at, node), hok)
+      Empty.absurd(TMWait(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, Fail{exec.Lack{a, t}}), exec.Tx.apply.end(Vm.load(book, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}), from, state.User{key, coin}, room, y), at, node), hok)
     case Fail{exec.Stall{a, t, ran, e3, th}}:
-      Empty.absurd(TMWait(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, Fail{exec.Stall{a, t, ran, e3, th}}), exec.Tx.apply.end(book, laws.Tree.load_all(root, at, exec.ReadMap{node}), from, state.User{key, coin}, room, y), at, node), hok)
+      Empty.absurd(TMWait(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, Fail{exec.Stall{a, t, ran, e3, th}}), exec.Tx.apply.end(Vm.load(book, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}), from, state.User{key, coin}, room, y), at, node), hok)
 
 def TM.if(
   c: Bool, -x: Unit -> Result<&2, &2, exec.Stop, exec.Land>, -y: Unit -> Result<&2, &2, exec.Stop, exec.Land>,
@@ -22116,6 +24261,276 @@ def TM.if(
     case False{}:
       hy
 
+def TM.reached_go(
+  +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +key: hash.Hash, +coin: word.U64, +room: Nat, +e: exec.Exec, +owed: Nat, +turns: Nat, main: Bool,
+  +at: Nat, +node: state.Tree, +eng: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool},
+  hr: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hc: {laws.Val.top_kept(laws.Read.val(exec.ReadMap{node})) == True{} : Bool}, +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}, hg: Grow(root, exec.Exec.tree(e))
+) -> TMWait(
+  word.Bool.if(Result<&2, &2, exec.Stop, exec.Land>, main,
+    u => exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, exec.Tx.apply.run(e, owed, turns)),
+    u => Done{exec.Tx.apply.fail(book, root, from, state.User{key, coin}, "body: its last definition is not a main")}),
+  word.Bool.if(Result<&2, &2, exec.Stop, exec.Land>, main,
+    u => exec.Tx.apply.end(Vm.load(book, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}), from, state.User{key, coin}, room, exec.Tx.apply.run(Exec.load(e, at, exec.ReadMap{node}), owed, turns)),
+    u => Done{exec.Tx.apply.fail(Vm.load(book, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}), from, state.User{key, coin}, "body: its last definition is not a main")}), at, node):
+  match main:
+    case True{}:
+      TM.end(book, root, from, key, coin, room, exec.Tx.apply.run(e, owed, turns), exec.Tx.apply.run(Exec.load(e, at, exec.ReadMap{node}), owed, turns), at, node,
+        Comm.tx_run(e, owed, turns, at, exec.ReadMap{node}, eng, hc), PM.tx_run(e, owed, turns, at, node, eng, hc, hv), Ok.run(e, owed, turns), Lo.tx_run(e, owed, turns, root, hg), hr, hv, hw)
+    case False{}:
+      Unit{}
+
+def TM.reached(
+  +book: vm.Vm, +bv: vm.Vm, +root: state.Tree, +from: hash.Hash, +key: hash.Hash, +coin: word.U64, +paid: state.Tree, +owed: Nat, +born: Nat, +seen: nanobend.Seen,
+  +high: word.U64, +work: Nat, +room: Nat, body: nanobend.Body,
+  +at: Nat, +node: state.Tree, +eng: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool},
+  hr: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hc: {laws.Val.top_kept(laws.Read.val(exec.ReadMap{node})) == True{} : Bool}, +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}, hg: Grow(root, paid)
+) -> TMWait(
+  exec.Tx.apply.reached(book, bv, exec.Paid{root, from, state.User{key, coin}, paid, owed, born, seen}, high, work, room, body),
+  exec.Tx.apply.reached(Vm.load(book, at, exec.ReadMap{node}), Vm.load(bv, at, exec.ReadMap{node}), exec.Paid{laws.Tree.load_all(root, at, exec.ReadMap{node}), from, state.User{key, coin}, laws.Tree.load_all(paid, at, exec.ReadMap{node}), owed, born, seen}, high, work, room, body), at, node):
+  match bv body:
+    case vm.Vm{+bv0, +bv1, +bv2, +bv3, +bv4, +bv5, +bv6, +bv7, +bv8} nanobend.Body{b, None{}}:
+      Unit{}
+    case vm.Vm{+bv0, +bv1, +bv2, +bv3, +bv4, +bv5, +bv6, +bv7, +bv8} nanobend.Body{+b, Some{+last}}:
+      +bv = {vm.Vm{bv0, bv1, bv2, bv3, bv4, bv5, bv6, bv7, bv8} : vm.Vm}
+      +next = vm.Vm.body(bv, b)
+      +main = exec.Tx.apply.main(b, vm.Def.main(b, last))
+      +zero = word.U64.zero()
+      +stat = nanobend.Val.sign(nanobend.VOne{}, False{})
+      +wait = {[exec.Call{from, from, zero, zero, stat}] : List<&2, exec.Call>}
+      +turns = Nat.add(2n, Nat.div(work, exec.WORK_CALL()))
+      +fun = nanobend.Def.fun(last)
+      +none = vm.Data.val([], 0n)
+      +heat = nanobend.Heat.hand(nanobend.Heat.new(work, seen), born)
+      +e = {exec.Exec{next, paid, high, heat, 0n, wait, fun, none, zero} : exec.Exec}
+      TM.reached_go(book, root, from, key, coin, room, e, owed, turns, main, at, node, eng, hr, hc, hv, hw, hg)
+
+def TM.body(
+  +book: vm.Vm, +bv: vm.Vm, +root: state.Tree, +from: hash.Hash, +key: hash.Hash, +coin: word.U64, +paid: state.Tree, +owed: Nat, +born: Nat, +seen: nanobend.Seen,
+  +high: word.U64, +work: Nat, +room: Nat, load: Result<&2, &2, String, nanobend.Body>,
+  +at: Nat, +node: state.Tree, +eng: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool},
+  hr: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hc: {laws.Val.top_kept(laws.Read.val(exec.ReadMap{node})) == True{} : Bool}, +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}, hg: Grow(root, paid)
+) -> TMWait(
+  exec.Tx.apply.body(book, bv, exec.Paid{root, from, state.User{key, coin}, paid, owed, born, seen}, high, work, room, load),
+  exec.Tx.apply.body(Vm.load(book, at, exec.ReadMap{node}), Vm.load(bv, at, exec.ReadMap{node}), exec.Paid{laws.Tree.load_all(root, at, exec.ReadMap{node}), from, state.User{key, coin}, laws.Tree.load_all(paid, at, exec.ReadMap{node}), owed, born, seen}, high, work, room, load), at, node):
+  match load:
+    case Fail{why}:
+      Unit{}
+    case Done{nanobend.Body{+b, +last}}:
+      TM.reached(book, bv, root, from, key, coin, paid, owed, born, seen, high, work, room, nanobend.Body{b, last}, at, node, eng, hr, hc, hv, hw, hg)
+
+def TM.named(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: word.U64, +from: hash.Hash, +key: hash.Hash, +coin: word.U64,
+  +paid: state.Tree, +owed: Nat, +born: Nat, +seen: nanobend.Seen, +room: Nat, +src: String, rr: Result<&2, &2, exec.Stop, exec.Reached>,
+  +at: Nat, +node: state.Tree, +eng: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool},
+  hr: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hc: {laws.Val.top_kept(laws.Read.val(exec.ReadMap{node})) == True{} : Bool}, +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}, hg: Grow(root, paid)
+) -> TMWait(
+  exec.Tx.apply.named(net, book, root, t, high, exec.Paid{root, from, state.User{key, coin}, paid, owed, born, seen}, room, src, rr),
+  exec.Tx.apply.named(net, Vm.load(book, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}), t, high, exec.Paid{laws.Tree.load_all(root, at, exec.ReadMap{node}), from, state.User{key, coin}, laws.Tree.load_all(paid, at, exec.ReadMap{node}), owed, born, seen}, room, src, RLoad(rr, at, exec.ReadMap{node})), at, node):
+  match rr:
+    case Fail{exec.Unread{n, uv}}:
+      Unit{}
+    case Fail{exec.Why{why}}:
+      Unit{}
+    case Fail{exec.Want{a, k}}:
+      Unit{}
+    case Fail{exec.Lack{a, lt}}:
+      Unit{}
+    case Fail{exec.Stall{a, st, sr, se, sn}}:
+      Unit{}
+    case Fail{exec.Hold{a, hw2, ht}}:
+      Unit{}
+    case Fail{exec.Wants{a, k}}:
+      Unit{}
+    case Done{exec.Reached{+bv, +left}}:
+      %Equal.sym(nanobend.Book, vm.Vm.book(Vm.load(bv, at, exec.ReadMap{node})), vm.Vm.book(bv), VL.book(bv, at, exec.ReadMap{node})) :
+        TMWait(exec.Tx.apply.named(net, book, root, t, high, exec.Paid{root, from, state.User{key, coin}, paid, owed, born, seen}, room, src, Done{exec.Reached{bv, left}}),
+          exec.Tx.apply.body(Vm.load(book, at, exec.ReadMap{node}), Vm.load(bv, at, exec.ReadMap{node}), exec.Paid{laws.Tree.load_all(root, at, exec.ReadMap{node}), from, state.User{key, coin}, laws.Tree.load_all(paid, at, exec.ReadMap{node}), owed, born, seen}, high, left, room, nanobend.Book.body(_, src)), at, node)
+      TM.body(book, bv, root, from, key, coin, paid, owed, born, seen, high, left, room, nanobend.Book.body(vm.Vm.book(bv), src), at, node, eng, hr, hc, hv, hw, hg)
+
+def TM.toll(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +from: hash.Hash, +key: hash.Hash, +coin: word.U64, +paid: state.Tree, +nodes: Nat, +born: Nat, toll: nanobend.Toll,
+  +high: word.U64, +work: Nat, +room: Nat, +src: String, +names: List<&2, word.U64>,
+  +at: Nat, +node: state.Tree, +eng: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool},
+  hr: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hc: {laws.Val.top_kept(laws.Read.val(exec.ReadMap{node})) == True{} : Bool}, +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}, hg: Grow(root, paid)
+) -> TMWait(
+  exec.Tx.apply.named(net, book, root, t, high, exec.Tx.apply.put(root, from, state.User{key, coin}, paid, nodes, born, toll), room, src, exec.Reach.all(book, work, names)),
+  exec.Tx.apply.named(net, Vm.load(book, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}), t, high, exec.Tx.apply.put(laws.Tree.load_all(root, at, exec.ReadMap{node}), from, state.User{key, coin}, laws.Tree.load_all(paid, at, exec.ReadMap{node}), nodes, born, toll), room, src, exec.Reach.all(Vm.load(book, at, exec.ReadMap{node}), work, names)), at, node):
+  match toll:
+    case nanobend.Toll{+w, +seen}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.all(Vm.load(book, at, exec.ReadMap{node}), work, names), RLoad(exec.Reach.all(book, work, names), at, exec.ReadMap{node}), CX.vload(book, work, names, at, exec.ReadMap{node}, m => Unit{})) :
+        TMWait(exec.Tx.apply.named(net, book, root, t, high, exec.Tx.apply.put(root, from, state.User{key, coin}, paid, nodes, born, nanobend.Toll{w, seen}), room, src, exec.Reach.all(book, work, names)),
+          exec.Tx.apply.named(net, Vm.load(book, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}), t, high, exec.Tx.apply.put(laws.Tree.load_all(root, at, exec.ReadMap{node}), from, state.User{key, coin}, laws.Tree.load_all(paid, at, exec.ReadMap{node}), nodes, born, nanobend.Toll{w, seen}), room, src, _), at, node)
+      TM.named(net, book, root, t, high, from, key, coin, paid, Nat.add(w, nodes), born, seen, room, src, exec.Reach.all(book, work, names), at, node, eng, hr, hc, hv, hw, hg)
+
+def TM.paid(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +next: hash.Hash, +fees: word.U64, +w0: word.U64, +size: word.U64, +salt: word.U64, +body: bytes.Bytes, +sign: sign.Sign, +name: hash.Hash,
+  +high: word.U64, +coin: word.U64, +work: Nat, +room: Nat, +seen: nanobend.Seen,
+  +at: Nat, +node: state.Tree, +eng: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool},
+  hr: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hc: {laws.Val.top_kept(laws.Read.val(exec.ReadMap{node})) == True{} : Bool}, +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
+) -> TMWait(
+  exec.Tx.apply.paid(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen),
+  exec.Tx.apply.paid(net, Vm.load(book, at, exec.ReadMap{node}), Vm.load(book, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}), tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen), at, node):
+  match book:
+    case vm.Vm{+b0, +b1, +b2, +b3, +b4, +b5, +b6, +b7, +b8}:
+      +book = {vm.Vm{b0, b1, b2, b3, b4, b5, b6, b7, b8} : vm.Vm}
+      +left = word.U64.sub(coin, fees)
+      +user = {state.User{next, left} : state.Entry}
+      +lr = laws.Tree.load_all(root, at, exec.ReadMap{node})
+      +paid = state.State.set(root, from, user)
+      +nodes = exec.Walk.work(state.State.set.met(root, from), state.State.set.hashed(root, from))
+      +born = state.State.set.cells(root, from, user)
+      +reads = state.State.set.reads(root, from)
+      +t = {tx.Tx{from, next, fees, w0, size, salt, body, sign, name} : tx.Tx}
+      +src = nanobend.String.cut(exec.Bytes.text(body))
+      +names = exec.Names.under(nanobend.Book.names(src), vm.Vm.len(book))
+      -M = Maybe<&2, Nat>
+      Equal.twice(M, state.Tree.wants(root, state.Hash.key(from)), None{}, TMWait(
+        exec.Tx.apply.paid(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen),
+        exec.Tx.apply.paid(net, Vm.load(book, at, exec.ReadMap{node}), Vm.load(book, at, exec.ReadMap{node}), lr, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen), at, node), hw)(h1 => h2 =>
+      Equal.twice(M, state.Tree.wants(root, state.Hash.key(from)), None{}, TMWait(
+        exec.Tx.apply.paid(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen),
+        exec.Tx.apply.paid(net, Vm.load(book, at, exec.ReadMap{node}), Vm.load(book, at, exec.ReadMap{node}), lr, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen), at, node), h2)(h2 => h3 =>
+      Equal.twice(M, state.Tree.wants(root, state.Hash.key(from)), None{}, TMWait(
+        exec.Tx.apply.paid(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen),
+        exec.Tx.apply.paid(net, Vm.load(book, at, exec.ReadMap{node}), Vm.load(book, at, exec.ReadMap{node}), lr, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen), at, node), h3)(h3 => h4 =>
+      Equal.twice(M, state.Tree.wants(root, state.Hash.key(from)), None{}, TMWait(
+        exec.Tx.apply.paid(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen),
+        exec.Tx.apply.paid(net, Vm.load(book, at, exec.ReadMap{node}), Vm.load(book, at, exec.ReadMap{node}), lr, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen), at, node), h4)(h4 => h5 =>
+      Equal.twice(M, state.Tree.wants(root, state.Hash.key(from)), None{}, TMWait(
+        exec.Tx.apply.paid(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen),
+        exec.Tx.apply.paid(net, Vm.load(book, at, exec.ReadMap{node}), Vm.load(book, at, exec.ReadMap{node}), lr, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen), at, node), h5)(h5 => h6 =>
+        %Equal.sym(state.Tree, state.State.set(lr, from, user), laws.Tree.load_all(paid, at, exec.ReadMap{node}), Load.set(root, from, user, at, exec.ReadMap{node})(h1)) :
+          TMWait(exec.Tx.apply.named(net, book, root, t, high, exec.Tx.apply.put(root, from, user, paid, nodes, born, nanobend.Seen.reads(reads, seen, 0n)), room, src, exec.Reach.all(book, work, names)),
+            exec.Tx.apply.named(net, Vm.load(book, at, exec.ReadMap{node}), lr, t, high, exec.Tx.apply.put(lr, from, user, _,
+              exec.Walk.work(state.State.set.met(lr, from), state.State.set.hashed(lr, from)), state.State.set.cells(lr, from, user), nanobend.Seen.reads(state.State.set.reads(lr, from), seen, 0n)), room, src, exec.Reach.all(Vm.load(book, at, exec.ReadMap{node}), work, names)), at, node)
+        %Equal.sym(Nat, state.State.set.met(lr, from), state.State.set.met(root, from), Load.set_met_all(root, from, at, exec.ReadMap{node})(h2)) :
+          TMWait(exec.Tx.apply.named(net, book, root, t, high, exec.Tx.apply.put(root, from, user, paid, nodes, born, nanobend.Seen.reads(reads, seen, 0n)), room, src, exec.Reach.all(book, work, names)),
+            exec.Tx.apply.named(net, Vm.load(book, at, exec.ReadMap{node}), lr, t, high, exec.Tx.apply.put(lr, from, user, laws.Tree.load_all(paid, at, exec.ReadMap{node}),
+              exec.Walk.work(_, state.State.set.hashed(lr, from)), state.State.set.cells(lr, from, user), nanobend.Seen.reads(state.State.set.reads(lr, from), seen, 0n)), room, src, exec.Reach.all(Vm.load(book, at, exec.ReadMap{node}), work, names)), at, node)
+        %Equal.sym(Nat, state.State.set.hashed(lr, from), state.State.set.hashed(root, from), Load.keys(root, state.Hash.key(from), from, at, exec.ReadMap{node})(h3)) :
+          TMWait(exec.Tx.apply.named(net, book, root, t, high, exec.Tx.apply.put(root, from, user, paid, nodes, born, nanobend.Seen.reads(reads, seen, 0n)), room, src, exec.Reach.all(book, work, names)),
+            exec.Tx.apply.named(net, Vm.load(book, at, exec.ReadMap{node}), lr, t, high, exec.Tx.apply.put(lr, from, user, laws.Tree.load_all(paid, at, exec.ReadMap{node}),
+              exec.Walk.work(state.State.set.met(root, from), _), state.State.set.cells(lr, from, user), nanobend.Seen.reads(state.State.set.reads(lr, from), seen, 0n)), room, src, exec.Reach.all(Vm.load(book, at, exec.ReadMap{node}), work, names)), at, node)
+        %Equal.sym(Nat, state.State.set.cells(lr, from, user), born, Load.set_cells(root, from, user, at, exec.ReadMap{node})(h4)) :
+          TMWait(exec.Tx.apply.named(net, book, root, t, high, exec.Tx.apply.put(root, from, user, paid, nodes, born, nanobend.Seen.reads(reads, seen, 0n)), room, src, exec.Reach.all(book, work, names)),
+            exec.Tx.apply.named(net, Vm.load(book, at, exec.ReadMap{node}), lr, t, high, exec.Tx.apply.put(lr, from, user, laws.Tree.load_all(paid, at, exec.ReadMap{node}),
+              nodes, _, nanobend.Seen.reads(state.State.set.reads(lr, from), seen, 0n)), room, src, exec.Reach.all(Vm.load(book, at, exec.ReadMap{node}), work, names)), at, node)
+        %Equal.sym(List<&2, Nat>, state.State.set.reads(lr, from), reads, Load.set_reads_all(root, from, at, exec.ReadMap{node})(h5)) :
+          TMWait(exec.Tx.apply.named(net, book, root, t, high, exec.Tx.apply.put(root, from, user, paid, nodes, born, nanobend.Seen.reads(reads, seen, 0n)), room, src, exec.Reach.all(book, work, names)),
+            exec.Tx.apply.named(net, Vm.load(book, at, exec.ReadMap{node}), lr, t, high, exec.Tx.apply.put(lr, from, user, laws.Tree.load_all(paid, at, exec.ReadMap{node}),
+              nodes, born, nanobend.Seen.reads(_, seen, 0n)), room, src, exec.Reach.all(Vm.load(book, at, exec.ReadMap{node}), work, names)), at, node)
+        TM.toll(net, book, root, t, from, next, left, paid, nodes, born, nanobend.Seen.reads(reads, seen, 0n), high, work, room, src, names, at, node, eng, hr, hc, hv, h6, Set.grow(root, from, user)))))))
+
+def TM.go(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +next: hash.Hash, +fees: word.U64, +w0: word.U64, +size: word.U64, +salt: word.U64, +body: bytes.Bytes, +sign: sign.Sign, +name: hash.Hash,
+  +high: word.U64, m: Maybe<&2, state.Entry>, +nodes: Nat, toll: nanobend.Toll,
+  +at: Nat, +node: state.Tree, +eng: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool},
+  hr: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hc: {laws.Val.top_kept(laws.Read.val(exec.ReadMap{node})) == True{} : Bool}, +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
+) -> TMWait(
+  exec.Tx.apply.go(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, m, nodes, toll, True{}),
+  exec.Tx.apply.go(net, Vm.load(book, at, exec.ReadMap{node}), Vm.load(book, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}), tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, Entry.mload(m, at, exec.ReadMap{node}), nodes, toll, True{}), at, node):
+  match m toll:
+    case Some{state.User{+key, +coin}} nanobend.Toll{+owed, +seen}:
+      -LR = Result<&2, &2, exec.Stop, exec.Land>
+      +t = {tx.Tx{from, next, fees, w0, size, salt, body, sign, name} : tx.Tx}
+      +bytes = word.U64.from_nat(tx.Tx.bytes(t))
+      +room = exec.Tx.room(size, bytes)
+      +work = word.U64.size(w0)
+      +owed = Nat.add(owed, exec.Walk.work(nodes, 1n))
+      +least = Nat.is_lt(work, exec.LEAST_WORK()) || Nat.is_lt(room, exec.LEAST_ROOM())
+      +unpaid = Nat.is_lt(work, owed)
+      +left = Nat.sub(work, owed)
+      +lr = laws.Tree.load_all(root, at, exec.ReadMap{node})
+      TM.if(unpaid || word.U64.is_lt(coin, fees),
+        u => Fail{exec.Why{Bool.pick(String, unpaid, "the work does not pay its account's walk", "the account cannot pay the fee")}},
+        u => word.Bool.if(LR, least, u => Fail{exec.Why{"the work or the size is under a Tx's least"}},
+          u => word.Bool.if(LR, tx.Tx.signed(net, t, key), u => exec.Tx.apply.paid(net, book, book, root, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}})),
+        u => Fail{exec.Why{Bool.pick(String, unpaid, "the work does not pay its account's walk", "the account cannot pay the fee")}},
+        u => word.Bool.if(LR, least, u => Fail{exec.Why{"the work or the size is under a Tx's least"}},
+          u => word.Bool.if(LR, tx.Tx.signed(net, t, key), u => exec.Tx.apply.paid(net, Vm.load(book, at, exec.ReadMap{node}), Vm.load(book, at, exec.ReadMap{node}), lr, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}})),
+        at, node,
+        Unit{},
+        TM.if(least,
+          u => Fail{exec.Why{"the work or the size is under a Tx's least"}},
+          u => word.Bool.if(LR, tx.Tx.signed(net, t, key), u => exec.Tx.apply.paid(net, book, book, root, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}}),
+          u => Fail{exec.Why{"the work or the size is under a Tx's least"}},
+          u => word.Bool.if(LR, tx.Tx.signed(net, t, key), u => exec.Tx.apply.paid(net, Vm.load(book, at, exec.ReadMap{node}), Vm.load(book, at, exec.ReadMap{node}), lr, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}}),
+          at, node,
+          Unit{},
+          TM.if(tx.Tx.signed(net, t, key),
+            u => exec.Tx.apply.paid(net, book, book, root, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}},
+            u => exec.Tx.apply.paid(net, Vm.load(book, at, exec.ReadMap{node}), Vm.load(book, at, exec.ReadMap{node}), lr, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}},
+            at, node,
+            TM.paid(net, book, root, from, next, fees, w0, size, salt, body, sign, name, high, coin, left, room, seen, at, node, eng, hr, hc, hv, hw),
+            Unit{})))
+    case Some{state.Cont{a, b, c}} toll:
+      Unit{}
+    case Some{state.Cold{a, b, c}} toll:
+      Unit{}
+    case Some{state.Busy{}} toll:
+      Unit{}
+    case None{} toll:
+      Unit{}
+
+def TM.at_none(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +next: hash.Hash, +fees: word.U64, +w0: word.U64, +size: word.U64, +salt: word.U64, +body: bytes.Bytes, +sign: sign.Sign, +name: hash.Hash,
+  +high: word.U64, +at: Nat, +node: state.Tree, +eng: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool},
+  hr: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hc: {laws.Val.top_kept(laws.Read.val(exec.ReadMap{node})) == True{} : Bool}, +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
+) -> TMWait(
+  exec.Tx.apply.at(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, state.Hash.key(from), None{}, True{}),
+  exec.Tx.apply.at(net, Vm.load(book, at, exec.ReadMap{node}), Vm.load(book, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}), tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, state.Hash.key(from), None{}, True{}), at, node):
+  +key = state.Hash.key(from)
+  +lr = laws.Tree.load_all(root, at, exec.ReadMap{node})
+  +t = {tx.Tx{from, next, fees, w0, size, salt, body, sign, name} : tx.Tx}
+  +m = state.State.get(root, from)
+  +nodes = state.State.get.met(root, from)
+  +reads = state.State.get.reads(root, from)
+  -M = Maybe<&2, Nat>
+  Equal.twice(M, state.Tree.wants(root, key), None{}, TMWait(exec.Tx.apply.at(net, book, book, root, t, high, from, key, None{}, True{}), exec.Tx.apply.at(net, Vm.load(book, at, exec.ReadMap{node}), Vm.load(book, at, exec.ReadMap{node}), lr, t, high, from, key, None{}, True{}), at, node), hw)(h1 => h2 =>
+  Equal.twice(M, state.Tree.wants(root, key), None{}, TMWait(exec.Tx.apply.at(net, book, book, root, t, high, from, key, None{}, True{}), exec.Tx.apply.at(net, Vm.load(book, at, exec.ReadMap{node}), Vm.load(book, at, exec.ReadMap{node}), lr, t, high, from, key, None{}, True{}), at, node), h2)(h2 => h3 =>
+  Equal.twice(M, state.Tree.wants(root, key), None{}, TMWait(exec.Tx.apply.at(net, book, book, root, t, high, from, key, None{}, True{}), exec.Tx.apply.at(net, Vm.load(book, at, exec.ReadMap{node}), Vm.load(book, at, exec.ReadMap{node}), lr, t, high, from, key, None{}, True{}), at, node), h3)(h3 => h4 =>
+    %Equal.sym(Nat, state.State.get.met(lr, from), nodes, Load.met(root, key, at, exec.ReadMap{node})(h1)) :
+      TMWait(exec.Tx.apply.go(net, book, book, root, t, high, m, nodes, nanobend.Seen.reads(reads, nanobend.Seen.none(), 0n), True{}),
+        exec.Tx.apply.go(net, Vm.load(book, at, exec.ReadMap{node}), Vm.load(book, at, exec.ReadMap{node}), lr, t, high, state.State.get(lr, from), _, nanobend.Seen.reads(state.State.get.reads(lr, from), nanobend.Seen.none(), 0n), True{}), at, node)
+    %Equal.sym(List<&2, Nat>, state.State.get.reads(lr, from), reads, Load.reads(root, key, from, True{}, at, exec.ReadMap{node})(h2)) :
+      TMWait(exec.Tx.apply.go(net, book, book, root, t, high, m, nodes, nanobend.Seen.reads(reads, nanobend.Seen.none(), 0n), True{}),
+        exec.Tx.apply.go(net, Vm.load(book, at, exec.ReadMap{node}), Vm.load(book, at, exec.ReadMap{node}), lr, t, high, state.State.get(lr, from), nodes, nanobend.Seen.reads(_, nanobend.Seen.none(), 0n), True{}), at, node)
+    %Equal.sym(Maybe<&2, state.Entry>, state.State.get(lr, from), Entry.mload(m, at, exec.ReadMap{node}), Load.get(root, key, from, at, exec.ReadMap{node})(h3)) :
+      TMWait(exec.Tx.apply.go(net, book, book, root, t, high, m, nodes, nanobend.Seen.reads(reads, nanobend.Seen.none(), 0n), True{}),
+        exec.Tx.apply.go(net, Vm.load(book, at, exec.ReadMap{node}), Vm.load(book, at, exec.ReadMap{node}), lr, t, high, _, nodes, nanobend.Seen.reads(reads, nanobend.Seen.none(), 0n), True{}), at, node)
+    TM.go(net, book, root, from, next, fees, w0, size, salt, body, sign, name, high, m, nodes, nanobend.Seen.reads(reads, nanobend.Seen.none(), 0n), at, node, eng, hr, hc, hv, h4))))
+
+def TM.at_w(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +next: hash.Hash, +fees: word.U64, +w0: word.U64, +size: word.U64, +salt: word.U64, +body: bytes.Bytes, +sign: sign.Sign, +name: hash.Hash,
+  +high: word.U64, w: Maybe<&2, Nat>, +at: Nat, +node: state.Tree, +eng: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool},
+  hr: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hc: {laws.Val.top_kept(laws.Read.val(exec.ReadMap{node})) == True{} : Bool}, +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree}, eqw: {state.Tree.wants(root, state.Hash.key(from)) == w : Maybe<&2, Nat>}
+) -> TMWait(
+  exec.Tx.apply.at(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, state.Hash.key(from), w, True{}),
+  exec.Tx.apply.at(net, Vm.load(book, at, exec.ReadMap{node}), Vm.load(book, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}), tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, state.Hash.key(from), state.Tree.wants(laws.Tree.load_all(root, at, exec.ReadMap{node}), state.Hash.key(from)), True{}), at, node):
+  match w:
+    case None{}:
+      +key = state.Hash.key(from)
+      -M = Maybe<&2, Nat>
+      Equal.twice(M, state.Tree.wants(root, key), None{}, TMWait(
+        exec.Tx.apply.at(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, key, None{}, True{}),
+        exec.Tx.apply.at(net, Vm.load(book, at, exec.ReadMap{node}), Vm.load(book, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}), tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, key, state.Tree.wants(laws.Tree.load_all(root, at, exec.ReadMap{node}), key), True{}), at, node), eqw)(h1 => h2 =>
+        %Equal.sym(M, state.Tree.wants(laws.Tree.load_all(root, at, exec.ReadMap{node}), key), None{}, Load.wants(root, key, at, exec.ReadMap{node})(h1)) :
+          TMWait(exec.Tx.apply.at(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, key, None{}, True{}),
+            exec.Tx.apply.at(net, Vm.load(book, at, exec.ReadMap{node}), Vm.load(book, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}), tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, key, _, True{}), at, node)
+        TM.at_none(net, book, root, from, next, fees, w0, size, salt, body, sign, name, high, at, node, eng, hr, hc, hv, h2))
+    case Some{+b}:
+      Unit{}
+
+def TM.apply(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, t: tx.Tx, +high: word.U64, +at: Nat, +node: state.Tree, +eng: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool},
+  hr: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree}
+) -> TMWait(exec.Tx.apply(net, book, root, t, high), exec.Tx.apply(net, Vm.load(book, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}), t, high), at, node):
+  match t:
+    case tx.Tx{+from, +next, +fees, +w0, +size, +salt, +body, +sign, +name}:
+      Equal.twice(Bool, laws.Read.kept(exec.ReadMap{node}), True{}, TMWait(exec.Tx.apply(net, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high),
+        exec.Tx.apply(net, Vm.load(book, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}), tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high), at, node), hr)(h1 => h2 =>
+        TM.at_w(net, book, root, from, next, fees, w0, size, salt, body, sign, name, high, state.Tree.wants(root, state.Hash.key(from)), at, node, eng, h1, Read.kept_val(exec.ReadMap{node})(h2), hv, {==}))
+
 def tx_resume.pmap_go(-x: Result<&2, &2, exec.Stop, exec.Land>, -y: Result<&2, &2, exec.Stop, exec.Land>, +at: Nat, +node: state.Tree, -land: exec.Land, -why: String,
   tc1: TComm(x, y, at, exec.ReadMap{node}), tc2: TComm(x, y, at, exec.ReadMap{node})
 ) -> (
@@ -22126,6 +24541,43 @@ def tx_resume.pmap_go(-x: Result<&2, &2, exec.Stop, exec.Land>, -y: Result<&2, &
   (q => Equal.move(R, z => (TRes.ends(z) -> {y == TRes.load(z, at, exec.ReadMap{node}) : R}), x, Done{land}, q, tc1)(Unit{}),
    q => Equal.move(R, z => (TRes.ends(z) -> {y == TRes.load(z, at, exec.ReadMap{node}) : R}), x, Fail{exec.Why{why}}, q, tc2)(Unit{}))
 
+
+def tx_resume.pmap_tc(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: word.U64, +at: Nat, +node: state.Tree,
+  +b2: vm.Vm, +r2: state.Tree, +f2: hash.Hash, +u2: state.Entry, +rm2: Nat, +k2: hash.Hash, +e2: exec.Exec, +tu: Nat,
+  +hr: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree},
+  +hx: {exec.Tx.apply(net, book, root, t, high) == Fail{exec.Wants{at, exec.Rest{b2, r2, f2, u2, rm2, exec.PMap{k2, e2}, tu}}} : Result<&2, &2, exec.Stop, exec.Land>}
+) -> {at == at : Nat} -> TComm(exec.Tx.resume(exec.Rest{b2, r2, f2, u2, rm2, exec.PMap{k2, e2}, tu}, exec.ReadMap{node}), exec.Tx.apply(net, Vm.load(book, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}), t, high), at, exec.ReadMap{node}):
+  Equal.move(Result<&2, &2, exec.Stop, exec.Land>, z => TMWait(z, exec.Tx.apply(net, Vm.load(book, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}), t, high), at, node),
+    exec.Tx.apply(net, book, root, t, high), Fail{exec.Wants{at, exec.Rest{b2, r2, f2, u2, rm2, exec.PMap{k2, e2}, tu}}}, hx,
+    TM.apply(net, book, root, t, high, at, node, hr, hr, hv))
+
+# tx_resume (LAWS.bend) for a Tx that waited for a map's cell on a walk in a
+# step (a Rest of PMap): resumed with the cell as the file holds it, it lands
+# as the Tx from its start on the state with that cell read in, or fails in
+# the same words (unless it waits again). (The cell is the first far cell of
+# the walk's key in the Tx's start state and in the held step's start: LX,
+# from Grow, Set.grow and the Wo.* chain.)
+def tx_resume.pmap(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: word.U64, +at: Nat, +node: state.Tree, -land: exec.Land, -why: String,
+  +b2: vm.Vm, +r2: state.Tree, +f2: hash.Hash, +u2: state.Entry, +rm2: Nat, +k2: hash.Hash, +e2: exec.Exec, +tu: Nat,
+  +hr: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hv: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree},
+  +hx: {exec.Tx.apply(net, book, root, t, high) == Fail{exec.Wants{at, exec.Rest{b2, r2, f2, u2, rm2, exec.PMap{k2, e2}, tu}}} : Result<&2, &2, exec.Stop, exec.Land>}
+) -> (
+  ({exec.Tx.resume(exec.Rest{b2, r2, f2, u2, rm2, exec.PMap{k2, e2}, tu}, exec.ReadMap{node}) == Done{land} : Result<&2, &2, exec.Stop, exec.Land>} ->
+    {exec.Tx.apply(net, Vm.load(book, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}), t, high) == Done{laws.Land.load(land, at, exec.ReadMap{node})} : Result<&2, &2, exec.Stop, exec.Land>}) &
+  ({exec.Tx.resume(exec.Rest{b2, r2, f2, u2, rm2, exec.PMap{k2, e2}, tu}, exec.ReadMap{node}) == Fail{exec.Why{why}} : Result<&2, &2, exec.Stop, exec.Land>} ->
+    {exec.Tx.apply(net, Vm.load(book, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}), t, high) == Fail{exec.Why{why}} : Result<&2, &2, exec.Stop, exec.Land>})
+):
+  +k = {exec.Rest{b2, r2, f2, u2, rm2, exec.PMap{k2, e2}, tu} : exec.Rest}
+  +y = exec.Tx.apply(net, Vm.load(book, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}), t, high)
+  +x = exec.Tx.resume(k, exec.ReadMap{node})
+  tx_resume.pmap_go(x, y, at, node, land, why,
+    tx_resume.pmap_tc(net, book, root, t, high, at, node, b2, r2, f2, u2, rm2, k2, e2, tu, hr, hv, hx)({==}),
+    tx_resume.pmap_tc(net, book, root, t, high, at, node, b2, r2, f2, u2, rm2, k2, e2, tu, hr, hv, hx)({==}))
+
+# Of the step functions, only a run stalls
+# ----------------------------------------
 
 def NS(-A: Data, x: Result<&2, &2, exec.Stop, A>) -> Type:
   match x:
@@ -22814,12 +25266,9 @@ def RS.call(+e: exec.Exec, +at: Nat, +v: nanobend.Val,
   -X = exec.Exec
   -R = Result<&2, &2, exec.Stop, exec.Exec>
   -go = {z => exec.Exec.after(exec.Exec.call.go(z, exec.ThenCall{}), exec.ThenCall{}) : X -> R}
-  -re = {x => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.reach.all(x, exec.Call.main(exec.Exec.calls(x))), go) : X -> R}
-  RS.bind(exec.Exec.pay(e, exec.WORK_CALL()), exec.Exec.pay(Exec.load(e, at, exec.ReadVal{v}), exec.WORK_CALL()), re, re, at, v,
+  RS.bind(exec.Exec.pay(e, exec.WORK_CALL()), exec.Exec.pay(Exec.load(e, at, exec.ReadVal{v}), exec.WORK_CALL()), go, go, at, v,
     Comm.pay(e, exec.WORK_CALL(), at, exec.ReadVal{v}), Ns.pay(e, exec.WORK_CALL()),
-    +x => RS.bind(exec.Exec.reach.all(x, exec.Call.main(exec.Exec.calls(x))), exec.Exec.reach.all(Exec.load(x, at, exec.ReadVal{v}), exec.Call.main(exec.Exec.calls(Exec.load(x, at, exec.ReadVal{v})))), go, go, at, v,
-      Comm.reach_main(x, at, exec.ReadVal{v}), Ns.reach_all(x, exec.Call.main(exec.Exec.calls(x))),
-      z => RS.call_go(z, at, v, hc, hcc)))
+    z => RS.call_go(z, at, v, hc, hcc))
 
 def RF.call(+e: exec.Exec, +at: Nat, +v: nanobend.Val,
   +hc: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hcc: {exec.Val.load(v, at, v) == v : nanobend.Val}
@@ -22827,12 +25276,9 @@ def RF.call(+e: exec.Exec, +at: Nat, +v: nanobend.Val,
   -X = exec.Exec
   -R = Result<&2, &2, exec.Stop, exec.Exec>
   -go = {z => exec.Exec.after(exec.Exec.call.go(z, exec.ThenFirst{}), exec.ThenFirst{}) : X -> R}
-  -re = {x => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.reach.all(x, exec.Call.main(exec.Exec.calls(x))), go) : X -> R}
-  RF.bind(exec.Exec.pay(e, exec.WORK_CALL()), exec.Exec.pay(Exec.load(e, at, exec.ReadVal{v}), exec.WORK_CALL()), re, re, at, v,
+  RF.bind(exec.Exec.pay(e, exec.WORK_CALL()), exec.Exec.pay(Exec.load(e, at, exec.ReadVal{v}), exec.WORK_CALL()), go, go, at, v,
     Comm.pay(e, exec.WORK_CALL(), at, exec.ReadVal{v}), Ns.pay(e, exec.WORK_CALL()),
-    +x => RF.bind(exec.Exec.reach.all(x, exec.Call.main(exec.Exec.calls(x))), exec.Exec.reach.all(Exec.load(x, at, exec.ReadVal{v}), exec.Call.main(exec.Exec.calls(Exec.load(x, at, exec.ReadVal{v})))), go, go, at, v,
-      Comm.reach_main(x, at, exec.ReadVal{v}), Ns.reach_all(x, exec.Call.main(exec.Exec.calls(x))),
-      z => RF.call_go(z, at, v, hc, hcc)))
+    z => RF.call_go(z, at, v, hc, hcc))
 
 # An action's result stalled in a run is an Inst's (its rest: the Inst's end,
 # then the call of the main that asked); the step goes on with that call.
@@ -23154,6 +25600,20 @@ def RA.actn(actn: nanobend.Val, +e: exec.Exec, way: Nat, +at: Nat, +v: nanobend.
     case nanobend.VRow{n, bits, a} way:
       Unit{}
 
+def RS.step_exec(+e: exec.Exec, +actn: nanobend.Val, +stat: nanobend.Val, +at: Nat, +v: nanobend.Val,
+  +hc: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hcc: {exec.Val.load(v, at, v) == v : nanobend.Val}) ->
+  RS(exec.Exec.step.exec(e, actn, stat), exec.Exec.step.exec(Exec.load(e, at, exec.ReadVal{v}), laws.Read.load(actn, at, exec.ReadVal{v}), laws.Read.load(stat, at, exec.ReadVal{v})), at, v):
+  -X = exec.Exec
+  +r = {exec.ReadVal{v} : exec.Read}
+  +k = exec.Exec.keep(e, stat)
+  %Equal.sym(X, exec.Exec.keep(Exec.load(e, at, r), laws.Read.load(stat, at, r)), Exec.load(k, at, r), Load.keep(e, stat, at, r)) :
+    RS(exec.Exec.step.exec(e, actn, stat),
+      Result.bind(&2, &2, exec.Stop, X, X, exec.Exec.actn(laws.Read.load(actn, at, r), _, 0n), x => exec.Exec.call(x, exec.ThenCall{})), at, v)
+  RS.bind_a(exec.Exec.actn(actn, k, 0n), exec.Exec.actn(laws.Read.load(actn, at, r), Exec.load(k, at, r), 0n), at, v,
+    Comm.actn(actn, k, 0n, at, r, hc, Read.kept_val(r)(hc)),
+    RA.actn(actn, k, 0n, at, v, hc, hcc),
+    x => RS.call(x, at, v, hc, hcc))
+
 def RS.done_k(+x: exec.Exec, +w: List<&2, exec.Call>, +retr: nanobend.Val, +at: Nat, +v: nanobend.Val,
   +hc: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hcc: {exec.Val.load(v, at, v) == v : nanobend.Val}) ->
   RS(exec.Exec.call(exec.Exec.give(exec.Exec.wait(x, w), retr), exec.ThenCall{}),
@@ -23191,6 +25651,49 @@ def RS.io_done(+e: exec.Exec, +stat: nanobend.Val, +retr: nanobend.Val, +at: Nat
     RS(exec.Exec.done(e, stat, retr), exec.Exec.done.go(Exec.load(e, at, r), laws.Read.load(stat, at, r), laws.Read.load(retr, at, r), _), at, v)
   RS.done_go(e, stat, retr, exec.Exec.calls(e), at, v, hc, hcc)
 
+def RS.step_go(+e: exec.Exec, io: nanobend.Val, +at: Nat, +v: nanobend.Val,
+  +hc: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hcc: {exec.Val.load(v, at, v) == v : nanobend.Val}) ->
+  RS(exec.Exec.step.go(e, io), exec.Exec.step.go(Exec.load(e, at, exec.ReadVal{v}), laws.Read.load(io, at, exec.ReadVal{v})), at, v):
+  match io:
+    case nanobend.VInj{c, True{}, nanobend.VTup{c2, +actn, +stat}}:
+      RS.step_exec(e, actn, stat, at, v, hc, hcc)
+    case nanobend.VInj{c, False{}, nanobend.VTup{c2, +stat, +retr}}:
+      RS.io_done(e, stat, retr, at, v, hc, hcc)
+    case nanobend.VInj{c, x, nanobend.VFar{b, t}}:
+      Unit{}
+    case nanobend.VInj{c, x, nanobend.VNum{n}}:
+      Unit{}
+    case nanobend.VInj{c, x, nanobend.VOne{}}:
+      Unit{}
+    case nanobend.VInj{c, x, nanobend.VInj{c2, y, a}}:
+      Unit{}
+    case nanobend.VInj{c, x, nanobend.VRow{n, bits, a}}:
+      Unit{}
+    case nanobend.VFar{b, t}:
+      Unit{}
+    case nanobend.VTup{c, a, b}:
+      Unit{}
+    case nanobend.VNum{n}:
+      Unit{}
+    case nanobend.VOne{}:
+      Unit{}
+    case nanobend.VRow{n, bits, a}:
+      Unit{}
+
+# A step that stalled in a run for the cell `at`: the run resumed with v and
+# the rest of the step after it is the step on the state with v read in, if
+# it ends.
+def RS.step(+e: exec.Exec, +at: Nat, +v: nanobend.Val,
+  +hc: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hcc: {exec.Val.load(v, at, v) == v : nanobend.Val}) ->
+  RS(exec.Exec.step(e), exec.Exec.step(Exec.load(e, at, exec.ReadVal{v})), at, v):
+  %Equal.sym(nanobend.Val, exec.Exec.gave(Exec.load(e, at, exec.ReadVal{v})), laws.Read.load(exec.Exec.gave(e), at, exec.ReadVal{v}), Load.gave(e, at, exec.ReadVal{v})) :
+    RS(exec.Exec.step(e), exec.Exec.step.go(Exec.load(e, at, exec.ReadVal{v}), _), at, v)
+  RS.step_go(e, exec.Exec.gave(e), at, v, hc, hcc)
+
+
+# PRun.ok: a resumed run's step never stops for a cell the Tx would fail on
+# ------------------------------------------------------------------------
+
 # Of a stall's run start e and its rest th: an Inst's (ThenInst{ad, ..}) was
 # made with ad's walk all in memory (its read came first).
 def Hn(e: exec.Exec, th: exec.Then) -> Type:
@@ -23210,9 +25713,9 @@ def CallOk.callc(+e: exec.Exec) -> CallOk(exec.Exec.call(e, exec.ThenCall{})):
   -X = exec.Exec
   -R = Result<&2, &2, exec.Stop, exec.Exec>
   -go = {y => exec.Exec.after(exec.Exec.call.go(y, exec.ThenCall{}), exec.ThenCall{}) : X -> R}
-  Ok.bind_pay(exec.Exec.pay(e, exec.WORK_CALL()), x => Result.bind(&2, &2, exec.Stop, X, X, exec.Exec.reach.all(x, exec.Call.main(exec.Exec.calls(x))), go), q => CallOk(q),
+  Ok.bind_pay(exec.Exec.pay(e, exec.WORK_CALL()), go, q => CallOk(q),
     w => Unit{}, PayOk.pay(e, exec.WORK_CALL()),
-    +x => Ok.call_reach(x, exec.ThenCall{}, q => CallOk(q), w => Unit{}, n => v => Unit{}, y => CallOk.callc_k(y)))
+    +y => CallOk.callc_k(y))
 
 def Ok.next(x: Result<&2, &2, exec.Stop, exec.Exec>, -rest: exec.Exec -> Result<&2, &2, exec.Stop, exec.Exec>, -left: Nat, hx: CallOk(x), hrest: @e: exec.Exec -> RunOk(rest(e))) ->
   RunOk(exec.Exec.loop.next(x, rest, left)):
@@ -23483,17 +25986,15 @@ def SI.callc(+e: exec.Exec) -> SI(exec.Exec.call(e, exec.ThenCall{})):
   -X = exec.Exec
   -R = Result<&2, &2, exec.Stop, exec.Exec>
   -go = {z => exec.Exec.after(exec.Exec.call.go(z, exec.ThenCall{}), exec.ThenCall{}) : X -> R}
-  SI.bind(exec.Exec.pay(e, exec.WORK_CALL()), x => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.reach.all(x, exec.Call.main(exec.Exec.calls(x))), go), SI.ns(exec.Exec.pay(e, exec.WORK_CALL()), Ns.pay(e, exec.WORK_CALL())),
-    +x => SI.bind(exec.Exec.reach.all(x, exec.Call.main(exec.Exec.calls(x))), go, SI.ns(exec.Exec.reach.all(x, exec.Call.main(exec.Exec.calls(x))), Ns.reach_all(x, exec.Call.main(exec.Exec.calls(x)))),
-      +z => SI.crgo(exec.Exec.born(z, exec.CALL_CELLS()), nanobend.Fun.call(exec.Exec.call.code(z), exec.Exec.call.arg(z), exec.Exec.heat(exec.Exec.born(z, exec.CALL_CELLS()))))))
+  SI.bind(exec.Exec.pay(e, exec.WORK_CALL()), go, SI.ns(exec.Exec.pay(e, exec.WORK_CALL()), Ns.pay(e, exec.WORK_CALL())),
+    +z => SI.crgo(exec.Exec.born(z, exec.CALL_CELLS()), nanobend.Fun.call(exec.Exec.call.code(z), exec.Exec.call.arg(z), exec.Exec.heat(exec.Exec.born(z, exec.CALL_CELLS())))))
 
 def SI.callf(+e: exec.Exec) -> SI(exec.Exec.call(e, exec.ThenFirst{})):
   -X = exec.Exec
   -R = Result<&2, &2, exec.Stop, exec.Exec>
   -go = {z => exec.Exec.after(exec.Exec.call.go(z, exec.ThenFirst{}), exec.ThenFirst{}) : X -> R}
-  SI.bind(exec.Exec.pay(e, exec.WORK_CALL()), x => Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.reach.all(x, exec.Call.main(exec.Exec.calls(x))), go), SI.ns(exec.Exec.pay(e, exec.WORK_CALL()), Ns.pay(e, exec.WORK_CALL())),
-    +x => SI.bind(exec.Exec.reach.all(x, exec.Call.main(exec.Exec.calls(x))), go, SI.ns(exec.Exec.reach.all(x, exec.Call.main(exec.Exec.calls(x))), Ns.reach_all(x, exec.Call.main(exec.Exec.calls(x)))),
-      +z => SI.frgo(exec.Exec.born(z, exec.CALL_CELLS()), nanobend.Fun.call(exec.Exec.call.code(z), exec.Exec.call.arg(z), exec.Exec.heat(exec.Exec.born(z, exec.CALL_CELLS()))))))
+  SI.bind(exec.Exec.pay(e, exec.WORK_CALL()), go, SI.ns(exec.Exec.pay(e, exec.WORK_CALL()), Ns.pay(e, exec.WORK_CALL())),
+    +z => SI.frgo(exec.Exec.born(z, exec.CALL_CELLS()), nanobend.Fun.call(exec.Exec.call.code(z), exec.Exec.call.arg(z), exec.Exec.heat(exec.Exec.born(z, exec.CALL_CELLS())))))
 
 def SI.ik(+y: exec.Exec, +e1: exec.Exec, +free: Bool, +fun: nanobend.Fun, +argm: nanobend.Val, +ad: hash.Hash, +co: word.U64, +mn: word.U64,
   hn: {state.Tree.wants(exec.Exec.tree(e1), state.Hash.key(ad)) == None{} : Maybe<&2, Nat>}, hy: {exec.Exec.tree(y) == exec.Exec.tree(e1) : state.Tree}) ->
@@ -23744,6 +26245,208 @@ def PRWait(x: Result<&2, &2, exec.Stop, exec.Exec>, -y: Result<&2, &2, exec.Stop
     case Done{e}:
       Unit
 
+# What follows a run in a step (its end, an Inst's end, the call of the main
+# that asked) stops for no file: no call reaches one (NoUA, of any result).
+def NoUA(-A: Data, x: Result<&2, &2, exec.Stop, A>) -> Type:
+  match x:
+    case Fail{exec.Unread{m, v}}:
+      Empty
+    case _:
+      Unit
+
+def Nu.bind(-A: Data, -B: Data, x: Result<&2, &2, exec.Stop, A>, -k: A -> Result<&2, &2, exec.Stop, B>,
+  hx: NoUA(A, x), hk: @a: A -> NoUA(B, k(a))
+) -> NoUA(B, Result.bind(&2, &2, exec.Stop, A, B, x, k)):
+  match x:
+    case Done{a}:
+      hk(a)
+    case Fail{exec.Unread{un, uv}}:
+      hx
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Want{a, k1}}:
+      Unit{}
+    case Fail{exec.Lack{a, t}}:
+      Unit{}
+    case Fail{exec.Stall{a, t, r, e, th}}:
+      Unit{}
+    case Fail{exec.Hold{a, w, t}}:
+      Unit{}
+    case Fail{exec.Wants{a, k1}}:
+      Unit{}
+
+def Nu.near_if(+key: hash.Hash, far: Maybe<&2, Nat>, -go: Unit -> Result<&2, &2, exec.Stop, exec.Exec>, hgo: NoUA(exec.Exec, go(Unit{}))) ->
+  NoUA(exec.Exec, exec.Exec.near.if(key, far, go)):
+  match far:
+    case None{}:
+      hgo
+    case Some{at}:
+      Unit{}
+
+def Nu.near(+e: exec.Exec, +addr: hash.Hash, -go: Unit -> Result<&2, &2, exec.Stop, exec.Exec>, hgo: NoUA(exec.Exec, go(Unit{}))) ->
+  NoUA(exec.Exec, exec.Exec.near(e, addr, go)):
+  Nu.near_if(state.Hash.key(addr), state.Tree.wants(exec.Exec.tree(e), state.Hash.key(addr)), go, hgo)
+
+def Nu.pay(e: exec.Exec, +k: Nat) -> NoUA(exec.Exec, exec.Exec.pay(e, k)):
+  match e:
+    case exec.Exec{book, root, high, heat, code, wait, main, gave, sent}:
+      +left = nanobend.Heat.left(heat)
+      -e = {exec.Exec{book, root, high, heat, code, wait, main, gave, sent} : exec.Exec}
+      Pick.both(Result<&2, &2, exec.Stop, exec.Exec>, Nat.is_le(k, left), Done{exec.Exec.left(e, Nat.sub(left, k))}, Fail{exec.Why{"out of work"}}, q => NoUA(exec.Exec, q), Unit{}, Unit{})
+
+def Nu.walk_end(+e: exec.Exec, +more: Nat, t: nanobend.Toll) -> NoUA(exec.Exec, exec.Exec.walk.end(e, more, t)):
+  match t:
+    case nanobend.Toll{work, seen}:
+      Nu.pay(exec.Exec.heat.put(e, nanobend.Heat.seen.put(exec.Exec.heat(e), seen)), Nat.add(work, more))
+
+def Nu.walk(+e: exec.Exec, +more: Nat, +reads: List<&2, Nat>) -> NoUA(exec.Exec, exec.Exec.walk(e, more, reads)):
+  Nu.walk_end(e, more, nanobend.Seen.reads(reads, nanobend.Heat.seen(exec.Exec.heat(e)), 0n))
+
+def Nu.put(+e: exec.Exec, +addr: hash.Hash, +entry: state.Entry) -> NoUA(exec.Exec, exec.Exec.put(e, addr, entry)):
+  -X = exec.Exec
+  +root = exec.Exec.tree(e)
+  +more = exec.Walk.work(state.State.set.met(root, addr), state.State.set.hashed(root, addr))
+  +reads = state.State.set.reads(root, addr)
+  Nu.near(e, addr,
+    u => Result.bind(&2, &2, exec.Stop, X, X, exec.Exec.walk(e, more, reads),
+      e => Done{exec.Exec.root(exec.Exec.born(e, state.State.set.cells(root, addr, entry)), state.State.set(root, addr, entry))}),
+    Nu.bind(X, X, exec.Exec.walk(e, more, reads),
+      e => Done{exec.Exec.root(exec.Exec.born(e, state.State.set.cells(root, addr, entry)), state.State.set(root, addr, entry))},
+      Nu.walk(e, more, reads), e => Unit{}))
+
+def Nu.inst_end(+e: exec.Exec, +addr: hash.Hash, +coin: word.U64, +main: word.U64) -> NoUA(exec.Exec, exec.Exec.inst.end(e, addr, coin, main)):
+  -X = exec.Exec
+  +stat = {state.Cont{coin, main, exec.Exec.gave(e)} : state.Entry}
+  Nu.bind(X, X, exec.Exec.put(e, addr, stat), x => Done{exec.Exec.answer(x, exec.Hash.numbs(addr))}, Nu.put(e, addr, stat), x => Unit{})
+
+def Nu.why(+what: String, r: Result<&2, &2, exec.Stop, exec.Exec>, hr: NoUA(exec.Exec, r)) -> NoUA(exec.Exec, exec.Exec.why(what, r)):
+  match r:
+    case Done{e}:
+      Unit{}
+    case Fail{exec.Unread{un, uv}}:
+      hr
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Want{a, k1}}:
+      Unit{}
+    case Fail{exec.Lack{a, t}}:
+      Unit{}
+    case Fail{exec.Stall{a, t, r, e, th}}:
+      Unit{}
+    case Fail{exec.Hold{a, w, t}}:
+      Unit{}
+    case Fail{exec.Wants{a, k1}}:
+      Unit{}
+
+def Nu.run_go(-e: exec.Exec, x: Result<&2, &2, nanobend.Ran, nanobend.Run>, -then: exec.Then) -> NoUA(exec.Exec, exec.Exec.run.go(e, x, then)):
+  match x:
+    case Done{nanobend.Run{g, h}}:
+      Unit{}
+    case Fail{nanobend.Miss{a, t, s, ks, mg, mf}}:
+      Unit{}
+    case Fail{nanobend.End{w}}:
+      Unit{}
+    case Fail{nanobend.Has{v, h}}:
+      Unit{}
+    case Fail{nanobend.Tired{s, ks}}:
+      Unit{}
+
+def Nu.after(+r: Result<&2, &2, exec.Stop, exec.Exec>, +then: exec.Then, hr: NoUA(exec.Exec, r)) -> NoUA(exec.Exec, exec.Exec.after(r, then)):
+  match then:
+    case exec.ThenInst{+addr, +coin, +main}:
+      Nu.bind(exec.Exec, exec.Exec, exec.Exec.why("Inst: ", r), e => exec.Exec.inst.end(e, addr, coin, main), Nu.why("Inst: ", r, hr), e => Nu.inst_end(e, addr, coin, main))
+    case exec.ThenCall{}:
+      Nu.bind(exec.Exec, exec.Exec, r, e => Done{exec.Exec.call.end(e)}, hr, e => Unit{})
+    case exec.ThenFirst{}:
+      Nu.bind(exec.Exec, exec.Exec, r, e => Done{exec.Exec.call.end(e)}, hr, e => Unit{})
+
+def Nu.call_go(+e: exec.Exec, +then: exec.Then) -> NoUA(exec.Exec, exec.Exec.call.go(e, then)):
+  Nu.run_go(exec.Exec.born(e, exec.CALL_CELLS()), nanobend.Fun.call(exec.Exec.call.code(e), exec.Exec.call.arg(e), exec.Exec.heat(exec.Exec.born(e, exec.CALL_CELLS()))), then)
+
+def Nu.call(+e: exec.Exec, +then: exec.Then) -> NoUA(exec.Exec, exec.Exec.call(e, then)):
+  -X = exec.Exec
+  -go = {y => exec.Exec.after(exec.Exec.call.go(y, then), then) : X -> Result<&2, &2, exec.Stop, exec.Exec>}
+  Nu.bind(X, X, exec.Exec.pay(e, exec.WORK_CALL()), go, Nu.pay(e, exec.WORK_CALL()),
+    +y => Nu.after(exec.Exec.call.go(y, then), then, Nu.call_go(y, then)))
+
+def Nu.finish(+r: Result<&2, &2, exec.Stop, exec.Exec>, +then: exec.Then, hr: NoUA(exec.Exec, r)) -> NoUA(exec.Exec, exec.Exec.finish(r, then)):
+  match then:
+    case exec.ThenInst{+addr, +coin, +main}:
+      Nu.bind(exec.Exec, exec.Exec, exec.Exec.after(r, exec.ThenInst{addr, coin, main}), e => exec.Exec.call(e, exec.ThenCall{}),
+        Nu.after(r, exec.ThenInst{addr, coin, main}, hr), e => Nu.call(e, exec.ThenCall{}))
+    case exec.ThenCall{}:
+      Nu.after(r, exec.ThenCall{}, hr)
+    case exec.ThenFirst{}:
+      Nu.after(r, exec.ThenFirst{}, hr)
+
+# The rest of a step after its resumed run, then the loop: as the loop on
+# the state with the cell read in from that step on.
+def PR.next(x: Result<&2, &2, exec.Stop, exec.Exec>, -y: Result<&2, &2, exec.Stop, exec.Exec>, +t: Nat, -from: exec.Exec, +at: Nat, +v: nanobend.Val,
+  +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool},
+  hx: Comm(x, y, at, exec.ReadVal{v}), hu: NoUA(exec.Exec, x)
+) -> Comm(exec.Exec.loop.next(x, z => exec.Exec.loop(t, z), t), exec.Exec.loop.go(y, z => exec.Exec.loop(t, z), from, t), at, exec.ReadVal{v}):
+  match x:
+    case Done{+e1}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Exec>, y, Done{Exec.load(e1, at, exec.ReadVal{v})}, hx(Unit{})) :
+        Comm(exec.Exec.loop.next(Done{e1}, z => exec.Exec.loop(t, z), t), exec.Exec.loop.go(_, z => exec.Exec.loop(t, z), from, t), at, exec.ReadVal{v})
+      Comm.loop_done(e1, z => exec.Exec.loop(t, z), z => exec.Exec.loop(t, z), t, at, exec.ReadVal{v}, z => Comm.loop(t, z, at, exec.ReadVal{v}, eng, hc))
+    case Fail{exec.Why{+w}}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Exec>, y, Fail{exec.Why{w}}, hx(Unit{})) :
+        Comm(Fail{exec.Why{w}}, exec.Exec.loop.go(_, z => exec.Exec.loop(t, z), from, t), at, exec.ReadVal{v})
+      Comm.why(w, at, exec.ReadVal{v})
+    case Fail{exec.Want{a, k}}:
+      u => Empty.absurd({exec.Exec.loop.go(y, z => exec.Exec.loop(t, z), from, t) == Fail{exec.Want{a, k}} : Result<&2, &2, exec.Stop, exec.Exec>}, u)
+    case Fail{exec.Lack{a, tt}}:
+      u => Empty.absurd({exec.Exec.loop.go(y, z => exec.Exec.loop(t, z), from, t) == Fail{exec.Lack{a, tt}} : Result<&2, &2, exec.Stop, exec.Exec>}, u)
+    case Fail{exec.Stall{a, tt, ran, e1, th}}:
+      u => Empty.absurd({exec.Exec.loop.go(y, z => exec.Exec.loop(t, z), from, t) == Fail{exec.Hold{a, exec.PRun{tt, ran, e1, th}, t}} : Result<&2, &2, exec.Stop, exec.Exec>}, u)
+    case Fail{exec.Hold{a, w, tu}}:
+      u => Empty.absurd({exec.Exec.loop.go(y, z => exec.Exec.loop(t, z), from, t) == Fail{exec.Hold{a, w, tu}} : Result<&2, &2, exec.Stop, exec.Exec>}, u)
+    case Fail{exec.Wants{a, k}}:
+      u => Empty.absurd({exec.Exec.loop.go(y, z => exec.Exec.loop(t, z), from, t) == Fail{exec.Wants{a, k}} : Result<&2, &2, exec.Stop, exec.Exec>}, u)
+
+    case Fail{exec.Unread{un, uv}}:
+      Empty.absurd(Comm(Fail{exec.Unread{un, uv}}, exec.Exec.loop.go(y, z => exec.Exec.loop(t, z), from, t), at, exec.ReadVal{v}), hu)
+
+# A step that stalled in a run: the hold the loop makes of it, resumed, is the
+# loop from that step's start on the state with the cell read in (RS).
+def PR.stall(+e: exec.Exec, +t: Nat, +a: Nat, +tt: U32, +ran: nanobend.Ran, +e1: exec.Exec, th: exec.Then, +at: Nat, +v: nanobend.Val,
+  +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val},
+  hr: RS(Fail{exec.Stall{a, tt, ran, e1, th}}, exec.Exec.step(Exec.load(e, at, exec.ReadVal{v})), at, v)
+) -> PRWait(exec.Exec.loop.go(Fail{exec.Stall{a, tt, ran, e1, th}}, z => exec.Exec.loop(t, z), e, t),
+  exec.Exec.loop.go(exec.Exec.step(Exec.load(e, at, exec.ReadVal{v})), z => exec.Exec.loop(t, z), Exec.load(e, at, exec.ReadVal{v}), t), at, v):
+  match th:
+    case exec.ThenFirst{}:
+      Empty.absurd(PRWait(exec.Exec.loop.go(Fail{exec.Stall{a, tt, ran, e1, exec.ThenFirst{}}}, z => exec.Exec.loop(t, z), e, t),
+        exec.Exec.loop.go(exec.Exec.step(Exec.load(e, at, exec.ReadVal{v})), z => exec.Exec.loop(t, z), Exec.load(e, at, exec.ReadVal{v}), t), at, v), hr)
+    case exec.ThenCall{}:
+      ha => PR.next(exec.Exec.finish(exec.Exec.run.go(e1, nanobend.Fun.resume(ran, v), exec.ThenCall{}), exec.ThenCall{}), exec.Exec.step(Exec.load(e, at, exec.ReadVal{v})),
+        t, Exec.load(e, at, exec.ReadVal{v}), at, v, eng, hc, hr(ha),
+        Nu.finish(exec.Exec.run.go(e1, nanobend.Fun.resume(ran, v), exec.ThenCall{}), exec.ThenCall{}, Nu.run_go(e1, nanobend.Fun.resume(ran, v), exec.ThenCall{})))
+    case exec.ThenInst{+ad, +co, +mn}:
+      ha => PR.next(exec.Exec.finish(exec.Exec.run.go(e1, nanobend.Fun.resume(ran, v), exec.ThenInst{ad, co, mn}), exec.ThenInst{ad, co, mn}), exec.Exec.step(Exec.load(e, at, exec.ReadVal{v})),
+        t, Exec.load(e, at, exec.ReadVal{v}), at, v, eng, hc, hr(ha),
+        Nu.finish(exec.Exec.run.go(e1, nanobend.Fun.resume(ran, v), exec.ThenInst{ad, co, mn}), exec.ThenInst{ad, co, mn}, Nu.run_go(e1, nanobend.Fun.resume(ran, v), exec.ThenInst{ad, co, mn})))
+
+# The Tx's first call stalled in its run: resumed, its end and the loop are
+# the first call and the loop on the state with the cell read in (RF).
+def PR.fstall(+x0: exec.Exec, +turns: Nat, +a: Nat, +t: U32, +ran: nanobend.Ran, +e1: exec.Exec, th: exec.Then, +at: Nat, +v: nanobend.Val,
+  +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val},
+  hf: RF(Fail{exec.Stall{a, t, ran, e1, th}}, exec.Exec.call(Exec.load(x0, at, exec.ReadVal{v}), exec.ThenFirst{}), at, v)
+) -> PRWait(exec.Exec.first(Fail{exec.Stall{a, t, ran, e1, th}}, y => exec.Exec.loop(turns, y), turns),
+  exec.Exec.first(exec.Exec.call(Exec.load(x0, at, exec.ReadVal{v}), exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), at, v):
+  match th:
+    case exec.ThenFirst{}:
+      ha => Comm.first(exec.Exec.after(exec.Exec.run.go(e1, nanobend.Fun.resume(ran, v), exec.ThenFirst{}), exec.ThenFirst{}),
+        exec.Exec.call(Exec.load(x0, at, exec.ReadVal{v}), exec.ThenFirst{}), y => exec.Exec.loop(turns, y), y => exec.Exec.loop(turns, y), turns, at, exec.ReadVal{v},
+        hf(ha), z => Comm.loop(turns, z, at, exec.ReadVal{v}, eng, hc))
+    case exec.ThenCall{}:
+      Empty.absurd(PRWait(exec.Exec.first(Fail{exec.Stall{a, t, ran, e1, exec.ThenCall{}}}, y => exec.Exec.loop(turns, y), turns),
+        exec.Exec.first(exec.Exec.call(Exec.load(x0, at, exec.ReadVal{v}), exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), at, v), hf)
+    case exec.ThenInst{ad, co, mn}:
+      Empty.absurd(PRWait(exec.Exec.first(Fail{exec.Stall{a, t, ran, e1, exec.ThenInst{ad, co, mn}}}, y => exec.Exec.loop(turns, y), turns),
+        exec.Exec.first(exec.Exec.call(Exec.load(x0, at, exec.ReadVal{v}), exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), at, v), hf)
+
 def PR.loop_done(e1: exec.Exec, +t: Nat, +at: Nat, +v: nanobend.Val,
   hrest: @x: exec.Exec -> PRWait(exec.Exec.loop(t, x), exec.Exec.loop(t, Exec.load(x, at, exec.ReadVal{v})), at, v)
 ) -> PRWait(exec.Exec.loop.next(Done{e1}, x => exec.Exec.loop(t, x), t), exec.Exec.loop.next(Done{Exec.load(e1, at, exec.ReadVal{v})}, x => exec.Exec.loop(t, x), t), at, v):
@@ -23754,6 +26457,102 @@ def PR.loop_done(e1: exec.Exec, +t: Nat, +at: Nat, +v: nanobend.Val,
           Unit{}
         case exec.Call{s, f, n, c, st} <> w:
           hrest(exec.Exec{book, root, high, heat, code, exec.Call{s, f, n, c, st} <> w, main, gave, sent})
+
+def PR.loop_go(x: Result<&2, &2, exec.Stop, exec.Exec>, +e: exec.Exec, +t: Nat, +at: Nat, +v: nanobend.Val,
+  +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val},
+  hx: Comm(x, exec.Exec.step(Exec.load(e, at, exec.ReadVal{v})), at, exec.ReadVal{v}), hr: RS(x, exec.Exec.step(Exec.load(e, at, exec.ReadVal{v})), at, v), hs: StopOk(exec.Exec, x),
+  hrest: @y: exec.Exec -> PRWait(exec.Exec.loop(t, y), exec.Exec.loop(t, Exec.load(y, at, exec.ReadVal{v})), at, v)
+) -> PRWait(exec.Exec.loop.go(x, z => exec.Exec.loop(t, z), e, t), exec.Exec.loop.go(exec.Exec.step(Exec.load(e, at, exec.ReadVal{v})), z => exec.Exec.loop(t, z), Exec.load(e, at, exec.ReadVal{v}), t), at, v):
+  match x:
+    case Done{e1}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Exec>, exec.Exec.step(Exec.load(e, at, exec.ReadVal{v})), Done{Exec.load(e1, at, exec.ReadVal{v})}, hx(Unit{})) :
+        PRWait(exec.Exec.loop.go(Done{e1}, z => exec.Exec.loop(t, z), e, t), exec.Exec.loop.go(_, z => exec.Exec.loop(t, z), Exec.load(e, at, exec.ReadVal{v}), t), at, v)
+      PR.loop_done(e1, t, at, v, hrest)
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Want{a, k}}:
+      Unit{}
+    case Fail{exec.Lack{a, tt}}:
+      Unit{}
+    case Fail{exec.Stall{+a, +tt, +ran, +e1, +th}}:
+      PR.stall(e, t, a, tt, ran, e1, th, at, v, eng, hc, hv, hr)
+    case Fail{exec.Hold{a, w, tu}}:
+      Empty.absurd(PRWait(exec.Exec.loop.go(Fail{exec.Hold{a, w, tu}}, z => exec.Exec.loop(t, z), e, t), exec.Exec.loop.go(exec.Exec.step(Exec.load(e, at, exec.ReadVal{v})), z => exec.Exec.loop(t, z), Exec.load(e, at, exec.ReadVal{v}), t), at, v), hs)
+    case Fail{exec.Wants{a, k}}:
+      Empty.absurd(PRWait(exec.Exec.loop.go(Fail{exec.Wants{a, k}}, z => exec.Exec.loop(t, z), e, t), exec.Exec.loop.go(exec.Exec.step(Exec.load(e, at, exec.ReadVal{v})), z => exec.Exec.loop(t, z), Exec.load(e, at, exec.ReadVal{v}), t), at, v), hs)
+
+    case Fail{exec.Unread{un, uv}}:
+      Unit{}
+
+def PR.loop(turns: Nat, +e: exec.Exec, +at: Nat, +v: nanobend.Val,
+  +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}
+) -> PRWait(exec.Exec.loop(turns, e), exec.Exec.loop(turns, Exec.load(e, at, exec.ReadVal{v})), at, v):
+  match turns:
+    case 0n:
+      Unit{}
+    case 1n+(+t):
+      PR.loop_go(exec.Exec.step(e), e, t, at, v, eng, hc, hv, Comm.step(e, at, exec.ReadVal{v}, eng, hc), RS.step(e, at, v, eng, hv), So.step(e), y => PR.loop(t, y, at, v, eng, hc, hv))
+
+def PR.first(x: Result<&2, &2, exec.Stop, exec.Exec>, +x0: exec.Exec, +turns: Nat, +at: Nat, +v: nanobend.Val,
+  +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val},
+  hx: Comm(x, exec.Exec.call(Exec.load(x0, at, exec.ReadVal{v}), exec.ThenFirst{}), at, exec.ReadVal{v}), hf: RF(x, exec.Exec.call(Exec.load(x0, at, exec.ReadVal{v}), exec.ThenFirst{}), at, v), hk: CallOk(x)
+) -> PRWait(exec.Exec.first(x, y => exec.Exec.loop(turns, y), turns), exec.Exec.first(exec.Exec.call(Exec.load(x0, at, exec.ReadVal{v}), exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), at, v):
+  match x:
+    case Done{e1}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Exec>, exec.Exec.call(Exec.load(x0, at, exec.ReadVal{v}), exec.ThenFirst{}), Done{Exec.load(e1, at, exec.ReadVal{v})}, hx(Unit{})) :
+        PRWait(exec.Exec.loop(turns, e1), exec.Exec.first(_, y => exec.Exec.loop(turns, y), turns), at, v)
+      PR.loop(turns, e1, at, v, eng, hc, hv)
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Stall{+a, +t, +ran, +e1, +th}}:
+      PR.fstall(x0, turns, a, t, ran, e1, th, at, v, eng, hc, hv, hf)
+    case Fail{exec.Want{a, k}}:
+      Empty.absurd(PRWait(exec.Exec.first(Fail{exec.Want{a, k}}, y => exec.Exec.loop(turns, y), turns), exec.Exec.first(exec.Exec.call(Exec.load(x0, at, exec.ReadVal{v}), exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), at, v), hk)
+    case Fail{exec.Lack{a, t}}:
+      Empty.absurd(PRWait(exec.Exec.first(Fail{exec.Lack{a, t}}, y => exec.Exec.loop(turns, y), turns), exec.Exec.first(exec.Exec.call(Exec.load(x0, at, exec.ReadVal{v}), exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), at, v), hk)
+    case Fail{exec.Hold{a, w, tu}}:
+      Empty.absurd(PRWait(exec.Exec.first(Fail{exec.Hold{a, w, tu}}, y => exec.Exec.loop(turns, y), turns), exec.Exec.first(exec.Exec.call(Exec.load(x0, at, exec.ReadVal{v}), exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), at, v), hk)
+    case Fail{exec.Wants{a, k}}:
+      Empty.absurd(PRWait(exec.Exec.first(Fail{exec.Wants{a, k}}, y => exec.Exec.loop(turns, y), turns), exec.Exec.first(exec.Exec.call(Exec.load(x0, at, exec.ReadVal{v}), exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), at, v), hk)
+
+    case Fail{exec.Unread{un, uv}}:
+      Unit{}
+
+def PR.run_k(+x0: exec.Exec, +turns: Nat, +at: Nat, +v: nanobend.Val,
+  +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}
+) -> PRWait(exec.Exec.first(exec.Exec.call(x0, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns),
+  exec.Exec.first(exec.Exec.call(Exec.load(x0, at, exec.ReadVal{v}), exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), at, v):
+  PR.first(exec.Exec.call(x0, exec.ThenFirst{}), x0, turns, at, v, eng, hc, hv, Comm.call(x0, exec.ThenFirst{}, at, exec.ReadVal{v}, eng), RF.call(x0, at, v, eng, hv), Ok.call_first(x0))
+
+def PR.bind_pay(p: Result<&2, &2, exec.Stop, exec.Exec>, +e: exec.Exec, +owed: Nat, +turns: Nat, +at: Nat, +v: nanobend.Val,
+  +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val},
+  hp: Comm(p, exec.Exec.pay(Exec.load(e, at, exec.ReadVal{v}), owed), at, exec.ReadVal{v}), ho: PayOk(p)
+) -> PRWait(Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, p, x => exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns)), Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.pay(Exec.load(e, at, exec.ReadVal{v}), owed), x => exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns)), at, v):
+  match p:
+    case Done{x}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Exec>, exec.Exec.pay(Exec.load(e, at, exec.ReadVal{v}), owed), Done{Exec.load(x, at, exec.ReadVal{v})}, hp(Unit{})) :
+        PRWait(exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns), Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, _, x => exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns)), at, v)
+      PR.run_k(x, turns, at, v, eng, hc, hv)
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Want{a, k}}:
+      Unit{}
+    case Fail{exec.Lack{a, t}}:
+      Unit{}
+    case Fail{exec.Stall{a, t, ran, e1, th}}:
+      Unit{}
+    case Fail{exec.Hold{a, w, tu}}:
+      Empty.absurd(PRWait(Fail{exec.Hold{a, w, tu}}, Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.pay(Exec.load(e, at, exec.ReadVal{v}), owed), x => exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns)), at, v), ho)
+    case Fail{exec.Wants{a, k}}:
+      Empty.absurd(PRWait(Fail{exec.Wants{a, k}}, Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.pay(Exec.load(e, at, exec.ReadVal{v}), owed), x => exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns)), at, v), ho)
+
+    case Fail{exec.Unread{un, uv}}:
+      Empty.absurd(PRWait(Fail{exec.Unread{un, uv}}, Result.bind(&2, &2, exec.Stop, exec.Exec, exec.Exec, exec.Exec.pay(Exec.load(e, at, exec.ReadVal{v}), owed), x => exec.Exec.first(exec.Exec.call(x, exec.ThenFirst{}), y => exec.Exec.loop(turns, y), turns)), at, v), ho)
+
+def PR.tx_run(+e: exec.Exec, +owed: Nat, +turns: Nat, +at: Nat, +v: nanobend.Val,
+  +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}
+) -> PRWait(exec.Tx.apply.run(e, owed, turns), exec.Tx.apply.run(Exec.load(e, at, exec.ReadVal{v}), owed, turns), at, v):
+  PR.bind_pay(exec.Exec.pay(e, owed), e, owed, turns, at, v, eng, hc, hv, Comm.pay(e, owed, at, exec.ReadVal{v}), PayOk.pay(e, owed))
 
 # What a Tx that waits for the cell `at` in an engine's run (a Rest of PRun)
 # gives once resumed with v (Tx.resume): what the Tx gives on the state with v
@@ -23768,7 +26567,7 @@ def TRWait(x: Result<&2, &2, exec.Stop, exec.Land>, -y: Result<&2, &2, exec.Stop
       Unit
     case Fail{exec.Wants{a, exec.Anew{net, book, root, t, high, key}}}:
       Unit
-    case Fail{exec.Wants{a, exec.Again{net, book, root, t, high, n}}}:
+    case Fail{exec.Wants{a, exec.Again{net, book, bookw, root, t, high, n}}}:
       Unit
     case Fail{exec.Wants{a, exec.Rest{book, root, from, user, room, exec.PFile{n, e}, tu}}}:
       Unit
@@ -23796,7 +26595,7 @@ def TR.end(
   hx: Comm(x, y, at, exec.ReadVal{v}), hp: PRWait(x, y, at, v), hok: RunOk(x), hl: LR(x),
   hr: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val},
   hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
-) -> TRWait(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, x), exec.Tx.apply.end(book, laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, room, y), at, v):
+) -> TRWait(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, x), exec.Tx.apply.end(Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, room, y), at, v):
   match x:
     case Done{exec.Exec{next, tree, high, heat, code, wait, fun, gave, sent}}:
       Unit{}
@@ -23804,7 +26603,7 @@ def TR.end(
       Unit{}
     case Fail{exec.Hold{a, exec.PRun{+t, +ran, +e3, +th}, +tu}}:
       h => TComm.end(book, root, from, key, coin, room, exec.Tx.resume.run(exec.PRun{t, ran, e3, th}, exec.ReadVal{v}, tu), y, at, exec.ReadVal{v},
-        hp(h), Ok.resume(t, ran, e3, th, v, tu, hl), hr, hw)
+        hp(h), Ok.resume(t, ran, e3, th, v, tu, hl), RunU.cell(exec.Tx.resume.run(exec.PRun{t, ran, e3, th}, exec.ReadVal{v}, tu), exec.ReadVal{v}, m => Unit{}), hr, hw)
     case Fail{exec.Hold{a, exec.PVal{a2, t, e3}, tu}}:
       Unit{}
     case Fail{exec.Hold{a, exec.PMap{k, e3}, tu}}:
@@ -23812,15 +26611,15 @@ def TR.end(
     case Fail{exec.Hold{a, exec.PFile{n, e3}, tu}}:
       Unit{}
     case Fail{exec.Wants{a, k}}:
-      Empty.absurd(TRWait(Fail{exec.Wants{a, k}}, exec.Tx.apply.end(book, laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, room, y), at, v), hp)
+      Empty.absurd(TRWait(Fail{exec.Wants{a, k}}, exec.Tx.apply.end(Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, room, y), at, v), hp)
     case Fail{exec.Unread{un, uv}}:
       Unit{}
     case Fail{exec.Want{a, k}}:
-      Empty.absurd(TRWait(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, Fail{exec.Want{a, k}}), exec.Tx.apply.end(book, laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, room, y), at, v), hok)
+      Empty.absurd(TRWait(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, Fail{exec.Want{a, k}}), exec.Tx.apply.end(Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, room, y), at, v), hok)
     case Fail{exec.Lack{a, t}}:
-      Empty.absurd(TRWait(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, Fail{exec.Lack{a, t}}), exec.Tx.apply.end(book, laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, room, y), at, v), hok)
+      Empty.absurd(TRWait(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, Fail{exec.Lack{a, t}}), exec.Tx.apply.end(Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, room, y), at, v), hok)
     case Fail{exec.Stall{a, t, ran, e3, th}}:
-      Empty.absurd(TRWait(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, Fail{exec.Stall{a, t, ran, e3, th}}), exec.Tx.apply.end(book, laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, room, y), at, v), hok)
+      Empty.absurd(TRWait(exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, Fail{exec.Stall{a, t, ran, e3, th}}), exec.Tx.apply.end(Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, room, y), at, v), hok)
 
 def TR.if(
   c: Bool, -x: Unit -> Result<&2, &2, exec.Stop, exec.Land>, -y: Unit -> Result<&2, &2, exec.Stop, exec.Land>,
@@ -23833,6 +26632,276 @@ def TR.if(
     case False{}:
       hy
 
+def TR.reached_go(
+  +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +key: hash.Hash, +coin: word.U64, +room: Nat, +e: exec.Exec, +owed: Nat, +turns: Nat, main: Bool,
+  +at: Nat, +v: nanobend.Val, +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool},
+  hr: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
+) -> TRWait(
+  word.Bool.if(Result<&2, &2, exec.Stop, exec.Land>, main,
+    u => exec.Tx.apply.end(book, root, from, state.User{key, coin}, room, exec.Tx.apply.run(e, owed, turns)),
+    u => Done{exec.Tx.apply.fail(book, root, from, state.User{key, coin}, "body: its last definition is not a main")}),
+  word.Bool.if(Result<&2, &2, exec.Stop, exec.Land>, main,
+    u => exec.Tx.apply.end(Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, room, exec.Tx.apply.run(Exec.load(e, at, exec.ReadVal{v}), owed, turns)),
+    u => Done{exec.Tx.apply.fail(Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, "body: its last definition is not a main")}), at, v):
+  match main:
+    case True{}:
+      TR.end(book, root, from, key, coin, room, exec.Tx.apply.run(e, owed, turns), exec.Tx.apply.run(Exec.load(e, at, exec.ReadVal{v}), owed, turns), at, v,
+        Comm.tx_run(e, owed, turns, at, exec.ReadVal{v}, eng, hc), PR.tx_run(e, owed, turns, at, v, eng, hc, hv), Ok.run(e, owed, turns), LR.tx_run(e, owed, turns), hr, hv, hw)
+    case False{}:
+      Unit{}
+
+def TR.reached(
+  +book: vm.Vm, +bv: vm.Vm, +root: state.Tree, +from: hash.Hash, +key: hash.Hash, +coin: word.U64, +paid: state.Tree, +owed: Nat, +born: Nat, +seen: nanobend.Seen,
+  +high: word.U64, +work: Nat, +room: Nat, body: nanobend.Body,
+  +at: Nat, +v: nanobend.Val, +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool},
+  hr: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
+) -> TRWait(
+  exec.Tx.apply.reached(book, bv, exec.Paid{root, from, state.User{key, coin}, paid, owed, born, seen}, high, work, room, body),
+  exec.Tx.apply.reached(Vm.load(book, at, exec.ReadVal{v}), Vm.load(bv, at, exec.ReadVal{v}), exec.Paid{laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, laws.Tree.load_all(paid, at, exec.ReadVal{v}), owed, born, seen}, high, work, room, body), at, v):
+  match bv body:
+    case vm.Vm{+bv0, +bv1, +bv2, +bv3, +bv4, +bv5, +bv6, +bv7, +bv8} nanobend.Body{b, None{}}:
+      Unit{}
+    case vm.Vm{+bv0, +bv1, +bv2, +bv3, +bv4, +bv5, +bv6, +bv7, +bv8} nanobend.Body{+b, Some{+last}}:
+      +bv = {vm.Vm{bv0, bv1, bv2, bv3, bv4, bv5, bv6, bv7, bv8} : vm.Vm}
+      +next = vm.Vm.body(bv, b)
+      +main = exec.Tx.apply.main(b, vm.Def.main(b, last))
+      +zero = word.U64.zero()
+      +stat = nanobend.Val.sign(nanobend.VOne{}, False{})
+      +wait = {[exec.Call{from, from, zero, zero, stat}] : List<&2, exec.Call>}
+      +turns = Nat.add(2n, Nat.div(work, exec.WORK_CALL()))
+      +fun = nanobend.Def.fun(last)
+      +none = vm.Data.val([], 0n)
+      +heat = nanobend.Heat.hand(nanobend.Heat.new(work, seen), born)
+      +e = {exec.Exec{next, paid, high, heat, 0n, wait, fun, none, zero} : exec.Exec}
+      TR.reached_go(book, root, from, key, coin, room, e, owed, turns, main, at, v, eng, hr, hc, hv, hw)
+
+def TR.body(
+  +book: vm.Vm, +bv: vm.Vm, +root: state.Tree, +from: hash.Hash, +key: hash.Hash, +coin: word.U64, +paid: state.Tree, +owed: Nat, +born: Nat, +seen: nanobend.Seen,
+  +high: word.U64, +work: Nat, +room: Nat, load: Result<&2, &2, String, nanobend.Body>,
+  +at: Nat, +v: nanobend.Val, +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool},
+  hr: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
+) -> TRWait(
+  exec.Tx.apply.body(book, bv, exec.Paid{root, from, state.User{key, coin}, paid, owed, born, seen}, high, work, room, load),
+  exec.Tx.apply.body(Vm.load(book, at, exec.ReadVal{v}), Vm.load(bv, at, exec.ReadVal{v}), exec.Paid{laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, laws.Tree.load_all(paid, at, exec.ReadVal{v}), owed, born, seen}, high, work, room, load), at, v):
+  match load:
+    case Fail{why}:
+      Unit{}
+    case Done{nanobend.Body{+b, +last}}:
+      TR.reached(book, bv, root, from, key, coin, paid, owed, born, seen, high, work, room, nanobend.Body{b, last}, at, v, eng, hr, hc, hv, hw)
+
+def TR.named(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: word.U64, +from: hash.Hash, +key: hash.Hash, +coin: word.U64,
+  +paid: state.Tree, +owed: Nat, +born: Nat, +seen: nanobend.Seen, +room: Nat, +src: String, rr: Result<&2, &2, exec.Stop, exec.Reached>,
+  +at: Nat, +v: nanobend.Val, +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool},
+  hr: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
+) -> TRWait(
+  exec.Tx.apply.named(net, book, root, t, high, exec.Paid{root, from, state.User{key, coin}, paid, owed, born, seen}, room, src, rr),
+  exec.Tx.apply.named(net, Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), t, high, exec.Paid{laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, laws.Tree.load_all(paid, at, exec.ReadVal{v}), owed, born, seen}, room, src, RLoad(rr, at, exec.ReadVal{v})), at, v):
+  match rr:
+    case Fail{exec.Unread{n, uv}}:
+      Unit{}
+    case Fail{exec.Why{why}}:
+      Unit{}
+    case Fail{exec.Want{a, k}}:
+      Unit{}
+    case Fail{exec.Lack{a, lt}}:
+      Unit{}
+    case Fail{exec.Stall{a, st, sr, se, sn}}:
+      Unit{}
+    case Fail{exec.Hold{a, hw2, ht}}:
+      Unit{}
+    case Fail{exec.Wants{a, k}}:
+      Unit{}
+    case Done{exec.Reached{+bv, +left}}:
+      %Equal.sym(nanobend.Book, vm.Vm.book(Vm.load(bv, at, exec.ReadVal{v})), vm.Vm.book(bv), VL.book(bv, at, exec.ReadVal{v})) :
+        TRWait(exec.Tx.apply.named(net, book, root, t, high, exec.Paid{root, from, state.User{key, coin}, paid, owed, born, seen}, room, src, Done{exec.Reached{bv, left}}),
+          exec.Tx.apply.body(Vm.load(book, at, exec.ReadVal{v}), Vm.load(bv, at, exec.ReadVal{v}), exec.Paid{laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, laws.Tree.load_all(paid, at, exec.ReadVal{v}), owed, born, seen}, high, left, room, nanobend.Book.body(_, src)), at, v)
+      TR.body(book, bv, root, from, key, coin, paid, owed, born, seen, high, left, room, nanobend.Book.body(vm.Vm.book(bv), src), at, v, eng, hr, hc, hv, hw)
+
+def TR.toll(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +from: hash.Hash, +key: hash.Hash, +coin: word.U64, +paid: state.Tree, +nodes: Nat, +born: Nat, toll: nanobend.Toll,
+  +high: word.U64, +work: Nat, +room: Nat, +src: String, +names: List<&2, word.U64>,
+  +at: Nat, +v: nanobend.Val, +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool},
+  hr: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
+) -> TRWait(
+  exec.Tx.apply.named(net, book, root, t, high, exec.Tx.apply.put(root, from, state.User{key, coin}, paid, nodes, born, toll), room, src, exec.Reach.all(book, work, names)),
+  exec.Tx.apply.named(net, Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), t, high, exec.Tx.apply.put(laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, laws.Tree.load_all(paid, at, exec.ReadVal{v}), nodes, born, toll), room, src, exec.Reach.all(Vm.load(book, at, exec.ReadVal{v}), work, names)), at, v):
+  match toll:
+    case nanobend.Toll{+w, +seen}:
+      %Equal.sym(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.all(Vm.load(book, at, exec.ReadVal{v}), work, names), RLoad(exec.Reach.all(book, work, names), at, exec.ReadVal{v}), CX.vload(book, work, names, at, exec.ReadVal{v}, m => Unit{})) :
+        TRWait(exec.Tx.apply.named(net, book, root, t, high, exec.Tx.apply.put(root, from, state.User{key, coin}, paid, nodes, born, nanobend.Toll{w, seen}), room, src, exec.Reach.all(book, work, names)),
+          exec.Tx.apply.named(net, Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), t, high, exec.Tx.apply.put(laws.Tree.load_all(root, at, exec.ReadVal{v}), from, state.User{key, coin}, laws.Tree.load_all(paid, at, exec.ReadVal{v}), nodes, born, nanobend.Toll{w, seen}), room, src, _), at, v)
+      TR.named(net, book, root, t, high, from, key, coin, paid, Nat.add(w, nodes), born, seen, room, src, exec.Reach.all(book, work, names), at, v, eng, hr, hc, hv, hw)
+
+def TR.paid(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +next: hash.Hash, +fees: word.U64, +w0: word.U64, +size: word.U64, +salt: word.U64, +body: bytes.Bytes, +sign: sign.Sign, +name: hash.Hash,
+  +high: word.U64, +coin: word.U64, +work: Nat, +room: Nat, +seen: nanobend.Seen,
+  +at: Nat, +v: nanobend.Val, +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool},
+  hr: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
+) -> TRWait(
+  exec.Tx.apply.paid(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen),
+  exec.Tx.apply.paid(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen), at, v):
+  match book:
+    case vm.Vm{+b0, +b1, +b2, +b3, +b4, +b5, +b6, +b7, +b8}:
+      +book = {vm.Vm{b0, b1, b2, b3, b4, b5, b6, b7, b8} : vm.Vm}
+      +left = word.U64.sub(coin, fees)
+      +user = {state.User{next, left} : state.Entry}
+      +lr = laws.Tree.load_all(root, at, exec.ReadVal{v})
+      +paid = state.State.set(root, from, user)
+      +nodes = exec.Walk.work(state.State.set.met(root, from), state.State.set.hashed(root, from))
+      +born = state.State.set.cells(root, from, user)
+      +reads = state.State.set.reads(root, from)
+      +t = {tx.Tx{from, next, fees, w0, size, salt, body, sign, name} : tx.Tx}
+      +src = nanobend.String.cut(exec.Bytes.text(body))
+      +names = exec.Names.under(nanobend.Book.names(src), vm.Vm.len(book))
+      -M = Maybe<&2, Nat>
+      Equal.twice(M, state.Tree.wants(root, state.Hash.key(from)), None{}, TRWait(
+        exec.Tx.apply.paid(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen),
+        exec.Tx.apply.paid(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), lr, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen), at, v), hw)(h1 => h2 =>
+      Equal.twice(M, state.Tree.wants(root, state.Hash.key(from)), None{}, TRWait(
+        exec.Tx.apply.paid(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen),
+        exec.Tx.apply.paid(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), lr, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen), at, v), h2)(h2 => h3 =>
+      Equal.twice(M, state.Tree.wants(root, state.Hash.key(from)), None{}, TRWait(
+        exec.Tx.apply.paid(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen),
+        exec.Tx.apply.paid(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), lr, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen), at, v), h3)(h3 => h4 =>
+      Equal.twice(M, state.Tree.wants(root, state.Hash.key(from)), None{}, TRWait(
+        exec.Tx.apply.paid(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen),
+        exec.Tx.apply.paid(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), lr, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen), at, v), h4)(h4 => h5 =>
+      Equal.twice(M, state.Tree.wants(root, state.Hash.key(from)), None{}, TRWait(
+        exec.Tx.apply.paid(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen),
+        exec.Tx.apply.paid(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), lr, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, coin, work, room, seen), at, v), h5)(h5 => h6 =>
+        %Equal.sym(state.Tree, state.State.set(lr, from, user), laws.Tree.load_all(paid, at, exec.ReadVal{v}), Load.set(root, from, user, at, exec.ReadVal{v})(h1)) :
+          TRWait(exec.Tx.apply.named(net, book, root, t, high, exec.Tx.apply.put(root, from, user, paid, nodes, born, nanobend.Seen.reads(reads, seen, 0n)), room, src, exec.Reach.all(book, work, names)),
+            exec.Tx.apply.named(net, Vm.load(book, at, exec.ReadVal{v}), lr, t, high, exec.Tx.apply.put(lr, from, user, _,
+              exec.Walk.work(state.State.set.met(lr, from), state.State.set.hashed(lr, from)), state.State.set.cells(lr, from, user), nanobend.Seen.reads(state.State.set.reads(lr, from), seen, 0n)), room, src, exec.Reach.all(Vm.load(book, at, exec.ReadVal{v}), work, names)), at, v)
+        %Equal.sym(Nat, state.State.set.met(lr, from), state.State.set.met(root, from), Load.set_met_all(root, from, at, exec.ReadVal{v})(h2)) :
+          TRWait(exec.Tx.apply.named(net, book, root, t, high, exec.Tx.apply.put(root, from, user, paid, nodes, born, nanobend.Seen.reads(reads, seen, 0n)), room, src, exec.Reach.all(book, work, names)),
+            exec.Tx.apply.named(net, Vm.load(book, at, exec.ReadVal{v}), lr, t, high, exec.Tx.apply.put(lr, from, user, laws.Tree.load_all(paid, at, exec.ReadVal{v}),
+              exec.Walk.work(_, state.State.set.hashed(lr, from)), state.State.set.cells(lr, from, user), nanobend.Seen.reads(state.State.set.reads(lr, from), seen, 0n)), room, src, exec.Reach.all(Vm.load(book, at, exec.ReadVal{v}), work, names)), at, v)
+        %Equal.sym(Nat, state.State.set.hashed(lr, from), state.State.set.hashed(root, from), Load.keys(root, state.Hash.key(from), from, at, exec.ReadVal{v})(h3)) :
+          TRWait(exec.Tx.apply.named(net, book, root, t, high, exec.Tx.apply.put(root, from, user, paid, nodes, born, nanobend.Seen.reads(reads, seen, 0n)), room, src, exec.Reach.all(book, work, names)),
+            exec.Tx.apply.named(net, Vm.load(book, at, exec.ReadVal{v}), lr, t, high, exec.Tx.apply.put(lr, from, user, laws.Tree.load_all(paid, at, exec.ReadVal{v}),
+              exec.Walk.work(state.State.set.met(root, from), _), state.State.set.cells(lr, from, user), nanobend.Seen.reads(state.State.set.reads(lr, from), seen, 0n)), room, src, exec.Reach.all(Vm.load(book, at, exec.ReadVal{v}), work, names)), at, v)
+        %Equal.sym(Nat, state.State.set.cells(lr, from, user), born, Load.set_cells(root, from, user, at, exec.ReadVal{v})(h4)) :
+          TRWait(exec.Tx.apply.named(net, book, root, t, high, exec.Tx.apply.put(root, from, user, paid, nodes, born, nanobend.Seen.reads(reads, seen, 0n)), room, src, exec.Reach.all(book, work, names)),
+            exec.Tx.apply.named(net, Vm.load(book, at, exec.ReadVal{v}), lr, t, high, exec.Tx.apply.put(lr, from, user, laws.Tree.load_all(paid, at, exec.ReadVal{v}),
+              nodes, _, nanobend.Seen.reads(state.State.set.reads(lr, from), seen, 0n)), room, src, exec.Reach.all(Vm.load(book, at, exec.ReadVal{v}), work, names)), at, v)
+        %Equal.sym(List<&2, Nat>, state.State.set.reads(lr, from), reads, Load.set_reads_all(root, from, at, exec.ReadVal{v})(h5)) :
+          TRWait(exec.Tx.apply.named(net, book, root, t, high, exec.Tx.apply.put(root, from, user, paid, nodes, born, nanobend.Seen.reads(reads, seen, 0n)), room, src, exec.Reach.all(book, work, names)),
+            exec.Tx.apply.named(net, Vm.load(book, at, exec.ReadVal{v}), lr, t, high, exec.Tx.apply.put(lr, from, user, laws.Tree.load_all(paid, at, exec.ReadVal{v}),
+              nodes, born, nanobend.Seen.reads(_, seen, 0n)), room, src, exec.Reach.all(Vm.load(book, at, exec.ReadVal{v}), work, names)), at, v)
+        TR.toll(net, book, root, t, from, next, left, paid, nodes, born, nanobend.Seen.reads(reads, seen, 0n), high, work, room, src, names, at, v, eng, hr, hc, hv, h6))))))
+
+def TR.go(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +next: hash.Hash, +fees: word.U64, +w0: word.U64, +size: word.U64, +salt: word.U64, +body: bytes.Bytes, +sign: sign.Sign, +name: hash.Hash,
+  +high: word.U64, m: Maybe<&2, state.Entry>, +nodes: Nat, toll: nanobend.Toll,
+  +at: Nat, +v: nanobend.Val, +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool},
+  hr: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
+) -> TRWait(
+  exec.Tx.apply.go(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, m, nodes, toll, True{}),
+  exec.Tx.apply.go(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, Entry.mload(m, at, exec.ReadVal{v}), nodes, toll, True{}), at, v):
+  match m toll:
+    case Some{state.User{+key, +coin}} nanobend.Toll{+owed, +seen}:
+      -LR = Result<&2, &2, exec.Stop, exec.Land>
+      +t = {tx.Tx{from, next, fees, w0, size, salt, body, sign, name} : tx.Tx}
+      +bytes = word.U64.from_nat(tx.Tx.bytes(t))
+      +room = exec.Tx.room(size, bytes)
+      +work = word.U64.size(w0)
+      +owed = Nat.add(owed, exec.Walk.work(nodes, 1n))
+      +least = Nat.is_lt(work, exec.LEAST_WORK()) || Nat.is_lt(room, exec.LEAST_ROOM())
+      +unpaid = Nat.is_lt(work, owed)
+      +left = Nat.sub(work, owed)
+      +lr = laws.Tree.load_all(root, at, exec.ReadVal{v})
+      TR.if(unpaid || word.U64.is_lt(coin, fees),
+        u => Fail{exec.Why{Bool.pick(String, unpaid, "the work does not pay its account's walk", "the account cannot pay the fee")}},
+        u => word.Bool.if(LR, least, u => Fail{exec.Why{"the work or the size is under a Tx's least"}},
+          u => word.Bool.if(LR, tx.Tx.signed(net, t, key), u => exec.Tx.apply.paid(net, book, book, root, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}})),
+        u => Fail{exec.Why{Bool.pick(String, unpaid, "the work does not pay its account's walk", "the account cannot pay the fee")}},
+        u => word.Bool.if(LR, least, u => Fail{exec.Why{"the work or the size is under a Tx's least"}},
+          u => word.Bool.if(LR, tx.Tx.signed(net, t, key), u => exec.Tx.apply.paid(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), lr, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}})),
+        at, v,
+        Unit{},
+        TR.if(least,
+          u => Fail{exec.Why{"the work or the size is under a Tx's least"}},
+          u => word.Bool.if(LR, tx.Tx.signed(net, t, key), u => exec.Tx.apply.paid(net, book, book, root, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}}),
+          u => Fail{exec.Why{"the work or the size is under a Tx's least"}},
+          u => word.Bool.if(LR, tx.Tx.signed(net, t, key), u => exec.Tx.apply.paid(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), lr, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}}),
+          at, v,
+          Unit{},
+          TR.if(tx.Tx.signed(net, t, key),
+            u => exec.Tx.apply.paid(net, book, book, root, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}},
+            u => exec.Tx.apply.paid(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), lr, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}},
+            at, v,
+            TR.paid(net, book, root, from, next, fees, w0, size, salt, body, sign, name, high, coin, left, room, seen, at, v, eng, hr, hc, hv, hw),
+            Unit{})))
+    case Some{state.Cont{a, b, c}} toll:
+      Unit{}
+    case Some{state.Cold{a, b, c}} toll:
+      Unit{}
+    case Some{state.Busy{}} toll:
+      Unit{}
+    case None{} toll:
+      Unit{}
+
+def TR.at_none(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +next: hash.Hash, +fees: word.U64, +w0: word.U64, +size: word.U64, +salt: word.U64, +body: bytes.Bytes, +sign: sign.Sign, +name: hash.Hash,
+  +high: word.U64, +at: Nat, +v: nanobend.Val, +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool},
+  hr: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}, hw: {state.Tree.wants(root, state.Hash.key(from)) == None{} : Maybe<&2, Nat>}
+) -> TRWait(
+  exec.Tx.apply.at(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, state.Hash.key(from), None{}, True{}),
+  exec.Tx.apply.at(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, state.Hash.key(from), None{}, True{}), at, v):
+  +key = state.Hash.key(from)
+  +lr = laws.Tree.load_all(root, at, exec.ReadVal{v})
+  +t = {tx.Tx{from, next, fees, w0, size, salt, body, sign, name} : tx.Tx}
+  +m = state.State.get(root, from)
+  +nodes = state.State.get.met(root, from)
+  +reads = state.State.get.reads(root, from)
+  -M = Maybe<&2, Nat>
+  Equal.twice(M, state.Tree.wants(root, key), None{}, TRWait(exec.Tx.apply.at(net, book, book, root, t, high, from, key, None{}, True{}), exec.Tx.apply.at(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), lr, t, high, from, key, None{}, True{}), at, v), hw)(h1 => h2 =>
+  Equal.twice(M, state.Tree.wants(root, key), None{}, TRWait(exec.Tx.apply.at(net, book, book, root, t, high, from, key, None{}, True{}), exec.Tx.apply.at(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), lr, t, high, from, key, None{}, True{}), at, v), h2)(h2 => h3 =>
+  Equal.twice(M, state.Tree.wants(root, key), None{}, TRWait(exec.Tx.apply.at(net, book, book, root, t, high, from, key, None{}, True{}), exec.Tx.apply.at(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), lr, t, high, from, key, None{}, True{}), at, v), h3)(h3 => h4 =>
+    %Equal.sym(Nat, state.State.get.met(lr, from), nodes, Load.met(root, key, at, exec.ReadVal{v})(h1)) :
+      TRWait(exec.Tx.apply.go(net, book, book, root, t, high, m, nodes, nanobend.Seen.reads(reads, nanobend.Seen.none(), 0n), True{}),
+        exec.Tx.apply.go(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), lr, t, high, state.State.get(lr, from), _, nanobend.Seen.reads(state.State.get.reads(lr, from), nanobend.Seen.none(), 0n), True{}), at, v)
+    %Equal.sym(List<&2, Nat>, state.State.get.reads(lr, from), reads, Load.reads(root, key, from, True{}, at, exec.ReadVal{v})(h2)) :
+      TRWait(exec.Tx.apply.go(net, book, book, root, t, high, m, nodes, nanobend.Seen.reads(reads, nanobend.Seen.none(), 0n), True{}),
+        exec.Tx.apply.go(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), lr, t, high, state.State.get(lr, from), nodes, nanobend.Seen.reads(_, nanobend.Seen.none(), 0n), True{}), at, v)
+    %Equal.sym(Maybe<&2, state.Entry>, state.State.get(lr, from), Entry.mload(m, at, exec.ReadVal{v}), Load.get(root, key, from, at, exec.ReadVal{v})(h3)) :
+      TRWait(exec.Tx.apply.go(net, book, book, root, t, high, m, nodes, nanobend.Seen.reads(reads, nanobend.Seen.none(), 0n), True{}),
+        exec.Tx.apply.go(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), lr, t, high, _, nodes, nanobend.Seen.reads(reads, nanobend.Seen.none(), 0n), True{}), at, v)
+    TR.go(net, book, root, from, next, fees, w0, size, salt, body, sign, name, high, m, nodes, nanobend.Seen.reads(reads, nanobend.Seen.none(), 0n), at, v, eng, hr, hc, hv, h4))))
+
+def TR.at_w(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +from: hash.Hash, +next: hash.Hash, +fees: word.U64, +w0: word.U64, +size: word.U64, +salt: word.U64, +body: bytes.Bytes, +sign: sign.Sign, +name: hash.Hash,
+  +high: word.U64, w: Maybe<&2, Nat>, +at: Nat, +v: nanobend.Val, +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool},
+  hr: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hc: {laws.Val.top_kept(v) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}, eqw: {state.Tree.wants(root, state.Hash.key(from)) == w : Maybe<&2, Nat>}
+) -> TRWait(
+  exec.Tx.apply.at(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, state.Hash.key(from), w, True{}),
+  exec.Tx.apply.at(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, state.Hash.key(from), state.Tree.wants(laws.Tree.load_all(root, at, exec.ReadVal{v}), state.Hash.key(from)), True{}), at, v):
+  match w:
+    case None{}:
+      +key = state.Hash.key(from)
+      -M = Maybe<&2, Nat>
+      Equal.twice(M, state.Tree.wants(root, key), None{}, TRWait(
+        exec.Tx.apply.at(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, key, None{}, True{}),
+        exec.Tx.apply.at(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, key, state.Tree.wants(laws.Tree.load_all(root, at, exec.ReadVal{v}), key), True{}), at, v), eqw)(h1 => h2 =>
+        %Equal.sym(M, state.Tree.wants(laws.Tree.load_all(root, at, exec.ReadVal{v}), key), None{}, Load.wants(root, key, at, exec.ReadVal{v})(h1)) :
+          TRWait(exec.Tx.apply.at(net, book, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, key, None{}, True{}),
+            exec.Tx.apply.at(net, Vm.load(book, at, exec.ReadVal{v}), Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, key, _, True{}), at, v)
+        TR.at_none(net, book, root, from, next, fees, w0, size, salt, body, sign, name, high, at, v, eng, hr, hc, hv, h2))
+    case Some{+b}:
+      Unit{}
+
+def TR.apply(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, t: tx.Tx, +high: word.U64, +at: Nat, +v: nanobend.Val, +eng: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool},
+  hr: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val}
+) -> TRWait(exec.Tx.apply(net, book, root, t, high), exec.Tx.apply(net, Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), t, high), at, v):
+  match t:
+    case tx.Tx{+from, +next, +fees, +w0, +size, +salt, +body, +sign, +name}:
+      Equal.twice(Bool, laws.Read.kept(exec.ReadVal{v}), True{}, TRWait(exec.Tx.apply(net, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high),
+        exec.Tx.apply(net, Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high), at, v), hr)(h1 => h2 =>
+        TR.at_w(net, book, root, from, next, fees, w0, size, salt, body, sign, name, high, state.Tree.wants(root, state.Hash.key(from)), at, v, eng, h1, Read.kept_val(exec.ReadVal{v})(h2), hv, {==}))
+
 def tx_resume.prun_go(-x: Result<&2, &2, exec.Stop, exec.Land>, -y: Result<&2, &2, exec.Stop, exec.Land>, +at: Nat, +v: nanobend.Val, -land: exec.Land, -why: String,
   tc1: TComm(x, y, at, exec.ReadVal{v}), tc2: TComm(x, y, at, exec.ReadVal{v})
 ) -> (
@@ -23843,6 +26912,40 @@ def tx_resume.prun_go(-x: Result<&2, &2, exec.Stop, exec.Land>, -y: Result<&2, &
   (q => Equal.move(R, z => (TRes.ends(z) -> {y == TRes.load(z, at, exec.ReadVal{v}) : R}), x, Done{land}, q, tc1)(Unit{}),
    q => Equal.move(R, z => (TRes.ends(z) -> {y == TRes.load(z, at, exec.ReadVal{v}) : R}), x, Fail{exec.Why{why}}, q, tc2)(Unit{}))
 
+
+def tx_resume.prun_tc(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: word.U64, +at: Nat, +v: nanobend.Val,
+  +b2: vm.Vm, +r2: state.Tree, +f2: hash.Hash, +u2: state.Entry, +rm2: Nat, +tt: U32, +ran: nanobend.Ran, +e2: exec.Exec, +th: exec.Then, +tu: Nat,
+  +hr: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val},
+  +hx: {exec.Tx.apply(net, book, root, t, high) == Fail{exec.Wants{at, exec.Rest{b2, r2, f2, u2, rm2, exec.PRun{tt, ran, e2, th}, tu}}} : Result<&2, &2, exec.Stop, exec.Land>}
+) -> {at == at : Nat} -> TComm(exec.Tx.resume(exec.Rest{b2, r2, f2, u2, rm2, exec.PRun{tt, ran, e2, th}, tu}, exec.ReadVal{v}), exec.Tx.apply(net, Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), t, high), at, exec.ReadVal{v}):
+  Equal.move(Result<&2, &2, exec.Stop, exec.Land>, z => TRWait(z, exec.Tx.apply(net, Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), t, high), at, v),
+    exec.Tx.apply(net, book, root, t, high), Fail{exec.Wants{at, exec.Rest{b2, r2, f2, u2, rm2, exec.PRun{tt, ran, e2, th}, tu}}}, hx,
+    TR.apply(net, book, root, t, high, at, v, hr, hr, hv))
+
+# tx_resume (LAWS.bend) for a Tx that waited for a value in an engine's run (a
+# Rest of PRun): resumed with the value as the file holds it, it lands as the
+# Tx from its start on the state with that value read in, or fails in the same
+# words (unless it waits again).
+def tx_resume.prun(
+  +net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: word.U64, +at: Nat, +v: nanobend.Val, -land: exec.Land, -why: String,
+  +b2: vm.Vm, +r2: state.Tree, +f2: hash.Hash, +u2: state.Entry, +rm2: Nat, +tt: U32, +ran: nanobend.Ran, +e2: exec.Exec, +th: exec.Then, +tu: Nat,
+  +hr: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hv: {exec.Val.load(v, at, v) == v : nanobend.Val},
+  +hx: {exec.Tx.apply(net, book, root, t, high) == Fail{exec.Wants{at, exec.Rest{b2, r2, f2, u2, rm2, exec.PRun{tt, ran, e2, th}, tu}}} : Result<&2, &2, exec.Stop, exec.Land>}
+) -> (
+  ({exec.Tx.resume(exec.Rest{b2, r2, f2, u2, rm2, exec.PRun{tt, ran, e2, th}, tu}, exec.ReadVal{v}) == Done{land} : Result<&2, &2, exec.Stop, exec.Land>} ->
+    {exec.Tx.apply(net, Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), t, high) == Done{laws.Land.load(land, at, exec.ReadVal{v})} : Result<&2, &2, exec.Stop, exec.Land>}) &
+  ({exec.Tx.resume(exec.Rest{b2, r2, f2, u2, rm2, exec.PRun{tt, ran, e2, th}, tu}, exec.ReadVal{v}) == Fail{exec.Why{why}} : Result<&2, &2, exec.Stop, exec.Land>} ->
+    {exec.Tx.apply(net, Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), t, high) == Fail{exec.Why{why}} : Result<&2, &2, exec.Stop, exec.Land>})
+):
+  -R = Result<&2, &2, exec.Stop, exec.Land>
+  +k = {exec.Rest{b2, r2, f2, u2, rm2, exec.PRun{tt, ran, e2, th}, tu} : exec.Rest}
+  +y = exec.Tx.apply(net, Vm.load(book, at, exec.ReadVal{v}), laws.Tree.load_all(root, at, exec.ReadVal{v}), t, high)
+  +x = exec.Tx.resume(k, exec.ReadVal{v})
+  tx_resume.prun_go(x, y, at, v, land, why, tx_resume.prun_tc(net, book, root, t, high, at, v, b2, r2, f2, u2, rm2, tt, ran, e2, th, tu, hr, hv, hx)({==}), tx_resume.prun_tc(net, book, root, t, high, at, v, b2, r2, f2, u2, rm2, tt, ran, e2, th, tu, hr, hv, hx)({==}))
+
+# tx_resume whole: the four waits put together
+# --------------------------------------------
 
 # A body's run never gives a Wants (only the Tx makes one).
 def WS(x: Result<&2, &2, exec.Stop, exec.Exec>) -> Type:
@@ -23933,7 +27036,7 @@ def NA(x: Result<&2, &2, exec.Stop, exec.Land>) -> Type:
       Empty
     case Fail{exec.Wants{a, exec.Rest{book, root, from, user, room, w, tu}}}:
       Unit
-    case Fail{exec.Wants{a, exec.Again{net, book, root, t, high, n}}}:
+    case Fail{exec.Wants{a, exec.Again{net, book, bookw, root, t, high, n}}}:
       Unit
     case Fail{exec.Why{w}}:
       Unit
@@ -24035,7 +27138,7 @@ def NA.named(+net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: wo
       NA.body(book, v, p, high, left, room, nanobend.Book.body(vm.Vm.book(v), src))
 
 def NA.paid(+net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: word.U64, +coin: word.U64, +work: Nat, +room: Nat, +seen: nanobend.Seen) ->
-  NA(exec.Tx.apply.paid(net, book, root, t, high, coin, work, room, seen)):
+  NA(exec.Tx.apply.paid(net, book, book, root, t, high, coin, work, room, seen)):
   match t:
     case tx.Tx{+from, +next, +fees, +w0, +size, +salt, +body, +sign, +name}:
       +t = {tx.Tx{from, next, fees, w0, size, salt, body, sign, name} : tx.Tx}
@@ -24050,7 +27153,7 @@ def NA.paid(+net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: wor
       NA.named(net, book, root, t, high, p, room, src, exec.Reach.all(book, work, names))
 
 def NA.go(+net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: word.U64, m: Maybe<&2, state.Entry>, +nodes: Nat, toll: nanobend.Toll) ->
-  NA(exec.Tx.apply.go(net, book, root, t, high, m, nodes, toll, True{})):
+  NA(exec.Tx.apply.go(net, book, book, root, t, high, m, nodes, toll, True{})):
   match t m toll:
     case tx.Tx{+from, +next, +fees, +w0, +size, +salt, +body, +sign, +name} Some{state.User{+key, +coin}} nanobend.Toll{+owed, +seen}:
       -LR = Result<&2, &2, exec.Stop, exec.Land>
@@ -24065,14 +27168,14 @@ def NA.go(+net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: word.
       NA.if(unpaid || word.U64.is_lt(coin, fees),
         u => Fail{exec.Why{Bool.pick(String, unpaid, "the work does not pay its account's walk", "the account cannot pay the fee")}},
         u => word.Bool.if(LR, least, u => Fail{exec.Why{"the work or the size is under a Tx's least"}},
-          u => word.Bool.if(LR, tx.Tx.signed(net, t, key), u => exec.Tx.apply.paid(net, book, root, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}})),
+          u => word.Bool.if(LR, tx.Tx.signed(net, t, key), u => exec.Tx.apply.paid(net, book, book, root, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}})),
         Unit{},
         NA.if(least,
           u => Fail{exec.Why{"the work or the size is under a Tx's least"}},
-          u => word.Bool.if(LR, tx.Tx.signed(net, t, key), u => exec.Tx.apply.paid(net, book, root, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}}),
+          u => word.Bool.if(LR, tx.Tx.signed(net, t, key), u => exec.Tx.apply.paid(net, book, book, root, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}}),
           Unit{},
           NA.if(tx.Tx.signed(net, t, key),
-            u => exec.Tx.apply.paid(net, book, root, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}},
+            u => exec.Tx.apply.paid(net, book, book, root, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}},
             NA.paid(net, book, root, t, high, coin, left, room, seen),
             Unit{})))
     case t Some{state.Cont{a, b, c}} toll:
@@ -24092,7 +27195,7 @@ def AI(+net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: word.U64
       {exec.Anew{n2, b2, r2, t2, h2, k2} == exec.Anew{net, book, root, t, high, key} : exec.Rest} & {state.Tree.wants(root, key) == Some{a} : Maybe<&2, Nat>}
     case Fail{exec.Wants{a, exec.Rest{b2, r2, f2, u2, rm2, w, tu}}}:
       Unit
-    case Fail{exec.Wants{a, exec.Again{n2, b2, r2, t2, h2, k2}}}:
+    case Fail{exec.Wants{a, exec.Again{n2, b2, bw2, r2, t2, h2, k2}}}:
       Unit
     case Fail{exec.Unread{un, uv}}:
       Unit
@@ -24116,7 +27219,7 @@ def AI.na(+net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: word.
       Empty.absurd(AI(net, book, root, t, high, key, Fail{exec.Wants{a, exec.Anew{n2, b2, r2, t2, h2, k2}}}), h)
     case Fail{exec.Wants{a, exec.Rest{b2, r2, f2, u2, rm2, w, tu}}}:
       Unit{}
-    case Fail{exec.Wants{a, exec.Again{n2, b2, r2, t2, h2, k2}}}:
+    case Fail{exec.Wants{a, exec.Again{n2, b2, bw2, r2, t2, h2, k2}}}:
       Unit{}
     case Fail{exec.Unread{un, uv}}:
       Unit{}
@@ -24135,7 +27238,7 @@ def AI.na(+net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: word.
 
 def AI.at(+net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: word.U64, +from: hash.Hash, +key: hash.Hash, far: Maybe<&2, Nat>,
   hf: {state.Tree.wants(root, key) == far : Maybe<&2, Nat>}) ->
-  AI(net, book, root, t, high, key, exec.Tx.apply.at(net, book, root, t, high, from, key, far, True{})):
+  AI(net, book, root, t, high, key, exec.Tx.apply.at(net, book, book, root, t, high, from, key, far, True{})):
   match far:
     case Some{+a}:
       ({==}, hf)
@@ -24144,7 +27247,7 @@ def AI.at(+net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: word.
       +reads = state.State.get.reads(root, from)
       +toll = nanobend.Seen.reads(reads, nanobend.Seen.none(), 0n)
       +entry = state.State.get(root, from)
-      AI.na(net, book, root, t, high, key, exec.Tx.apply.go(net, book, root, t, high, entry, nodes, toll, True{}), NA.go(net, book, root, t, high, entry, nodes, toll))
+      AI.na(net, book, root, t, high, key, exec.Tx.apply.go(net, book, book, root, t, high, entry, nodes, toll, True{}), NA.go(net, book, root, t, high, entry, nodes, toll))
 
 def TX.from(t: tx.Tx) -> hash.Hash:
   match t:
@@ -24158,11 +27261,30 @@ def AI.apply(+net: tx.Net, +book: vm.Vm, +root: state.Tree, t: tx.Tx, +high: wor
       AI.at(net, book, root, tx.Tx{from, next, fees, w0, size, salt, body, sign, name}, high, from, state.Hash.key(from),
         state.Tree.wants(root, state.Hash.key(from)), {==})
 
+# A Tx that waited on its account's path: the Anew is the Tx's own (AI).
+def TXR.anew(+net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: word.U64, +at: Nat, +node: state.Tree, -land: exec.Land, -why: String,
+  -n2: tx.Net, -b2: vm.Vm, -r2: state.Tree, -t2: tx.Tx, -h2: word.U64, -k2: hash.Hash,
+  +hk: {laws.Read.kept(exec.ReadMap{node}) == True{} : Bool}, +hs: {laws.Tree.load_all(node, at, exec.ReadMap{node}) == node : state.Tree},
+  ai: {exec.Anew{n2, b2, r2, t2, h2, k2} == exec.Anew{net, book, root, t, high, state.Hash.key(TX.from(t))} : exec.Rest} & {state.Tree.wants(root, state.Hash.key(TX.from(t))) == Some{at} : Maybe<&2, Nat>}
+) -> ({exec.Tx.resume(exec.Anew{n2, b2, r2, t2, h2, k2}, exec.ReadMap{node}) == Done{land} : Result<&2, &2, exec.Stop, exec.Land>} ->
+    {exec.Tx.apply(net, Vm.load(book, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}), t, high) == Done{laws.Land.load(land, at, exec.ReadMap{node})} : Result<&2, &2, exec.Stop, exec.Land>}) &
+  ({exec.Tx.resume(exec.Anew{n2, b2, r2, t2, h2, k2}, exec.ReadMap{node}) == Fail{exec.Why{why}} : Result<&2, &2, exec.Stop, exec.Land>} ->
+    {exec.Tx.apply(net, Vm.load(book, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}), t, high) == Fail{exec.Why{why}} : Result<&2, &2, exec.Stop, exec.Land>}):
+  match ai:
+    case (eqa, hw):
+      Equal.move(exec.Rest, z => (({exec.Tx.resume(z, exec.ReadMap{node}) == Done{land} : Result<&2, &2, exec.Stop, exec.Land>} ->
+        {exec.Tx.apply(net, Vm.load(book, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}), t, high) == Done{laws.Land.load(land, at, exec.ReadMap{node})} : Result<&2, &2, exec.Stop, exec.Land>}) &
+      ({exec.Tx.resume(z, exec.ReadMap{node}) == Fail{exec.Why{why}} : Result<&2, &2, exec.Stop, exec.Land>} ->
+        {exec.Tx.apply(net, Vm.load(book, at, exec.ReadMap{node}), laws.Tree.load_all(root, at, exec.ReadMap{node}), t, high) == Fail{exec.Why{why}} : Result<&2, &2, exec.Stop, exec.Land>})),
+        exec.Anew{net, book, root, t, high, state.Hash.key(TX.from(t))}, exec.Anew{n2, b2, r2, t2, h2, k2},
+        Equal.sym(exec.Rest, exec.Anew{n2, b2, r2, t2, h2, k2}, exec.Anew{net, book, root, t, high, state.Hash.key(TX.from(t))}, eqa),
+        tx_resume.anew(net, book, root, t, high, state.Hash.key(TX.from(t)), at, node, land, why, hk, hs, hw))
+
 # What tx_resume says of the wait k and the read r.
 def TXR.goal(+net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: word.U64, +at: Nat, k: exec.Rest, r: exec.Read, -land: exec.Land, -why: String) -> Type:
   -R = Result<&2, &2, exec.Stop, exec.Land>
   ({exec.Tx.resume(k, r) == Done{land} : R} ->
-    {exec.Tx.apply(net, book, laws.Tree.load_all(root, at, r), t, high) == Done{laws.Land.load(land, at, r)} : R}) &
+    {exec.Tx.apply(net, laws.Read.book(book, at, r), laws.Tree.load_all(root, at, r), t, high) == Done{laws.Land.load(land, at, r)} : R}) &
   ({exec.Tx.resume(k, r) == Fail{exec.Why{why}} : R} ->
-    {exec.Tx.apply(net, book, laws.Tree.load_all(root, at, r), t, high) == Fail{exec.Why{why}} : R})
+    {exec.Tx.apply(net, laws.Read.book(book, at, r), laws.Tree.load_all(root, at, r), t, high) == Fail{exec.Why{why}} : R})
 
