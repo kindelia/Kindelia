@@ -530,7 +530,8 @@ optional block explorer. Remaining work before launch:
   run once, stopping where it needs a cell not in memory) is proved for the
   engine and for a contract read from disk before its first call; for a
   transaction it is stated, not yet proved on this client, with one gap: a
-  code file read from disk;
+  code file read from disk, stated for the chain's own files and a
+  transaction that starts from the genesis Book as the C's;
   still under no law: that the driver hands the run the cell the state's
   files hold, and that those files hold the parent's state; tested: 140
   programs and two test chains give the C client's answers. The C client

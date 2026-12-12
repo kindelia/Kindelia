@@ -896,7 +896,7 @@ What the client does not do yet, and what is not decided.
     blocks from the first. Of the laws, the one on such a run is proved for
     the engine (engine_resume) and for a contract read from the files and
     not yet sent to (far_done); for a Tx (tx_resume) it is stated, not
-    proved: one gap (a file read);
+    proved: one gap (a file read, stated for the chain's own files);
     under no law: that the driver hands the run the cell the state's files
     hold, and that those files hold the parent's state; tested (140
     programs, two chains: 0 differing). The Bend client builds
