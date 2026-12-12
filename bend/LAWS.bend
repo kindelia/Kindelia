@@ -17,7 +17,8 @@
 # signed payments (made_signed), and a stranger's payment makes its block
 # refused (made_refuses); the blocks file changes only where a block is
 # taken (node_files); and the files a Tx loaded before it waited for one
-# change nothing of it (reach_held, below: STATED, NOT PROVED).
+# change nothing of it (reach_held, below: STATED, NOT PROVED; for the
+# chain's own files, read for a Tx that starts as the C's does: Read.chain).
 #
 # What no law here says: that SHA3-256 is strong (that no one finds two
 # inputs of one hash, or an input of a given hash). On that alone rest that
@@ -41,8 +42,16 @@
 # cell read in from its start). STATED, NOT PROVED: tx_resume (the Tx's half:
 # Tx.resume ends as Tx.apply on the root with that cell, or on the Book with
 # that file, read in; a file of an entry the Tx has not read, as the driver
-# reads only what a Tx waits for: Read.fresh), with one gap: a file read
-# (Again, PFile: the files loaded before the wait, reach_held). Tested by
+# reads only what a Tx waits for: Read.fresh; a file of the chain's, for a Tx
+# that starts as the C's does: Read.chain: that file and every file the Tx read
+# before it are the chain's own, each numbering its own entries, at or past its
+# first, which is its own, and naming only entries before it; the Tx's Vm holds
+# no file past the genesis's and has reached none), with one gap: a file read (Again,
+# PFile: the files loaded before the wait, reach_held). Of a file read, both
+# are false without Read.chain: a read file that numbers not the entry it was
+# read for is loaded once from the start and twice by the run again on the
+# Book of the files loaded before the wait; a reach list that names a file the
+# Book lacks makes the run again take that file unpaid. Tested by
 # the node's rows (the vectors, the kit's chains: 0 differing from the C). Under
 # no law: that the node's driver (kindelia.bend, Node.run.drive) gives
 # Run.go the cell that the state's files hold at the number it waits for,
@@ -530,19 +539,106 @@ def Read.self(r: exec.Read, +at: Nat) -> Type:
     case exec.ReadFile{f}:
       {True{} == True{} : Bool}
 
+# The chain's files, as a node's driver reads them: `files` gives the file of
+# the entry n (vm.Read{n, from, text}: its first entry's number and its text)
+# as the chain's Book on disk holds it. Each of them numbers its own entries
+# and no other: loaded into a Book from its first number, it numbers every
+# entry whose file has that first number, at the load's new indexes (the
+# Book grows), and leaves every other entry's number as it was; every entry
+# whose file has that first number has that file's text; its first entry is its
+# own; its entries are at or past
+# its first number, and it names only entries before it (a Defn's load finds
+# every number its text names in the Book, before its own are numbered).
+def File.from(f: Maybe<&2, vm.Read>, +fr: word.U64) -> Bool:
+  match f:
+    case Some{vm.Read{n, from, text}}:
+      word.U64.is_eq(from, fr)
+    case None{}:
+      False{}
+
+def Files.of(files: word.U64 -> Maybe<&2, vm.Read>, +e: word.U64, +fr: word.U64) -> Bool:
+  File.from(files(e), fr)
+
+def Names.before(ns: List<&2, word.U64>, +fr: word.U64) -> Type:
+  match ns:
+    case Nil{}:
+      Unit
+    case m <> ns:
+      {Nat.is_lt(word.U64.to_nat(m), word.U64.to_nat(fr)) == True{} : Bool} & Names.before(ns, fr)
+
+# Of the chain's file whose first number is fr and text tx (the file of an
+# entry e: Files.of): e's file is that one, at or past fr.
+def File.entry(files: word.U64 -> Maybe<&2, vm.Read>, +e: word.U64, +fr: word.U64, tx: String) -> Type:
+  {files(e) == Some{vm.Read{e, fr, tx}} : Maybe<&2, vm.Read>} & {Nat.is_le(word.U64.to_nat(fr), word.U64.to_nat(e)) == True{} : Bool}
+
+# The load of the chain's file (first number fr, text tx) into b gave next:
+# for an entry e, numbered at the load's new indexes if e is of the file, else
+# as in b.
+def File.load(files: word.U64 -> Maybe<&2, vm.Read>, +fr: word.U64, b: nanobend.Book, next: nanobend.Book, +e: word.U64) -> Type:
+  ({Files.of(files, e, fr) == True{} : Bool} ->
+    {Nat.is_le(U32.to_nat(nanobend.Book.size(b)), U32.to_nat(nanobend.Book.find(next, e))) && Nat.is_lt(U32.to_nat(nanobend.Book.find(next, e)), U32.to_nat(nanobend.Book.size(next))) == True{} : Bool}) &
+  ({Files.of(files, e, fr) == False{} : Bool} -> {nanobend.Book.find(next, e) == nanobend.Book.find(b, e) : U32})
+
+def Files.whole(files: word.U64 -> Maybe<&2, vm.Read>) -> Type:
+  @m: word.U64 -> @fr: word.U64 -> @tx: String -> {files(m) == Some{vm.Read{m, fr, tx}} : Maybe<&2, vm.Read>} ->
+  {files(fr) == Some{vm.Read{fr, fr, tx}} : Maybe<&2, vm.Read>} &
+  Names.before(nanobend.Book.names(nanobend.String.cut(tx)), fr) &
+  (@e: word.U64 -> {Files.of(files, e, fr) == True{} : Bool} -> File.entry(files, e, fr, tx)) &
+  (@b: nanobend.Book -> @next: nanobend.Book -> {nanobend.Book.load(b, nanobend.String.cut(tx), fr) == Done{next} : Result<&2, &2, String, nanobend.Book>} ->
+    {Nat.is_le(U32.to_nat(nanobend.Book.size(b)), U32.to_nat(nanobend.Book.size(next))) == True{} : Bool} &
+    (@e: word.U64 -> File.load(files, fr, b, next, e)))
+
+# The file f is the chain's file of its entry.
+def File.chain(files: word.U64 -> Maybe<&2, vm.Read>, f: vm.Read) -> Type:
+  match f:
+    case vm.Read{m, from, text}:
+      {files(m) == Some{vm.Read{m, from, text}} : Maybe<&2, vm.Read>}
+
+# Every file among the reads rd is the chain's.
+def Reads.chain(files: word.U64 -> Maybe<&2, vm.Read>, rd: List<&2, vm.Got>) -> Type:
+  match rd:
+    case Nil{}:
+      Unit
+    case vm.File{f} <> rd:
+      File.chain(files, f) & Reads.chain(files, rd)
+    case vm.Cell{at, v} <> rd:
+      Reads.chain(files, rd)
+
+# A Tx's start as the C's: the Book in memory numbers no entry past the
+# genesis's (the C forgets the files a Tx loaded once it ends), no file
+# reached yet.
+def Vm.bare(v: vm.Vm) -> Type:
+  match v:
+    case vm.Vm{book, first, held, reach, read, kept, text, fresh, fill}:
+      (@e: word.U64 -> {word.U64.is_lt(e, vm.BASE()) == False{} : Bool} -> {nanobend.Book.find(book, e) == nanobend.ABSENT() : U32}) &
+      {reach == Nil{} : List<&2, word.U64>}
+
+# A file read is of the chain's files, every file the Tx read before too, and
+# the Tx starts as the C's (what a node's driver gives, as it reads only the
+# chain's own files); a cell's read, any.
+def Read.chain(files: word.U64 -> Maybe<&2, vm.Read>, book: vm.Vm, r: exec.Read) -> Type:
+  match r:
+    case exec.ReadFile{f}:
+      Files.whole(files) & File.chain(files, f) & Reads.chain(files, vm.Vm.reads(book)) & Vm.bare(book)
+    case exec.ReadMap{t}:
+      Unit
+    case exec.ReadVal{v}:
+      Unit
+
 # tx_resume (STATED, NOT PROVED; see the head; the Tx's half of the run law):
 # a Tx that waited for the cell `at` (Tx.apply gave Wants) and goes on with
 # it read (Tx.resume), the cell as the state file holds it (kept, naming not
 # its own number) and of the kind the Tx waits for, lands as the Tx from its
 # start lands on the state with that cell, or that file of the Book (of an
-# entry it has not read), read in:
+# entry it has not read; of the chain's files, the Tx starting as the C's:
+# Read.chain), read in:
 # the same Book, words and work left, the state it leaves with that cell read
 # in; or fails in the same words; unless it waits again.
 def Laws.tx_resume() -> Type:
   -R = Result<&2, &2, exec.Stop, exec.Land>
   @net: tx.Net -> @book: vm.Vm -> @root: state.Tree -> @t: tx.Tx -> @high: word.U64 -> @at: Nat -> @r: exec.Read -> @k: exec.Rest ->
-  @land: exec.Land -> @why: String ->
-  {Read.kept(r) == True{} : Bool} -> Read.self(r, at) -> Read.fresh(book, r) -> {Rest.fits(k, r) == True{} : Bool} ->
+  @land: exec.Land -> @why: String -> @files: (word.U64 -> Maybe<&2, vm.Read>) ->
+  {Read.kept(r) == True{} : Bool} -> Read.self(r, at) -> Read.fresh(book, r) -> Read.chain(files, book, r) -> {Rest.fits(k, r) == True{} : Bool} ->
   {exec.Tx.apply(net, book, root, t, high) == Fail{exec.Wants{at, k}} : R} ->
   ({exec.Tx.resume(k, r) == Done{land} : R} ->
     {exec.Tx.apply(net, Read.book(book, at, r), Tree.load_all(root, at, r), t, high) == Done{Land.load(land, at, r)} : R}) &
@@ -554,14 +650,16 @@ def Laws.tx_resume() -> Type:
 # with Again: `held` is its first Vm with the Book of the files it loaded
 # before the wait) and runs again on `held` with that file read (Tx.resume)
 # lands as it lands on its first Vm with that file read: the same Book in
-# memory, state, words and work left; or fails in the same words. Not said
+# memory, state, words and work left; or fails in the same words: of the
+# chain's files, the Tx starting as the C's (Read.chain). Not said
 # here: that the files earlier Txs left in memory (a node keeps them till the
 # state is let go of; the C forgets them after each Tx) change no verdict;
 # tested by the node's rows, as tx_resume is.
 def Laws.reach_held() -> Type:
   -R = Result<&2, &2, exec.Stop, exec.Land>
   @net: tx.Net -> @book: vm.Vm -> @root: state.Tree -> @t: tx.Tx -> @high: word.U64 -> @at: Nat -> @n: word.U64 ->
-  @held: vm.Vm -> @f: vm.Read -> @land: exec.Land -> @why: String ->
+  @held: vm.Vm -> @f: vm.Read -> @land: exec.Land -> @why: String -> @files: (word.U64 -> Maybe<&2, vm.Read>) ->
+  Read.chain(files, book, exec.ReadFile{f}) ->
   {exec.Tx.apply(net, book, root, t, high) == Fail{exec.Wants{at, exec.Again{net, book, held, root, t, high, n}}} : R} ->
   ({exec.Tx.resume(exec.Again{net, book, held, root, t, high, n}, exec.ReadFile{f}) == Done{land} : R} ->
     {exec.Tx.apply(net, vm.Vm.read.put(book, f), root, t, high) == Done{land} : R}) &
