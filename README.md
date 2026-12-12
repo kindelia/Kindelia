@@ -2,9 +2,9 @@
 
 Kindelia is a P2P computer that is:
 - Post-quantum (🤕)
-- Tiny (100x smaller than Ethereum)
-- Fast (100x more ops per second)
-- Secure (client and contracts verified)
+- Tiny (83x smaller than Ethereum)
+- Fast (2.5x Ethereum's computation)
+- Secure (ten laws proved of its Bend client)
 
 And it is actually decentralized:
 - tech: boring proof-of-work
@@ -36,7 +36,7 @@ So, just ask your AI how to use it :)
 
 Build: `clang -O2 -o kindelia clang/kindelia.c` (with `clang/explorer.c`
 beside it, the node also serves a block explorer over HTTP; without it, none). The
-Bend client (`bend/`) builds only with Bend 4, which is not public yet (it
+Bend client (`bend/`) builds only with Bend 4, which is not public (it
 locks its files with File.lock, which Bend 2.0.40 does not have): `bend_s
 bend/kindelia.bend -o kin` on macOS; on Linux `bend_s bend/kindelia.bend -o
 kin.c`, then `clang-19 -std=c11 -O3 -U__OPTIMIZE__ -o kin kin.c -lm

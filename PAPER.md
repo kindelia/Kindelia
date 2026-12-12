@@ -542,7 +542,7 @@ optional block explorer. Remaining work before launch:
   blocks, 1.4 KB over the last 100) and a restart stands on the last head
   (1.1 s at 2,000 blocks; 70 s by replay).
   One node runs on a directory. It builds only with Bend 4, which is not
-  public yet. Its slowest block takes 1.73 s on the M4 and 2.53 s on the
+  public. Its slowest block takes 1.73 s on the M4 and 2.53 s on the
   Ryzen, inside the 4 s block; under 50 such blocks in a row it fell at
   most 4 blocks behind on the M4 and 2 on the Ryzen (where the C miner
   made a block each 5.21 s), and caught up by itself. At 2^25 it took
