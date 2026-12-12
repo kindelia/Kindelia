@@ -501,17 +501,18 @@ static void chain_start(Chain* c) {
         || h.mark.book > (u64)lseek(ENTRY_FILE, 0, SEEK_END) / 8) {
       continue;
     }
-    book_undo(h.mark);
     c->steps[h.height % HELD] = (Step){place, h.root, h.mark};
     for (u32 p = place; p != NOWHERE; p = c->links[p].prev) {
       c->line[c->links[p].height] = p;
     }
+    chain_back(c, place);
     return;
   }
   if (c->size) {
     fprintf(stderr, "kindelia: the state's file has no good head: "
                     "the blocks are applied from the first\n");
   }
+  chain_back(c, NOWHERE);
 }
 
 // Starts a chain with the blocks of its directory's file, to which the
@@ -545,7 +546,6 @@ static void chain_init(Chain* c, const char* dir) {
   if (dir) {
     keep_open(dir);
   }
-  c->root   = map_none();
   c->origin = book_mark();
   while (c->end + 8 <= full) {
     Reader b = chain_bytes(c, c->end);
