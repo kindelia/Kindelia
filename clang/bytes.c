@@ -138,16 +138,20 @@ static void hex_show(const u8* data, u64 size, char* text) {
 
 // Reads `size` bytes from 2 * size hex digits; 0 if text is not that.
 static u32 hex_read(const char* text, u8* data, u64 size) {
+  u32 bad = 0;
   for (u64 i = 0; i < 2 * size; i++) {
-    char c = text[i];
-    u32  d = c >= '0' && c <= '9' ? (u32)(c - '0')
-           : c >= 'a' && c <= 'f' ? (u32)(c - 'a' + 10)
-           : c >= 'A' && c <= 'F' ? (u32)(c - 'A' + 10)
-           : 16;
-    if (d == 16) {
+    u32 c = (u8)text[i];
+    if (!c) {
       return 0;
     }
+    u32 num = (c - '0') < 10;
+    u32 low = (c - 'a') < 6;
+    u32 up  = (c - 'A') < 6;
+    u32 d   = (num ? c - '0' : 0)
+            | (low ? c - 'a' + 10 : 0)
+            | (up  ? c - 'A' + 10 : 0);
+    bad |= !(num | low | up);
     data[i / 2] = (u8)(i % 2 ? data[i / 2] | d : d << 4);
   }
-  return text[2 * size] == 0;
+  return !bad && text[2 * size] == 0;
 }
