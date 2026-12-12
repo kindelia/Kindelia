@@ -175,7 +175,7 @@ static u32 exec_inst(Exec* e, Val v, Val* answer) {
   if (!exec_def(e, numb[0], &main) || !exec_def(e, numb[1], &init)) {
     return exec_fail(e, "Inst: %s", WHY);
   }
-  if (!def_main(main, &stat) || !def_init(init, stat)) {
+  if (!def_main(main, &stat, 1) || !def_init(init, stat)) {
     return exec_fail(e, "Inst: not a main and the init of its state");
   }
   Hash  addr = hash_with(c->self, numb[2]);
@@ -266,6 +266,13 @@ static u32 exec_hash(Exec* e, Val data, Val* answer) {
 // Does the action that the last main asked for: in *out its answer, or the
 // IO of the contract's main that it entered.
 static u32 exec_actn(Exec* e, Val actn, Val* out) {
+  Call* c = &e->calls[e->depth - 1];
+  // def_main admits the wrapper only for a contract, never for the Tx body.
+  u32 action_type = TYPES[TYPES[c->retn].b].a;
+  if (action_type != TYPE_ACTN && val_side(&actn, action_type)) {
+    *out = data_val(&c->coin, 1);
+    return ANSWER;
+  }
   u32 t = TYPE_ACTN;
   if (!val_side(&actn, t)) {
     return exec_defn(e, actn, out);
@@ -373,7 +380,7 @@ static u32 tx_apply(Val* root, const Tx* tx, Hash key, u64 height,
   u32 ok = body_load(body, &entry, &last);
   if (!ok) {
     exec_fail(&e, "body: %s", WHY);
-  } else if (!entry || !def_main(last, &stat) || TYPES[stat].tag != SUM
+  } else if (!entry || !def_main(last, &stat, 0) || TYPES[stat].tag != SUM
              || TYPES[TYPES[stat].a].tag != TOP) {
     ok = 0;
     exec_fail(&e, "body: its last definition is not a main");

@@ -390,6 +390,12 @@ stops being first-order: left out [T].
 The node knows a main and an init by their types [T; U: the shape]:
 
 - `Hash`, `Data`, `Actn` are `@0`, `@1`, `@2`;
+- A contract main may use a locally declared action type `@2 | ⊤` in
+  place of `@2` in its return type. Its left type must name the Book's
+  actual `@2`; its right type must be unit. In such a main, `-actn`
+  performs that ordinary action and `+$` asks for SelfBalance.
+  Transaction bodies use `@2`. The five input fields and Done are the
+  same for both kinds of main.
 - `S` is the same type each time it occurs: one name (an alias or `@N`),
   or `U64`, `⊤`, `⊥`. A type written out twice is two types.
 - A body's `S` is `⊤ | K` for any `K` [U].
@@ -441,6 +447,14 @@ the state's own prices [M].
 
 **Hash(data).** Answer: the 4 numbers of H of the
 numbers' bytes, 8 each [T]. Hash costs 23 work a number [M].
+
+**SelfBalance.** Answers a one-number Data list holding the full U64
+coin of the executing contract's active call frame. It includes the
+incoming Send and reflects earlier debits. Each nested contract reads
+its own frame. No address is supplied and no map entry is read or
+written. SelfBalance uses the ordinary main-call and VM prices. Credits to the miner at
+block end are visible on subsequent calls. Body failure follows the
+ordinary fee and rollback rules.
 
 An action's work is paid before the action checks anything (Inst: before
 its Book entries; Send: before the coin). That only picks which failure a

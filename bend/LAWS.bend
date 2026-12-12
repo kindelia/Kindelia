@@ -1005,3 +1005,31 @@ law made_refuses:
   -stranger: Type = {tx.Tx.signed(net, t, key) == False{} : Bool}
   -took: chain.Applied = Pair.snd(chain.Chain, chain.Applied, chain.Chain.apply(net, c, place, b))
   holds -> led -> payer -> stranger -> {took == chain.Bad{} : chain.Applied}
+
+# The frame's entire U64 is the singleton answer; all other state and work
+# are exactly those of the usual answer constructor.
+law balance_answer:
+  for +e: exec.Exec
+  for +coin: word.U64
+  for +loc: nanobend.Cell
+  -read: nanobend.Val = nanobend.VInj{loc, True{}, nanobend.VOne{}}
+  {exec.Exec.select(Some{coin}, read, e) == Done{exec.Exec.answer(e, [coin])} : Result<&2, &2, exec.Stop, exec.Exec>}
+
+# Both routes to an old action preserve the entire result, including its price.
+law balance_legacy:
+  for +e: exec.Exec
+  for +actn: nanobend.Val
+  {exec.Exec.select(None{}, actn, e) == exec.Exec.actn(actn, e, 0n) : Result<&2, &2, exec.Stop, exec.Exec>}
+
+law balance_forward:
+  for +e: exec.Exec
+  for +coin: word.U64
+  for +loc: nanobend.Cell
+  for +actn: nanobend.Val
+  -forward: nanobend.Val = nanobend.VInj{loc, False{}, actn}
+  {exec.Exec.select(Some{coin}, forward, e) == exec.Exec.actn(actn, e, 0n) : Result<&2, &2, exec.Stop, exec.Exec>}
+
+law balance_body:
+  for +book: nanobend.Book
+  for +body: exec.Call
+  {exec.Call.balance(book, [body]) == None{} : Maybe<&2, word.U64>}

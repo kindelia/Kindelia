@@ -5387,7 +5387,7 @@ def RW.inst_made(
   -E = exec.Exec
   +book = exec.Exec.book(e)
   +d = exec.Exec.def(e, init)
-  +stat = vm.Def.main(book, exec.Exec.def(e, main))
+  +stat = vm.Def.main(True{}, book, exec.Exec.def(e, main))
   +fits = exec.Exec.inst.fits(book, d, stat)
   +addr = hash.Hash.with(exec.Exec.self(e), salt)
   +at = state.State.get(exec.Exec.tree(e), addr)
@@ -5669,12 +5669,33 @@ def RW.done(e: exec.Exec, +stat: nanobend.Val, +retr: nanobend.Val, -L: Nat, h: 
       +e = {exec.Exec{book, root, high, heat, code, wait, main, gave, sent} : exec.Exec}
       RW.done_go(e, stat, retr, wait, L, h)
 
+def RW.select(balance: Maybe<&2, word.U64>, a: nanobend.Val, +e: exec.Exec, -L: Nat, h: W(e, L)) -> RW(exec.Exec.select(balance, a, e), L):
+  match balance a:
+    case None{} v:
+      RW.actn(v, e, 0n, L, h)
+    case Some{_} nanobend.VInj{_, False{}, v}:
+      RW.actn(v, e, 0n, L, h)
+    case Some{coin} nanobend.VInj{_, True{}, _}:
+      W.answer(e, [coin], L, h)
+    case Some{_} nanobend.VOne{}:
+      Unit{}
+    case Some{_} nanobend.VNum{_}:
+      Unit{}
+    case Some{_} nanobend.VTup{_, _, _}:
+      Unit{}
+    case Some{_} nanobend.VRow{_, _, _}:
+      Unit{}
+    case Some{_} nanobend.VFar{_, _}:
+      Unit{}
+
+
 def RW.step_exec(+e: exec.Exec, +a: nanobend.Val, +stat: nanobend.Val, -L: Nat, h: W(e, L)) ->
   RW(exec.Exec.step.exec(e, a, stat), L):
   -R = Result<&2, &2, exec.Stop, exec.Exec>
   +kept = exec.Exec.keep(e, stat)
   -k = {x => exec.Exec.call(x, exec.ThenCall{}) : exec.Exec -> R}
-  RW.bind(exec.Exec.actn(a, kept, 0n), k, L, RW.actn(a, kept, 0n, L, W.keep(e, stat, L, h)),
+  +balance = exec.Call.balance(exec.Exec.book(e), exec.Exec.calls(e))
+  RW.bind(exec.Exec.select(balance, a, kept), k, L, RW.select(balance, a, kept, L, W.keep(e, stat, L, h)),
     +x => hx => RW.call(x, exec.ThenCall{}, L, hx))
 
 def RW.step_go(+e: exec.Exec, io: nanobend.Val, -L: Nat, h: W(e, L)) -> RW(exec.Exec.step.go(e, io), L):
@@ -6036,7 +6057,7 @@ def Fails.reached(
       -G = state.Tree.kept(state.State.set(root, from, user), vm.Vm.fill(book))
       next = vm.Vm.body(v, b)
       left = work
-      main = exec.Tx.apply.main(b, vm.Def.main(b, last))
+      main = exec.Tx.apply.main(b, vm.Def.main(False{}, b, last))
       +zero = word.U64.zero()
       stat = nanobend.Val.sign(nanobend.VOne{}, False{})
       wait = {[exec.Call{from, from, zero, zero, stat}] : List<&2, exec.Call>}
@@ -14511,7 +14532,7 @@ def Exec.made_all(
   +wait = exec.Exec.calls(e)
   +bk = exec.Exec.book(e)
   +d = exec.Exec.def(e, init)
-  stat = vm.Def.main(bk, exec.Exec.def(e, main))
+  stat = vm.Def.main(True{}, bk, exec.Exec.def(e, main))
   +fits = exec.Exec.inst.fits(bk, d, stat)
   +addr = hash.Hash.with(exec.Exec.self(e), salt)
   +at = state.State.get(root, addr)
@@ -14792,7 +14813,35 @@ def Exec.actn_all(actn: nanobend.Val, +e: exec.Exec, way: Nat, -k: word.U64) -> 
       a => Unit{}
 
 # So does a step.
-def Exec.step_exec_all(+e: exec.Exec, +actn: nanobend.Val, stat: nanobend.Val, -k: word.U64) -> (
+def Exec.select_all(balance: Maybe<&2, word.U64>, actn: nanobend.Val, +e: exec.Exec, -k: word.U64) -> (
+  Exec.at(Run.good(k), e) -> Exec.all(exec.Exec.select(balance, actn, e), Run.good(k))
+):
+  match balance actn:
+    case None{} a:
+      Exec.actn_all(a, e, 0n, k)
+    case Some{_} nanobend.VInj{_, False{}, a}:
+      Exec.actn_all(a, e, 0n, k)
+    case Some{coin} nanobend.VInj{_, True{}, _}:
+      Exec.answer_at(e, [coin], Run.good(k))
+    case Some{_} nanobend.VOne{}:
+      a => Unit{}
+    case Some{_} nanobend.VNum{_}:
+      a => Unit{}
+    case Some{_} nanobend.VTup{_, _, _}:
+      a => Unit{}
+
+    case Some{_} nanobend.VRow{_, _, _}:
+      a => Unit{}
+    case Some{_} nanobend.VFar{_, _}:
+      a => Unit{}
+
+
+def Exec.step_exec_all(
+  +e: exec.Exec,
+  +actn: nanobend.Val,
+  +stat: nanobend.Val,
+  -k: word.U64
+) -> (
   Exec.at(Run.good(k), e) ->
   Exec.all(exec.Exec.step.exec(e, actn, stat), Run.good(k))
 ):
@@ -14800,13 +14849,15 @@ def Exec.step_exec_all(+e: exec.Exec, +actn: nanobend.Val, stat: nanobend.Val, -
   -O = Exec.Out()
   -q = Run.good(k)
   -call = {x => exec.Exec.call(x, exec.ThenCall{}) : E -> O}
-  +ek = exec.Exec.keep(e, stat)
-  a => Exec.bind_all(exec.Exec.actn(actn, ek, 0n), call, q, q)(
-    Exec.actn_all(actn, ek, 0n, k)(Exec.keep_at(e, stat, k)(a))
+  +balance = exec.Call.balance(exec.Exec.book(e), exec.Exec.calls(e))
+  +x = exec.Exec.keep(e, stat)
+  a => Exec.bind_all(exec.Exec.select(balance, actn, x), call, q, q)(
+    Exec.select_all(balance, actn, x, k)(Exec.keep_at(e, stat, k)(a))
   )(
-    x => b => Exec.call_all(x, exec.ThenCall{}, q, Unit{})(b)
+    +x => b => Exec.call_all(x, exec.ThenCall{}, q, Unit{})(b)
   )
 
+# A step of the run: the IO that the last main gave is followed.
 def Exec.step_go_all(+e: exec.Exec, io: nanobend.Val, -k: word.U64) -> (
   Exec.at(Run.good(k), e) ->
   Exec.all(exec.Exec.step.go(e, io), Run.good(k))
@@ -15201,7 +15252,7 @@ def Coins.reached(
       +k = laws.Tree.coin(paid)
       next = vm.Vm.body(v, b)
       left = work
-      main = exec.Tx.apply.main(b, vm.Def.main(b, last))
+      main = exec.Tx.apply.main(b, vm.Def.main(False{}, b, last))
       +zero = word.U64.zero()
       stat = nanobend.Val.sign(nanobend.VOne{}, False{})
       wait = {[exec.Call{from, from, zero, zero, stat}] : List<&2, exec.Call>}
@@ -20156,7 +20207,7 @@ def Inst.gen(
   +e: exec.Exec, +book: nanobend.Book, self: hash.Hash, +root: state.Tree, +main: word.U64, +init: word.U64, salt: word.U64, argm: nanobend.Val
 ) -> Result<&2, &2, exec.Stop, exec.Exec>:
   +d = nanobend.Book.def(book, nanobend.Book.find(book, init))
-  stat = vm.Def.main(book, nanobend.Book.def(book, nanobend.Book.find(book, main)))
+  stat = vm.Def.main(True{}, book, nanobend.Book.def(book, nanobend.Book.find(book, main)))
   fits = exec.Exec.inst.fits(book, d, stat)
   +addr = hash.Hash.with(self, salt)
   +at = state.State.get(root, addr)
@@ -20244,7 +20295,7 @@ def Comm.inst_gen(
   +at: Nat, +r: exec.Read, eng: {laws.Read.kept(r) == True{} : Bool}, eqt: {exec.Exec.tree(e) == root : state.Tree}
 ) -> Comm(Inst.gen(e, book, self, root, main, init, salt, argm), Inst.gen(Exec.load(e, at, r), book, self, laws.Tree.load_all(root, at, r), main, init, salt, laws.Read.load(argm, at, r)), at, r):
   +d = nanobend.Book.def(book, nanobend.Book.find(book, init))
-  +stat = vm.Def.main(book, nanobend.Book.def(book, nanobend.Book.find(book, main)))
+  +stat = vm.Def.main(True{}, book, nanobend.Book.def(book, nanobend.Book.find(book, main)))
   Comm.inst_fits(e, exec.Exec.inst.fits(book, d, stat), root, hash.Hash.with(self, salt), nanobend.Def.fun(d), argm, main, at, r, eng, eqt)
 
 # An Inst's files reached, its contract made, with a cell read in.
@@ -20481,7 +20532,7 @@ def Load.stat(e: exec.Exec, +n: word.U64, +w: word.U64, +at: Nat, +r: exec.Read)
     case exec.Exec{vm.Vm{+b0, +b2, +b3, +b4, +b5, +b6, +b7, +b8}, +root, +high, +heat, +code, +wait, +main, +gave, +sent} exec.ReadFile{vm.Read{+fn, +ffr, +ftx}}:
       -V = nanobend.Val
       +x = exec.Exec.stat(exec.Exec{vm.Vm{b0, b2, b3, b4, b5, b6, b7, b8}, root, high, heat, code, wait, main, gave, sent}, n, w)
-      +d = disk.Disk.part(b0, Maybe.default(&2, U32, vm.Def.main(b0, exec.Exec.def(exec.Exec{vm.Vm{b0, b2, b3, b4, b5, b6, b7, b8}, root, high, heat, code, wait, main, gave, sent}, n)), 0), w)
+      +d = disk.Disk.part(b0, Maybe.default(&2, U32, vm.Def.main(True{}, b0, exec.Exec.def(exec.Exec{vm.Vm{b0, b2, b3, b4, b5, b6, b7, b8}, root, high, heat, code, wait, main, gave, sent}, n)), 0), w)
       +f = {exec.ReadFile{vm.Read{fn, ffr, ftx}} : exec.Read}
       Equal.trans(V, laws.Read.load(x, at, f), x, exec.Cells.load(d, Reads.put(b4, at, f)),
         Equal.sym(V, x, laws.Read.load(x, at, f), Read.load_still(x, at, f, {==})),
@@ -20671,18 +20722,60 @@ def Load.keep(+e: exec.Exec, +stat: nanobend.Val, +at: Nat, +r: exec.Read) ->
 def Eng.twice(+at: Nat, +r: exec.Read, +eng: {laws.Read.kept(r) == True{} : Bool}, -P: Type, k: {laws.Read.kept(r) == True{} : Bool} -> {laws.Read.kept(r) == True{} : Bool} -> P) -> P:
   k(eng, eng)
 
+def Calls.balance_load(book: nanobend.Book, w: List<&2, exec.Call>, +at: Nat, +r: exec.Read) ->
+  {exec.Call.balance(book, Calls.load(w, at, r)) == exec.Call.balance(book, w) : Maybe<&2, word.U64>}:
+  match w:
+    case Nil{}:
+      {==}
+    case exec.Call{_, _, word.U64{_, _}, _, _} <> Nil{}:
+      {==}
+    case exec.Call{_, _, word.U64{_, _}, _, _} <> exec.Call{_, _, _, _, _} <> rest:
+      {==}
+
+def Load.balance(e: exec.Exec, +at: Nat, +r: exec.Read) ->
+  {exec.Call.balance(exec.Exec.book(Exec.load(e, at, r)), exec.Exec.calls(Exec.load(e, at, r))) == exec.Call.balance(exec.Exec.book(e), exec.Exec.calls(e)) : Maybe<&2, word.U64>}:
+  match e:
+    case exec.Exec{book, root, high, heat, code, wait, main, gave, sent}:
+      match book:
+        case vm.Vm{b, h, rc, rd, k, t, fs, fl}:
+          Calls.balance_load(b, wait, at, r)
+
+def Comm.select(+bal: Maybe<&2, word.U64>, actn: nanobend.Val, +e: exec.Exec, +at: Nat, +r: exec.Read, eng: {laws.Read.kept(r) == True{} : Bool}, hc: {laws.Val.top_kept(laws.Read.val(r)) == True{} : Bool}) ->
+  Comm(exec.Exec.select(bal, actn, e), exec.Exec.select(bal, laws.Read.load(actn, at, r), Exec.load(e, at, r)), at, r):
+  match bal actn:
+    case None{} a:
+      Comm.actn(a, e, 0n, at, r, eng, hc)
+    case Some{coin} nanobend.VInj{c, False{}, v}:
+      Comm.actn(v, e, 0n, at, r, eng, hc)
+    case Some{coin} nanobend.VInj{c, True{}, v}:
+      Comm.answer(e, [coin], at, r)
+    case Some{coin} nanobend.VFar{b, t}:
+      u => Empty.absurd({exec.Exec.select(Some{coin}, laws.Read.load(nanobend.VFar{b, t}, at, r), Exec.load(e, at, r)) == Fail{exec.Lack{b, t}} : Result<&2, &2, exec.Stop, exec.Exec>}, u)
+    case Some{_} nanobend.VTup{_, _, _}:
+      Comm.why("no such action", at, r)
+    case Some{_} nanobend.VOne{}:
+      Comm.why("no such action", at, r)
+    case Some{_} nanobend.VNum{_}:
+      Comm.why("no such action", at, r)
+    case Some{_} nanobend.VRow{_, _, _}:
+      Comm.why("no such action", at, r)
+
 def Comm.step_exec(+e: exec.Exec, +actn: nanobend.Val, +stat: nanobend.Val, +at: Nat, +r: exec.Read, eng: {laws.Read.kept(r) == True{} : Bool}, hc: {laws.Val.top_kept(laws.Read.val(r)) == True{} : Bool}) ->
   Comm(exec.Exec.step.exec(e, actn, stat), exec.Exec.step.exec(Exec.load(e, at, r), laws.Read.load(actn, at, r), laws.Read.load(stat, at, r)), at, r):
   -X = exec.Exec
   +k = exec.Exec.keep(e, stat)
+  +bal = exec.Call.balance(exec.Exec.book(e), exec.Exec.calls(e))
+  %Equal.sym(Maybe<&2, word.U64>, exec.Call.balance(exec.Exec.book(Exec.load(e, at, r)), exec.Exec.calls(Exec.load(e, at, r))), bal, Load.balance(e, at, r)) :
+    Comm(exec.Exec.step.exec(e, actn, stat),
+      Result.bind(&2, &2, exec.Stop, X, X, exec.Exec.select(_, laws.Read.load(actn, at, r), exec.Exec.keep(Exec.load(e, at, r), laws.Read.load(stat, at, r))), x => exec.Exec.call(x, exec.ThenCall{})), at, r)
   %Equal.sym(X, exec.Exec.keep(Exec.load(e, at, r), laws.Read.load(stat, at, r)), Exec.load(k, at, r), Load.keep(e, stat, at, r)) :
     Comm(exec.Exec.step.exec(e, actn, stat),
-      Result.bind(&2, &2, exec.Stop, X, X, exec.Exec.actn(laws.Read.load(actn, at, r), _, 0n), x => exec.Exec.call(x, exec.ThenCall{})), at, r)
+      Result.bind(&2, &2, exec.Stop, X, X, exec.Exec.select(bal, laws.Read.load(actn, at, r), _), x => exec.Exec.call(x, exec.ThenCall{})), at, r)
   Eng.twice(at, r, eng, Comm(exec.Exec.step.exec(e, actn, stat),
-      Result.bind(&2, &2, exec.Stop, X, X, exec.Exec.actn(laws.Read.load(actn, at, r), Exec.load(k, at, r), 0n), x => exec.Exec.call(x, exec.ThenCall{})), at, r), e1 => e2 =>
-    Comm.bind(exec.Exec.actn(actn, k, 0n), exec.Exec.actn(laws.Read.load(actn, at, r), Exec.load(k, at, r), 0n),
+      Result.bind(&2, &2, exec.Stop, X, X, exec.Exec.select(bal, laws.Read.load(actn, at, r), Exec.load(k, at, r)), x => exec.Exec.call(x, exec.ThenCall{})), at, r), e1 => e2 =>
+    Comm.bind(exec.Exec.select(bal, actn, k), exec.Exec.select(bal, laws.Read.load(actn, at, r), Exec.load(k, at, r)),
       x => exec.Exec.call(x, exec.ThenCall{}), x => exec.Exec.call(x, exec.ThenCall{}), at, r,
-      Comm.actn(actn, k, 0n, at, r, e1, hc),
+      Comm.select(bal, actn, k, at, r, e1, hc),
       x => Comm.call(x, exec.ThenCall{}, at, r, e2)))
 
 def Comm.done_k(+x: exec.Exec, +w: List<&2, exec.Call>, +retr: nanobend.Val, +at: Nat, +r: exec.Read, eng: {laws.Read.kept(r) == True{} : Bool}) ->
@@ -21409,7 +21502,7 @@ def TComm.reached(
     case vm.Vm{+v0, +v2, +v3, +v4, +v5, +v6, +v7, +v8} nanobend.Body{+b, Some{+last}}:
       +v = {vm.Vm{v0, v2, v3, v4, v5, v6, v7, v8} : vm.Vm}
       +next = vm.Vm.body(v, b)
-      +main = exec.Tx.apply.main(b, vm.Def.main(b, last))
+      +main = exec.Tx.apply.main(b, vm.Def.main(False{}, b, last))
       +zero = word.U64.zero()
       +stat = nanobend.Val.sign(nanobend.VOne{}, False{})
       +wait = {[exec.Call{from, from, zero, zero, stat}] : List<&2, exec.Call>}
@@ -22210,7 +22303,7 @@ def So.inst_made(+e: exec.Exec, +main: word.U64, +init: word.U64, +salt: word.U6
   -X = exec.Exec
   +book = exec.Exec.book(e)
   +d = exec.Exec.def(e, init)
-  +stat = vm.Def.main(book, exec.Exec.def(e, main))
+  +stat = vm.Def.main(True{}, book, exec.Exec.def(e, main))
   +fits = exec.Exec.inst.fits(book, d, stat)
   +addr = hash.Hash.with(exec.Exec.self(e), salt)
   +at = state.State.get(exec.Exec.tree(e), addr)
@@ -22412,9 +22505,28 @@ def So.done(+e: exec.Exec, +stat: nanobend.Val, +retr: nanobend.Val) -> StopOk(e
   So.done_go(e, stat, retr, exec.Exec.calls(e))
 
 # A step: StopOk. Never a Hold or a Wants.
+def So.select(+bal: Maybe<&2, word.U64>, actn: nanobend.Val, +e: exec.Exec) -> StopOk(exec.Exec, exec.Exec.select(bal, actn, e)):
+  match bal actn:
+    case None{} a:
+      So.actn(a, e, 0n)
+    case Some{coin} nanobend.VInj{c, False{}, w}:
+      So.actn(w, e, 0n)
+    case Some{coin} nanobend.VInj{c, True{}, w}:
+      Unit{}
+    case Some{_} nanobend.VFar{b, t}:
+      Unit{}
+    case Some{_} nanobend.VTup{c, a, b}:
+      Unit{}
+    case Some{_} nanobend.VNum{x}:
+      Unit{}
+    case Some{_} nanobend.VRow{n, bits, a}:
+      Unit{}
+    case Some{_} nanobend.VOne{}:
+      Unit{}
+
 def So.step_exec(+e: exec.Exec, +actn: nanobend.Val, +stat: nanobend.Val) -> StopOk(exec.Exec, exec.Exec.step.exec(e, actn, stat)):
-  So.bind(exec.Exec, exec.Exec, exec.Exec.actn(actn, exec.Exec.keep(e, stat), 0n), x => exec.Exec.call(x, exec.ThenCall{}),
-    So.actn(actn, exec.Exec.keep(e, stat), 0n), x => So.call(x, exec.ThenCall{}))
+  So.bind(exec.Exec, exec.Exec, exec.Exec.select(exec.Call.balance(exec.Exec.book(e), exec.Exec.calls(e)), actn, exec.Exec.keep(e, stat)), x => exec.Exec.call(x, exec.ThenCall{}),
+    So.select(exec.Call.balance(exec.Exec.book(e), exec.Exec.calls(e)), actn, exec.Exec.keep(e, stat)), x => So.call(x, exec.ThenCall{}))
 
 def So.step_go(+e: exec.Exec, io: nanobend.Val) -> StopOk(exec.Exec, exec.Exec.step.go(e, io)):
   match io:
@@ -22751,7 +22863,7 @@ def TW.reached(
     case vm.Vm{+bv0, +bv2, +bv3, +bv4, +bv5, +bv6, +bv7, +bv8} nanobend.Body{+b, Some{+last}}:
       +bv = {vm.Vm{bv0, bv2, bv3, bv4, bv5, bv6, bv7, bv8} : vm.Vm}
       +next = vm.Vm.body(bv, b)
-      +main = exec.Tx.apply.main(b, vm.Def.main(b, last))
+      +main = exec.Tx.apply.main(b, vm.Def.main(False{}, b, last))
       +zero = word.U64.zero()
       +stat = nanobend.Val.sign(nanobend.VOne{}, False{})
       +wait = {[exec.Call{from, from, zero, zero, stat}] : List<&2, exec.Call>}
@@ -23621,7 +23733,7 @@ def Wo.inst_made(+e: exec.Exec, +main: word.U64, +init: word.U64, +salt: word.U6
   WX(t0, exec.Exec.inst.made(e, main, init, salt, argm)):
   +book = exec.Exec.book(e)
   +d = exec.Exec.def(e, init)
-  +stat = vm.Def.main(book, exec.Exec.def(e, main))
+  +stat = vm.Def.main(True{}, book, exec.Exec.def(e, main))
   +fits = exec.Exec.inst.fits(book, d, stat)
   +addr = hash.Hash.with(exec.Exec.self(e), salt)
   +at = state.State.get(exec.Exec.tree(e), addr)
@@ -23802,9 +23914,28 @@ def Wo.done_go(+e: exec.Exec, +stat: nanobend.Val, +retr: nanobend.Val, wait: Li
 def Wo.done(+e: exec.Exec, +stat: nanobend.Val, +retr: nanobend.Val, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.done(e, stat, retr)):
   Wo.done_go(e, stat, retr, exec.Exec.calls(e), t0, g)
 
+def Wo.select(+bal: Maybe<&2, word.U64>, actn: nanobend.Val, +e: exec.Exec, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.select(bal, actn, e)):
+  match bal actn:
+    case None{} a:
+      Wo.actn(a, e, 0n, t0, g)
+    case Some{coin} nanobend.VInj{c, False{}, w}:
+      Wo.actn(w, e, 0n, t0, g)
+    case Some{coin} nanobend.VInj{c, True{}, w}:
+      Wo.answer(e, [coin], t0, g)
+    case Some{_} nanobend.VFar{b, t}:
+      Unit{}
+    case Some{_} nanobend.VTup{c, a, b}:
+      Unit{}
+    case Some{_} nanobend.VNum{x}:
+      Unit{}
+    case Some{_} nanobend.VRow{n, bits, a}:
+      Unit{}
+    case Some{_} nanobend.VOne{}:
+      Unit{}
+
 def Wo.step_exec(+e: exec.Exec, +actn: nanobend.Val, +stat: nanobend.Val, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.step.exec(e, actn, stat)):
-  Wo.bind(t0, exec.Exec.actn(actn, exec.Exec.keep(e, stat), 0n), x => exec.Exec.call(x, exec.ThenCall{}),
-    Wo.actn(actn, exec.Exec.keep(e, stat), 0n, t0, Gr.eq(t0, exec.Exec.tree(exec.Exec.keep(e, stat)), exec.Exec.tree(e), Tr.keep(e, stat), g)),
+  Wo.bind(t0, exec.Exec.select(exec.Call.balance(exec.Exec.book(e), exec.Exec.calls(e)), actn, exec.Exec.keep(e, stat)), x => exec.Exec.call(x, exec.ThenCall{}),
+    Wo.select(exec.Call.balance(exec.Exec.book(e), exec.Exec.calls(e)), actn, exec.Exec.keep(e, stat), t0, Gr.eq(t0, exec.Exec.tree(exec.Exec.keep(e, stat)), exec.Exec.tree(e), Tr.keep(e, stat), g)),
     x => gx => Wo.call(x, exec.ThenCall{}, t0, gx))
 
 def Wo.step_go(+e: exec.Exec, io: nanobend.Val, +t0: state.Tree, g: Grow(t0, exec.Exec.tree(e))) -> WX(t0, exec.Exec.step.go(e, io)):
@@ -24302,7 +24433,7 @@ def TM.reached(
     case vm.Vm{+bv0, +bv2, +bv3, +bv4, +bv5, +bv6, +bv7, +bv8} nanobend.Body{+b, Some{+last}}:
       +bv = {vm.Vm{bv0, bv2, bv3, bv4, bv5, bv6, bv7, bv8} : vm.Vm}
       +next = vm.Vm.body(bv, b)
-      +main = exec.Tx.apply.main(b, vm.Def.main(b, last))
+      +main = exec.Tx.apply.main(b, vm.Def.main(False{}, b, last))
       +zero = word.U64.zero()
       +stat = nanobend.Val.sign(nanobend.VOne{}, False{})
       +wait = {[exec.Call{from, from, zero, zero, stat}] : List<&2, exec.Call>}
@@ -25470,7 +25601,7 @@ def RA.inst_gen(
   +at: Nat, +v: nanobend.Val, +hc: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hcc: {exec.Val.load(v, at, v) == v : nanobend.Val}, eqt: {exec.Exec.tree(e) == root : state.Tree}
 ) -> RA(Inst.gen(e, book, self, root, main, init, salt, argm), Inst.gen(Exec.load(e, at, exec.ReadVal{v}), book, self, laws.Tree.load_all(root, at, exec.ReadVal{v}), main, init, salt, laws.Read.load(argm, at, exec.ReadVal{v})), at, v):
   +d = nanobend.Book.def(book, nanobend.Book.find(book, init))
-  +stat = vm.Def.main(book, nanobend.Book.def(book, nanobend.Book.find(book, main)))
+  +stat = vm.Def.main(True{}, book, nanobend.Book.def(book, nanobend.Book.find(book, main)))
   RA.inst_fits(e, exec.Exec.inst.fits(book, d, stat), root, hash.Hash.with(self, salt), nanobend.Def.fun(d), argm, main, at, v, hc, hcc, eqt)
 
 def RA.made(+e: exec.Exec, +main: word.U64, +init: word.U64, +salt: word.U64, +argm: nanobend.Val, +at: Nat, +v: nanobend.Val, +hc: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hcc: {exec.Val.load(v, at, v) == v : nanobend.Val}) ->
@@ -25609,18 +25740,41 @@ def RA.actn(actn: nanobend.Val, +e: exec.Exec, way: Nat, +at: Nat, +v: nanobend.
     case nanobend.VRow{n, bits, a} way:
       Unit{}
 
+def RA.select(+bal: Maybe<&2, word.U64>, actn: nanobend.Val, +e: exec.Exec, +at: Nat, +v: nanobend.Val, +hc: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hcc: {exec.Val.load(v, at, v) == v : nanobend.Val}) -> RA(exec.Exec.select(bal, actn, e), exec.Exec.select(bal, laws.Read.load(actn, at, exec.ReadVal{v}), Exec.load(e, at, exec.ReadVal{v})), at, v):
+  match bal actn:
+    case None{} a:
+      RA.actn(a, e, 0n, at, v, hc, hcc)
+    case Some{coin} nanobend.VInj{c, False{}, w}:
+      RA.actn(w, e, 0n, at, v, hc, hcc)
+    case Some{coin} nanobend.VInj{c, True{}, w}:
+      Unit{}
+    case Some{_} nanobend.VFar{b, t}:
+      Unit{}
+    case Some{_} nanobend.VTup{c, a, b}:
+      Unit{}
+    case Some{_} nanobend.VNum{x}:
+      Unit{}
+    case Some{_} nanobend.VRow{n, bits, a}:
+      Unit{}
+    case Some{_} nanobend.VOne{}:
+      Unit{}
+
 def RS.step_exec(+e: exec.Exec, +actn: nanobend.Val, +stat: nanobend.Val, +at: Nat, +v: nanobend.Val,
   +hc: {laws.Read.kept(exec.ReadVal{v}) == True{} : Bool}, +hcc: {exec.Val.load(v, at, v) == v : nanobend.Val}) ->
   RS(exec.Exec.step.exec(e, actn, stat), exec.Exec.step.exec(Exec.load(e, at, exec.ReadVal{v}), laws.Read.load(actn, at, exec.ReadVal{v}), laws.Read.load(stat, at, exec.ReadVal{v})), at, v):
   -X = exec.Exec
   +r = {exec.ReadVal{v} : exec.Read}
   +k = exec.Exec.keep(e, stat)
+  +bal = exec.Call.balance(exec.Exec.book(e), exec.Exec.calls(e))
+  %Equal.sym(Maybe<&2, word.U64>, exec.Call.balance(exec.Exec.book(Exec.load(e, at, r)), exec.Exec.calls(Exec.load(e, at, r))), bal, Load.balance(e, at, r)) :
+    RS(exec.Exec.step.exec(e, actn, stat),
+      Result.bind(&2, &2, exec.Stop, X, X, exec.Exec.select(_, laws.Read.load(actn, at, r), exec.Exec.keep(Exec.load(e, at, r), laws.Read.load(stat, at, r))), x => exec.Exec.call(x, exec.ThenCall{})), at, v)
   %Equal.sym(X, exec.Exec.keep(Exec.load(e, at, r), laws.Read.load(stat, at, r)), Exec.load(k, at, r), Load.keep(e, stat, at, r)) :
     RS(exec.Exec.step.exec(e, actn, stat),
-      Result.bind(&2, &2, exec.Stop, X, X, exec.Exec.actn(laws.Read.load(actn, at, r), _, 0n), x => exec.Exec.call(x, exec.ThenCall{})), at, v)
-  RS.bind_a(exec.Exec.actn(actn, k, 0n), exec.Exec.actn(laws.Read.load(actn, at, r), Exec.load(k, at, r), 0n), at, v,
-    Comm.actn(actn, k, 0n, at, r, hc, Read.kept_val(r)(hc)),
-    RA.actn(actn, k, 0n, at, v, hc, hcc),
+      Result.bind(&2, &2, exec.Stop, X, X, exec.Exec.select(bal, laws.Read.load(actn, at, r), _), x => exec.Exec.call(x, exec.ThenCall{})), at, v)
+  RS.bind_a(exec.Exec.select(bal, actn, k), exec.Exec.select(bal, laws.Read.load(actn, at, r), Exec.load(k, at, r)), at, v,
+    Comm.select(bal, actn, k, at, r, hc, Read.kept_val(r)(hc)),
+    RA.select(bal, actn, k, at, v, hc, hcc),
     x => RS.call(x, at, v, hc, hcc))
 
 def RS.done_k(+x: exec.Exec, +w: List<&2, exec.Call>, +retr: nanobend.Val, +at: Nat, +v: nanobend.Val,
@@ -26018,7 +26172,7 @@ def SI.ik(+y: exec.Exec, +e1: exec.Exec, +free: Bool, +fun: nanobend.Fun, +argm:
 def SI.inst_made(+e: exec.Exec, +main: word.U64, +init: word.U64, +salt: word.U64, +argm: nanobend.Val) -> SI(exec.Exec.inst.made(e, main, init, salt, argm)):
   +book = exec.Exec.book(e)
   +d = exec.Exec.def(e, init)
-  +stat = vm.Def.main(book, exec.Exec.def(e, main))
+  +stat = vm.Def.main(True{}, book, exec.Exec.def(e, main))
   +fits = exec.Exec.inst.fits(book, d, stat)
   +addr = hash.Hash.with(exec.Exec.self(e), salt)
   +at = state.State.get(exec.Exec.tree(e), addr)
@@ -26099,8 +26253,27 @@ def SI.done_go(+e: exec.Exec, +stat: nanobend.Val, +retr: nanobend.Val, wait: Li
     case Nil{}:
       Unit{}
 
+def SI.select(+bal: Maybe<&2, word.U64>, actn: nanobend.Val, +e: exec.Exec) -> SI(exec.Exec.select(bal, actn, e)):
+  match bal actn:
+    case None{} a:
+      SI.actn(a, e, 0n)
+    case Some{coin} nanobend.VInj{c, False{}, w}:
+      SI.actn(w, e, 0n)
+    case Some{coin} nanobend.VInj{c, True{}, w}:
+      Unit{}
+    case Some{_} nanobend.VFar{b, t}:
+      Unit{}
+    case Some{_} nanobend.VTup{c, a, b}:
+      Unit{}
+    case Some{_} nanobend.VNum{x}:
+      Unit{}
+    case Some{_} nanobend.VRow{n, bits, a}:
+      Unit{}
+    case Some{_} nanobend.VOne{}:
+      Unit{}
+
 def SI.step_exec(+e: exec.Exec, +actn: nanobend.Val, +stat: nanobend.Val) -> SI(exec.Exec.step.exec(e, actn, stat)):
-  SI.bind(exec.Exec.actn(actn, exec.Exec.keep(e, stat), 0n), x => exec.Exec.call(x, exec.ThenCall{}), SI.actn(actn, exec.Exec.keep(e, stat), 0n), x => SI.callc(x))
+  SI.bind(exec.Exec.select(exec.Call.balance(exec.Exec.book(e), exec.Exec.calls(e)), actn, exec.Exec.keep(e, stat)), x => exec.Exec.call(x, exec.ThenCall{}), SI.select(exec.Call.balance(exec.Exec.book(e), exec.Exec.calls(e)), actn, exec.Exec.keep(e, stat)), x => SI.callc(x))
 
 def SI.step_go(+e: exec.Exec, io: nanobend.Val) -> SI(exec.Exec.step.go(e, io)):
   match io:
@@ -26673,7 +26846,7 @@ def TR.reached(
     case vm.Vm{+bv0, +bv2, +bv3, +bv4, +bv5, +bv6, +bv7, +bv8} nanobend.Body{+b, Some{+last}}:
       +bv = {vm.Vm{bv0, bv2, bv3, bv4, bv5, bv6, bv7, bv8} : vm.Vm}
       +next = vm.Vm.body(bv, b)
-      +main = exec.Tx.apply.main(b, vm.Def.main(b, last))
+      +main = exec.Tx.apply.main(b, vm.Def.main(False{}, b, last))
       +zero = word.U64.zero()
       +stat = nanobend.Val.sign(nanobend.VOne{}, False{})
       +wait = {[exec.Call{from, from, zero, zero, stat}] : List<&2, exec.Call>}
@@ -27107,7 +27280,7 @@ def NA.reached(+book: vm.Vm, +v: vm.Vm, p: exec.Paid, +high: word.U64, +work: Na
       Unit{}
     case exec.Paid{+root, +from, +user, +paid, +owed, +born, +seen} nanobend.Body{+b, Some{+last}}:
       +next = vm.Vm.body(v, b)
-      +main = exec.Tx.apply.main(b, vm.Def.main(b, last))
+      +main = exec.Tx.apply.main(b, vm.Def.main(False{}, b, last))
       +zero = word.U64.zero()
       +stat = nanobend.Val.sign(nanobend.VOne{}, False{})
       +wait = {[exec.Call{from, from, zero, zero, stat}] : List<&2, exec.Call>}
@@ -27297,3 +27470,17 @@ def TXR.goal(+net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: wo
   ({exec.Tx.resume(k, r) == Fail{exec.Why{why}} : R} ->
     {exec.Tx.apply(net, laws.Read.book(book, at, r), laws.Tree.load_all(root, at, r), t, high) == Fail{exec.Why{why}} : R})
 
+
+def laws.balance_answer(e, coin, loc):
+  {==}
+
+def laws.balance_legacy(e, actn):
+  {==}
+
+def laws.balance_forward(e, coin, loc, actn):
+  {==}
+
+def laws.balance_body(book, body):
+  match body:
+    case exec.Call{_, _, word.U64{_, _}, _, _}:
+      {==}
