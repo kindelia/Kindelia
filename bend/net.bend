@@ -139,7 +139,19 @@ type Sent is Data:
 # A stream is open while its peer holds a place, and only then (Wire.take,
 # Wire.end).
 type Stream is Type:
-  Stream{addr: Addr, sock: Socket, out: List<&2, U32>}
+  Stream{addr: Addr, sock: Socket, out: Out}
+
+# What waits to go on a stream (the C's out): the bytes going now, a byte a
+# list cell as Base's send takes them, `many` of them (at most CHUNK); then the
+# messages after them, the last first, each packed (Packed), `more` bytes in
+# all. A cell holds 24 bytes and a Bytes' byte 136 (measured, Bend 2.0.40):
+# packed, a waiting byte holds 6.
+type Out is Data:
+  Out{going: List<&2, U32>, many: Nat, waits: List<&2, Packed>, more: Nat}
+
+# A message's bytes, four a word (the first the lowest), and their count.
+type Packed is Data:
+  Packed{words: List<&2, U32>, size: Nat}
 
 # The door that takes streams, the open streams, and the count of those taken.
 type Wire is Type:
@@ -177,6 +189,14 @@ def ACCEPTS() -> Nat:
 # The most bytes of a message: a bigger one ends its stream (SPEC 10).
 def MESSAGE_MOST() -> Nat:
   1048576n
+
+# The most bytes that may wait to go to a stream: a message past it ends the
+# stream (SPEC 10 Turns); and the most of them unpacked at once.
+def OUT_MOST() -> Nat:
+  4194304n
+
+def CHUNK() -> Nat:
+  65536n
 
 # A message to addr's stream: its kind 1, its size 4 (the low byte first),
 # its bytes.
@@ -683,6 +703,102 @@ def Net.came.go(+net: Net, +data: bytes.Bytes, p: Maybe<&2, Peer>) ->
 def Net.came(+net: Net, +addr: Addr, +data: bytes.Bytes) ->
   (Net & List<&2, Came>) & Bool:
   Net.came.go(net, data, Net.find(net, addr))
+
+# Out
+# ---
+
+def Out.none() -> Out:
+  Out{Nil{}, 0n, Nil{}, 0n}
+
+# The bytes that wait to go.
+def Out.size(o: Out) -> Nat:
+  match o:
+    case Out{going, many, waits, more}:
+      Nat.add(many, more)
+
+def Packed.words(gas: Nat, +b: bytes.Bytes) -> List<&2, U32>:
+  match gas:
+    case 0n:
+      Nil{}
+    case 1n+g:
+      word.U32.from_bytes(bytes.Bytes.vec(4n, b)) <> Packed.words(g, bytes.Bytes.drop(4n, b))
+
+# The first k bytes of a word (1 to 4), the lowest first, before `rest`.
+def Packed.word(k: Nat, +w: U32, rest: List<&2, U32>) -> List<&2, U32>:
+  match k:
+    case 0n:
+      rest
+    case 1n+k:
+      (w .&. 255 : U32) <> Packed.word(k, (w >> 8n : U32), rest)
+
+def Packed.took(+w: U32, k: Nat, r: List<&2, U32> & List<&2, U32>) -> List<&2, U32> & List<&2, U32>:
+  match r:
+    case (bytes, words):
+      (Packed.word(k, w, bytes), words)
+
+# The bytes of a message's first `n` words, which with those after them hold
+# `left` bytes, and the words after them.
+def Packed.take(n: Nat, words: List<&2, U32>, +left: Nat) -> List<&2, U32> & List<&2, U32>:
+  match n words:
+    case 1n+n w <> words:
+      r = Packed.take(n, words, Nat.sub(left, 4n))
+      Packed.took(w, Nat.min(4n, left), r)
+    case _ words:
+      (Nil{}, words)
+
+def Packed.older(p: Packed, r: Maybe<&2, Packed> & List<&2, Packed>) -> Maybe<&2, Packed> & List<&2, Packed>:
+  match r:
+    case (o, ps):
+      (o, p <> ps)
+
+# The oldest message of a list whose last is first, and the others.
+def Packed.oldest(ps: List<&2, Packed>) -> Maybe<&2, Packed> & List<&2, Packed>:
+  match ps:
+    case Nil{}:
+      (None{}, Nil{})
+    case p <> Nil{}:
+      (Some{p}, Nil{})
+    case p <> ps:
+      Packed.older(p, Packed.oldest(ps))
+
+# A message's frame put after what waits (the one way bytes go to a stream).
+def Out.put(o: Out, +frame: bytes.Bytes) -> Out:
+  match o:
+    case Out{going, many, waits, more}:
+      +size = bytes.Bytes.size(frame)
+      +words = Packed.words(Nat.div(Nat.add(size, 3n), 4n), frame)
+      Out{going, many, Packed{words, size} <> waits, Nat.add(more, size)}
+
+def Out.next.cut(r: List<&2, U32> & List<&2, U32>, +k: Nat, +left: Nat, +waits: List<&2, Packed>, +more: Nat) -> Out:
+  match r:
+    case (going, words):
+      +rest = List.append(&2, Packed, waits, {[Packed{words, left}] : List<&2, Packed>})
+      Out{going, k, Bool.pick(List<&2, Packed>, Nat.is_eq(left, 0n), waits, rest), Nat.sub(more, k)}
+
+def Out.next.of(going: List<&2, U32>, +many: Nat, +more: Nat, r: Maybe<&2, Packed> & List<&2, Packed>) -> Out:
+  match r:
+    case (None{}, waits):
+      Out{going, many, waits, more}
+    case (Some{Packed{words, +size}}, waits):
+      +k = Nat.min(CHUNK(), size)
+      Out.next.cut(Packed.take(Nat.div(CHUNK(), 4n), words, size), k, Nat.sub(size, k), waits, more)
+
+# What goes next: when nothing is going, up to CHUNK bytes of the oldest
+# message waiting (its rest waits, the oldest still).
+def Out.next(o: Out) -> Out:
+  match o:
+    case Out{Nil{}, many, waits, +more}:
+      Out.next.of(Nil{}, many, more, Packed.oldest(waits))
+    case o:
+      o
+
+# What a send left of the bytes going: none (they all went), or `rest`.
+def Out.sent(o: Out, rest: List<&2, U32>, all: Bool) -> Out:
+  match o all:
+    case Out{going, many, waits, more} True{}:
+      Out{Nil{}, 0n, waits, more}
+    case Out{going, many, waits, more} False{}:
+      Out{rest, many, waits, more}
 
 def Addr.port(a: Addr) -> U32:
   match a:

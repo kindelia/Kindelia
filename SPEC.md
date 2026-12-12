@@ -574,23 +574,23 @@ themselves. An accepted stream takes a free accepted place at once; when
 the 48 are taken, it takes the place of the newest accepted peer of the
 networks that hold the most accepted places, if its own network holds
 fewer; else it is closed. So a squatter of one network holds out nobody of
-another, and a peer is put out only as the newest of a network that holds
-the most: no number of networks or dials puts out an older peer of a
+another, and no number of networks or dials puts out an older peer of a
 network that holds fewer (the price: gap 28). A wallet is an accepted
 stream too: closed or put out, it says "the node hung up" and ends (exit
 1). All the streams the Bend client accepts are one network (gap 29); it
 dials the addresses given by hand alone and tells no `who`: it learns no
 address, so none can poison it, and finds no peer by itself.
 
-**Turns** [M]. What peers say is done in turns: of each, one message or one
-block of an answer, and one Tx of one; a peer's Txs wait apart, 2^20 bytes
-at most (more are not heard), so no flood of Txs keeps a node from a block.
-A peer's message is done only while less than a block's bytes wait to go to
-it, and a Tx is told to it only then: so an answer is made on a drained
-stream (gap 24). So what waits to a peer that reads nothing is under a
-block's bytes, one answer (under 2^20) and its tips (45 bytes each second
-and at each new best); one that lets 4 MiB wait is closed, after about 15
-hours of tips.
+**Turns** [M]. What peers say is done in turns: of each, one message or
+one block of an answer, and one Tx of one; a peer's Txs wait apart, 2^20
+bytes at most (more are not heard), so no flood of Txs keeps a node from a
+block. A peer's message is done only while less than a block's bytes wait
+to go to it, and a Tx is told to it only then: so an answer is made on a
+drained stream (gap 24). So what waits to a peer that reads nothing is
+under a block's bytes, one answer (under 2^20) and its tips (45 bytes each
+second and at each new best); one that lets 4 MiB wait is closed, after
+about 15 hours of tips (the Bend client reads nothing of it then, and
+closes it once unread 30 s).
 
 **Sync** [U]. The law: a node spends memory or disk on a block only when
 work pays for it. The tree holds whole blocks alone. A block from the

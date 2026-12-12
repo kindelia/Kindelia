@@ -1870,13 +1870,19 @@ def Disk.came.pre(+dir: String, +n: node.Node, +addr: net.Addr, +data: bytes.Byt
 def Wire.Acc() -> Type:
   List<&1, net.Stream> & node.Node
 
+# acc with the stream s first.
+def Wire.Acc.cons(s: net.Stream, acc: Wire.Acc()) -> Wire.Acc():
+  match acc:
+    case (open, n):
+      (s <> open, n)
+
 def Wire.take.at(
   +n: node.Node, open: List<&1, net.Stream>, +addr: net.Addr, sock: Socket, r: net.Net & Bool
 ) -> IO(Wire.Acc()):
   match r:
     case (nets, True{}):
       n = node.Node.hello(node.Node.set.net(n, nets), addr)
-      open = List.append(&1, net.Stream, open, {[net.Stream{addr, sock, Nil{}}] : List<&1, net.Stream>})
+      open = List.append(&1, net.Stream, open, {[net.Stream{addr, sock, net.Out.none()}] : List<&1, net.Stream>})
       IO.pure(Wire.Acc(), (open, n))
     case (nets, False{}):
       do IO<Wire.Acc()>:
@@ -1893,7 +1899,7 @@ def Wire.take(
   Wire.take.at(n, open, addr, sock, r)
 
 def Wire.read.end(
-  done: List<&1, net.Stream>, +addr: net.Addr, sock: Socket, out: List<&2, U32>, heard: node.Node & Bool
+  done: List<&1, net.Stream>, +addr: net.Addr, sock: Socket, out: net.Out, heard: node.Node & Bool
 ) -> IO(Wire.Acc()):
   match heard:
     case (n2, True{}):
@@ -1903,7 +1909,7 @@ def Wire.read.end(
     case (n2, False{}):
       IO.pure(Wire.Acc(), (net.Stream{addr, sock, out} <> done, n2))
 
-def Wire.read(+dir: String, done: List<&1, net.Stream>, +n: node.Node, +addr: net.Addr, out: List<&2, U32>, got: http.Http.Read()) ->
+def Wire.read(+dir: String, done: List<&1, net.Stream>, +n: node.Node, +addr: net.Addr, out: net.Out, got: http.Http.Read()) ->
   IO(Wire.Acc()):
   match got:
     case (sock, Ready{Done{Some{data}}}):
@@ -1917,10 +1923,21 @@ def Wire.read(+dir: String, done: List<&1, net.Stream>, +n: node.Node, +addr: ne
         n : node.Node <- Wire.end(n, addr, sock)
         return (done, n)
 
-def Wire.read.acc(+dir: String, acc: Wire.Acc(), +addr: net.Addr, out: List<&2, U32>, got: http.Http.Read()) -> IO(Wire.Acc()):
+def Wire.read.acc(+dir: String, acc: Wire.Acc(), +addr: net.Addr, out: net.Out, got: http.Http.Read()) -> IO(Wire.Acc()):
   match acc:
     case (done, n):
       Wire.read(dir, done, n, addr, out, got)
+
+# A stream is read only while less than a block's bytes wait to go to it (the
+# C's peer_heard): what it says waits in its socket meanwhile.
+def Wire.hear(+dir: String, heard: Bool, +addr: net.Addr, sock: Socket, out: net.Out, acc: Wire.Acc()) -> IO(Wire.Acc()):
+  match heard:
+    case True{}:
+      do IO<Wire.Acc()>:
+        got : http.Http.Read() <- TCP.try_recv_bytes(sock, 65536, 0)
+        Wire.read.acc(dir, acc, addr, out, got)
+    case False{}:
+      IO.pure(Wire.Acc(), Wire.Acc.cons(net.Stream{addr, sock, out}, acc))
 
 def Wire.done(door: Listener, +taken: U32, open: List<&1, net.Stream>, acc: Wire.Acc()) -> net.Wire & node.Node:
   match acc:
@@ -1930,10 +1947,10 @@ def Wire.done(door: Listener, +taken: U32, open: List<&1, net.Stream>, acc: Wire
 def Wire.reads(+dir: String, gas: Nat, door: Listener, +taken: U32, open: List<&1, net.Stream>, acc: Wire.Acc()) ->
   IO(net.Wire & node.Node):
   match gas open:
-    case 1n+g net.Stream{+addr, sock, out} <> open:
+    case 1n+g net.Stream{+addr, sock, +out} <> open:
+      heard = Nat.is_lt(net.Out.size(out), word.U64.to_nat(block.BLOCK_SIZE()))
       do IO<net.Wire & node.Node>:
-        got : http.Http.Read() <- TCP.try_recv_bytes(sock, 65536, 0)
-        acc : Wire.Acc() <- Wire.read.acc(dir, acc, addr, out, got)
+        acc : Wire.Acc() <- Wire.hear(dir, heard, addr, sock, out, acc)
         Wire.reads(dir, g, door, taken, open, acc)
     case _ open:
       IO.pure(net.Wire & node.Node, Wire.done(door, taken, open, acc))
@@ -1983,26 +2000,43 @@ def Wire.end.acc(addr: net.Addr, sock: Socket, acc: Wire.Acc()) -> IO(Wire.Acc()
         n : node.Node <- Wire.end(n, addr, sock)
         return (open, n)
 
-# acc with the stream s first.
-def Wire.Acc.cons(s: net.Stream, acc: Wire.Acc()) -> Wire.Acc():
-  match acc:
-    case (open, n):
-      (s <> open, n)
+def Wire.out.at(
+  past: Bool, skip: Bool, +addr: net.Addr, sock: Socket, +out: net.Out, +frame: bytes.Bytes,
+  open: List<&1, net.Stream>, +n: node.Node
+) -> IO(Wire.Acc()):
+  match past:
+    case True{}:
+      do IO<Wire.Acc()>:
+        n : node.Node <- Wire.end(n, addr, sock)
+        return (open, n)
+    case False{}:
+      out = word.Bool.if(net.Out, skip, u => out, u => net.Out.put(out, frame))
+      IO.pure(Wire.Acc(), (net.Stream{addr, sock, out} <> open, n))
+
+# A message's frame goes after what waits on its stream (net.Out.put, the one
+# way): a frame that would take what waits past OUT_MOST ends the stream
+# (Wire.end; the C's net_send), and a Tx goes only to a stream with less than a
+# block's bytes waiting (the C's net_tell).
+def Wire.out(
+  +addr: net.Addr, sock: Socket, +out: net.Out, +frame: bytes.Bytes, open: List<&1, net.Stream>, +n: node.Node
+) -> IO(Wire.Acc()):
+  +size = net.Out.size(out)
+  past = Nat.is_lt(net.OUT_MOST(), Nat.add(size, bytes.Bytes.size(frame)))
+  tx = Char.is_eq(net.Frames.kind(frame), 't')
+  skip = tx && Nat.is_le(word.U64.to_nat(block.BLOCK_SIZE()), size)
+  Wire.out.at(past, skip, addr, sock, out, frame, open, n)
 
 def Wire.post.at(
-  path: String, same: Bool, +addr: net.Addr, sock: Socket, +out: List<&2, U32>, open: List<&1, net.Stream>,
+  path: String, same: Bool, +addr: net.Addr, sock: Socket, +out: net.Out, open: List<&1, net.Stream>,
   +n: node.Node, s: net.Sent, rest: List<&1, net.Stream> -> node.Node -> net.Sent -> IO(Wire.Acc())
 ) -> IO(Wire.Acc()):
   match same s:
     case True{} net.Sent{to, data}:
-      out = List.append(&2, U32, out, bytes.Bytes.list(data))
-      IO.pure(Wire.Acc(), (net.Stream{addr, sock, out} <> open, n))
+      Wire.out(addr, sock, out, data, open, n)
     case True{} net.Read{to, head, pieces}:
       do IO<Wire.Acc()>:
         data : bytes.Bytes <- Wire.file(path, pieces)
-        out : List<&2, U32> =
-          List.append(&2, U32, out, bytes.Bytes.list(bytes.Bytes.push(head, data)))
-        return (net.Stream{addr, sock, out} <> open, n)
+        Wire.out(addr, sock, out, bytes.Bytes.push(head, data), open, n)
     case True{} net.Shut{to}:
       do IO<Wire.Acc()>:
         n : node.Node <- Wire.end(n, addr, sock)
@@ -2046,29 +2080,34 @@ def Wire.post(path: String, s: net.Sent, w: net.Wire, +n: node.Node) -> IO(net.W
         return Wire.put(door, taken, acc)
 
 # A send's outcome, before the streams after it (acc): the stream kept, with
-# what is left to go, or ended.
-def Wire.sent(+addr: net.Addr, r: http.Http.Sent(), acc: Wire.Acc()) -> IO(Wire.Acc()):
+# what is left to go (net.Out.sent), or ended.
+def Wire.sent(+addr: net.Addr, out: net.Out, r: http.Http.Sent(), acc: Wire.Acc()) -> IO(Wire.Acc()):
   match r:
     case (sock, Ready{Done{u}}):
-      IO.pure(Wire.Acc(), Wire.Acc.cons(net.Stream{addr, sock, Nil{}}, acc))
+      IO.pure(Wire.Acc(), Wire.Acc.cons(net.Stream{addr, sock, net.Out.sent(out, Nil{}, True{})}, acc))
     case (sock, Wait{rest}):
-      IO.pure(Wire.Acc(), Wire.Acc.cons(net.Stream{addr, sock, rest}, acc))
+      IO.pure(Wire.Acc(), Wire.Acc.cons(net.Stream{addr, sock, net.Out.sent(out, rest, False{})}, acc))
     case (sock, Ready{Fail{why}}):
       Wire.end.acc(addr, sock, acc)
+
+# A stream's bytes going now (net.Out.next) sent, as many as it takes.
+def Wire.send.one(+addr: net.Addr, sock: Socket, out: net.Out, acc: Wire.Acc()) -> IO(Wire.Acc()):
+  match out:
+    case net.Out{Nil{}, many, waits, more}:
+      IO.pure(Wire.Acc(), Wire.Acc.cons(net.Stream{addr, sock, net.Out{Nil{}, many, waits, more}}, acc))
+    case net.Out{going, many, waits, more}:
+      do IO<Wire.Acc()>:
+        r : http.Http.Sent() <- TCP.try_send_bytes(sock, going, 0)
+        Wire.sent(addr, net.Out{Nil{}, many, waits, more}, r, acc)
 
 def Wire.send.go(open: List<&1, net.Stream>, +n: node.Node) -> IO(Wire.Acc()):
   match open:
     case Nil{}:
       IO.pure(Wire.Acc(), (Nil{}, n))
-    case net.Stream{+addr, sock, Nil{}} <> open:
-      do IO<Wire.Acc()>:
-        acc : Wire.Acc() <- Wire.send.go(open, n)
-        return Wire.Acc.cons(net.Stream{addr, sock, Nil{}}, acc)
     case net.Stream{+addr, sock, out} <> open:
       do IO<Wire.Acc()>:
         acc : Wire.Acc() <- Wire.send.go(open, n)
-        r : http.Http.Sent() <- TCP.try_send_bytes(sock, out, 0)
-        Wire.sent(addr, r, acc)
+        Wire.send.one(addr, sock, net.Out.next(out), acc)
 
 # What waits to go on each stream goes, as much as the stream takes now; a
 # stream that fails ends (Wire.end).
