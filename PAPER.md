@@ -148,8 +148,8 @@ This speed involves three deliberate tradeoffs:
 
 - **Fewer base-layer payments:** 1,024-byte hash signatures and 16 KiB blocks
   cap simple transfers at 2 a block, 0.5 a second: a payment is 1,363 to
-  1,370 bytes to a random payee and pays two accounts' walks and sets (2^23 work, 128 cells of room, as
-  the wallet asks); at most 4 transactions fit a block, only while the
+  1,370 bytes to a random payee and pays two accounts' walks and sets
+  (2^23 work, 128 cells of room, as the wallet asks); at most 4 transactions fit a block, only while the
   state is small and the least is asked by hand; and each transaction
   asks at least its own bytes plus 1,024 of room and 2^22 work, so whatever
   the state's shape, its account's walk is paid. Kindelia optimizes for
@@ -163,11 +163,11 @@ This speed involves three deliberate tradeoffs:
   the work (33 %, simulated on these delays at 4.38 % stale; a tie keeps
   the first seen), as on every proof-of-work chain.
 - **Full nodes only:** There are no light clients. Whatever the blocks hold,
-  the chain and the state grow at most 0.16 TB a year (the most a block grew
-  in a run of blocks made to grow them: 16,646 bytes, 0.131 TB a year). What bounds
-  the rate is a block's work (2^24, so that the Bend client's worst block
+  the chain and the state grow at most 0.16 TB a year (the most a block
+  grew in a run of blocks made to grow them: 16,646 bytes, 0.131 TB a
+  year). What bounds the rate is a block's work (2^24, so that the Bend client's worst block
   stays inside the 4 s block on the slower machine) and the price of a cold
-  page of the state (2^17 work; a payment reads about 22). A new node takes blocks as fast as it runs
+  page of the state (2^17 work). A new node takes blocks as fast as it runs
   them from a near peer: a year of blocks full of payments in 1.1 days (83 a
   second, one M4 core), and from a single peer as far as Tokyo in 10 days
   (blocks of 6 payments, measured at 2^25).
@@ -398,8 +398,8 @@ each price is the worst time measured of what it pays for, on one M4 core or
 one Ryzen 9 7900X core, the slower, over 1.5 ns, rounded up. The block's 2^24
 is half the largest power of two whose worst block stays under 0.2 s on
 both: at 2^25 a Bend build's worst block took over 4 s on the Ryzen, past
-the 4 s block. The cost: payments fell from 4 to 2 a block (from 1 to 0.5 a second), and the
-state's growth at full payment blocks halved.
+the 4 s block. The cost: payments fell from 4 to 2 a block (from 1 to 0.5
+a second), and the state's growth at full payment blocks halved.
 
 State memory is priced as a disk read: the state lives in a file of 4 KiB
 pages, and a transaction pays 2^17 for each page it reads first, before the

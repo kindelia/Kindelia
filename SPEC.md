@@ -92,7 +92,7 @@ about 2^196 hashes [U].
 checking cost 4,080 hashes each.
 
 A secret signs once. Two signatures by one key leave a forgery at about
-2^49 hashes (median of 200 computed pairs; range 2^37 to 2^66).
+2^49 hashes (median of random pairs; one: 2^34 to 2^65).
 
 ## 5. State
 
@@ -514,8 +514,8 @@ most summed difficulty; of two that tie, the first a node saw [U]. In the
 sum, a difficulty whose exponent `level + q - 10` is over 116 counts
 2^127 [U].
 
-**Throughput.** A payment is 1,363 to 1,370 bytes to a random payee (the
-wallet's body names its four numbers in decimal); it pays two accounts'
+**Throughput.** A payment is 1,363 to 1,370 bytes to a random payee (its
+four numbers in decimal); it pays two accounts'
 walks and sets, so the wallet asks 2^23 work and its bytes + 128 cells:
 2 a block, 0.5 a second; 4 fit only while the state is small and the
 least is asked by hand. Whatever the blocks hold, the chain and the state
@@ -773,12 +773,12 @@ of gap 4: no other was tried. The tests are not in the repository.
   depends on who else holds a cell; nodes would disagree.
 - **Defn pays size too** [U]: the Book is state.
 - **A map where an entry costs the same anywhere** [U]: with a node per
-  shared bit, two near addresses cost 250 cells, paid by the second.
+  shared bit, a key sharing b bits with another's costs b cells, paid by
+  the second.
 - **Work pays for what a node keeps** [T: a head proves its work; U: the
   walk]: a block on an old parent, stamped late, costs that old difficulty
   once, and its children nothing. Kept whole, such junk costs 16 KiB a
-  block for ever; as heads, 300 bytes a head (171,329 heads, 51 MB, in
-  3 s); as hashes, 32 bytes a head, and as much again for marks.
+  block for ever; as heads, 300 bytes a head; as hashes, 32 bytes a head, and as much again for marks.
 - **The difficulty against Bitcoin Cash's aserti3-2d** [T: audit owed,
   done]: the same absolute schedule, read from the parent. Our straight
   line shifts the schedule by at most 88 s, once. Its price, theirs too: a
@@ -828,7 +828,8 @@ What the client does not do yet, and what is not decided.
 4. **Engine.** Why: two nodes whose engines differ on one run split the
    chain. The node runs NanoBend on one interpreter (each definition
    compiled once, as its file loads, to instructions that one loop runs).
-   Checked, not proved, under Apple clang and Linux clang 19: a C
+   Checked, not proved, under Apple clang and Linux clang 19 (clang
+   14 builds it too): a C
    compiler's bug can split nodes. 600,000 random programs (31,740
    blocks), the C on a Mac and a PC and the Bend: 0 differ.
 5. **State on disk** [M]. A node needs a disk that reads a cold 4 KB
@@ -867,7 +868,7 @@ What the client does not do yet, and what is not decided.
     pool Txs, and section 10's. Why: who
     fills one keeps honest Txs or peers out.
 11. **The wallet's file** only grows. Why: disk, twice a Tx's bytes a
-    line, 2.3 KB a payment.
+    line, 2.7 KB a payment.
 12. **The C client is not proved.** Why: a rule wrong at the start is
     wrong for ever. `bend/LAWS.bend` states ten laws of the Bend client
     and `bend/PROOF.bend` proves them (`bend PROOF.bend --verdict`: ALL
@@ -907,8 +908,9 @@ What the client does not do yet, and what is not decided.
     disk, and is priced so: a page's first read costs 2^17 (section 5).
 20. **Anyone can deepen the map over an address.** Why: an attack on one
     account's fees. Sends of 0 coin to addresses that share its first
-    bits add up to 256 nodes. A Tx that changes its entry then pays
-    777,728 work more.
+    bits add up to 256 nodes. A Tx that changes its entry then pays 512
+    work more a node on its walk and on its set, and those nodes' first
+    page reads.
 21. **A process's first heavy run.** Why: a slow node, once a start: it
     takes its memory, 0.4 GB at the first full-work Tx that builds 24 M
     cells, none at the second (lab).
