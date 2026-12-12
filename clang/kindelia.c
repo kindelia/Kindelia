@@ -251,45 +251,37 @@ static Bytes wallet_file(const char* path) {
 // The node's stream (--node, its peer port), open once a command. Its
 // hello names the network, which the wallet takes; the wallet says one
 // back, as a peer that listens nowhere.
-static int NODE = -1;
+static Peer NODE = {.conn = {.sock = -1}};
 
-// Reads `size` bytes of the node's stream, or ends the process.
-static void wallet_full(void* data, u64 size) {
-  for (u64 got = 0; got < size;) {
-    ssize_t more = read(NODE, (u8*)data + got, size - got);
-    if (more <= 0) {
-      die("the node hung up");
-    }
-    got += (u64)more;
-  }
-}
-
-// The next message of this kind on the node's stream: its bytes, after a
-// 0. Others (tips, blocks) are passed over.
+// The next message of this kind on the node's stream, read as a peer's
+// (net.c): its bytes, after a 0. Others (tips, blocks) are passed over.
 static char* wallet_take(u8 kind) {
   for (;;) {
-    u8  head[5];
-    u32 size;
-    wallet_full(head, 5);
-    memcpy(&size, head + 1, 4);
-    char* data = malloc((u64)size + 1);
-    wallet_full(data, size);
-    data[size] = 0;
-    if (head[0] == kind) {
+    u8     k;
+    Reader r;
+    u32    bad = 0;
+    while (!conn_message(&NODE.conn, &k, &r, &bad)) {
+      if (bad || !conn_read(&NODE.conn, MESSAGE_MOST + 5)) {
+        die("the node hung up");
+      }
+    }
+    char* data = malloc((u64)r.size + 1);
+    memcpy(data, r.data, r.size);
+    data[r.size] = 0;
+    conn_take(&NODE.conn, 5 + r.size);
+    if (k == kind) {
       return data;
     }
     free(data);
   }
 }
 
-// Sends a message of this kind on the node's stream.
+// Sends a message of this kind on the node's stream, as to a peer.
 static void wallet_put(u8 kind, const void* data, u64 size) {
-  Bytes b    = {0};
-  u32   head = (u32)size;
-  bytes_push(&b, &kind, 1);
-  bytes_push(&b, &head, 4);
-  bytes_push(&b, data, size);
-  if (write(NODE, b.data, b.size) != (ssize_t)b.size) {
+  net_send(&NODE, kind, data, size);
+  while (NODE.conn.out.size && conn_write(&NODE.conn)) {
+  }
+  if (NODE.conn.out.size) {
     die("the node hung up");
   }
 }
@@ -298,14 +290,14 @@ static void wallet_put(u8 kind, const void* data, u64 size) {
 static void wallet_node(void) {
   const char* node = opt_text("--node");
   Addr        addr;
-  if (NODE >= 0) {
+  if (NODE.conn.sock >= 0) {
     return;
   }
-  NODE = socket(AF_INET, SOCK_STREAM, 0);
+  NODE.conn.sock = socket(AF_INET, SOCK_STREAM, 0);
   if (!addr_read(node, &addr)) {
     die("no such node: %s", node);
   }
-  if (connect(NODE, (void*)&addr, sizeof addr)) {
+  if (connect(NODE.conn.sock, (void*)&addr, sizeof addr)) {
     die("no node answers at %s", node);
   }
   u64* hello = (u64*)wallet_take('h');

@@ -101,12 +101,9 @@ static u32 addr_same(Addr a, Addr b) {
 
 // Reads a port: 1 to 5 decimal digits, at most 65,535; 0 if text is not one.
 static u32 port_parse(const char* text, u32* port) {
-  u32 size = 0;
-  *port = 0;
-  while (size <= 5 && text[size] >= '0' && text[size] <= '9') {
-    *port = *port * 10 + (u32)(text[size++] - '0');
-  }
-  return size >= 1 && size <= 5 && text[size] == 0 && *port <= 65535;
+  u64 size = strspn(text, "0123456789");
+  *port = (u32)strtoul(text, NULL, 10);
+  return size >= 1 && size <= 5 && !text[size] && *port <= 65535;
 }
 
 // A port given by hand: one that is not ends the process.

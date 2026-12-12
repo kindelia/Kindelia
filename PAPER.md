@@ -365,9 +365,10 @@ Example contract that increments and returns a counter on every call:
 
 ### 3.5 Metering
 
-The node runs NanoBend on one interpreter: each definition is checked and
-compiled once, when its file joins the Book, to instructions that one loop
-runs. Over 24 benchmarks it is 4.4 times slower than the native compiler
+The node runs NanoBend on one interpreter: a file is checked and compiled,
+to instructions that one loop runs, when a Tx reaches it; the Book keeps
+only texts and each entry's place, on the disk, and what a Tx loads is
+forgotten after it. Over 24 benchmarks it is 4.4 times slower than the native compiler
 it replaced (M4 and Ryzen alike); over the 16 that both run, 2.0 (M4) and
 1.26 (Ryzen) times slower than NanoBend's own fastest interpreter. Of that
 gap, metering costs 5 to 8 %; the rest is its instruction format. The
@@ -382,7 +383,7 @@ each step before it is taken:
     / and %                                             3
     an erasure of a pair or choice; each cell freed     7; 3
     a use of a shared pair or choice but the last       1
-    a read of a run's own cell                          0 to 68, by how
+    a read of a run's own cell                          1 to 68, by how
                                                         many it holds
     each call of a main                                 2,560
     a read of a kept cell                               2^17 for a page's
@@ -390,16 +391,16 @@ each step before it is taken:
 
 Every cell is made by a step that counts, so a run's memory is bounded by its
 work, and every call that deepens the stack counts, so its stack is too. Each
-action is priced before it checks anything: Send 16, Inst 2^13, Hash 16 a
-number; a Defn pays 2^10 and 32 per byte for its file's load, once, when the
-file joins the Book. The prices are set in nanoseconds: a unit is 1.4 ns, and
+action is priced before it checks anything: Send 16, Inst 2^13, Hash 21 a
+number; a Tx pays 2^18 and 14 per byte for each kept file it reaches, once,
+before its load (a Defn, for its own file). The prices are set in nanoseconds: a unit is 1.4 ns, and
 each price is the worst time measured of what it pays for, on one M4 core or
 one Ryzen 9 7900X core, the slower, over 1.4 ns, rounded up. The block's 2^24
 is half the largest power of two whose worst block stays under 0.2 s on
-both: at 2^25 the Bend client's worst block took 4.87 s on the Ryzen, past
-the 4 s block; at 2^24, 2.53 s. The cost: payments fell from 4 to 2 a
-block (from 1 to 0.5 a second), and the state's growth at full payment
-blocks halved.
+both: at 2^25 a Bend build's worst block took over 4 s on the Ryzen, past
+the 4 s block; at 2^24, built with the public Bend 2.0.40, 3.30 s. The
+cost: payments fell from 4 to 2 a block (from 1 to 0.5 a second), and the
+state's growth at full payment blocks halved.
 
 State memory is priced as a disk read: the state lives in a file of 4 KiB
 pages, and a transaction pays 2^17 for each page it reads first, before the
@@ -541,12 +542,10 @@ optional block explorer. Remaining work before launch:
   read (following a chain on 2^26 accounts: 7.3 KB more a block over 400
   blocks, 1.4 KB over the last 100) and a restart stands on the last head
   (1.1 s at 2,000 blocks; 70 s by replay).
-  One node runs on a directory. It builds only with Bend 4, which is not
-  public yet. Its slowest block takes 1.73 s on the M4 and 2.53 s on the
-  Ryzen, inside the 4 s block; under 50 such blocks in a row it fell at
-  most 4 blocks behind on the M4 and 2 on the Ryzen (where the C miner
-  made a block each 5.21 s), and caught up by itself. At 2^25 it took
-  3.08 s and 4.87 s, and such a run kept it behind on the PC: hence 2^24.
+  One node runs on a directory. It builds with the public Bend 2.0.40.
+  Its slowest block takes 2.21 s on the M4 and 3.30 s on the Ryzen,
+  inside the 4 s block. At 2^25 a Bend build took over 4 s on the Ryzen,
+  and a run of such blocks kept it behind: hence 2^24.
 - **Linear loading:** Loading code is measured linear in input size, not
   proved.
 - **Wire encoding:** Code currently travels as text; type-guided bit encoding

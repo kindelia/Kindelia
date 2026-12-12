@@ -145,13 +145,8 @@ enum { TOOK, HAVE, LONE, WAIT, SOON, VOID };
 // -----
 
 // The path of the file NAME ("table", "blocks") of the node's directory
-// DIR. A DIR that leaves no room for the longest is refused at its first
-// path, before a byte is written (the state's files, Keep, are opened
-// after, with shorter names), and no message says its bytes.
+// DIR, which node_network made with room for the longest.
 static char* dir_path(char path[1024], const char* dir, const char* name) {
-  if (strlen(dir) + sizeof "/blocks" > 1024) {
-    die("--dir is too long");
-  }
   snprintf(path, 1024, "%s/%s", dir, name);
   return path;
 }
@@ -296,7 +291,7 @@ static void chain_back(Chain* c, u32 to) {
   c->root  = to == NOWHERE ? map_none() : chain_step(c, to)->root;
   c->at    = to;
   c->ahead = 0;
-  vm_undo(mark);
+  book_undo(mark);
 }
 
 // The bytes of the block that lies at `at` in the file, after its length.
@@ -330,7 +325,7 @@ static u32 chain_apply(Chain* c, u32 place) {
     if (!tx_open(&b->txns[i], &key)
         || !tx_apply(&c->root, &b->txns[i], key, l->height, why)) {
       c->root = past;
-      vm_undo(mark);
+      book_undo(mark);
       block_free(b);
       return 0;
     }
@@ -488,9 +483,9 @@ static u32 chain_add(Chain* c, const u8* data, u64 size, u32 want) {
 }
 
 // Stands on the higher head whose seal holds, whose block the tree has,
-// and whose Book, loaded again from the texts' file, has its mark: the
-// state is then its root, held at its block. With none, nothing is held,
-// and the blocks are applied from the first.
+// and whose mark the state's files hold: the state is then its root, held
+// at its block, and the Book its mark's (nothing is loaded). With none,
+// nothing is held, and the blocks are applied from the first.
 static void chain_start(Chain* c) {
   for (u32 i = 0; i < HELD; i++) {
     c->steps[i].place = NOWHERE;
@@ -500,22 +495,13 @@ static void chain_start(Chain* c) {
     Head h     = *head_at(i);
     u32  place = chain_find(c, h.block);
     Hash seal  = hash_of((u8*)&h, offsetof(Head, seal));
-    u64  at    = TEXT_END;
     if (!hash_same(seal, h.seal) || place == NOWHERE
         || h.mark.end > KEEP_FOUND / 8
-        || h.mark.text > (u64)lseek(TEXT_FILE, 0, SEEK_END)) {
+        || h.mark.text > (u64)lseek(TEXT_FILE, 0, SEEK_END)
+        || h.mark.book > (u64)lseek(ENTRY_FILE, 0, SEEK_END) / 8) {
       continue;
     }
-    while (at < h.mark.text && book_load((const char*)TEXTS + at)) {
-      at += strlen((const char*)TEXTS + at) + 1;
-    }
-    TEXT_END = at;
-    END      = h.mark.end;
-    Mark now = book_mark();
-    if (memcmp(&h.mark, &now, sizeof now)) {
-      vm_undo(c->origin);
-      continue;
-    }
+    book_undo(h.mark);
     c->steps[h.height % HELD] = (Step){place, h.root, h.mark};
     for (u32 p = place; p != NOWHERE; p = c->links[p].prev) {
       c->line[c->links[p].height] = p;

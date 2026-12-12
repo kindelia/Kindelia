@@ -333,37 +333,33 @@ static u32 pool_out(Node* n, const Wait* w) {
 static void node_pack(Node* n) {
   Chain* c    = &n->chain;
   u64    lost = 0;
-  u32    prev[POOL_SIZE];
-  u32    out[POOL_SIZE];
-  u32    alone[POOL_SIZE];
-  u64    fees[POOL_SIZE];
-  u64    work[POOL_SIZE];
-  u64    room[POOL_SIZE];
-  for (u32 i = 0; i < n->pool_size; i++) {
-    prev[i] = POOL_SIZE;
-    out[i]  = alone[i] = 0;
-    for (u32 k = i; k-- && prev[i] == POOL_SIZE;) {
-      prev[i] = hash_same(n->pool[k].tx.from, n->pool[i].tx.from) ? k : prev[i];
-    }
-  }
+  u32    out[POOL_SIZE]   = {0};
+  u32    alone[POOL_SIZE] = {0};
   for (;;) {
     u32 best = POOL_SIZE;
+    u64 bid[3];
     for (u32 i = 0; i < n->pool_size; i++) {
-      Tx* tx  = &n->pool[i].tx;
-      u32 p   = prev[i];
-      u32 own = p == POOL_SIZE || n->pool[p].used;
-      fees[i] = tx->fees + (own ? 0 : fees[p]);
-      work[i] = tx->work + (own ? 0 : work[p]);
-      room[i] = tx->size + (own ? 0 : room[p]);
-      out[i] |= p < POOL_SIZE && out[p];
-      u32 fits = !n->pool[i].used && !out[i] && (own || !alone[i])
-              && (own || lost + work[i] <= BLOCK_WORK)
-              && n->block_work + work[i] <= BLOCK_WORK
-              && n->block_size + room[i] <= BLOCK_SIZE;
+      u64 sum[3] = {0};
+      u32 many   = 0;
+      u32 fits   = !n->pool[i].used;
+      for (u32 k = 0; fits && k <= i; k++) {
+        Tx* tx = &n->pool[k].tx;
+        if (!n->pool[k].used && hash_same(tx->from, n->pool[i].tx.from)) {
+          fits    = !out[k];
+          many   += k < i;
+          sum[0] += tx->fees;
+          sum[1] += tx->work;
+          sum[2] += tx->size;
+        }
+      }
+      fits = fits && !(many && (alone[i] || lost + sum[1] > BLOCK_WORK))
+          && n->block_work + sum[1] <= BLOCK_WORK
+          && n->block_size + sum[2] <= BLOCK_SIZE;
       if (fits && (best == POOL_SIZE
-                   || (u128)fees[i] * wait_share(work[best], room[best])
-                    > (u128)fees[best] * wait_share(work[i], room[i]))) {
+                   || (u128)sum[0] * wait_share(bid[1], bid[2])
+                    > (u128)bid[0] * wait_share(sum[1], sum[2]))) {
         best = i;
+        memcpy(bid, sum, sizeof sum);
       }
     }
     if (best == POOL_SIZE) {
@@ -400,12 +396,12 @@ static void node_pack(Node* n) {
       continue;
     }
     c->root       = past;
-    vm_undo(mark);
+    book_undo(mark);
     n->block.size = had;
     n->block_txns = txns;
     n->block_work = load;
     n->block_size = fill;
-    lost         += size > 1 ? work[best] : 0;
+    lost         += size > 1 ? bid[1] : 0;
     out[best]    |= size == 1;
     for (u32 k = 0; k < size; k++) {
       n->pool[unit[k]].used = 0;
@@ -810,8 +806,11 @@ static void node_talk(Node* n, fd_set* reads, fd_set* writes) {
   static u32 next;
   Net* net = &n->net;
   for (u32 i = 0; i < net->size; i++) {
-    Conn* c  = &net->peers[i].conn;
-    u32   ok = 1;
+    Peer*  p  = &net->peers[i];
+    Conn*  c  = &p->conn;
+    u32    ok = 1;
+    u8     kind;
+    Reader r;
     if (c->sock >= 0 && FD_ISSET(c->sock, writes)) {
       ok = conn_write(c);
     }
@@ -821,22 +820,17 @@ static void node_talk(Node* n, fd_set* reads, fd_set* writes) {
     if (!ok) {
       conn_shut(c);
     }
-  }
-  if (FD_ISSET(net->sock, reads)) {
-    node_accept(n);
-  }
-  for (u32 i = 0; i < net->size; i++) {
-    Peer*  p = &net->peers[i];
-    u8     kind;
-    Reader r;
-    if (p->conn.sock >= 0 && p->conn.out.size - p->conn.sent < BLOCK_SIZE
+    if (c->sock >= 0 && c->out.size - c->sent < BLOCK_SIZE
         && peer_next(p, &kind, &r)) {
       u64 size = r.size;
       node_take(n, p, kind, r);
-      if (p->conn.sock >= 0) {
-        conn_take(&p->conn, 5 + size);
+      if (c->sock >= 0) {
+        conn_take(c, 5 + size);
       }
     }
+  }
+  if (FD_ISSET(net->sock, reads)) {
+    node_accept(n);
   }
   for (u32 i = 0; i < net->size; i++) {
     Peer* p = &net->peers[next++ % net->size];

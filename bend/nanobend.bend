@@ -2563,13 +2563,13 @@ def Oper.work(o: Oper) -> Nat:
     case _:
       W_STEP()
 
-# The work of a read of a run's cell, by the peak: up to 2^13 cells 0, to 2^16
+# The work of a read of a run's cell, by the peak: up to 2^13 cells 1, to 2^16
 # 3, to 2^19 7, to 2^22 48, more 68 (the C's RUNGS).
 def Rung.work(+peak: Nat) -> Nat:
   r4 = Bool.pick(Nat, Nat.is_lt(4194304n, peak), 68n, 48n)
   r3 = Bool.pick(Nat, Nat.is_lt(524288n, peak), r4, 7n)
   r2 = Bool.pick(Nat, Nat.is_lt(65536n, peak), r3, 3n)
-  Bool.pick(Nat, Nat.is_lt(8192n, peak), r2, 0n)
+  Bool.pick(Nat, Nat.is_lt(8192n, peak), r2, 1n)
 
 # Tries
 # -----

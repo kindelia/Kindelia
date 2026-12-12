@@ -206,7 +206,9 @@ which files load, what a run returns, and what it counts.
 
 The text is UTF-8. Between tokens come spaces (C's `isspace`) and comments
 (`//` to the line's end). `&` binds tighter than `|`; both associate to the
-right. A definition is written once, `f : T = F;` [T]. Where a name of a
+right. In `[x Op y]` the operator follows the first operand: `[a - b]` is a
+subtraction, never `a` beside `-b`; there is no precedence. A definition
+is written once, `f : T = F;` [T]. Where a name of a
 type, a function or a constant can stand, `@N` (decimal) names entry `N`
 of the Book [T]. Every other name is local to its file [U].
 
@@ -265,7 +267,7 @@ rounded up (`file/kindelia/final/costs.md`).
 | `/`; `%` | 3 |
 | a use of a shared (`λ+x.`) pair or sum but its last | 1 |
 | an erasure of a pair or a sum (a `λ-x.`, a `λ+x.` that a body does not use); each cell it lets go | 7; 3 |
-| a read of a run's cell, by the run's peak of held cells: up to 2^13; 2^16; 2^19; 2^22; more | 0; 3; 7; 48; 68 |
+| a read of a run's cell, by the run's peak of held cells: up to 2^13; 2^16; 2^19; 2^22; more | 1; 3; 7; 48; 68 |
 | a cell built past the run's peak | 2 |
 | a unit of the stack's weight past the run's deepest | 1 |
 
@@ -295,13 +297,15 @@ rounded up (`file/kindelia/final/costs.md`).
 
 - A file is the bytes up to its first zero byte, under 2^16 of them.
 - **Kept** (Defn): each Alias and Def takes the Book's next number, in the
-  file's order. The Book keeps its text, entries, types and code, checked:
-  a Tx that names a kept file loads nothing of it again, and a Defn pays
-  2^10 work and 32 per byte of its text for its load, once (twice the 24 bench
-  texts' worst: no attacker's text was searched).
+  file's order. The Book keeps its text on the disk. A Tx loads a kept file
+  that it reaches (by its body, a main or init it calls, or a file it
+  loads) once, paying 2^18 work (two cold pages) and 14 per byte of its
+  text (a cold load's worst ns a byte over 1.4, M4 and PC, with Books far
+  past memory) first; the load is forgotten after the Tx, and a start
+  loads nothing.
 - **Body** (a Tx's): takes no number and is forgotten after its Tx. It
-  names the Book as a kept file does. Its last function is its main; its
-  load costs nothing.
+  names the Book as a kept file does. Its last definition is its main,
+  which its run enters; its load costs nothing.
 - A load that fails leaves the Book as it was.
 
 ## 7. Transaction
@@ -396,15 +400,14 @@ The node knows a main and an init by their types [T; U: the shape]:
 costs 2,560 work, paid before it runs.
 
 **Defn(code).** The file's bytes are the numbers, 8 each, the low byte first.
-It is loaded and kept. It costs size for what the Book keeps: 1 cell per 2
-numbers, rounded up; 2 per entry; and 1 per `⊤`, `⊥`, `μ`, `&` and `|`
-written in its types (`T = ⊤ | ⊤;` is 2 numbers: 1 + 2 + 3 cells). A file
-that adds no entry is not kept, and pays for its numbers alone. A Defn
+It is loaded and kept. It costs size for what the Book keeps, 16 bytes a
+cell, rounded up: its size (8), its text with its 0, and 8 per entry
+(`T = ⊤ | ⊤;` is 31: 2 cells); a file that adds no entry too. A Defn
 whose code is written in its body carries a file of 3,600 to 4,000 bytes
 at most: the code travels as numbers in the body's text, 30 bytes of the
-Tx's size per 8 of file, and each cell is 16 more (measured: a file of 22
-entries and 42 type marks fits at 3,647 bytes, 314 cells, size 16,321 of
-2^14). A bigger program goes as several files. Answer:
+Tx's size per 8 of file, and each cell is 16 more (measured before the
+cure, when a type mark cost a cell: a file of 22 entries and 42 type marks
+fit at 3,647 bytes, 314 cells, size 16,321 of 2^14). A bigger program goes as several files. Answer:
 `[first]`, the number of its first entry (of a file that adds none: the
 Book's length, the number that the next entry takes). The body that asked
 was loaded before: it cannot name them, but may pass their numbers to Inst.
@@ -437,7 +440,7 @@ the state's own prices [M].
 - A busy contract: fails. So no contract runs inside itself [T].
 
 **Hash(data).** Answer: the 4 numbers of H of the
-numbers' bytes, 8 each [T]. Hash costs 16 work a number [M].
+numbers' bytes, 8 each [T]. Hash costs 21 work a number [M].
 
 An action's work is paid before the action checks anything (Inst: before
 its Book entries; Send: before the coin). That only picks which failure a
@@ -524,6 +527,11 @@ client's worst block inside the 4 s block, the C's under 0.2 s, on the
 slower machine), and a cold page of the state costs 2^17.
 
 ## 10. Not consensus: how our nodes talk
+
+A node holds its network's blocks file, DIR/START.LEVEL/blocks, locked for
+its life, so a second node on that directory is refused before it writes a
+byte: the C's node takes the lock itself; the Bend client's takes it only
+when started by bend/node.sh (the binary started bare takes none).
 
 **Streams** [M]. Nodes talk over TCP, one stream a peer. A message is
 `kind 1 | size 4 | size bytes`, under 2^20 bytes; a bigger one ends the
@@ -662,13 +670,15 @@ unnamed mapped files, 196 written bytes a block): killed at any point a
 node starts right, and its page tables alone grow, 0.14 bytes a block
 [M]. It is mapped (2^44 bytes: 136 years of full blocks) and a block is
 read where it lies [M]. The state's cells are a
-file (`DIR/state`, mapped; section 5, Storage), the Book's texts another
-(`DIR/book`); a failed body's cells are forgotten [T, A2: no undo list].
+file (`DIR/state`, mapped; section 5, Storage); the Book is two more:
+`DIR/book`, each text after its 8-byte size and with its 0, and
+`DIR/index`, 8 bytes an entry (its text's place x 2^16 + its index in
+its file); a failed body's cells are forgotten [T, A2: no undo list].
 A cell is never written again, so each of the line's last 2^16 blocks
 holds its state as a root and the files' ends, for nothing [M]. Every 64
-blocks both files are synced to the disk, then a head (the block, the
-root, the ends, and SHA3 of these) into one of the file's first two
-pages, synced: a start stands on the newer good head and applies only
+blocks the three files are synced to the disk, then a head (the block,
+the root, the three ends, and SHA3 of these) into one of the state file's
+first two pages, synced: a start stands on the newer good head and applies only
 the blocks after it; a torn head or a file short of its ends is refused,
 saying so, and the blocks are applied from the first [M]. A run's memory
 stays the node's [M]: a run's cells are taken again (section 6), and a
@@ -742,9 +752,10 @@ of gap 4: no other was tried. The tests are not in the repository.
   program found runs 3.34 ns a unit on the PC, so 2^25 takes 0.112 s;
   measured whole, in a mining node: 0.115 s on the PC, 0.050 s on the M4;
   2^26 took 0.255 s on the PC), because the Bend client checks the same
-  block too: at 2^25 its worst block took 4.87 s on the PC, past the 4 s
-  block, so a paying attacker kept it behind without end; at 2^24 it takes
-  1.73 s on the M4 and 2.53 s on the PC (the C: 0.032 s and 0.061 s).
+  block too: at 2^25 a Bend build's worst block took over 4 s on the PC,
+  past the 4 s block, so a paying attacker kept it behind without end; at
+  2^24 (the public Bend 2.0.40) it takes 2.21 s on the M4 and 3.30 s on
+  the PC (the C: 0.032 s and 0.061 s).
   Price: payments fell from 4 to 2 a block (1 to 0.5 a second), and the
   growth of full payment blocks halved.
 - **The prices** [M]: a unit of work is 1.4 ns; each price is the worst ns
@@ -789,14 +800,7 @@ of gap 4: no other was tried. The tests are not in the repository.
 
 ## 12. Measured (one M4 core unless said; a miner ran beside)
 
-- A payment: 1,294 bytes (166 the body's text); checked and run in 1.88
-  ms before the cost table.
-- Difficulty, power x 10: on time again after 55 min; x 0.1: 1 h 49 min;
-  x 0.001: 3 h 50 min (measured at 1 s blocks; at 4 s each time is four
-  times, by the rule). Steady: within 0.94 to 1.07 of power.
-- A signature made: 1.8 ms (before it is made, about
-  1,000 salts are tried: not timed).
-- A key: 8,160 hashes, 3.6 ms. A file's load: 340 us of fixed time.
+- A key: 8,160 hashes, 3.6 ms.
 - The testnet (64 nodes, one per Mac, the final client, 4 s blocks, a
   users' program sending a Tx a second; first two hours, Dec 11): 1,751
   blocks, 3.0% off the best chain, no change of line deeper than 2 blocks,
@@ -880,8 +884,7 @@ What the client does not do yet, and what is not decided.
     under no law: that the driver hands the run the cell the state's files
     hold, and that those files hold the parent's state; tested (140
     programs, two chains: 0 differing). The Bend client builds
-    only with Bend 4 (its lock of DIR/START.LEVEL/blocks is a Bend 4 call);
-    its laws check with Bend 2.0.40.
+    with the public Bend 2.0.40, and its laws check with it.
 13. **Parallel sync** is not built. Why: a new node replays the chain on
     one core. A body may send to computed addresses, so a run's targets
     are not known before it.
@@ -889,7 +892,7 @@ What the client does not do yet, and what is not decided.
     first zero byte are paid and never read.
 15. **The fork choice's sum** is 128 bits. Why: a sum that wrapped would
     turn the choice over. It needs 2^127 hashes.
-16. (Closed: the Book keeps a file's code checked; section 6, Files.)
+16. (Closed: a Tx loads, checked, each kept file it reaches; section 6, Files.)
 17. **Runs.** Why: a memory fault in the C is an attack. The fuzz ran
     under the address and undefined sanitizers, Linux and macOS, on one
     seed; no landing reruns it yet.
@@ -958,7 +961,7 @@ What the client does not do yet, and what is not decided.
 25. **One Tx could end a node.** Why: an attack on every node. A load
     compiles its file to at most 16 bytes of code a term (4 words an
     instruction, one instruction a term or two), and a Tx's body has
-    under 2^16 bytes: the body's room of code (2^24 bytes) holds it; the
-    Book's code grows as its paid files do [M].
+    under 2^16 bytes: the body's room of code (2^24 bytes) holds it; what
+    a Tx loads is forgotten after it [M].
 26. An address is given in numbers (a.b.c.d:port): a name is not looked
     up, as a lookup waits on the network and the node has one thread [M].

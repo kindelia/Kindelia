@@ -36,13 +36,13 @@ So, just ask your AI how to use it :)
 
 Build: `clang -O2 -o kindelia clang/kindelia.c` (with `clang/explorer.c`
 beside it, the node also serves a block explorer over HTTP; without it, none). The
-Bend client (`bend/`) builds only with Bend 4, which is not public yet (it
-locks its files with File.lock, which Bend 2.0.40 does not have): `bend_s
-bend/kindelia.bend -o kin` on macOS; on Linux `bend_s bend/kindelia.bend -o
-kin.c`, then `clang-19 -std=c11 -O3 -U__OPTIMIZE__ -o kin kin.c -lm
--lpthread`. Its laws check with the public Bend 2.0.40: `bend
-bend/PROOF.bend --verdict` (they do not import kindelia.bend). Both clients keep a network's files in
-DIR/START.LEVEL/, so either starts on the other's dir.
+Bend client (`bend/`) is started by `sh bend/node.sh ./kin node --net
+START:LEVEL --dir DIR ...`: the script locks DIR/START.LEVEL/blocks for the
+node's life, as the C's node locks it itself, so a second node of either
+client on that directory is refused; the Bend binary started bare takes no
+lock. It builds with the public Bend 2.0.40, and its laws check with it:
+`bend bend/PROOF.bend --verdict` (they do not import kindelia.bend). Both clients keep a network's files in DIR/START.LEVEL/, so
+either starts on the other's dir.
 Run a node: `./kindelia node --net START:LEVEL --dir DIR --port 42000
 --mine ADDRESS --peer A.B.C.D:42000` (at most 16 `--peer`s: more, and it
 does not start; it holds at most 64 streams). A wallet speaks to its own node's peer

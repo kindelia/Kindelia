@@ -706,9 +706,8 @@ def Laws.file(c: chain.Chain) -> word.U64:
 # and the chain that kindelia.bend reads from a file at a start
 # (Chain.past, Chain.take with `file` False, a head it trusts set by
 # Chain.start, and the walk that reads the file, Chain.plan, chain.Run and
-# Chain.lay): no law reads kindelia.bend (nor imports it: it locks its
-# files by File.lock, a call of Bend 4 that Bend 2.0.40 has not), and what
-# a node does at its start is on trust, as the file's keys are.
+# Chain.lay): no law reads kindelia.bend (nor imports it), and what a
+# node does at its start is on trust, as the file's keys are.
 law node_files:
   for +n: node.Node
   for +was: U32

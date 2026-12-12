@@ -84,18 +84,17 @@ static void keccak(u64 lane[25]) {
 static Hash hash_of(const u8* data, u64 size) {
   u64  lane[25] = {0};
   u8*  state    = (u8*)lane;
+  u32  at       = 0;
   Hash h;
-  for (; size >= 136; data += 136, size -= 136) {
-    for (u32 i = 0; i < 136; i++) {
-      state[i] ^= data[i];
+  for (u64 i = 0; i < size; i++) {
+    state[at++] ^= data[i];
+    if (at == 136) {
+      keccak(lane);
+      at = 0;
     }
-    keccak(lane);
   }
-  for (u32 i = 0; i < size; i++) {
-    state[i] ^= data[i];
-  }
-  state[size] ^= 0x06;
-  state[135]  ^= 0x80;
+  state[at]  ^= 0x06;
+  state[135] ^= 0x80;
   keccak(lane);
   memcpy(h.byte, state, 32);
   return h;

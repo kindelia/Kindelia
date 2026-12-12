@@ -38,13 +38,12 @@ typedef struct {
   Val  stat;
 } Call;
 
-// One body's run: the state it changes, the work left, the cells of what
-// it added to the Book, the mains waiting (the body's first), where the
-// body's own main starts, and why it failed.
+// One body's run: the state it changes, the cells of what it added to the
+// Book, the mains waiting (the body's first), where the body's own main
+// starts, and why it failed. The work left is NanoBend's FUEL.
 typedef struct {
   Val*  root;
   u64   height;
-  u64   work;
   u64   code;
   Call* calls;
   u32   depth;
@@ -86,34 +85,24 @@ static u32 exec_fail(Exec* e, const char* fmt, ...) {
 }
 
 static u32 exec_pay(Exec* e, u64 work) {
-  if (e->work < work) {
+  if (FUEL < work) {
     exec_fail(e, "out of work");
     return 0;
   }
-  e->work -= work;
+  FUEL -= work;
   return 1;
 }
 
-// The Book keeps no code: a body's code, and that of each file that it or
-// a main or an init of its Tx calls into, is made for the Tx, and paid for
-// from its work (NanoBend's reach), each file once.
+// The Book keeps no code, and none of its files is in memory but in a Tx
+// that reaches it (NanoBend's book_reach): a file that its body names, the
+// file of a main it calls or of an init it runs, one that a Defn's file
+// names, and each that a file reached names. The Tx pays for each from its
+// work, once, before it loads it; what the load makes, the next Tx forgets.
 
-// Where the code of the Book's entry n starts, its file reached with the
-// work left: NULL if that ends (WHY).
-static u32* exec_code(Exec* e, u64 n) {
-  FUEL = e->work;
-  u32* code = def_code(n);
-  e->work = FUEL;
-  return code;
-}
-
-// Runs the code at `code` (NULL: not reached) on arg, with the work left:
-// its value in *out.
-static u32 exec_run(Exec* e, u32* code, Val arg, Val* out) {
-  FUEL = e->work;
-  u32 ok = code && fun_call(code, arg, out);
-  e->work = FUEL;
-  return ok;
+// The Book's entry n in *d, its file reached with the work left: 0 if
+// that ends, or n is none (the Tx's why).
+static u32 exec_def(Exec* e, u64 n, Def* d) {
+  return book_def(n, d) || exec_fail(e, "%s", WHY);
 }
 
 // Calls the main of c on (stat, from, coin, height, argm): its IO in *io.
@@ -121,10 +110,14 @@ static u32 exec_call(Exec* e, Call* c, Val stat, u64 coin, Val argm, Val* io) {
   if (!exec_pay(e, WORK_CALL)) {
     return 0;
   }
-  u32* code = c == e->calls ? e->entry : exec_code(e, c->main);
+  Def  main = {.code = e->entry};
+  if (c != e->calls && !exec_def(e, c->main, &main)) {
+    return 0;
+  }
+  u32* code = main.code;
   Val  arg  = hash_val(c->from);
   arg = val_pair(arg, val_pair(coin, val_pair(e->height, argm)));
-  if (!exec_run(e, code, val_pair(stat, arg), io)) {
+  if (!fun_call(code, val_pair(stat, arg), io)) {
     return exec_fail(e, "%s", WHY);
   }
   return 1;
@@ -146,15 +139,15 @@ static u32 exec_data(Exec* e, Val v, Bytes* b, u64 price) {
 // Defn: the file is loaded and kept.
 static u32 exec_defn(Exec* e, Val code, Val* answer) {
   Bytes text = {0};
-  Mark  was  = book_mark();
-  u64   from = was.book;
+  u64   from = book_len();
+  u64   kept = 0;
   if (!exec_pay(e, REACH_WORK) || !exec_data(e, code, &text, 8 * REACH_BYTE)) {
     bytes_free(&text);
     return FAIL;
   }
   bytes_push(&text, "", 1);
-  u32 ok = vm_keep((char*)text.data);
-  e->code += defn_cells(text.size / 8, was);
+  u32 ok = vm_keep((char*)text.data, &kept);
+  e->code += kept;
   bytes_free(&text);
   if (!ok) {
     return exec_fail(e, "Defn: %s", WHY);
@@ -177,10 +170,12 @@ static u32 exec_inst(Exec* e, Val v, Val* answer) {
   if (!exec_pay(e, WORK_INST)) {
     return FAIL;
   }
-  if (numb[0] >= BOOK_LEN || numb[1] >= BOOK_LEN) {
-    return exec_fail(e, "Inst: the Book has no such entry");
+  Def main;
+  Def init;
+  if (!exec_def(e, numb[0], &main) || !exec_def(e, numb[1], &init)) {
+    return exec_fail(e, "Inst: %s", WHY);
   }
-  if (!def_main(BOOK[numb[0]], &stat) || !def_init(BOOK[numb[1]], stat)) {
+  if (!def_main(main, &stat) || !def_init(init, stat)) {
     return exec_fail(e, "Inst: not a main and the init of its state");
   }
   Hash  addr = hash_with(c->self, numb[2]);
@@ -188,7 +183,7 @@ static u32 exec_inst(Exec* e, Val v, Val* answer) {
   if (at.kind == CONT || at.kind == BUSY) {
     return exec_fail(e, "Inst: the address is taken");
   }
-  if (!exec_run(e, exec_code(e, numb[1]), v, &first)) {
+  if (!fun_call(init.code, v, &first)) {
     return exec_fail(e, "Inst: %s", WHY);
   }
   state_put(e->root, addr, (Entry){CONT, {{0}}, at.coin, numb[0], first});
@@ -233,7 +228,11 @@ static u32 exec_send(Exec* e, Val v, Val* out) {
       state_put(e->root, addr, to);
       *out = data_val(NULL, 0);
       return ANSWER;
-    case CONT:
+    case CONT: {
+      Def main;
+      if (!exec_def(e, to.main, &main)) {
+        return FAIL;
+      }
       state_put(e->root, addr, (Entry){.kind = BUSY});
       if (e->depth == e->room) {
         e->room  = 2 * e->room;
@@ -241,8 +240,9 @@ static u32 exec_send(Exec* e, Val v, Val* out) {
       }
       Call* into = &e->calls[e->depth++];
       Hash  from = e->calls[e->depth - 2].self;
-      *into = (Call){addr, from, BOOK[to.main].ret, to.main, to.coin + coin, 0};
+      *into = (Call){addr, from, main.ret, to.main, to.coin + coin, 0};
       return exec_call(e, into, to.stat, coin, v, out) ? CALLED : FAIL;
+    }
     default:
       return exec_fail(e, "Send: the contract is waiting");
   }
@@ -365,13 +365,12 @@ static u32 tx_apply(Val* root, const Tx* tx, Hash key, u64 height,
   from.key   = tx->next;
   Val   next = *root;
   char* body = malloc(tx->body_size + 1);
-  Exec  e    = {&next, height, work, 0,
-                malloc(4 * sizeof(Call)), 1, 4, NULL, {0}};
+  Exec  e    = {&next, height, 0, malloc(4 * sizeof(Call)), 1, 4, NULL, {0}};
   memcpy(body, tx->body, tx->body_size);
   body[tx->body_size] = 0;
-  FUEL = e.work;
+  book_new();
+  FUEL   = work;
   u32 ok = body_load(body, &entry, &last);
-  e.work = FUEL;
   if (!ok) {
     exec_fail(&e, "body: %s", WHY);
   } else if (!entry || !def_main(last, &stat) || TYPES[stat].tag != SUM
@@ -380,7 +379,7 @@ static u32 tx_apply(Val* root, const Tx* tx, Hash key, u64 height,
     exec_fail(&e, "body: its last definition is not a main");
   }
   if (ok) {
-    PAY = &e.work;
+    PAY = &FUEL;
     if (setjmp(UNPAID)) {
       ok = exec_fail(&e, "out of work");
     } else {
@@ -400,12 +399,12 @@ static u32 tx_apply(Val* root, const Tx* tx, Hash key, u64 height,
   PAY = NULL;
   if (!ok) {
     heap_back();
-    vm_undo(mark);
+    book_undo(mark);
     next = *root;
     state_put(&next, tx->from, from);
     val_keep(&next, TYPE_MAP, HEAP_RUN);
   }
-  FUEL  = ok ? e.work : 0;
+  FUEL  = ok ? FUEL : 0;
   *root = next;
   snprintf(why, 160, "%s", e.why);
   free(e.calls);

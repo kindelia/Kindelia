@@ -10,7 +10,11 @@
 // the node's directory (with none, a file with no name), mapped there: the
 // system reads a page of it when a cell of the page is read, and writes
 // back the pages written. The Book's texts are another, `book`, one after
-// another, each with its 0.
+// another, each after its size (8 bytes) and with its 0; and of each entry
+// kept, a third, `index` (a name no longer than `blocks`, for which
+// node_network keeps room), has a word: where its file's text is in
+// `book`, times 2^16, plus its place among the file's entries (a file has
+// fewer than FILE_MOST).
 //
 // A kept cell is written once, at the end (END), and never again. A keep
 // appends the cells of a value that are in the runs' part, each once for
@@ -36,12 +40,17 @@
 #define GROW       ((u64)1 << 20)
 #define PAGES_ROOM 4096
 
+// The bytes mapped of the Book's two files. A block's Defns pay what they
+// add by its 2^14 bytes of size (SPEC 9): the files hold about 2^30 full
+// blocks, 136 years, as the blocks file does (chain.c).
+#define BOOK_ROOM ((u64)1 << 44)
+
 // Globals
 // -------
 
 // The state's file, its bytes, those it had when found (all a start
 // trusts), and the word of the next cell; the texts' file, mapped, and its
-// bytes.
+// bytes; the entries' file, mapped, and its words.
 static int KEEP_FILE;
 static u64 KEEP_SIZE;
 static u64 KEEP_FOUND;
@@ -49,6 +58,9 @@ static u64 END = 2 * HEAD_CELLS;
 static int TEXT_FILE;
 static u8* TEXTS;
 static u64 TEXT_END;
+static int  ENTRY_FILE;
+static u64* ENTRIES;
+static u64  ENTRY_END;
 
 // The pages read in the Tx, each plus 1, and how many; the work that pays
 // the reads by hand (none: they are free), and where one it does not pay
@@ -188,31 +200,37 @@ static void keep_room(void) {
   }
 }
 
-// Maps the state's file over the kept cells, which it then holds, and the
-// texts' file; the system reads their pages as they are touched, one at a
-// time (MADV_RANDOM). Its heads' pages are there from the first.
+// Maps the state's file over the kept cells, which it then holds, the
+// texts' file and the entries'; the system reads their pages as they are
+// touched, one at a time (MADV_RANDOM). Its heads' pages are there from
+// the first.
 static void keep_open(const char* dir) {
   KEEP_FILE = keep_file(dir, "state");
-  TEXT_FILE = keep_file(dir, "book");
+  TEXT_FILE  = keep_file(dir, "book");
+  ENTRY_FILE = keep_file(dir, "index");
   KEEP_SIZE  = (u64)lseek(KEEP_FILE, 0, SEEK_END);
   KEEP_FOUND = KEEP_SIZE;
   void* map = mmap(HEAP, 8 * HEAP_RUN, PROT_READ | PROT_WRITE,
                    MAP_SHARED | MAP_FIXED, KEEP_FILE, 0);
-  TEXTS     = mmap(NULL, (u64)1 << 40, PROT_READ, MAP_SHARED, TEXT_FILE, 0);
-  if (map == MAP_FAILED || TEXTS == MAP_FAILED) {
+  TEXTS     = mmap(NULL, BOOK_ROOM, PROT_READ, MAP_SHARED, TEXT_FILE, 0);
+  ENTRIES   = mmap(NULL, BOOK_ROOM, PROT_READ, MAP_SHARED, ENTRY_FILE, 0);
+  if (map == MAP_FAILED || TEXTS == MAP_FAILED || ENTRIES == MAP_FAILED) {
     machine_die("the state's files: cannot map");
   }
   madvise(HEAP, 8 * HEAP_RUN, MADV_RANDOM);
+  madvise(TEXTS, BOOK_ROOM, MADV_RANDOM);
+  madvise(ENTRIES, BOOK_ROOM, MADV_RANDOM);
   keep_room();
 }
 
-// What a start may stand on is on the disk, whole: both files.
+// What a start may stand on is on the disk, whole: the three files.
 static void keep_sync(void) {
-  for (u32 i = 0; i < 2; i++) {
+  int files[3] = {KEEP_FILE, TEXT_FILE, ENTRY_FILE};
+  for (u32 i = 0; i < 3; i++) {
 #ifdef F_FULLFSYNC
-    int bad = fcntl(i ? TEXT_FILE : KEEP_FILE, F_FULLFSYNC);
+    int bad = fcntl(files[i], F_FULLFSYNC);
 #else
-    int bad = fdatasync(i ? TEXT_FILE : KEEP_FILE);
+    int bad = fdatasync(files[i]);
 #endif
     if (bad) {
       machine_die("the state's files: cannot sync");
@@ -268,10 +286,23 @@ static u64 val_keep(Val* v, u32 t, u64 room) {
   return (END - from) / 2;
 }
 
-// Keeps a file's text and its 0 at the texts' end, and returns the copy.
+// Keeps a file's text, after its size and with its 0, at the texts' end,
+// and returns the copy.
 static const char* keep_text(const char* text) {
-  u64 at = TEXT_END;
-  TEXT_END += strlen(text) + 1;
-  keep_write(TEXT_FILE, text, TEXT_END - at, at);
-  return (const char*)TEXTS + at;
+  u64 at   = TEXT_END;
+  u64 size = strlen(text);
+  TEXT_END += 8 + size + 1;
+  keep_write(TEXT_FILE, &size, 8, at);
+  keep_write(TEXT_FILE, text, size + 1, at + 8);
+  return (const char*)TEXTS + at + 8;
+}
+
+// Keeps the words of n entries of the text at `at` at the entries' end.
+static void keep_entries(u64 at, u64 n) {
+  static u64 word[FILE_MOST];
+  for (u64 i = 0; i < n; i++) {
+    word[i] = at << 16 | i;
+  }
+  keep_write(ENTRY_FILE, word, 8 * n, 8 * ENTRY_END);
+  ENTRY_END += n;
 }

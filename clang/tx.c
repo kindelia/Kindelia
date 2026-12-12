@@ -15,6 +15,7 @@
 // Types
 // -----
 
+// The fields up to `body` are the bytes' head as they lie (TX_HEAD bytes).
 // The body is not owned: it lies in the bytes that the Tx was read from,
 // and `hash` is the hash of those bytes: only a Tx that was read has it.
 typedef struct {
@@ -24,11 +25,13 @@ typedef struct {
   u64       work;
   u64       size;
   u64       salt;
-  const u8* body;
   u64       body_size;
+  const u8* body;
   Sign      sign;
   Hash      hash;
 } Tx;
+
+#define TX_HEAD offsetof(Tx, body)
 
 // Constants
 // ---------
@@ -53,13 +56,7 @@ static u64 tx_bytes(const Tx* tx) {
 
 // Pushes the fields that are signed: all but the signature.
 static void tx_push_head(Bytes* b, const Tx* tx) {
-  bytes_push_hash(b, tx->from);
-  bytes_push_hash(b, tx->next);
-  bytes_push_u64(b, tx->fees);
-  bytes_push_u64(b, tx->work);
-  bytes_push_u64(b, tx->size);
-  bytes_push_u64(b, tx->salt);
-  bytes_push_u64(b, tx->body_size);
+  bytes_push(b, tx, TX_HEAD);
   bytes_push(b, tx->body, tx->body_size);
 }
 
@@ -71,14 +68,12 @@ static void tx_push(Bytes* b, const Tx* tx) {
 // Reads a Tx: whether the bytes held one.
 static u32 tx_read(Reader* r, Tx* tx) {
   const u8* data = r->data;
-  tx->from      = reader_hash(r);
-  tx->next      = reader_hash(r);
-  tx->fees      = reader_u64(r);
-  tx->work      = reader_u64(r);
-  tx->size      = reader_u64(r);
-  tx->salt      = reader_u64(r);
-  tx->body_size = reader_u64(r);
-  tx->body      = reader_take(r, tx->body_size);
+  const u8* head = reader_take(r, TX_HEAD);
+  if (!head) {
+    return 0;
+  }
+  memcpy(tx, head, TX_HEAD);
+  tx->body = reader_take(r, tx->body_size);
   const u8* sign = reader_take(r, sizeof tx->sign.byte);
   if (r->bad) {
     return 0;
