@@ -38,6 +38,7 @@ import ./chain.bend as chain
 import ./net.bend as net
 import ./node.bend as node
 import ./explorer.bend as explorer
+import ./disk.bend as disk
 
 # Types
 # -----
@@ -318,6 +319,8 @@ def Json.entry.kind(e: Maybe<&2, state.Entry>) -> String:
         Json.numb("main", main),
         Json.text("stat", String.take(nanobend.Val.show(stat), 65535n))
       ])
+    case Some{state.Cold{coin, main, w}}:
+      String.concat(["\"kind\":\"contract\",", Json.numb("main", main), Json.numb("word", w)])
     case _:
       "\"kind\":\"none\""
 
@@ -326,6 +329,8 @@ def Entry.coin(e: Maybe<&2, state.Entry>) -> word.U64:
     case Some{state.User{key, coin}}:
       coin
     case Some{state.Cont{coin, main, stat}}:
+      coin
+    case Some{state.Cold{coin, main, w}}:
       coin
     case _:
       word.U64.zero()
@@ -619,51 +624,6 @@ def Http.entry(+n: node.Node, +name: String, +got: List<&2, chain.Near>) ->
   Maybe<&2, String>:
   Http.entry.go(n, hash.Hash.read(name))
 
-def Http.book.file(book: nanobend.Book, k: vm.Kept, end: U32) -> String:
-  match k:
-    case vm.Kept{text, +from}:
-      +size = (end - from : U32)
-      file = String.concat([
-        "{",
-        Json.numb("from", word.U64.from_u32(from)),
-        Json.numb("size", word.U64.from_u32(size)),
-        Json.names(book, from, size),
-        Json.text("text", text)
-      ])
-      String.append(Json.close(file, '}'), ",")
-
-def Http.book.go(
-  files: List<&2, vm.Kept>, +book: nanobend.Book, +from: word.U64, +left: Nat
-) -> String:
-  match files left:
-    case Nil{} _:
-      ""
-    case _ 0n:
-      ""
-    case +k <> +files 1n+left:
-      +end = vm.Files.end(files, nanobend.Book.size(book))
-      word.Bool.if(
-        String,
-        word.U64.is_lt(from, word.U64.from_u32(end)),
-        u => String.append(
-          Http.book.file(book, k, end),
-          Http.book.go(files, book, word.U64.zero(), left)
-        ),
-        u => Http.book.go(files, book, from, 1n+left)
-      )
-
-def Http.book.of(v: vm.Vm, from: word.U64) -> String:
-  match v:
-    case vm.Vm{book, files, fill}:
-      files = List.reverse(&2, vm.Kept, files)
-      text = Http.book.go(files, book, from, HTTP_PAGE())
-      Json.list(text)
-
-def Http.book(+n: node.Node, +name: String, +got: List<&2, chain.Near>) ->
-  Maybe<&2, String>:
-  v = chain.Chain.book(node.Node.get.chain(n))
-  Some{Http.book.of(v, Http.from(name, word.U64.zero()))}
-
 def Json.less(text: String) -> String:
   match text:
     case SNil{}:
@@ -722,41 +682,109 @@ def Http.post(+n: node.Node, +hex: String) ->
   node.Node & Maybe<&2, String>:
   Http.post.go(n, bytes.Hex.read(hex))
 
-def Http.check.says(
-  +old: nanobend.Book, +new: nanobend.Book, numbers: Nat, ok: U32, why: String
+# The Book's files
+# ----------------
+
+# GET /book?from=N: HTTP_PAGE files of the Book at most, from the one of the
+# entry N, as the C's: each reached as a Tx reaches it, from the genesis's Book
+# and with no count of work (the explorer is no Tx: what it reaches, nothing
+# keeps), a file not in memory read from the Book's files under `dir`. The one
+# answer that reads the Book's files: Http.answers makes it, no route.
+
+# `{"from":F,"size":S,"names":[..],"text":T},`: a file of S entries whose
+# first is numbered F and is the Book's index `first`.
+def Http.book.json(
+  +book: nanobend.Book, +from: word.U64, +first: U32, +size: U32, text: String
 ) -> String:
-  +from = nanobend.Book.size(old)
-  +size = (nanobend.Book.size(new) - from : U32)
-  cells = vm.Defn.cells(numbers, old, new)
-  String.concat([
+  json = String.concat([
     "{",
-    Json.numb("ok", word.U64.from_u32(ok)),
-    Json.numb("from", word.U64.from_u32(from)),
+    Json.numb("from", from),
     Json.numb("size", word.U64.from_u32(size)),
-    Json.numb("cells", word.Nat.u64(cells)),
-    Json.names(new, from, size),
-    Json.text("why", why)
+    Json.names(book, first, size),
+    Json.text("text", text)
   ])
+  String.append(Json.close(json, '}'), ",")
 
-def Http.check.end(
-  +old: nanobend.Book, numbers: Nat, kept: Result<&2, &2, String, vm.Vm>
-) -> String:
-  match kept:
-    case Fail{why}:
-      Http.check.says(old, old, numbers, 0, why)
-    case Done{vm.Vm{book, files, fill}}:
-      Http.check.says(old, book, numbers, 1, "")
+def Http.book.text(r: Maybe<&2, vm.Read>) -> String:
+  match r:
+    case None{}:
+      ""
+    case Some{vm.Read{n, from, text}}:
+      nanobend.String.cut(text)
 
-# Loads a file as a Defn would, says the numbers its definitions would take now
-# and the cells its Defn pays, and forgets it. Whether a Tx can carry the file
-# is the wallet's to say.
-def Http.check(+n: node.Node, +text: String, +got: List<&2, chain.Near>) ->
-  Maybe<&2, String>:
-  +book = chain.Chain.book(node.Node.get.chain(n))
-  numbers = Nat.div(Nat.add(String.length(text), 7n), 8n)
-  kept = vm.Vm.keep(book, text)
-  said = Http.check.end(vm.Vm.book(book), numbers, kept)
-  Some{Json.close(said, '}')}
+# v with the file of the entry `at` reached, each file that it needs read from
+# the disk (one more each time), or None if the reach fails.
+def Http.book.reached(
+  +dir: String, +v: vm.Vm, r: Result<&2, &2, exec.Stop, exec.Reached>,
+  again: vm.Vm -> IO(Maybe<&2, vm.Vm>)
+) -> IO(Maybe<&2, vm.Vm>):
+  match r:
+    case Done{exec.Reached{w, left}}:
+      IO.pure(Maybe<&2, vm.Vm>, Some{w})
+    case Fail{exec.Unread{+n, w}}:
+      do IO<Maybe<&2, vm.Vm>>:
+        f : vm.Read <- disk.Disk.read.file(dir, n)
+        again(vm.Vm.read.put(v, f))
+    case Fail{_}:
+      IO.pure(Maybe<&2, vm.Vm>, None{})
+
+def Http.book.reach(+dir: String, k: Nat, +v: vm.Vm, +at: word.U64) -> IO(Maybe<&2, vm.Vm>):
+  match k:
+    case 0n:
+      IO.pure(Maybe<&2, vm.Vm>, None{})
+    case 1n+k:
+      r = exec.Reach.all(v, Nat.pow(2n, 64n), [at])
+      Http.book.reached(dir, v, r, v => Http.book.reach(dir, k, v, at))
+
+# The file of the entry `at`, reached in w (the last file loaded, so its
+# entries are the Book's last), then the page from the file after it (rest).
+def Http.book.next(r: Maybe<&2, vm.Vm>, +at: word.U64, rest: word.U64 -> IO(String)) -> IO(String):
+  match r:
+    case None{}:
+      IO.pure(String, "")
+    case Some{+w}:
+      +book = vm.Vm.book(w)
+      +from = vm.Vm.first(w, nanobend.Book.find(book, at))
+      +first = nanobend.Book.find(book, from)
+      +size = (nanobend.Book.size(book) - first : U32)
+      json = Http.book.json(book, from, first, size, Http.book.text(vm.Vm.read(w, at)))
+      do IO<String>:
+        more : String <- rest(word.U64.add(from, word.U64.from_u32(size)))
+        return String.append(json, more)
+
+def Http.book.genesis(+v: vm.Vm, rest: word.U64 -> IO(String)) -> IO(String):
+  +base = vm.BASE()
+  json = Http.book.json(vm.Vm.book(v), word.U64.zero(), 0, word.U64.lo(base), vm.GENESIS())
+  do IO<String>:
+    more : String <- rest(base)
+    return String.append(json, more)
+
+def Http.book.far(+dir: String, +v: vm.Vm, +at: word.U64, rest: word.U64 -> IO(String)) -> IO(String):
+  do IO<String>:
+    r : Maybe<&2, vm.Vm> <- Http.book.reach(dir, Nat.add(2n, word.U64.size(at)), v, at)
+    Http.book.next(r, at, rest)
+
+# The genesis's file (`gen`: the entry `at` is one of its), or another.
+def Http.book.one(+dir: String, +v: vm.Vm, +at: word.U64, gen: Bool, rest: word.U64 -> IO(String)) -> IO(String):
+  match gen:
+    case True{}:
+      Http.book.genesis(v, rest)
+    case False{}:
+      Http.book.far(dir, v, at, rest)
+
+# The page's files from the one of the entry `at` on, k of them at most; v
+# holds the genesis's Book alone.
+def Http.book.page(+dir: String, k: Nat, +v: vm.Vm, +at: word.U64) -> IO(String):
+  match k:
+    case 0n:
+      IO.pure(String, "")
+    case 1n+k:
+      word.Bool.if(
+        IO(String),
+        word.U64.is_le(vm.Vm.len(v), at),
+        u => IO.pure(String, ""),
+        u => Http.book.one(dir, v, at, word.U64.is_lt(at, vm.BASE()), a => Http.book.page(dir, k, v, a))
+      )
 
 # Each route, in the order they are tried.
 def ROUTES() -> List<&1, Route>:
@@ -768,9 +796,7 @@ def ROUTES() -> List<&1, Route>:
     Route{"GET /tx/", Http.tx},
     Route{"GET /txs ", Http.txs},
     Route{"GET /entry/", Http.entry},
-    Route{"GET /book", Http.book},
-    Route{"GET /pool", Http.pool},
-    Route{"POST /check ", Http.check}
+    Route{"GET /pool", Http.pool}
   ]
 
 def Http.answer.name(text: String) -> String:
@@ -1051,6 +1077,30 @@ def Http.serve.all(conns: List<&1, Conn>, +now: word.U64) ->
         rest : List<&1, Got> <- Http.serve.all(conns, now)
         return Http.serve.con(r, rest)
 
+def Http.book(+path: String, +n: node.Node, +text: String) -> IO(String):
+  name = Http.answer.name(String.drop(text, 9n))
+  at = Http.from(name, word.U64.zero())
+  v = vm.Vm.cut(chain.Chain.book(node.Node.get.chain(n)), vm.Vm.genesis())
+  do IO<String>:
+    page : String <- Http.book.page(disk.Disk.dir(path), HTTP_PAGE(), v, at)
+    return Json.list(page)
+
+def Http.answer.book(+path: String, +n: node.Node, +text: String) -> IO(node.Node & String):
+  do IO<node.Node & String>:
+    page : String <- Http.book(path, n, text)
+    return (n, Http.answer.text(False{}, Some{page}))
+
+# A request's answer: GET /book's (Http.book, which reads the Book's files), or
+# a route's.
+def Http.answer.io(+path: String, +n: node.Node, +text: String, got: List<&2, chain.Near>) ->
+  IO(node.Node & String):
+  word.Bool.if(
+    IO(node.Node & String),
+    String.starts_with(text, "GET /book"),
+    u => Http.answer.book(path, n, text),
+    u => IO.pure(node.Node & String, Http.answer(n, text, got))
+  )
+
 def Http.answers.made(
   made: node.Node & String,
   rest: node.Node -> List<&2, U32> -> IO(node.Node & List<&1, Conn>)
@@ -1075,8 +1125,9 @@ def Http.answers(
       +c = node.Node.get.chain(n)
       do IO<node.Node & List<&1, Conn>>:
         got : List<&2, chain.Near> <- Http.read(path, c, Http.wants(n, text))
+        made : node.Node & String <- Http.answer.io(path, n, text, got)
         Http.answers.made(
-          Http.answer(n, text, got),
+          made,
           n => out =>
             Http.answers(path, gots, n, Conn{sock, since, text, out} <> done)
         )

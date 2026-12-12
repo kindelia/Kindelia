@@ -10,6 +10,7 @@ import ./bytes.bend as bytes
 import ./hash.bend as hash
 import ./nanobend.bend as nanobend
 import ./state.bend as state
+import ./vm.bend as vm
 
 # The state's files
 # -----------------
@@ -33,9 +34,12 @@ import ./state.bend as state
 # sign's own cell (over a number, or a box) is [what is under it, its side], so
 # it is read alone too.
 
-# Cells to write: the first's number, and their bytes.
+# Cells to write: the first's number, and their bytes; or bytes of the Book's
+# texts' file (Texts) or of its index file (Entries), from the byte `at` on.
 type Out is Data:
   Out{at: Nat, cells: bytes.Bytes}
+  Texts{at: Nat, data: bytes.Bytes}
+  Entries{at: Nat, data: bytes.Bytes}
 
 def Disk.CELLS() -> Nat:
   134217728n
@@ -167,6 +171,8 @@ def Disk.kind(e: state.Entry) -> word.U64:
       word.U64.from_nat(1n)
     case state.Cont{coin, main, stat}:
       word.U64.from_nat(2n)
+    case state.Cold{coin, main, w}:
+      word.U64.from_nat(2n)
     case state.Busy{}:
       word.U64.from_nat(3n)
 
@@ -179,6 +185,8 @@ def Disk.body(e: state.Entry, +at: Nat, +from: Nat, rest: List<&2, Out>) -> List
     case state.Cont{coin, main, +stat}:
       rest = Disk.one(1n+at, Disk.val.word(stat), Disk.zero(), Disk.val(stat, from, rest))
       Disk.one(at, coin, main, rest)
+    case state.Cold{coin, main, w}:
+      Disk.one(at, coin, main, Disk.one(1n+at, w, Disk.zero(), rest))
     case state.Busy{}:
       rest
 
@@ -329,11 +337,8 @@ def Disk.hash.read() -> bytes.Read(hash.Hash):
     return hash.Hash{a, b, c, d}
 
 # A leaf's body of kind k, from its first cell's second word on (coin read).
-# A contract's state is its word, which `stat` reads by the main's type.
-def Disk.body.read(
-  +k: Nat, coin: word.U64, +w: word.U64,
-  stat: word.U64 -> word.U64 -> nanobend.Val
-) -> bytes.Read(state.Entry):
+# A contract's state is its word: Cold, read by its main's type in a Tx.
+def Disk.body.read(+k: Nat, coin: word.U64, w: word.U64) -> bytes.Read(state.Entry):
   match k:
     case 1n:
       do bytes.Read<state.Entry>:
@@ -343,19 +348,17 @@ def Disk.body.read(
       do bytes.Read<state.Entry>:
         v : word.U64 <- bytes.Reader.u64
         z : word.U64 <- bytes.Reader.u64
-        return state.Cont{coin, w, stat(w, v)}
+        return state.Cold{coin, w, v}
     case _:
       busy = {state.Busy{} : state.Entry}
       r => (busy, r)
 
-def Disk.leaf.read(
-  +at: Nat, +k: Nat, stat: word.U64 -> word.U64 -> nanobend.Val
-) -> bytes.Read(state.Tree):
+def Disk.leaf.read(+at: Nat, +k: Nat) -> bytes.Read(state.Tree):
   do bytes.Read<state.Tree>:
     addr : hash.Hash <- Disk.hash.read()
     coin : word.U64 <- bytes.Reader.u64
     w : word.U64 <- bytes.Reader.u64
-    body : state.Entry <- Disk.body.read(k, coin, w, stat)
+    body : state.Entry <- Disk.body.read(k, coin, w)
     return state.Leaf{state.Old{at}, addr, body}
 
 # Whether a map's first word is a node's (its top bit), its bit, its zero side.
@@ -369,10 +372,8 @@ def Disk.node.zero(+w: word.U64) -> Nat:
   +low = word.U64.sub(word.U64.shln(word.U64.from_nat(1n), 48n), word.U64.from_nat(1n))
   Disk.nat(word.U64.and(w, low))
 
-def Disk.map.go(
-  node: Bool, +at: Nat, +w0: word.U64, w1: word.U64,
-  stat: word.U64 -> word.U64 -> nanobend.Val
-) -> bytes.Read(state.Tree):
+def Disk.map.go(node: Bool, +at: Nat, +w0: word.U64, w1: word.U64) ->
+  bytes.Read(state.Tree):
   match node:
     case True{}:
       zero = {state.Far{Disk.node.zero(w0)} : state.Tree}
@@ -380,16 +381,15 @@ def Disk.map.go(
       node = {state.Node{state.Old{at}, Disk.node.bit(w0), zero, one} : state.Tree}
       r => (node, r)
     case False{}:
-      Disk.leaf.read(at, Disk.nat(w1), stat)
+      Disk.leaf.read(at, Disk.nat(w1))
 
 # The map's cell `at` (the bytes from it on): a node, its sides far, or a
 # leaf, with its address and its body.
-def Disk.map(+at: Nat, stat: word.U64 -> word.U64 -> nanobend.Val) ->
-  bytes.Read(state.Tree):
+def Disk.map(+at: Nat) -> bytes.Read(state.Tree):
   do bytes.Read<state.Tree>:
     +w0 : word.U64 <- bytes.Reader.u64
     w1 : word.U64 <- bytes.Reader.u64
-    t : state.Tree <- Disk.map.go(Disk.is.node(w0), at, w0, w1, stat)
+    t : state.Tree <- Disk.map.go(Disk.is.node(w0), at, w0, w1)
     return t
 
 # The files
@@ -536,3 +536,176 @@ def Disk.map.size() -> bytes.Read(Nat):
     w0 : word.U64 <- bytes.Reader.u64
     w1 : word.U64 <- bytes.Reader.u64
     return Disk.map.size.of(Disk.is.node(w0), Disk.nat(w1))
+
+# The Book's files
+# ----------------
+#
+# The Book is on disk, as the C keeps it (SPEC 13): in DIR/book.F its texts,
+# one after another, each after its size (8 bytes) and with a zero after it;
+# in DIR/index.F, of each entry kept past the genesis's, a word: where its
+# file's text is, times 2^16, plus its place in the file. Byte `at` is in
+# file F = at >> 31, at its byte at mod 2^31.
+
+def Disk.BYTES() -> Nat:
+  2147483648n
+
+def Disk.bytes.path(+dir: String, +name: String, +at: Nat) -> String:
+  n = word.U64.show(word.U64.from_nat(Nat.div(at, Disk.BYTES())))
+  String.concat([dir, "/", name, ".", n])
+
+def String.bytes(s: String, rest: bytes.Bytes) -> bytes.Bytes:
+  match s:
+    case SNil{}:
+      rest
+    case SCon{c, t}:
+      bytes.BCon{word.Byte.from_u32(Char.to_u32(c)), String.bytes(t, rest)}
+
+def Entries.words(k: Nat, +at: Nat, +i: Nat, rest: bytes.Bytes) -> bytes.Bytes:
+  match k:
+    case 0n:
+      rest
+    case 1n+k:
+      w = word.U64.or(word.U64.shln(Disk.word(at), 16n), word.U64.from_nat(i))
+      bytes.Bytes.put_u64(w, Entries.words(k, at, 1n+i, rest))
+
+# A file kept, as what to write: its text's bytes, and its entries' words.
+def Disk.fresh(f: vm.Fresh, rest: List<&2, Out>) -> List<&2, Out>:
+  match f:
+    case vm.Fresh{+at, +from, +len, +text}:
+      size = word.U64.from_nat(String.length(text))
+      data = bytes.Bytes.put_u64(size, String.bytes(text, bytes.BCon{word.Byte.from_u32(0), bytes.BNil{}}))
+      +place = Nat.mul(8n, Disk.nat(word.U64.sub(from, vm.BASE())))
+      words = Entries.words(len, at, 0n, bytes.BNil{})
+      Texts{at, data} <> Entries{place, words} <> rest
+
+def Disk.freshes(fs: List<&2, vm.Fresh>, rest: List<&2, Out>) -> List<&2, Out>:
+  match fs:
+    case Nil{}:
+      rest
+    case f <> fs:
+      Disk.fresh(f, Disk.freshes(fs, rest))
+
+def Disk.bytes.got(+n: Nat, r: File & Result<&1, &1, U32 & String, List<&2, U32>>) ->
+  IO(bytes.Bytes):
+  match r:
+    case (file, Done{+data}):
+      whole = Nat.is_eq(List.length(&2, U32, data), n)
+      do IO<bytes.Bytes>:
+        File.close(file)
+        word.Bool.if(
+          IO(bytes.Bytes),
+          whole,
+          u => IO.pure(bytes.Bytes, bytes.Bytes.from_list(data)),
+          u => bytes.die(bytes.Bytes, "the Book's files: a kept text is not there")
+        )
+    case (file, Fail{why}):
+      do IO<bytes.Bytes>:
+        File.close(file)
+        bytes.die(bytes.Bytes, "the Book's files: cannot read")
+
+def Disk.bytes.open(+at: Nat, +n: Nat, f: Result<&1, &1, U32 & String, File>) ->
+  IO(bytes.Bytes):
+  match f:
+    case Fail{why}:
+      bytes.die(bytes.Bytes, "the Book's files: cannot open")
+    case Done{file}:
+      off = U32.from_nat(Nat.mod(at, Disk.BYTES()))
+      do IO<bytes.Bytes>:
+        r : File & Result<&1, &1, U32 & String, List<&2, U32>> <-
+          File.read_at(file, off, U32.from_nat(n))
+        Disk.bytes.got(n, r)
+
+def Disk.bytes.one(+dir: String, +name: String, +at: Nat, +n: Nat) -> IO(bytes.Bytes):
+  do IO<bytes.Bytes>:
+    f : Result<&1, &1, U32 & String, File> <- File.open(Disk.bytes.path(dir, name, at), "r")
+    Disk.bytes.open(at, n, f)
+
+def Disk.bytes.split(fits: Bool, +dir: String, +name: String, +at: Nat, +n: Nat) ->
+  IO(bytes.Bytes):
+  match fits:
+    case True{}:
+      Disk.bytes.one(dir, name, at, n)
+    case False{}:
+      +room = Nat.sub(Disk.BYTES(), Nat.mod(at, Disk.BYTES()))
+      do IO<bytes.Bytes>:
+        a : bytes.Bytes <- Disk.bytes.one(dir, name, at, room)
+        b : bytes.Bytes <- Disk.bytes.one(dir, name, Nat.add(at, room), Nat.sub(n, room))
+        return bytes.Bytes.push(a, b)
+
+# The n bytes from `at` on of the Book's file `name`.
+def Disk.bytes.read(+dir: String, +name: String, +at: Nat, +n: Nat) -> IO(bytes.Bytes):
+  room = Nat.sub(Disk.BYTES(), Nat.mod(at, Disk.BYTES()))
+  Disk.bytes.split(Nat.is_le(n, room), dir, name, at, n)
+
+def Disk.bytes.write.at(+off: U32, data: List<&2, U32>, file: File) -> IO(Unit):
+  do IO<Unit>:
+    r : File & Result<&1, &1, U32 & String, Unit> <- File.write_at(file, off, data)
+    Disk.write.end(r)
+
+def Disk.bytes.write.made(+off: U32, data: List<&2, U32>, f: Result<&1, &1, U32 & String, File>) ->
+  IO(Unit):
+  match f:
+    case Done{file}:
+      Disk.bytes.write.at(off, data, file)
+    case Fail{why}:
+      bytes.die(Unit, "the Book's files: cannot make")
+
+def Disk.bytes.write.open(
+  +path: String, +off: U32, data: List<&2, U32>, f: Result<&1, &1, U32 & String, File>
+) -> IO(Unit):
+  match f:
+    case Done{file}:
+      Disk.bytes.write.at(off, data, file)
+    case Fail{why}:
+      do IO<Unit>:
+        g : Result<&1, &1, U32 & String, File> <- File.open(path, "w")
+        Disk.bytes.write.made(off, data, g)
+
+def Disk.bytes.one.write(+dir: String, +name: String, +at: Nat, data: List<&2, U32>) -> IO(Unit):
+  +path = Disk.bytes.path(dir, name, at)
+  off = U32.from_nat(Nat.mod(at, Disk.BYTES()))
+  do IO<Unit>:
+    f : Result<&1, &1, U32 & String, File> <- File.open(path, "r+")
+    Disk.bytes.write.open(path, off, data, f)
+
+def Disk.bytes.write.split(fits: Bool, +dir: String, +name: String, +at: Nat, +data: List<&2, U32>) ->
+  IO(Unit):
+  match fits:
+    case True{}:
+      Disk.bytes.one.write(dir, name, at, data)
+    case False{}:
+      +room = Nat.sub(Disk.BYTES(), Nat.mod(at, Disk.BYTES()))
+      do IO<Unit>:
+        Disk.bytes.one.write(dir, name, at, List.take(&2, U32, data, room))
+        Disk.bytes.one.write(dir, name, Nat.add(at, room), List.drop(&2, U32, data, room))
+
+# The bytes `b` written from `at` on in the Book's file `name`.
+def Disk.bytes.write(+dir: String, +name: String, +at: Nat, b: bytes.Bytes) -> IO(Unit):
+  +data = bytes.Bytes.list(b)
+  room = Nat.sub(Disk.BYTES(), Nat.mod(at, Disk.BYTES()))
+  Disk.bytes.write.split(Nat.is_le(List.length(&2, U32, data), room), dir, name, at, data)
+
+def Bytes.text(b: bytes.Bytes) -> String:
+  match b:
+    case bytes.BNil{}:
+      SNil{}
+    case bytes.BCon{h, t}:
+      SCon{Chr{word.Byte.to_u32(h)}, Bytes.text(t)}
+
+# The directory of the blocks file `path` (DIR/blocks).
+def Disk.dir(+path: String) -> String:
+  String.take(path, Nat.sub(String.length(path), 7n))
+
+# The file of the entry n (past the genesis's): its entries' word, its size,
+# its text.
+def Disk.read.file(+dir: String, +n: word.U64) -> IO(vm.Read):
+  +place = Nat.mul(8n, Disk.nat(word.U64.sub(n, vm.BASE())))
+  do IO<vm.Read>:
+    e : bytes.Bytes <- Disk.bytes.read(dir, "index", place, 8n)
+    +w : word.U64 = Pair.fst(word.U64, bytes.Reader, bytes.Reader.u64(bytes.Left{e}))
+    +at : Nat = Disk.nat(word.U64.shrn(w, 16n))
+    i : word.U64 = word.U64.and(w, word.U64.from_nat(65535n))
+    s : bytes.Bytes <- Disk.bytes.read(dir, "book", at, 8n)
+    +size : Nat = Disk.nat(Pair.fst(word.U64, bytes.Reader, bytes.Reader.u64(bytes.Left{s})))
+    t : bytes.Bytes <- Disk.bytes.read(dir, "book", Nat.add(8n, at), size)
+    return vm.Read{n, word.U64.sub(n, i), Bytes.text(t)}

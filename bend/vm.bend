@@ -2,8 +2,8 @@
 # ==
 #
 # The node's side of NanoBend (nanobend.bend): the Book's first entries,
-# the files it keeps, and the values the node hands to programs and reads
-# from them.
+# the files it keeps (on disk), and the values the node hands to programs
+# and reads from them.
 #
 # To a program, a Hash is four numbers and Data is a list of numbers:
 #
@@ -16,8 +16,9 @@
 #
 # These three types are the Book's entries 0, 1 and 2, from genesis.
 #
-# Here nothing is global: a Vm is the Book and the files kept, and an old
-# Vm, while held, is the old Book whole. The state is no NanoBend value
+# Here nothing is global: a Vm is the Book in memory and the ends of the
+# Book's files, and an old Vm, while held, is the old Book whole (what is
+# past its ends is not of it). The state is no NanoBend value
 # (state.bend), so the types that vm_init makes by hand for it have no
 # twin, nor has type_of; the Book's own (TYPE_HASH ..) are read from the
 # Book. A value says what it is, so it is made and read with no type, and
@@ -31,15 +32,43 @@ import ./nanobend.bend as nanobend
 # Types
 # -----
 
-# A file kept in the Book (the C's File): its text and where its entries start.
-# The files are a list, the last kept first.
-type Kept is Data:
-  Kept{text: String, book: U32}
+# A file kept since the state's files were last written, to write next: where
+# its text goes in the texts' file, its first entry's number, how many
+# entries it has, its text.
+type Fresh is Data:
+  Fresh{at: Nat, from: word.U64, len: Nat, text: String}
 
+# A file the Book holds: its text's size and the numbers it names, which a Tx
+# that reaches it reaches too.
+type Held is Data:
+  Held{size: Nat, names: List<&2, word.U64>}
+
+# A file that the driver read for the Tx at hand: the entry asked, the file's
+# first entry, its text.
+type Read is Data:
+  Read{n: word.U64, from: word.U64, text: String}
+
+# The chain's Book is on disk: its texts (the texts' file), and of each entry
+# kept, where its file's text is (the index file); `kept` entries past the
+# genesis's, `text` bytes of texts. In memory, `book` holds the genesis and
+# the files that Txs reached since the state was last let go of (Chain.cut),
+# their entries by number (nanobend.Book.find); `first`, of each index past
+# the genesis's, its file's first number; `held`, of each such file (by its
+# first number), its size and names. A value in memory carries a type of
+# `book`, so the Book is let go of with the state, never before. The Tx at
+# hand: the files it reached (`reach`, by first number: each is paid once a
+# Tx) and those the driver read for it (`read`). `fresh`: the files kept
+# since the files were last written. `fill`: the state's file's next cell.
 type Vm is Data:
   Vm{
     book: nanobend.Book,
-    files: List<&2, Kept>,
+    first: word.Tab<word.U64>,
+    held: Map<&2, Held>,
+    reach: List<&2, word.U64>,
+    read: List<&2, Read>,
+    kept: word.U64,
+    text: Nat,
+    fresh: List<&2, Fresh>,
     fill: Nat
   }
 
@@ -57,6 +86,10 @@ def GENESIS() -> String:
     "Actn = Data | (U64 & U64 & U64 & Data) | (Hash & U64 & Data) | Data;\n"
   ])
 
+# The genesis's entries: Hash, Data and Actn.
+def BASE() -> word.U64:
+  word.U64.from_nat(3n)
+
 # Book
 # ----
 
@@ -68,81 +101,176 @@ def FILL() -> Nat:
 # The number of the state's file's next cell, and vm with another.
 def Vm.fill(vm: Vm) -> Nat:
   match vm:
-    case Vm{book, files, fill}:
+    case Vm{book, first, held, reach, read, kept, text, fresh, fill}:
       fill
 
 def Vm.fill.put(vm: Vm, fill: Nat) -> Vm:
   match vm:
-    case Vm{book, files, _}:
-      Vm{book, files, fill}
+    case Vm{book, first, held, reach, read, kept, text, fresh, _}:
+      Vm{book, first, held, reach, read, kept, text, fresh, fill}
+
+def Vm.book(vm: Vm) -> nanobend.Book:
+  match vm:
+    case Vm{book, first, held, reach, read, kept, text, fresh, fill}:
+      book
 
 # vm with the Book `book`: the body's types in its first room.
 def Vm.body(vm: Vm, book: nanobend.Book) -> Vm:
   match vm:
-    case Vm{_, files, fill}:
-      Vm{book, files, fill}
+    case Vm{_, first, held, reach, read, kept, text, fresh, fill}:
+      Vm{book, first, held, reach, read, kept, text, fresh, fill}
 
-def Vm.book(vm: Vm) -> nanobend.Book:
+# The chain's Book's length: the number of its next entry.
+def Vm.len(vm: Vm) -> word.U64:
   match vm:
-    case Vm{book, files, fill}:
-      book
+    case Vm{book, first, held, reach, read, kept, text, fresh, fill}:
+      word.U64.add(BASE(), kept)
 
-def Vm.keep.if(vm: Vm, +text: String, +book: nanobend.Book, same: Bool) -> Vm:
-  match vm same:
-    case vm True{}:
-      vm
-    case Vm{old, files, fill} False{}:
-      Vm{book, Kept{text, nanobend.Book.size(old)} <> files, fill}
-
-def Vm.keep.go(
-  +vm: Vm, text: String, r: Result<&2, &2, String, nanobend.Book>
-) -> Result<&2, &2, String, Vm>:
-  match vm r:
-    case vm Fail{why}:
-      Fail{why}
-    case Vm{old, files, fill} Done{+book}:
-      a = nanobend.Book.size(old)
-      b = nanobend.Book.size(book)
-      Done{Vm.keep.if(vm, text, book, U32.is_eq(a, b))}
-
-def Vm.keep.cut(+vm: Vm, +text: String) -> Result<&2, &2, String, Vm>:
+def Vm.kept(vm: Vm) -> word.U64:
   match vm:
-    case Vm{book, files, fill}:
-      Vm.keep.go(vm, text, nanobend.Book.load(book, text))
+    case Vm{book, first, held, reach, read, kept, text, fresh, fill}:
+      kept
 
-# The file's text is its bytes before the first zero (a C string): what is kept,
-# and what a reach pays for. A file that adds no entry is not kept.
-def Vm.keep(vm: Vm, text: String) -> Result<&2, &2, String, Vm>:
-  Vm.keep.cut(vm, nanobend.String.cut(text))
+def Vm.text(vm: Vm) -> Nat:
+  match vm:
+    case Vm{book, first, held, reach, read, kept, text, fresh, fill}:
+      text
 
-# Where the file kept after it starts, or the Book's length if none (the C's
-# file_end). `next`: the files kept after it, the nearest first.
-def Files.end(next: List<&2, Kept>, size: U32) -> U32:
-  match next:
+# The first number of the file of the entry at index i (held), and its record.
+def Vm.first(vm: Vm, +i: U32) -> word.U64:
+  match vm:
+    case Vm{book, first, held, reach, read, kept, text, fresh, fill}:
+      word.Tab.get(word.U64, word.U64.zero(), first, i)
+
+def Vm.held(vm: Vm, +from: word.U64) -> Held:
+  match vm:
+    case Vm{book, first, held, reach, read, kept, text, fresh, fill}:
+      none = {Held{0n, Nil{}} : Held}
+      Pair.snd(Map<&2, Held>, Held, Map.get(Held, none, held, word.U64.show(from)))
+
+def U64.elem(xs: List<&2, word.U64>, +n: word.U64) -> Bool:
+  match xs:
     case Nil{}:
-      size
-    case Kept{text, book} <> next:
-      book
+      False{}
+    case x <> xs:
+      word.U64.is_eq(n, x) || U64.elem(xs, n)
 
-# What a Defn pays in cells of size: 1 per 2 numbers of its text, 2 per entry, 1
-# per type written.
-def Defn.cells(numbers: Nat, +was: nanobend.Book, +now: nanobend.Book) -> Nat:
-  defs = U32.to_nat((nanobend.Book.size(now) - nanobend.Book.size(was) : U32))
-  a = nanobend.Book.types_len(now)
-  b = nanobend.Book.types_len(was)
-  types = U32.to_nat((a - b : U32))
-  Nat.add(Nat.div(1n+numbers, 2n), Nat.add(Nat.mul(2n, defs), types))
+# Whether the Tx at hand reached the file whose first number is `from`.
+def Vm.reached(vm: Vm, +from: word.U64) -> Bool:
+  match vm:
+    case Vm{book, first, held, reach, read, kept, text, fresh, fill}:
+      U64.elem(reach, from)
 
-def Vm.init.go(r: Result<&2, &2, String, Vm>) -> Vm:
+def Vm.reach(vm: Vm, from: word.U64) -> Vm:
+  match vm:
+    case Vm{book, first, held, reach, read, kept, text, fresh, fill}:
+      Vm{book, first, held, from <> reach, read, kept, text, fresh, fill}
+
+def Read.find(rs: List<&2, Read>, +n: word.U64) -> Maybe<&2, Read>:
+  match rs:
+    case Nil{}:
+      None{}
+    case Read{+m, from, text} <> rs:
+      word.Bool.if(
+        Maybe<&2, Read>,
+        word.U64.is_eq(n, m),
+        u => Some{Read{m, from, text}},
+        u => Read.find(rs, n)
+      )
+
+# The file that the driver read for the Tx at hand, for the entry n.
+def Vm.read(vm: Vm, +n: word.U64) -> Maybe<&2, Read>:
+  match vm:
+    case Vm{book, first, held, reach, read, kept, text, fresh, fill}:
+      Read.find(read, n)
+
+def Vm.read.put(vm: Vm, r: Read) -> Vm:
+  match vm:
+    case Vm{book, first, held, reach, read, kept, text, fresh, fill}:
+      Vm{book, first, held, reach, r <> read, kept, text, fresh, fill}
+
+# vm with the Book in memory of v (a reach that stopped for a file: the files
+# it loaded before stay, so the step that runs again loads none twice), all
+# else its own.
+def Vm.window(vm: Vm, v: Vm) -> Vm:
+  match vm v:
+    case Vm{_, _, _, reach, read, kept, text, fresh, fill} Vm{book, first, held, r, d, k, t, f, l}:
+      Vm{book, first, held, reach, read, kept, text, fresh, fill}
+
+# vm for a Tx's start, or after its end: it has reached nor read nothing.
+def Vm.tx(vm: Vm) -> Vm:
+  match vm:
+    case Vm{book, first, held, reach, read, kept, text, fresh, fill}:
+      Vm{book, first, held, Nil{}, Nil{}, kept, text, fresh, fill}
+
+def First.put(k: Nat, first: word.Tab<word.U64>, +from: word.U64, +i: U32) ->
+  word.Tab<word.U64>:
+  match k:
+    case 0n:
+      first
+    case 1n+k:
+      First.put(k, word.Tab.set(word.U64, first, i, from), from, (i + 1 : U32))
+
+# vm with the file loaded into `next` from the index i on (its entries from
+# `from` on), held, and reached by the Tx at hand.
+def Vm.hold(vm: Vm, +next: nanobend.Book, +i: U32, +from: word.U64, size: Nat, names: List<&2, word.U64>) -> Vm:
+  match vm:
+    case Vm{book, first, held, reach, read, kept, text, fresh, fill}:
+      k = U32.to_nat((nanobend.Book.size(next) - i : U32))
+      first = First.put(k, first, from, i)
+      held = Map.set(&2, Held, held, word.U64.show(from), Held{size, names})
+      Vm{next, first, held, from <> reach, read, kept, text, fresh, fill}
+
+# vm with a Defn's file kept: its text after the texts, each of its entries
+# the chain's Book's next number (its text's place, times 2^16, plus its place
+# in the file, in the index file: SPEC 13).
+def Vm.keep(vm: Vm, +size: Nat, +from: word.U64, +many: Nat, src: String) -> Vm:
+  match vm:
+    case Vm{book, first, held, reach, read, +kept, +text, fresh, fill}:
+      f = {Fresh{text, from, many, src} : Fresh}
+      kept = word.U64.add(kept, word.U64.from_nat(many))
+      text = Nat.add(text, Nat.add(9n, size))
+      Vm{book, first, held, reach, read, kept, text, f <> fresh, fill}
+
+# The files kept since the files were last written (the oldest first), and vm
+# with none.
+def Vm.fresh(vm: Vm) -> List<&2, Fresh> & Vm:
+  match vm:
+    case Vm{book, first, held, reach, read, kept, text, fresh, fill}:
+      next = {Vm{book, first, held, reach, read, kept, text, Nil{}, fill} : Vm}
+      (List.reverse(&2, Fresh, fresh), next)
+
+# What a Defn pays in cells of size: the bytes that the Book's two files keep
+# of it, 16 a cell, rounded up: its text's size (8), its text of `size` bytes
+# with its 0, and an index word (8) an entry (the C's vm_keep; SPEC 8, Defn).
+def Defn.cells(size: Nat, entries: Nat) -> Nat:
+  Nat.div(Nat.add(Nat.add(24n, size), Nat.mul(8n, entries)), 16n)
+
+def Vm.genesis.go(r: Result<&2, &2, String, nanobend.Book>) -> nanobend.Book:
   match r:
     case Fail{why}:
-      Vm{nanobend.Book.init(), Nil{}, FILL()}
-    case Done{vm}:
-      vm
+      nanobend.Book.init()
+    case Done{book}:
+      book
+
+# The genesis's Book: its three entries, numbered 0, 1 and 2.
+def Vm.genesis() -> nanobend.Book:
+  Vm.genesis.go(nanobend.Book.load(nanobend.Book.init(), GENESIS(), word.U64.zero()))
+
+# The Vm of a state whose Book kept `kept` entries and `text` bytes of texts,
+# and whose file's next cell is `fill`: the Book in memory is the genesis's.
+def Vm.start(kept: word.U64, text: Nat, fill: Nat) -> Vm:
+  Vm{Vm.genesis(), word.Tip{}, Map.new(&2, Held), Nil{}, Nil{}, kept, text, Nil{}, fill}
 
 def Vm.init() -> Vm:
-  vm = {Vm{nanobend.Book.init(), Nil{}, FILL()} : Vm}
-  Vm.init.go(Vm.keep(vm, GENESIS()))
+  Vm.start(word.U64.zero(), 0n, FILL())
+
+# vm with its Book let go of, back to `base`, the genesis's (Chain.cut: the
+# state is let go of too).
+def Vm.cut(vm: Vm, base: nanobend.Book) -> Vm:
+  match vm:
+    case Vm{book, first, held, reach, read, kept, text, fresh, fill}:
+      Vm{base, word.Tip{}, Map.new(&2, Held), Nil{}, Nil{}, kept, text, fresh, fill}
 
 def Typ.hash(book: nanobend.Book) -> U32:
   nanobend.Def.typ(nanobend.Book.def(book, 0))

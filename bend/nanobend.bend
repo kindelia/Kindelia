@@ -154,7 +154,7 @@ type Def is Data:
 # The Book: the types and the entries of the files kept, in the order
 # they came. The types' first room is the body's.
 type Book is Data:
-  Book{types: word.Tab<Typ>, types_len: U32, defs: word.Tab<Def>, defs_len: U32}
+  Book{types: word.Tab<Typ>, types_len: U32, defs: word.Tab<Def>, defs_len: U32, ids: Map<&2, U32>}
 
 type Body is Data:
   Body{book: Book, last: Maybe<&2, Def>}
@@ -243,7 +243,7 @@ type Vars is Data:
 # The file's unit: its first type, how many types are its own, the Book's
 # length before it, and whether it is the body.
 type Home is Data:
-  Home{types_from: U32, types_own: U32, book_base: U32, loose: Bool}
+  Home{types_from: U32, types_own: U32, loose: Bool}
 
 type Load is Data:
   Load{rest: Rest, book: Book, page: Page, vars: Vars, home: Home}
@@ -353,12 +353,14 @@ def Sym.to() -> String:
   SCon{Chr{226}, SCon{Chr{134}, SCon{Chr{146}, SNil{}}}}
 
 # What a Tx pays, of its work, for a file that it reaches for the first
-# time: REACH_WORK, and REACH_BYTE a byte of the file's text.
+# time: REACH_WORK, and REACH_BYTE a byte of the file's text (manager Fri
+# 22:07, 23:39: REACH_WORK twice the first kept page's price, 2^18; REACH_BYTE 14,
+# named until LoudCat's row fixes it).
 def REACH_WORK() -> Nat:
-  1024n
+  262144n
 
 def REACH_BYTE() -> Nat:
-  32n
+  14n
 
 # How many bytes a file has at most, less one.
 def File.most() -> U32:
@@ -1235,24 +1237,19 @@ def Vars.set_used(v: Vars, used: List<&2, U32>) -> Vars:
 
 def Home.types_from(h: Home) -> U32:
   match h:
-    case Home{types_from, types_own, book_base, loose}:
+    case Home{types_from, types_own, loose}:
       types_from
-
-def Home.book_base(h: Home) -> U32:
-  match h:
-    case Home{types_from, types_own, book_base, loose}:
-      book_base
 
 def Home.loose(h: Home) -> Bool:
   match h:
-    case Home{types_from, types_own, book_base, loose}:
+    case Home{types_from, types_own, loose}:
       loose
 
 # Whether the type t is of the file at hand: another file's is not, nor
 # what the Book starts with.
 def Home.own(h: Home, +t: U32) -> Bool:
   match h:
-    case Home{+types_from, types_own, book_base, loose}:
+    case Home{+types_from, types_own, loose}:
       in = U32.is_lt((t - types_from : U32), types_own)
       U32.is_le(types_from, t) && in
 
@@ -1261,58 +1258,135 @@ def Home.own(h: Home, +t: U32) -> Bool:
 
 def Book.types_len(book: Book) -> U32:
   match book:
-    case Book{types, types_len, defs, defs_len}:
+    case Book{types, types_len, defs, defs_len, ids}:
       types_len
 
 def Book.size(book: Book) -> U32:
   match book:
-    case Book{types, types_len, defs, defs_len}:
+    case Book{types, types_len, defs, defs_len, ids}:
       defs_len
 
 def Book.type(book: Book, t: U32) -> Typ:
   match book:
-    case Book{types, types_len, defs, defs_len}:
+    case Book{types, types_len, defs, defs_len, ids}:
       word.Tab.get(Typ, TNil{}, types, t)
 
 def Book.set_type(book: Book, t: U32, typ: Typ) -> Book:
   match book:
-    case Book{types, types_len, defs, defs_len}:
-      Book{word.Tab.set(Typ, types, t, typ), types_len, defs, defs_len}
+    case Book{types, types_len, defs, defs_len, ids}:
+      Book{word.Tab.set(Typ, types, t, typ), types_len, defs, defs_len, ids}
 
 def Book.type_push(book: Book, typ: Typ) -> Book:
   match book:
-    case Book{types, +types_len, defs, defs_len}:
+    case Book{types, +types_len, defs, defs_len, ids}:
       types = word.Tab.set(Typ, types, types_len, typ)
-      Book{types, (types_len + 1 : U32), defs, defs_len}
+      Book{types, (types_len + 1 : U32), defs, defs_len, ids}
 
 def Book.def(book: Book, n: U32) -> Def:
   match book:
-    case Book{types, types_len, defs, defs_len}:
+    case Book{types, types_len, defs, defs_len, ids}:
       word.Tab.get(Def, Def.none(), defs, n)
 
 def Book.def_push(book: Book, d: Def) -> Book:
   match book:
-    case Book{types, types_len, defs, +defs_len}:
+    case Book{types, types_len, defs, +defs_len, ids}:
       defs = word.Tab.set(Def, defs, defs_len, d)
-      Book{types, types_len, defs, (defs_len + 1 : U32)}
+      Book{types, types_len, defs, (defs_len + 1 : U32), ids}
 
 def Book.under(book: Book, given: Book) -> Bool:
   match book given:
-    case Book{t, types_len, d, defs_len} Book{types, tl, defs, dl}:
+    case Book{t, types_len, d, defs_len, i} Book{types, tl, defs, dl, j}:
       U32.is_lt(types_len, tl) || U32.is_lt(defs_len, dl)
 
 # Whether the Book's tables have room for a file of n bytes, a type a
 # byte and two, an entry a byte: no table has 2^32.
 def Book.fits(book: Book, +n: U32) -> Bool:
   match book:
-    case Book{types, +types_len, defs, +defs_len}:
+    case Book{types, +types_len, defs, +defs_len, ids}:
       fits = U32.is_le(types_len, (types_len + n + 2 : U32))
       fits && U32.is_le(defs_len, (defs_len + n : U32))
 
 def Book.set_types_len(book: Book, n: U32) -> Book:
   match book:
-    case Book{types, types_len, defs, defs_len}:
-      Book{types, n, defs, defs_len}
+    case Book{types, types_len, defs, defs_len, ids}:
+      Book{types, n, defs, defs_len, ids}
+
+# The index of no entry (the C's ABSENT).
+def ABSENT() -> U32:
+  4294967295
+
+# The index of the entry numbered n: its file loaded (Book.load), or ABSENT.
+# A Book holds the files that a Tx reaches, so an entry's number (its place
+# in the chain's Book, on disk) and its index here differ.
+def Book.find(book: Book, +n: word.U64) -> U32:
+  match book:
+    case Book{types, types_len, defs, defs_len, ids}:
+      Pair.snd(Map<&2, U32>, U32, Map.get(U32, ABSENT(), ids, word.U64.show(n)))
+
+# book with its k entries from index i on numbered from n on.
+def Book.number(k: Nat, book: Book, +n: word.U64, +i: U32) -> Book:
+  match k book:
+    case 0n book:
+      book
+    case 1n+k Book{types, types_len, defs, defs_len, ids}:
+      ids = Map.set(&2, U32, ids, word.U64.show(n), i)
+      next = {Book{types, types_len, defs, defs_len, ids} : Book}
+      Book.number(k, next, word.U64.add(n, word.U64.from_nat(1n)), (i + 1 : U32))
+
+# s from its first new line on.
+def Line.rest(s: String) -> String:
+  match s:
+    case SCon{Chr{10}, t}:
+      SCon{Chr{10}, t}
+    case SCon{c, t}:
+      Line.rest(t)
+    case SNil{}:
+      SNil{}
+
+def Names.emit(n: Maybe<&2, word.U64>, rest: List<&2, word.U64>) -> List<&2, word.U64>:
+  match n:
+    case Some{n}:
+      n <> rest
+    case None{}:
+      rest
+
+def Names.numb(ds: String) -> Maybe<&2, word.U64>:
+  String.numb(String.reverse(ds), 10, word.U64.zero())
+
+# The numbers that s names past where d says: in a number after "@" (Some:
+# its digits so far, the last first), or not. Each byte is looked at twice at
+# most: k, the steps left.
+def Book.names.go(k: Nat, s: String, d: Maybe<&2, String>) -> List<&2, word.U64>:
+  match k s d:
+    case 0n s d:
+      Nil{}
+    case 1n+(+k) SCon{Chr{+c}, +t} Some{+ds}:
+      word.Bool.if(
+        List<&2, word.U64>,
+        Code.is_digit(c),
+        _ => Book.names.go(k, t, Some{SCon{Chr{c}, ds}}),
+        _ => Names.emit(Names.numb(ds), Book.names.go(k, SCon{Chr{c}, t}, None{}))
+      )
+    case 1n+k SNil{} Some{ds}:
+      Names.emit(Names.numb(ds), Nil{})
+    case 1n+k SCon{Chr{47}, SCon{Chr{47}, t}} None{}:
+      Book.names.go(k, Line.rest(t), None{})
+    case 1n+(+k) SCon{Chr{64}, SCon{Chr{+c}, +t}} None{}:
+      word.Bool.if(
+        List<&2, word.U64>,
+        Code.is_digit(c),
+        _ => Book.names.go(k, t, Some{SCon{Chr{c}, SNil{}}}),
+        _ => Book.names.go(k, SCon{Chr{c}, t}, None{})
+      )
+    case 1n+k SCon{c, t} None{}:
+      Book.names.go(k, t, None{})
+    case 1n+k SNil{} None{}:
+      Nil{}
+
+# The numbers that the text names: each "@" and digits, out of its comments
+# (the C's book_names). What is past the Book's end the load refuses.
+def Book.names(+s: String) -> List<&2, word.U64>:
+  Book.names.go(Nat.add(2n, Nat.mul(2n, String.length(s))), s, None{})
 
 # Load
 # ----
@@ -1767,15 +1841,15 @@ def Name.parse() -> P(U32):
     P.must(Bool.not(U32.is_zero(c) || Code.is_digit(c)), at, "expected a name")
     P.name_id(w)
 
-# The entry of the Book that has the number n, if one has: the Book had
-# `base` entries before the file.
-def Book.parse.numb(n: Maybe<&2, word.U64>, +base: U32) -> Maybe<&2, U32>:
+# The entry of the Book that has the number n, if one has: its file loaded
+# before this one (Book.find).
+def Book.parse.numb(n: Maybe<&2, word.U64>, +book: Book) -> Maybe<&2, U32>:
   match n:
     case None{}:
       None{}
-    case Some{+n}:
-      in = word.U64.is_lt(n, word.U64.from_u32(base))
-      word.Bool.if(Maybe<&2, U32>, in, _ => Some{word.U64.lo(n)}, _ => None{})
+    case Some{n}:
+      +i = Book.find(book, n)
+      Bool.pick(Maybe<&2, U32>, U32.is_eq(i, ABSENT()), None{}, Some{i})
 
 def Book.parse.name(+x: U32, n: Maybe<&2, U32>, at: U32) -> P(U32):
   match n:
@@ -1790,7 +1864,8 @@ def Book.parse.name(+x: U32, n: Maybe<&2, U32>, at: U32) -> P(U32):
         return x
 
 # The name of the Book's entry whose number comes next, after a "@": one
-# that a file loaded before this one defined. It is a name of this file
+# that a file loaded before this one defined, its file reached first
+# (Book.names). It is a name of this file
 # as any other, by its text, which has what the entry has: an alias, or a
 # function with no tree of this file.
 def Book.parse() -> P(U32):
@@ -1798,10 +1873,10 @@ def Book.parse() -> P(U32):
     +at : U32 <- P.line()
     +d : String <- P.run(1n)
     P.must(Bool.not(String.is_empty(d)), at, "expected a number of the Book")
-    h : Home <- P.home()
+    book : Book <- P.book()
     x : U32 <- P.name_id(SCon{'@', d})
     n : Maybe<&2, word.U64> = String.numb(d, 10, word.U64.zero())
-    Book.parse.name(x, Book.parse.numb(n, Home.book_base(h)), at)
+    Book.parse.name(x, Book.parse.numb(n, book), at)
 
 def Typ.parse.two(and: Bool, +a: U32, rest: P(U32)) -> P(U32):
   do P<U32>:
@@ -3426,7 +3501,7 @@ def Fun.resume(r: Ran, v: Val) -> Result<&2, &2, Ran, Run>:
 # after it.
 def Book.init() -> Book:
   types = word.Tab.set(Typ, word.Tip{}, Typ.numb(), TU64{})
-  Book{types, 65540, word.Tip{}, 0}
+  Book{types, 65540, word.Tip{}, 0, Map.new(&2, U32)}
 
 def Book.type_num(book: Book) -> U32:
   Typ.numb()
@@ -3437,7 +3512,7 @@ def Book.type_num(book: Book) -> U32:
 def Load.open(+book: Book, src: String, +body: Bool) -> Load:
   +from = Bool.pick(U32, body, 1, Book.types_len(book))
   own = Bool.pick(U32, body, 65538, 4294967295)
-  home = {Home{from, own, Book.size(book), body} : Home}
+  home = {Home{from, own, body} : Home}
   book = Book.set_types_len(book, from)
   Load{Rest{src, 1}, book, Page.none(), Vars{word.Tip{}, 0, 0, Nil{}}, home}
 
@@ -3490,21 +3565,31 @@ def Load.close(+given: Book, +s: Load) -> Result<&2, &2, String, Book>:
   kd = U32.to_nat((Book.size(book) - Book.size(given) : U32))
   Book.close(kt, kd, book, given, given, Page.funs(Load.page(s)))
 
-def Book.load.end(given: Book, out: Out<U32>) ->
+def Book.load.done(+i: U32, +n: word.U64, r: Result<&2, &2, String, Book>) ->
+  Result<&2, &2, String, Book>:
+  match r:
+    case Fail{why}:
+      Fail{why}
+    case Done{+book}:
+      k = U32.to_nat((Book.size(book) - i : U32))
+      Done{Book.number(k, book, n, i)}
+
+def Book.load.end(+given: Book, +n: word.U64, out: Out<U32>) ->
   Result<&2, &2, String, Book>:
   match out:
     case Bad{why}:
       Fail{why}
     case Got{last, s}:
-      Load.close(given, s)
+      Book.load.done(Book.size(given), n, Load.close(given, s))
 
-# Loads the file `text`, a byte a char, up to its first zero byte, and keeps it:
-# each of its definitions takes the Book's next number. If it fails, the Book is
-# as it was.
-def Book.load(+book: Book, text: String) -> Result<&2, &2, String, Book>:
+# Loads the file `text`, a byte a char, up to its first zero byte: its
+# definitions take the Book's next indexes, and the numbers from n on (the
+# file's first entry's, in the chain's Book). If it fails, the Book is as it
+# was.
+def Book.load(+book: Book, text: String, +n: word.U64) -> Result<&2, &2, String, Book>:
   +src = String.cut(text)
   load = File.load(String.length(src))
-  Book.load.end(book, load(Load.open(book, src, False{})))
+  Book.load.end(book, n, load(Load.open(book, src, False{})))
 
 def Body.last(last: U32, +f: Fun, funs: word.Tab<Fun>) -> Maybe<&2, Def>:
   d = Def.close(Def{Fun.name(f), 0, Fun.arg(f), Fun.ret(f), f}, funs)

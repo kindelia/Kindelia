@@ -34,6 +34,7 @@ import ./nanobend.bend as nanobend
 type Entry is Data:
   User{key: hash.Hash, coin: word.U64}
   Cont{coin: word.U64, main: word.U64, stat: nanobend.Val}
+  Cold{coin: word.U64, main: word.U64, word: word.U64}
   Busy{}
 
 # A leaf or a node is new, or old: kept, its cell the `at`-th of the file.
@@ -61,6 +62,10 @@ type Tree is Data:
 
 # Entry
 # -----
+#
+# A contract read from the state's files is Cold: its state is its word, read
+# by its main's type once a Tx reaches the main (the main's file may be in no
+# Book in memory when its leaf is read).
 
 # The cells a hand makes for an entry's value (the C's entry_val): an account's
 # 4 (its key's 3 and its pair), a contract's 2, a Busy's none.
@@ -69,6 +74,8 @@ def Entry.made(e: Entry) -> Nat:
     case User{key, coin}:
       4n
     case Cont{coin, main, stat}:
+      2n
+    case Cold{coin, main, word}:
       2n
     case Busy{}:
       0n
@@ -86,6 +93,8 @@ def Entry.kept(e: Entry, end: Nat) -> Filled:
       Filled{User{key, coin}, 4n+end}
     case Cont{coin, main, stat}:
       Entry.cont(coin, main, nanobend.Val.kept(stat, 2n+end))
+    case Cold{coin, main, word}:
+      Filled{Cold{coin, main, word}, 2n+end}
     case Busy{}:
       Filled{Busy{}, end}
 
@@ -100,6 +109,8 @@ def Entry.reads(+at: Nat, e: Entry) -> List<&2, Nat>:
     case User{key, coin}:
       Con{4n+at, Hash.reads(4n+at, Con{4n+at, Nil{}})}
     case Cont{coin, main, stat}:
+      Con{4n+at, Con{4n+at, Con{5n+at, Con{5n+at, Nil{}}}}}
+    case Cold{coin, main, word}:
       Con{4n+at, Con{4n+at, Con{5n+at, Con{5n+at, Nil{}}}}}
     case Busy{}:
       Nil{}

@@ -99,7 +99,6 @@ type Chain is Data:
     ahead: Bool,
     root: state.Tree,
     book: vm.Vm,
-    origin: vm.Vm,
     near: word.Tab<Near>,
     end: word.U64
   }
@@ -356,7 +355,7 @@ def Link.keep(l: Link, kept: Maybe<&2, Kept>) -> Link:
 def Chain.tip(c: Chain) -> U32:
   match c:
     case Chain{
-      links, size, index, line, best, at, ahead, root, book, origin, near,
+      links, size, index, line, best, at, ahead, root, book, near,
       end
     }:
       best
@@ -364,7 +363,7 @@ def Chain.tip(c: Chain) -> U32:
 def Chain.line(c: Chain, h: U32) -> U32:
   match c:
     case Chain{
-      links, size, index, line, best, at, ahead, root, book, origin, near,
+      links, size, index, line, best, at, ahead, root, book, near,
       end
     }:
       word.Tab.get(U32, NOWHERE(), line, h)
@@ -372,7 +371,7 @@ def Chain.line(c: Chain, h: U32) -> U32:
 def Chain.state(c: Chain) -> state.Tree:
   match c:
     case Chain{
-      links, size, index, line, best, at, ahead, root, book, origin, near,
+      links, size, index, line, best, at, ahead, root, book, near,
       end
     }:
       root
@@ -380,7 +379,7 @@ def Chain.state(c: Chain) -> state.Tree:
 def Chain.book(c: Chain) -> vm.Vm:
   match c:
     case Chain{
-      links, size, index, line, best, at, ahead, root, book, origin, near,
+      links, size, index, line, best, at, ahead, root, book, near,
       end
     }:
       book
@@ -388,10 +387,10 @@ def Chain.book(c: Chain) -> vm.Vm:
 def Chain.built(c: Chain, book: vm.Vm, root: state.Tree) -> Chain:
   match c:
     case Chain{
-      links, size, index, line, best, at, _, _, _, origin, near, end
+      links, size, index, line, best, at, _, _, _, near, end
     }:
       Chain{
-        links, size, index, line, best, at, True{}, root, book, origin, near,
+        links, size, index, line, best, at, True{}, root, book, near,
         end
       }
 
@@ -401,7 +400,7 @@ def Hash.zero(h: hash.Hash) -> Bool:
 def Chain.near(c: Chain, h: U32) -> Near:
   match c:
     case Chain{
-      links, size, index, line, best, at, ahead, root, book, origin, near,
+      links, size, index, line, best, at, ahead, root, book, near,
       end
     }:
       word.Tab.get(Near, Near.none(), near, (h % KEEP() : U32))
@@ -409,7 +408,7 @@ def Chain.near(c: Chain, h: U32) -> Near:
 def Chain.link(c: Chain, place: U32) -> Link:
   match c:
     case Chain{
-      links, size, index, line, best, at, ahead, root, book, origin, near,
+      links, size, index, line, best, at, ahead, root, book, near,
       end
     }:
       word.Tab.get(Link, Link.none(), links, place)
@@ -499,7 +498,7 @@ def Index.look(index: Index, links: word.Tab<Link>, +hash: hash.Hash) ->
 def Chain.find(c: Chain, hash: hash.Hash) -> U32:
   match c:
     case Chain{
-      links, size, index, line, best, at, ahead, root, book, origin, near,
+      links, size, index, line, best, at, ahead, root, book, near,
       end
     }:
       Index.look(index, links, hash)
@@ -565,7 +564,7 @@ def Head.at(head: bytes.Bytes, from: Nat) -> hash.Hash:
 def Chain.push(c: Chain, l: Link) -> Chain & U32:
   match c:
     case Chain{
-      links, +size, index, line, best, at, ahead, root, book, origin, near,
+      links, +size, index, line, best, at, ahead, root, book, near,
       end
     }:
       +links = word.Tab.set(Link, links, size, l)
@@ -573,7 +572,7 @@ def Chain.push(c: Chain, l: Link) -> Chain & U32:
       index = Index.grow(index, links, next)
       (
         Chain{
-          links, next, index, line, best, at, ahead, root, book, origin, near,
+          links, next, index, line, best, at, ahead, root, book, near,
           end
         },
         size
@@ -589,7 +588,7 @@ def Kept.root(k: Maybe<&2, Kept>) -> state.Tree:
 def Chain.root(+c: Chain) -> state.Tree:
   match c:
     case Chain{
-      links, size, index, line, best, at, ahead, root, book, origin, near,
+      links, size, index, line, best, at, ahead, root, book, near,
       end
     }:
       Kept.root(Link.kept(Chain.link(c, best)))
@@ -597,7 +596,7 @@ def Chain.root(+c: Chain) -> state.Tree:
 def Chain.leads(+c: Chain, +place: U32) -> Bool:
   match c:
     case Chain{
-      links, size, index, line, best, +at, ahead, root, book, origin, near,
+      links, size, index, line, best, +at, ahead, root, book, near,
       end
     }:
       +height = Link.height(Chain.link(c, place))
@@ -627,18 +626,18 @@ def Chain.back.end(c: Chain, links: word.Tab<Link>, +to: U32, kept: Kept) ->
   Chain:
   match c:
     case Chain{
-      _, size, index, line, best, at, ahead, _, _, origin, near, end
+      _, size, index, line, best, at, ahead, _, _, near, end
     }:
       Kept{root, book, out} = kept
       Chain{
-        links, size, index, line, best, to, False{}, root, book, origin, near,
+        links, size, index, line, best, to, False{}, root, book, near,
         end
       }
 
-def Chain.back.kept(k: Maybe<&2, Kept>, origin: vm.Vm) -> Kept:
+def Chain.back.kept(k: Maybe<&2, Kept>) -> Kept:
   match k:
     case None{}:
-      Kept{state.Void{}, origin, Nil{}}
+      Kept{state.Void{}, vm.Vm.init(), Nil{}}
     case Some{k}:
       k
 
@@ -647,13 +646,13 @@ def Chain.back.kept(k: Maybe<&2, Kept>, origin: vm.Vm) -> Kept:
 def Chain.back(+c: Chain, +to: U32) -> Chain:
   match c:
     case Chain{
-      links, size, index, line, best, at, ahead, root, book, origin, near,
+      links, size, index, line, best, at, ahead, root, book, near,
       end
     }:
       +from = Chain.count(c, to)
       upto = Chain.count(c, at)
       k = U32.to_nat((upto - from : U32))
-      kept = Chain.back.kept(Link.kept(Chain.link(c, to)), origin)
+      kept = Chain.back.kept(Link.kept(Chain.link(c, to)))
       links = Chain.back.go(k, links, line, from)
       Chain.back.end(c, links, to, kept)
 
@@ -707,6 +706,8 @@ def Entry.gain(e: Maybe<&2, state.Entry>, addr: hash.Hash, more: word.U64) ->
       state.User{key, word.U64.add(coin, more)}
     case Some{state.Cont{coin, main, stat}}:
       state.Cont{word.U64.add(coin, more), main, stat}
+    case Some{state.Cold{coin, main, w}}:
+      state.Cold{word.U64.add(coin, more), main, w}
     case Some{state.Busy{}}:
       state.Busy{}
 
@@ -803,7 +804,7 @@ def Chain.apply.put(
 ) -> Chain:
   match c:
     case Chain{
-      links, size, index, line, best, _, _, _, _, origin, near, end
+      links, size, index, line, best, _, _, _, _, near, end
     }:
       Kept{root, book, out} = k
       links = word.Tab.set(Link, links, place, l)
@@ -816,17 +817,23 @@ def Chain.apply.put(
       links = Chain.hold(turns, links, line, Link.spent(l), place, old)
       near = word.Tab.set(Near, near, (h % KEEP() : U32), n)
       Chain{
-        links, size, index, line, best, place, False{}, root, book, origin,
+        links, size, index, line, best, place, False{}, root, book,
         near, end
       }
 
 # The state a block leaves, kept, with the cells it kept from `from` (its
 # parent's end) on, which the loop writes to the state's files.
+def Kept.texts(cells: List<&2, disk.Out>, root: state.Tree, end: Nat, r: List<&2, vm.Fresh> & vm.Vm) -> Kept:
+  match r:
+    case (fs, book):
+      Kept{root, vm.Vm.fill.put(book, end), disk.Disk.freshes(fs, cells)}
+
+# ... and the files its Txs kept (their texts, their entries' words).
 def Kept.made(book: vm.Vm, g: state.Grown, +from: Nat) -> Kept:
   match g:
     case state.Grown{+root, end}:
       cells = disk.Disk.runs(disk.Disk.tree(root, from, Nil{}))
-      Kept{root, vm.Vm.fill.put(book, end), cells}
+      Kept.texts(cells, root, end, vm.Vm.fresh(book))
 
 def Chain.apply.end(
   c: Chain, +place: U32, +l: Link, +b: block.Block, d: After, +from: Nat
@@ -851,12 +858,12 @@ def Chain.apply.end(
 def Chain.apply.near(c: Chain, h: U32, n: Near) -> Chain:
   match c:
     case Chain{
-      links, size, index, line, best, at, ahead, root, book, origin, near,
+      links, size, index, line, best, at, ahead, root, book, near,
       end
     }:
       near = word.Tab.set(Near, near, (h % KEEP() : U32), n)
       Chain{
-        links, size, index, line, best, at, ahead, root, book, origin, near,
+        links, size, index, line, best, at, ahead, root, book, near,
         end
       }
 
@@ -906,7 +913,7 @@ def Chain.apply(net: tx.Net, +c: Chain, +place: U32, +b: block.Block) ->
   Chain & Applied:
   match c:
     case Chain{
-      links, size, index, line, best, at, ahead, root, book, origin, near,
+      links, size, index, line, best, at, ahead, root, book, near,
       end
     }:
       +l = Chain.link(c, place)
@@ -965,18 +972,29 @@ def Run.txs(
       rest = {d => Run.txs(net, high, mine, txns, d) : After -> Run}
       Run.tx(net, high, mine, t, txns, d, word.Tip{}, r, rest)
 
+# The cells a Tx's run was given, with `read` (a cell's; a file comes back
+# in the Tx's Vm, never here).
+def Cells.put(cells: word.Tab<exec.Read>, +at: Nat, read: exec.Read) -> word.Tab<exec.Read>:
+  match read:
+    case exec.ReadFile{f}:
+      cells
+    case read:
+      word.Tab.set(exec.Read, cells, U32.from_nat(at), read)
+
 # The run with the cell `read` that it waits for (a Tx's, kept among its
 # cells).
 def Run.step(r: Run, +read: exec.Read) -> Run:
   match r read:
-    case InTx{+at, k, +net, +high, +mine, +t, +txns, d, cells} read:
-      cells = word.Tab.set(exec.Read, cells, U32.from_nat(at), read)
+    case InTx{+at, k, +net, +high, +mine, +t, +txns, d, cells} +read:
+      cells = Cells.put(cells, at, read)
       rest = {d => Run.txs(net, high, mine, txns, d) : After -> Run}
       Run.tx(net, high, mine, t, txns, d, cells, exec.Tx.resume(k, read), rest)
     case InPaid{at, +mine, After{book, root, fees, spent, whys}} exec.ReadMap{node}:
       root = state.Tree.load(root, state.Hash.key(mine), node)
       Run.paid(mine, After{book, root, fees, spent, whys})
     case InPaid{at, mine, d} exec.ReadVal{v}:
+      Ran{None{}}
+    case InPaid{at, mine, d} exec.ReadFile{f}:
       Ran{None{}}
     case Ran{d} read:
       Ran{d}
@@ -999,8 +1017,9 @@ def Run.WAITS() -> Nat:
 # already (a map's cell, once read, is in the state: only a value's comes back).
 def Run.known(fuel: Nat, r: Run) -> Run:
   match fuel r:
-    case 1n+f InTx{+at, k, net, high, mine, t, txns, d, +cells}:
-      found = word.Tab.find(exec.Read, cells, U32.from_nat(at))
+    case 1n+f InTx{+at, +k, net, high, mine, t, txns, d, +cells}:
+      known = word.Tab.find(exec.Read, cells, U32.from_nat(at))
+      found = Bool.pick(Maybe<&2, exec.Read>, exec.Rest.file(k), None{}, known)
       r = {InTx{at, k, net, high, mine, t, txns, d, cells} : Run}
       Run.known.go(found, r, r => Run.known(f, r))
     case _ r:
@@ -1036,7 +1055,7 @@ def Chain.bad.go(k: Nat, links: word.Tab<Link>, +i: U32) ->
 def Chain.bad(+c: Chain, +place: U32) -> Chain:
   match c:
     case Chain{
-      links, +size, index, line, best, at, ahead, root, book, origin, near,
+      links, +size, index, line, best, at, ahead, root, book, near,
       end
     }:
       l = Link.spoil(Chain.link(c, place), True{})
@@ -1044,7 +1063,7 @@ def Chain.bad(+c: Chain, +place: U32) -> Chain:
       k = U32.to_nat((size - place - 1 : U32))
       links = Chain.bad.go(k, links, (place + 1 : U32))
       Chain{
-        links, size, index, line, best, at, ahead, root, book, origin, near,
+        links, size, index, line, best, at, ahead, root, book, near,
         end
       }
 
@@ -1081,7 +1100,7 @@ def Chain.path(turns: Nat, +c: Chain, +to: U32, +path: List<&2, U32>) ->
 def Chain.at(c: Chain) -> U32:
   match c:
     case Chain{
-      links, size, index, line, best, at, ahead, root, book, origin, near,
+      links, size, index, line, best, at, ahead, root, book, near,
       end
     }:
       at
@@ -1089,7 +1108,7 @@ def Chain.at(c: Chain) -> U32:
 def Chain.ahead(c: Chain) -> Bool:
   match c:
     case Chain{
-      links, size, index, line, best, at, ahead, root, book, origin, near,
+      links, size, index, line, best, at, ahead, root, book, near,
       end
     }:
       ahead
@@ -1106,7 +1125,7 @@ def Chain.plan.go(+c: Chain, path: List<&2, U32>) ->
 def Chain.size(c: Chain) -> U32:
   match c:
     case Chain{
-      links, size, index, line, best, at, ahead, root, book, origin, near,
+      links, size, index, line, best, at, ahead, root, book, near,
       end
     }:
       size
@@ -1131,17 +1150,17 @@ def Chain.most(k: Nat, +links: word.Tab<Link>, +i: U32, +best: U32) ->
 def Chain.best(c: Chain, best: U32) -> Chain:
   match c:
     case Chain{
-      links, size, index, line, _, at, ahead, root, book, origin, near, end
+      links, size, index, line, _, at, ahead, root, book, near, end
     }:
       Chain{
-        links, size, index, line, best, at, ahead, root, book, origin, near,
+        links, size, index, line, best, at, ahead, root, book, near,
         end
       }
 
 def Chain.links(c: Chain) -> word.Tab<Link>:
   match c:
     case Chain{
-      links, size, index, line, best, at, ahead, root, book, origin, near,
+      links, size, index, line, best, at, ahead, root, book, near,
       end
     }:
       links
@@ -1189,12 +1208,12 @@ def Took.read(took: Took, file: Bool) -> Took:
 def Chain.past(c: Chain, size: Nat) -> Chain:
   match c:
     case Chain{
-      links, size_, index, line, best, at, ahead, root, book, origin, near,
+      links, size_, index, line, best, at, ahead, root, book, near,
       end
     }:
       end = word.U64.add(end, word.U64.from_nat(Nat.add(8n, size)))
       Chain{
-        links, size_, index, line, best, at, ahead, root, book, origin, near,
+        links, size_, index, line, best, at, ahead, root, book, near,
         end
       }
 
@@ -1278,7 +1297,7 @@ def Chain.add.more(c: Chain, work: word.U128) -> Bool:
 def Chain.end(c: Chain) -> word.U64:
   match c:
     case Chain{
-      links, size, index, line, best, at, ahead, root, book, origin, near,
+      links, size, index, line, best, at, ahead, root, book, near,
       end
     }:
       end
@@ -1377,7 +1396,6 @@ def Chain.init(+book: vm.Vm) -> Chain:
     False{},
     state.Void{},
     book,
-    book,
     word.Tip{},
     word.U64.zero()
   }
@@ -1433,10 +1451,10 @@ def Chain.out.go(
 def Chain.out.set(c: Chain, links: word.Tab<Link>) -> Chain:
   match c:
     case Chain{
-      _, size, index, line, best, at, ahead, root, book, origin, near, end
+      _, size, index, line, best, at, ahead, root, book, near, end
     }:
       Chain{
-        links, size, index, line, best, at, ahead, root, book, origin, near,
+        links, size, index, line, best, at, ahead, root, book, near,
         end
       }
 
@@ -1449,7 +1467,7 @@ def Chain.out.put(c: Chain, r: word.Tab<Link> & List<&2, disk.Out>) ->
 def Chain.lines(c: Chain) -> word.Tab<U32>:
   match c:
     case Chain{
-      links, size, index, line, best, at, ahead, root, book, origin, near, end
+      links, size, index, line, best, at, ahead, root, book, near, end
     }:
       line
 
@@ -1460,14 +1478,14 @@ def Chain.out(+c: Chain) -> Chain & List<&2, disk.Out>:
   r = Chain.out.go(U32.to_nat(KEEP()), links, Chain.lines(c), h, Nil{})
   Chain.out.put(c, r)
 
-def Kept.cut(k: Maybe<&2, Kept>) -> Maybe<&2, Kept>:
+def Kept.cut(k: Maybe<&2, Kept>, base: nanobend.Book) -> Maybe<&2, Kept>:
   match k:
     case Some{Kept{root, book, out}}:
-      Some{Kept{state.Tree.cut(root), book, out}}
+      Some{Kept{state.Tree.cut(root), vm.Vm.cut(book, base), out}}
     case None{}:
       None{}
 
-def Chain.cut.links(k: Nat, links: word.Tab<Link>, +line: word.Tab<U32>, +h: U32) ->
+def Chain.cut.links(k: Nat, links: word.Tab<Link>, +line: word.Tab<U32>, +h: U32, +base: nanobend.Book) ->
   word.Tab<Link>:
   match k:
     case 0n:
@@ -1476,36 +1494,38 @@ def Chain.cut.links(k: Nat, links: word.Tab<Link>, +line: word.Tab<U32>, +h: U32
       +links = links
       +place = word.Tab.get(U32, NOWHERE(), line, h)
       +l = word.Tab.get(Link, Link.none(), links, place)
-      +cut = word.Tab.set(Link, links, place, Link.keep(l, Kept.cut(Link.kept(l))))
+      +cut = word.Tab.set(Link, links, place, Link.keep(l, Kept.cut(Link.kept(l), base)))
       more = U32.is_gt(h, 0)
       word.Bool.if(
         word.Tab<Link>,
         more,
-        u => Chain.cut.links(k, cut, line, (h - 1 : U32)),
+        u => Chain.cut.links(k, cut, line, (h - 1 : U32), base),
         u => cut
       )
 
 # Memory let go: the state and every state held on the line (the last KEEP
-# blocks') become far, read again from the state's files as walks need them.
+# blocks') become far, read again from the state's files as walks need them,
+# and their Books the genesis's (a value's type is of its Book: both go).
 def Chain.cut(c: Chain) -> Chain:
   match c:
     case Chain{
-      links, size, index, +line, best, +at, ahead, root, book, origin, near,
+      links, size, index, +line, best, +at, ahead, root, book, near,
       end
     }:
       +links = links
       some = U32.is_ne(at, NOWHERE())
       +h = Link.height(word.Tab.get(Link, Link.none(), links, at))
       many = U32.to_nat(KEEP())
+      +base = vm.Vm.genesis()
       links = word.Bool.if(
         word.Tab<Link>,
         some,
-        u => Chain.cut.links(many, links, line, h),
+        u => Chain.cut.links(many, links, line, h, base),
         u => links
       )
       Chain{
-        links, size, index, line, best, at, ahead, state.Tree.cut(root), book,
-        origin, near, end
+        links, size, index, line, best, at, ahead, state.Tree.cut(root),
+        vm.Vm.cut(book, base), near, end
       }
 
 def Kept.fill(+cells: word.Tab<exec.Read>, k: Maybe<&2, Kept>) -> Maybe<&2, Kept>:
@@ -1539,7 +1559,7 @@ def Chain.fill.links(
 def Chain.fill(c: Chain, +cells: word.Tab<exec.Read>) -> Chain:
   match c:
     case Chain{
-      links, size, index, +line, best, +at, ahead, root, book, origin, near,
+      links, size, index, +line, best, +at, ahead, root, book, near,
       end
     }:
       +links = links
@@ -1554,7 +1574,7 @@ def Chain.fill(c: Chain, +cells: word.Tab<exec.Read>) -> Chain:
       )
       root = exec.Tree.fill(65536n, root, cells)
       Chain{
-        links, size, index, line, best, at, ahead, root, book, origin, near,
+        links, size, index, line, best, at, ahead, root, book, near,
         end
       }
 
@@ -1582,7 +1602,7 @@ def Chain.start(
 ) -> Chain:
   match c:
     case Chain{
-      links, size, index, line, best, _, _, _, _, origin, near, end
+      links, size, index, line, best, _, _, _, _, near, end
     }:
       +links = links
       +l = word.Tab.get(Link, Link.none(), links, place)
@@ -1591,6 +1611,6 @@ def Chain.start(
       l = Link.done(Link.hold(l, since), Kept{root, book, Nil{}}, spent)
       links = word.Tab.set(Link, links, place, l)
       Chain{
-        links, size, index, line, best, place, False{}, root, book, origin, near,
+        links, size, index, line, best, place, False{}, root, book, near,
         end
       }

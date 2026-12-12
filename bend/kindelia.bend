@@ -431,65 +431,25 @@ def Disk.CUT() -> U32:
 def Disk.TRIES() -> Nat:
   65536n
 
-# The directory of the blocks file `path` (DIR/blocks).
-def Disk.dir(+path: String) -> String:
-  String.take(path, Nat.sub(String.length(path), 7n))
-
-def Disk.stat.type(+book: nanobend.Book, main: word.U64) -> U32:
-  d = nanobend.Book.def(book, word.U64.lo(main))
-  Maybe.default(&2, U32, vm.Def.main(book, d), 0)
-
-# The cell a step waits for: a map's, or a value's of the type t.
-type Need is Data:
-  NMap{at: Nat}
-  NVal{at: Nat, t: U32}
-
-def Need.pause(+at: Nat, w: exec.Pause) -> Need:
-  match w:
-    case exec.PMap{key, e}:
-      NMap{at}
-    case exec.PVal{a, t, e}:
-      NVal{at, t}
-    case exec.PRun{t, ran, e, then}:
-      NVal{at, t}
-
-def Need.of(s: exec.Stop) -> Maybe<&2, Need>:
-  match s:
-    case exec.Wants{at, exec.Rest{book, root, from, user, room, w, turns}}:
-      Some{Need.pause(at, w)}
-    case exec.Wants{at, k}:
-      Some{NMap{at}}
-    case exec.Lack{at, t}:
-      Some{NVal{at, t}}
-    case exec.Stall{at, t, ran, e, then}:
-      Some{NVal{at, t}}
-    case exec.Hold{at, w, turns}:
-      Some{Need.pause(at, w)}
-    case exec.Want{at, key}:
-      Some{NMap{at}}
-    case exec.Why{why}:
-      None{}
-
-def Need.show(n: Maybe<&2, Need>) -> String:
+def Need.show(n: Maybe<&2, exec.Need>) -> String:
   match n:
-    case Some{NMap{at}}:
+    case Some{exec.NMap{at}}:
       String.append(word.U64.show(word.U64.from_nat(at)), " (map)")
-    case Some{NVal{at, t}}:
+    case Some{exec.NVal{at, t, b}}:
       String.append(word.U64.show(word.U64.from_nat(at)), " (value)")
+    case Some{exec.NFile{n}}:
+      String.append(word.U64.show(n), " (the Book's entry: its file)")
     case None{}:
       "none"
 
-# A map's cell: its first cell says how many to read.
-def Disk.read.map(+dir: String, +at: Nat, +book: nanobend.Book) -> IO(exec.Read):
-  stat = {
-    main => w => disk.Disk.part(book, Disk.stat.type(book, main), w) :
-    word.U64 -> word.U64 -> nanobend.Val
-  }
+# A map's cell: its first cell says how many to read (a contract's state
+# stays its word: state.Cold).
+def Disk.read.map(+dir: String, +at: Nat) -> IO(exec.Read):
   do IO<exec.Read>:
     head : bytes.Bytes <- disk.Disk.read(dir, at, 1n)
     n : Nat = Pair.fst(Nat, bytes.Reader, disk.Disk.map.size()(bytes.Left{head}))
     all : bytes.Bytes <- disk.Disk.read(dir, at, n)
-    t : state.Tree = Pair.fst(state.Tree, bytes.Reader, disk.Disk.map(at, stat)(bytes.Left{all}))
+    t : state.Tree = Pair.fst(state.Tree, bytes.Reader, disk.Disk.map(at)(bytes.Left{all}))
     return exec.ReadMap{t}
 
 def Disk.read.val(+dir: String, +at: Nat, +t: U32, +book: nanobend.Book) ->
@@ -499,21 +459,25 @@ def Disk.read.val(+dir: String, +at: Nat, +t: U32, +book: nanobend.Book) ->
     v : nanobend.Val = Pair.fst(nanobend.Val, bytes.Reader, disk.Disk.value(book, at, t)(bytes.Left{cell}))
     return exec.ReadVal{v}
 
-def Disk.read.need.go(+dir: String, +book: nanobend.Book, need: Maybe<&2, Need>) ->
+def Disk.read.need.go(+dir: String, +book: nanobend.Book, need: Maybe<&2, exec.Need>) ->
   IO(Nat & exec.Read):
   match need:
-    case Some{NMap{+at}}:
+    case Some{exec.NMap{+at}}:
       do IO<Nat & exec.Read>:
-        r : exec.Read <- Disk.read.map(dir, at, book)
+        r : exec.Read <- Disk.read.map(dir, at)
         return (at, r)
-    case Some{NVal{+at, t}}:
+    case Some{exec.NVal{+at, t, b}}:
       do IO<Nat & exec.Read>:
-        r : exec.Read <- Disk.read.val(dir, at, t, book)
+        r : exec.Read <- Disk.read.val(dir, at, t, Maybe.default(&2, nanobend.Book, b, book))
         return (at, r)
+    case Some{exec.NFile{+n}}:
+      do IO<Nat & exec.Read>:
+        f : vm.Read <- disk.Disk.read.file(dir, n)
+        return (disk.Disk.nat(n), exec.ReadFile{f})
     case None{}:
       bytes.die(Nat & exec.Read, "the state's files: a step waits for nothing")
 
-def Disk.read.need(+dir: String, +book: nanobend.Book, need: Maybe<&2, Need>) ->
+def Disk.read.need(+dir: String, +book: nanobend.Book, need: Maybe<&2, exec.Need>) ->
   IO(Nat & exec.Read):
   Disk.read.need.go(dir, book, need)
 
@@ -526,24 +490,24 @@ def Disk.put(+n: node.Node, r: Nat & exec.Read) -> node.Node:
       node.Node.set.chain(n, c)
 
 def Disk.step.seen(
-  -A: Type, +dir: String, +n: node.Node, w: Maybe<&2, exec.Stop>, m: A,
+  -A: Type, +dir: String, +n: node.Node, w: Maybe<&2, exec.Need>, m: A,
   again: node.Node -> IO(A)
 ) -> IO(A):
   match w:
     case None{}:
       IO.pure(A, m)
-    case Some{s}:
+    case Some{need}:
       book = vm.Vm.book(chain.Chain.book(node.Node.get.chain(n)))
-      +need = Need.of(s)
+      +need = {Some{need} : Maybe<&2, exec.Need>}
       do IO<A>:
         IO.print_err(String.append("disk: a step waits for cell ", Need.show(need)))
         r : Nat & exec.Read <- Disk.read.need(dir, book, need)
         again(Disk.put(n, r))
 
-def Disk.wait(n: node.Node) -> Maybe<&2, exec.Stop>:
+def Disk.wait(n: node.Node) -> Maybe<&2, exec.Need>:
   node.Node.get.wait(n)
 
-def Disk.wait.fst(r: node.Node & Bool) -> Maybe<&2, exec.Stop>:
+def Disk.wait.fst(r: node.Node & Bool) -> Maybe<&2, exec.Need>:
   match r:
     case (n, b):
       node.Node.get.wait(n)
@@ -556,6 +520,14 @@ def Disk.write.outs(+dir: String, outs: List<&2, disk.Out>) -> IO(Unit):
       do IO<Unit>:
         disk.Disk.write(dir, at, cells)
         Disk.write.outs(dir, outs)
+    case disk.Texts{+at, data} <> outs:
+      do IO<Unit>:
+        disk.Disk.bytes.write(dir, "book", at, data)
+        Disk.write.outs(dir, outs)
+    case disk.Entries{+at, data} <> outs:
+      do IO<Unit>:
+        disk.Disk.bytes.write(dir, "index", at, data)
+        Disk.write.outs(dir, outs)
 
 # Heads
 # -----
@@ -563,10 +535,11 @@ def Disk.write.outs(+dir: String, outs: List<&2, disk.Out>) -> IO(Unit):
 # At each cut the state is wholly in its files: a head says so, in DIR/head.0
 # and DIR/head.1 by turns (a write cut short spoils one, never both): the
 # block, its height, the root's cell (0: the empty map; else its cell + 1), the
-# Book as the texts of its kept files (the oldest first), the files' next cell
-# (fill), the block's work spent and since, then SHA3 of all those bytes. A
-# start trusts a head only if its sum holds and the state files hold every
-# cell under its fill; then it runs only the blocks after it.
+# files' next cell (fill), the block's work spent and since, the Book's ends on
+# disk (its entries kept, its texts' bytes), then SHA3 of all those bytes. A
+# start trusts a head only if its sum holds and the files hold every cell under
+# its fill and the Book to its ends; then it runs only the blocks after it,
+# and loads no file (a Tx reaches what it needs).
 
 type Head is Data:
   Head{
@@ -576,30 +549,15 @@ type Head is Data:
     fill: Nat,
     spent: word.U64,
     since: U32,
-    texts: List<&2, String>
+    kept: word.U64,
+    text: Nat
   }
-
-def Head.text(b: bytes.Bytes) -> String:
-  match b:
-    case bytes.BNil{}:
-      SNil{}
-    case bytes.BCon{h, t}:
-      SCon{Char.from_u32(word.Byte.to_u32(h)), Head.text(t)}
-
-def Head.texts.put(texts: List<&2, String>, rest: bytes.Bytes) -> bytes.Bytes:
-  match texts:
-    case Nil{}:
-      rest
-    case t <> texts:
-      +b = bytes.Bytes.print.go(t)
-      size = word.U64.from_nat(bytes.Bytes.size(b))
-      bytes.Bytes.put_u64(size, bytes.Bytes.push(b, Head.texts.put(texts, rest)))
 
 def Head.bytes(h: Head) -> bytes.Bytes:
   match h:
-    case Head{height, hash, root, fill, spent, since, +texts}:
-      rest = Head.texts.put(texts, bytes.BNil{})
-      rest = bytes.Bytes.put_u64(word.U64.from_nat(List.length(&2, String, texts)), rest)
+    case Head{height, hash, root, fill, spent, since, kept, text}:
+      rest = bytes.Bytes.put_u64(disk.Disk.word(text), bytes.BNil{})
+      rest = bytes.Bytes.put_u64(kept, rest)
       rest = bytes.Bytes.put_u64(word.U64.from_u32(since), rest)
       rest = bytes.Bytes.put_u64(spent, rest)
       rest = bytes.Bytes.put_u64(disk.Disk.word(fill), rest)
@@ -607,18 +565,6 @@ def Head.bytes(h: Head) -> bytes.Bytes:
       rest = hash.Bytes.put_hash(hash, rest)
       +body = bytes.Bytes.put_u64(height, rest)
       bytes.Bytes.push(body, hash.Bytes.put_hash(hash.Hash.of(body), bytes.BNil{}))
-
-def Head.texts.of(files: List<&2, vm.Kept>, acc: List<&2, String>) -> List<&2, String>:
-  match files:
-    case Nil{}:
-      acc
-    case vm.Kept{text, book} <> files:
-      Head.texts.of(files, text <> acc)
-
-def Head.files(v: vm.Vm) -> List<&2, vm.Kept>:
-  match v:
-    case vm.Vm{book, files, fill}:
-      files
 
 def Head.ok(ok: Bool) -> IO(Unit):
   match ok:
@@ -635,10 +581,9 @@ def Head.of(+c: chain.Chain) -> Head:
   +root = chain.Chain.state(c)
   +at = disk.Disk.at(root)
   cell = Bool.pick(Nat, Nat.is_eq(at, 0n), 0n, Nat.add(1n, at))
-  texts = Head.texts.of(Head.files(book), Nil{})
   Head{
     chain.Link.high(l), chain.Link.hash(l), cell, vm.Vm.fill(book), chain.Link.spent(l),
-    chain.Link.since(l), texts
+    chain.Link.since(l), vm.Vm.kept(book), vm.Vm.text(book)
   }
 
 def Head.write(+dir: String, +c: chain.Chain) -> IO(Unit):
@@ -679,18 +624,20 @@ def Disk.save(+dir: String, +n: node.Node) -> IO(node.Node):
     c : chain.Chain <- Disk.save.chain(dir, node.Node.get.chain(n))
     return node.Node.set.chain(n, c)
 
-def Need.at(n: Maybe<&2, Need>) -> Nat:
+def Need.at(n: Maybe<&2, exec.Need>) -> Nat:
   match n:
-    case Some{NMap{at}}:
+    case Some{exec.NMap{at}}:
       at
-    case Some{NVal{at, t}}:
+    case Some{exec.NVal{at, t, b}}:
       at
+    case Some{exec.NFile{n}}:
+      disk.Disk.nat(n)
     case None{}:
       0n
 
 def Disk.read.known.go(
   found: Maybe<&2, exec.Read>, +at: Nat, +dir: String, +book: nanobend.Book,
-  need: Maybe<&2, Need>
+  need: Maybe<&2, exec.Need>
 ) -> IO(Nat & exec.Read):
   match found:
     case Some{r}:
@@ -700,7 +647,7 @@ def Disk.read.known.go(
 
 # A cell a dry run already read is not read again.
 def Disk.read.known(
-  +dir: String, +book: nanobend.Book, +need: Maybe<&2, Need>, +cells: word.Tab<exec.Read>
+  +dir: String, +book: nanobend.Book, +need: Maybe<&2, exec.Need>, +cells: word.Tab<exec.Read>
 ) -> IO(Nat & exec.Read):
   +at = Need.at(need)
   Disk.read.known.go(word.Tab.find(exec.Read, cells, U32.from_nat(at)), at, dir, book, need)
@@ -741,7 +688,7 @@ def Pre.walk.at(
       IO.pure(state.Tree & word.Tab<exec.Read>, (root, cells))
     case Some{+at}:
       do IO<state.Tree & word.Tab<exec.Read>>:
-        r : Nat & exec.Read <- Disk.read.known(dir, book, Some{NMap{at}}, cells)
+        r : Nat & exec.Read <- Disk.read.known(dir, book, Some{exec.NMap{at}}, cells)
         Pre.again(Pre.load(key, root, cells, r), again)
 
 # The walk to `key`'s leaf, each far cell on it read.
@@ -1028,13 +975,13 @@ def Node.run.chain.done(
         ok : Bool <- Node.run.chain.short(path, whole, Nat.is_lt(whole, full))
         Node.run.chain.end(c, path, ok)
 
-def Run.need(r: chain.Run) -> Maybe<&2, Need>:
+def Run.need(r: chain.Run) -> Maybe<&2, exec.Need>:
   match r:
     case chain.InTx{at, k, net, high, mine, t, txns, d, cells}:
       w = {exec.Wants{at, k} : exec.Stop}
-      Need.of(w)
+      exec.Stop.need(w)
     case chain.InPaid{at, mine, d}:
-      Some{NMap{at}}
+      Some{exec.NMap{at}}
     case chain.Ran{d}:
       None{}
 
@@ -1057,7 +1004,7 @@ def Node.run.laid(+path: String, +h: word.U64, r: chain.Chain & Bool) -> IO(chai
   match r:
     case (c, True{}):
       do IO<chain.Chain & Bool>:
-        c : chain.Chain <- Disk.save.chain(Disk.dir(path), c)
+        c : chain.Chain <- Disk.save.chain(disk.Disk.dir(path), c)
         return (c, True{})
     case (c, False{}):
       do IO<chain.Chain & Bool>:
@@ -1070,7 +1017,7 @@ def Node.run.block(+path: String, +net: tx.Net, +place: U32, +b: block.Block, +c
   +book = vm.Vm.book(chain.Chain.book(c))
   +h = chain.Link.high(chain.Chain.link(c, place))
   do IO<chain.Chain & Bool>:
-    d : Maybe<&2, chain.After> <- Node.run.drive(chain.Run.WAITS(), Disk.dir(path), book, chain.Run.start(net, c, place, b))
+    d : Maybe<&2, chain.After> <- Node.run.drive(chain.Run.WAITS(), disk.Disk.dir(path), book, chain.Run.start(net, c, place, b))
     Node.run.laid(path, h, chain.Chain.lay(c, place, b, d))
 
 def Node.run.walked(
@@ -1129,17 +1076,6 @@ def Node.run.lead(turns: Nat, +path: String, +net: tx.Net, c: chain.Chain) ->
 # A start on a head
 # -----------------
 
-def Head.texts.read(n: Nat, acc: List<&2, String>) -> bytes.Read(List<&2, String>):
-  match n:
-    case 0n:
-      r => (List.reverse(&2, String, acc), r)
-    case 1n+n:
-      do bytes.Read<List<&2, String>>:
-        size : word.U64 <- bytes.Reader.u64
-        b : bytes.Bytes <- r => bytes.Reader.take_many(r, size)
-        t : List<&2, String> <- Head.texts.read(n, Head.text(b) <> acc)
-        return t
-
 def Head.body() -> bytes.Read(Maybe<&2, Head>):
   do bytes.Read<Maybe<&2, Head>>:
     height : word.U64 <- bytes.Reader.u64
@@ -1148,10 +1084,10 @@ def Head.body() -> bytes.Read(Maybe<&2, Head>):
     fill : word.U64 <- bytes.Reader.u64
     spent : word.U64 <- bytes.Reader.u64
     since : word.U64 <- bytes.Reader.u64
-    many : word.U64 <- bytes.Reader.u64
-    texts : List<&2, String> <- Head.texts.read(word.U64.to_nat(many), Nil{})
+    kept : word.U64 <- bytes.Reader.u64
+    text : word.U64 <- bytes.Reader.u64
     bad : Bool <- bytes.Reader.bad
-    h : Head = Head{height, hash, disk.Disk.nat(root), disk.Disk.nat(fill), spent, word.U64.lo(since), texts}
+    h : Head = Head{height, hash, disk.Disk.nat(root), disk.Disk.nat(fill), spent, word.U64.lo(since), kept, disk.Disk.nat(text)}
     return Bool.pick(Maybe<&2, Head>, bad, None{}, Some{h})
 
 # A head's bytes, if its sum holds.
@@ -1215,27 +1151,41 @@ def Head.holds(k: Nat, +dir: String, +at: Nat, +fill: Nat) -> IO(Bool):
         Head.holds.next(ok, last, u => Head.holds(k, dir, Nat.add(at, disk.Disk.room(at)), fill))
 
 
+# Whether the Book's file `name` holds n bytes (its last file is long enough).
+def Head.has(+dir: String, +name: String, +n: Nat) -> IO(Bool):
+  +last = Nat.sub(n, 1n)
+  word.Bool.if(
+    IO(Bool),
+    Nat.is_eq(n, 0n),
+    u => IO.pure(Bool, True{}),
+    u => do IO<Bool>:
+      f : Result<&1, &1, U32 & String, File> <- File.open(disk.Disk.bytes.path(dir, name, last), "r")
+      Head.size(f, Nat.add(1n, Nat.mod(last, disk.Disk.BYTES())))
+  )
+
 # A head read, trusted only if the state's files hold its cut.
 def Head.trust(h: Maybe<&2, Head>, +dir: String) -> IO(Maybe<&2, Head>):
   match h:
     case None{}:
       IO.pure(Maybe<&2, Head>, None{})
-    case Some{Head{height, hash, root, +fill, spent, since, texts}}:
+    case Some{Head{height, hash, root, +fill, spent, since, +kept, +text}}:
       files = Nat.add(1n, Nat.div(fill, disk.Disk.CELLS()))
       do IO<Maybe<&2, Head>>:
         ok : Bool <- Head.holds(files, dir, 0n, fill)
-        return Bool.pick(Maybe<&2, Head>, ok, Some{Head{height, hash, root, fill, spent, since, texts}}, None{})
+        a : Bool <- Head.has(dir, "book", text)
+        b : Bool <- Head.has(dir, "index", Nat.mul(8n, disk.Disk.nat(kept)))
+        return Bool.pick(Maybe<&2, Head>, ok && a && b, Some{Head{height, hash, root, fill, spent, since, kept, text}}, None{})
 
 def Head.higher(a: Maybe<&2, Head>, b: Maybe<&2, Head>) -> Maybe<&2, Head>:
   match a b:
-    case Some{Head{ha, xa, ra, fa, sa, ia, ta}} Some{Head{hb, xb, rb, fb, sb, ib, tb}}:
+    case Some{Head{ha, xa, ra, fa, sa, ia, ka, ta}} Some{Head{hb, xb, rb, fb, sb, ib, kb, tb}}:
       +ha = ha
       +hb = hb
       word.Bool.if(
         Maybe<&2, Head>,
         word.U64.is_lt(ha, hb),
-        u => Some{Head{hb, xb, rb, fb, sb, ib, tb}},
-        u => Some{Head{ha, xa, ra, fa, sa, ia, ta}}
+        u => Some{Head{hb, xb, rb, fb, sb, ib, kb, tb}},
+        u => Some{Head{ha, xa, ra, fa, sa, ia, ka, ta}}
       )
     case None{} b:
       b
@@ -1251,48 +1201,28 @@ def Head.load(+dir: String) -> IO(Maybe<&2, Head>):
     hb : Maybe<&2, Head> <- Head.trust(Head.parse(b), dir)
     return Head.higher(ha, hb)
 
-def Head.vm.next(r: Result<&2, &2, String, vm.Vm>, rest: vm.Vm -> Result<&2, &2, String, vm.Vm>) ->
-  Result<&2, &2, String, vm.Vm>:
-  match r:
-    case Fail{why}:
-      Fail{why}
-    case Done{v}:
-      rest(v)
-
-# The Book a head keeps: its texts kept in order from an empty Book.
-def Head.vm(texts: List<&2, String>, v: vm.Vm) -> Result<&2, &2, String, vm.Vm>:
-  match texts:
-    case Nil{}:
-      Done{v}
-    case t <> texts:
-      Head.vm.next(vm.Vm.keep(v, t), w => Head.vm(texts, w))
-
-
 # The chain set on a trusted head whose block the blocks file holds (its state
-# far at the root's cell, its Book rebuilt): the walk then runs only the blocks
-# after it (Chain.plan starts at the last block that keeps a state). Else, or if
-# its Book does not load again, the chain as it was: the walk runs them all.
-def Head.set(r: Result<&2, &2, String, vm.Vm>, +c: chain.Chain, +place: U32, h: Head) -> chain.Chain:
-  match r h:
-    case Done{v} Head{height, x, +root, fill, spent, since, texts}:
+# far at the root's cell, its Book on disk to the head's ends): the walk then
+# runs only the blocks after it (Chain.plan starts at the last block that keeps
+# a state). Else the chain as it was: the walk runs them all.
+def Head.set(+c: chain.Chain, +place: U32, h: Head) -> chain.Chain:
+  match h:
+    case Head{height, x, +root, fill, spent, since, kept, text}:
       tree = Bool.pick(state.Tree, Nat.is_eq(root, 0n), state.Void{}, state.Far{Nat.sub(root, 1n)})
-      chain.Chain.start(c, place, tree, vm.Vm.fill.put(v, fill), spent, since)
-    case Fail{why} _:
-      c
+      chain.Chain.start(c, place, tree, vm.Vm.start(kept, text, fill), spent, since)
 
 def Head.install(head: Maybe<&2, Head>, +c: chain.Chain) -> chain.Chain:
   match head:
     case None{}:
       c
-    case Some{Head{height, +x, root, fill, spent, since, +texts}}:
+    case Some{Head{height, +x, root, fill, spent, since, kept, text}}:
       +place = chain.Chain.find(c, x)
-      empty = {vm.Vm{nanobend.Book.init(), Nil{}, vm.FILL()} : vm.Vm}
-      h = {Head{height, x, root, fill, spent, since, texts} : Head}
+      h = {Head{height, x, root, fill, spent, since, kept, text} : Head}
       word.Bool.if(
         chain.Chain,
         U32.is_eq(place, chain.NOWHERE()),
         u => c,
-        u => Head.set(Head.vm(texts, empty), c, place, h)
+        u => Head.set(c, place, h)
       )
 
 def Node.run.chain.laid(home: tx.Net, +path: String, full: Nat, l: Laid()) ->
@@ -1302,7 +1232,7 @@ def Node.run.chain.laid(home: tx.Net, +path: String, full: Nat, l: Laid()) ->
       turns = Nat.add(1n, U32.to_nat(chain.Chain.size(c)))
       do IO<chain.Chain>:
         File.close(file)
-        head : Maybe<&2, Head> <- Head.load(Disk.dir(path))
+        head : Maybe<&2, Head> <- Head.load(disk.Disk.dir(path))
         c : chain.Chain <- Node.run.lead(turns, path, home, Head.install(head, c))
         Node.run.chain.done(path, full, {(c, whole) : chain.Chain & Nat})
 
@@ -1380,6 +1310,15 @@ def Wire.hears(msgs: List<&2, net.Came>, +n: node.Node, +from: net.Addr) -> node
 def Wire.drop(+n: node.Node, addr: net.Addr) -> node.Node:
   node.Node.set.net(n, net.Net.drop(node.Node.get.net(n), addr))
 
+# The one end of a stream, whatever ends it (a read or a send that failed, a
+# message too big, the node's shut): its socket closed and its peer forgotten,
+# so an address given by hand is dialed again the next second (the C's
+# conn_shut, then net_drop of every stream shut: node.c's node_talk).
+def Wire.end(+n: node.Node, addr: net.Addr, sock: Socket) -> IO(node.Node):
+  do IO<node.Node>:
+    Socket.close(sock)
+    return Wire.drop(n, addr)
+
 # A stream that came: a peer of no place yet (its hello gives it one), said
 # hello.
 def Wire.met(+n: node.Node, +addr: net.Addr, fixed: Bool) -> node.Node:
@@ -1450,8 +1389,8 @@ def Wire.read.end(
   match heard:
     case (n2, True{}):
       do IO<Wire.Acc()>:
-        Socket.close(sock)
-        return (done, Wire.drop(n2, addr))
+        n2 : node.Node <- Wire.end(n2, addr, sock)
+        return (done, n2)
     case (n2, False{}):
       IO.pure(Wire.Acc(), (net.Stream{addr, sock, out} <> done, n2))
 
@@ -1466,20 +1405,13 @@ def Wire.read(+dir: String, done: List<&1, net.Stream>, +n: node.Node, +addr: ne
       IO.pure(Wire.Acc(), (net.Stream{addr, sock, out} <> done, n))
     case (sock, _):
       do IO<Wire.Acc()>:
-        Socket.close(sock)
-        return (done, Wire.drop(n, addr))
+        n : node.Node <- Wire.end(n, addr, sock)
+        return (done, n)
 
 def Wire.read.acc(+dir: String, acc: Wire.Acc(), +addr: net.Addr, out: List<&2, U32>, got: http.Http.Read()) -> IO(Wire.Acc()):
   match acc:
     case (done, n):
       Wire.read(dir, done, n, addr, out, got)
-
-def Wire.keep(r: Maybe<&1, net.Stream>, rest: List<&1, net.Stream>) -> List<&1, net.Stream>:
-  match r:
-    case None{}:
-      rest
-    case Some{s}:
-      s <> rest
 
 def Wire.done(door: Listener, +taken: U32, open: List<&1, net.Stream>, acc: Wire.Acc()) -> net.Wire & node.Node:
   match acc:
@@ -1529,28 +1461,42 @@ def Wire.file(+path: String, pieces: List<&2, net.Piece>) -> IO(bytes.Bytes):
         rest : bytes.Bytes <- Wire.file(path, pieces)
         return bytes.Bytes.push(bytes.Bytes.push(b, tail), rest)
 
+# acc, its node told that the stream at addr ended (Wire.end).
+def Wire.end.acc(addr: net.Addr, sock: Socket, acc: Wire.Acc()) -> IO(Wire.Acc()):
+  match acc:
+    case (open, n):
+      do IO<Wire.Acc()>:
+        n : node.Node <- Wire.end(n, addr, sock)
+        return (open, n)
+
+# acc with the stream s first.
+def Wire.Acc.cons(s: net.Stream, acc: Wire.Acc()) -> Wire.Acc():
+  match acc:
+    case (open, n):
+      (s <> open, n)
+
 def Wire.post.at(
-  path: String, same: Bool, +addr: net.Addr, sock: Socket, +out: List<&2, U32>, open: List<&1, net.Stream>, s: net.Sent,
-  rest: List<&1, net.Stream> -> net.Sent -> IO(List<&1, net.Stream>)
-) -> IO(List<&1, net.Stream>):
+  path: String, same: Bool, +addr: net.Addr, sock: Socket, +out: List<&2, U32>, open: List<&1, net.Stream>,
+  +n: node.Node, s: net.Sent, rest: List<&1, net.Stream> -> node.Node -> net.Sent -> IO(Wire.Acc())
+) -> IO(Wire.Acc()):
   match same s:
     case True{} net.Sent{to, data}:
       out = List.append(&2, U32, out, bytes.Bytes.list(data))
-      IO.pure(List<&1, net.Stream>, net.Stream{addr, sock, out} <> open)
+      IO.pure(Wire.Acc(), (net.Stream{addr, sock, out} <> open, n))
     case True{} net.Read{to, head, pieces}:
-      do IO<List<&1, net.Stream>>:
+      do IO<Wire.Acc()>:
         data : bytes.Bytes <- Wire.file(path, pieces)
         out : List<&2, U32> =
           List.append(&2, U32, out, bytes.Bytes.list(bytes.Bytes.push(head, data)))
-        return net.Stream{addr, sock, out} <> open
+        return (net.Stream{addr, sock, out} <> open, n)
     case True{} net.Shut{to}:
-      do IO<List<&1, net.Stream>>:
-        Socket.close(sock)
-        return open
+      do IO<Wire.Acc()>:
+        n : node.Node <- Wire.end(n, addr, sock)
+        return (open, n)
     case False{} s:
-      do IO<List<&1, net.Stream>>:
-        open : List<&1, net.Stream> <- rest(open)(s)
-        return net.Stream{addr, sock, out} <> open
+      do IO<Wire.Acc()>:
+        acc : Wire.Acc() <- rest(open)(n)(s)
+        return Wire.Acc.cons(net.Stream{addr, sock, out}, acc)
 
 def Wire.to(s: net.Sent) -> net.Addr:
   match s:
@@ -1561,57 +1507,73 @@ def Wire.to(s: net.Sent) -> net.Addr:
     case net.Shut{to}:
       to
 
-def Wire.post.go(+path: String, gas: Nat, open: List<&1, net.Stream>, +s: net.Sent) -> IO(List<&1, net.Stream>):
+def Wire.post.go(
+  +path: String, gas: Nat, open: List<&1, net.Stream>, +n: node.Node, +s: net.Sent
+) -> IO(Wire.Acc()):
   match gas open:
     case 1n+g net.Stream{+addr, sock, out} <> open:
       same = net.Addr.same(addr, Wire.to(s))
-      Wire.post.at(path, same, addr, sock, out, open, s, o => q => Wire.post.go(path, g, o, q))
+      Wire.post.at(path, same, addr, sock, out, open, n, s, o => m => q => Wire.post.go(path, g, o, m, q))
     case _ open:
-      IO.pure(List<&1, net.Stream>, open)
+      IO.pure(Wire.Acc(), (open, n))
 
-# A message goes after what waits to go on its stream; a stream to shut is
-# closed.
-def Wire.post(path: String, s: net.Sent, w: net.Wire) -> IO(net.Wire):
+def Wire.put(door: Listener, +taken: U32, acc: Wire.Acc()) -> net.Wire & node.Node:
+  match acc:
+    case (open, n):
+      (net.Wire{door, open, taken}, n)
+
+# A message goes after what waits to go on its stream; a stream to shut ends
+# (Wire.end).
+def Wire.post(path: String, s: net.Sent, w: net.Wire, +n: node.Node) -> IO(net.Wire & node.Node):
   match w:
     case net.Wire{door, open, taken}:
-      do IO<net.Wire>:
-        open : List<&1, net.Stream> <-
-          Wire.post.go(path, STREAMS_MOST(), open, s)
-        return net.Wire{door, open, taken}
+      do IO<net.Wire & node.Node>:
+        acc : Wire.Acc() <- Wire.post.go(path, STREAMS_MOST(), open, n, s)
+        return Wire.put(door, taken, acc)
 
-def Wire.sent(+addr: net.Addr, r: http.Http.Sent()) -> IO(Maybe<&1, net.Stream>):
+# A send's outcome, before the streams after it (acc): the stream kept, with
+# what is left to go, or ended.
+def Wire.sent(+addr: net.Addr, r: http.Http.Sent(), acc: Wire.Acc()) -> IO(Wire.Acc()):
   match r:
     case (sock, Ready{Done{u}}):
-      IO.pure(Maybe<&1, net.Stream>, Some{net.Stream{addr, sock, Nil{}}})
+      IO.pure(Wire.Acc(), Wire.Acc.cons(net.Stream{addr, sock, Nil{}}, acc))
     case (sock, Wait{rest}):
-      IO.pure(Maybe<&1, net.Stream>, Some{net.Stream{addr, sock, rest}})
+      IO.pure(Wire.Acc(), Wire.Acc.cons(net.Stream{addr, sock, rest}, acc))
     case (sock, Ready{Fail{why}}):
-      do IO<Maybe<&1, net.Stream>>:
-        Socket.close(sock)
-        return None{}
+      Wire.end.acc(addr, sock, acc)
 
-def Wire.send.go(open: List<&1, net.Stream>) -> IO(List<&1, net.Stream>):
+def Wire.send.go(open: List<&1, net.Stream>, +n: node.Node) -> IO(Wire.Acc()):
   match open:
     case Nil{}:
-      IO.pure(List<&1, net.Stream>, Nil{})
+      IO.pure(Wire.Acc(), (Nil{}, n))
     case net.Stream{+addr, sock, Nil{}} <> open:
-      do IO<List<&1, net.Stream>>:
-        rest : List<&1, net.Stream> <- Wire.send.go(open)
-        return net.Stream{addr, sock, Nil{}} <> rest
+      do IO<Wire.Acc()>:
+        acc : Wire.Acc() <- Wire.send.go(open, n)
+        return Wire.Acc.cons(net.Stream{addr, sock, Nil{}}, acc)
     case net.Stream{+addr, sock, out} <> open:
-      do IO<List<&1, net.Stream>>:
+      do IO<Wire.Acc()>:
+        acc : Wire.Acc() <- Wire.send.go(open, n)
         r : http.Http.Sent() <- TCP.try_send_bytes(sock, out, 0)
-        s : Maybe<&1, net.Stream> <- Wire.sent(addr, r)
-        rest : List<&1, net.Stream> <- Wire.send.go(open)
-        return Wire.keep(s, rest)
+        Wire.sent(addr, r, acc)
 
-# What waits to go on each stream goes, as much as the stream takes now.
-def Wire.send(w: net.Wire) -> IO(net.Wire):
+# What waits to go on each stream goes, as much as the stream takes now; a
+# stream that fails ends (Wire.end).
+def Wire.send(w: net.Wire, +n: node.Node) -> IO(net.Wire & node.Node):
   match w:
     case net.Wire{door, open, taken}:
-      do IO<net.Wire>:
-        open : List<&1, net.Stream> <- Wire.send.go(open)
-        return net.Wire{door, open, taken}
+      do IO<net.Wire & node.Node>:
+        acc : Wire.Acc() <- Wire.send.go(open, n)
+        return Wire.put(door, taken, acc)
+
+def Wire.post.all(path: String, s: net.Sent, r: net.Wire & node.Node) -> IO(net.Wire & node.Node):
+  match r:
+    case (w, n):
+      Wire.post(path, s, w, n)
+
+def Wire.send.all(r: net.Wire & node.Node) -> IO(net.Wire & node.Node):
+  match r:
+    case (w, n):
+      Wire.send(w, n)
 
 def Wire.dial.end(
   +n: node.Node, +addr: net.Addr, w: net.Wire, sock: Result<&1, &1, U32 & String, Socket>
@@ -1822,28 +1784,28 @@ def Node.run.dead(dead: String, alive: Bool) -> IO(Unit):
       bytes.die(Unit, dead)
 
 # A block that the file did not take ends the node, with the C's word.
-def Node.run.acts(acts: List<&2, node.Act>, +path: String, sock: net.Wire) ->
-  IO(net.Wire):
-  match acts:
-    case Nil{}:
-      IO.pure(net.Wire, sock)
-    case node.Keep{+b} <> acts:
+def Node.run.acts(acts: List<&2, node.Act>, +path: String, r: net.Wire & node.Node) ->
+  IO(net.Wire & node.Node):
+  match acts r:
+    case Nil{} r:
+      IO.pure(net.Wire & node.Node, r)
+    case node.Keep{+b} <> acts r:
       size = word.U64.from_nat(bytes.Bytes.size(b))
       frame = bytes.Bytes.push(bytes.Bytes.push_u64(bytes.BNil{}, size), b)
-      do IO<net.Wire>:
+      do IO<net.Wire & node.Node>:
         ok : Bool <- bytes.Bytes.save(path, "a", frame)
         Node.run.dead("the blocks file: cannot write", ok)
-        Node.run.acts(acts, path, sock)
-    case node.Say{line} <> acts:
-      do IO<net.Wire>:
+        Node.run.acts(acts, path, r)
+    case node.Say{line} <> acts r:
+      do IO<net.Wire & node.Node>:
         bytes.say(line)
-        Node.run.acts(acts, path, sock)
-    case node.Send{s} <> acts:
-      do IO<net.Wire>:
-        sock : net.Wire <- Wire.post(path, s, sock)
-        Node.run.acts(acts, path, sock)
-    case node.Unread{s} <> acts:
-      Node.run.acts(acts, path, sock)
+        Node.run.acts(acts, path, r)
+    case node.Send{s} <> acts r:
+      do IO<net.Wire & node.Node>:
+        r : net.Wire & node.Node <- Wire.post.all(path, s, r)
+        Node.run.acts(acts, path, r)
+    case node.Fetch{need} <> acts r:
+      Node.run.acts(acts, path, r)
 
 def Node.run.flush.go(
   path: String, sock: net.Wire, n: node.Node, t: node.Todo
@@ -1852,11 +1814,11 @@ def Node.run.flush.go(
     case node.Todo{acts, +dead}:
       n = node.Node.set.todo(n, node.Todo{Nil{}, ""})
       do IO<net.Wire & node.Node>:
-        sock : net.Wire <-
-          Node.run.acts(List.reverse(&2, node.Act, acts), path, sock)
-        sock : net.Wire <- Wire.send(sock)
+        r : net.Wire & node.Node <-
+          Node.run.acts(List.reverse(&2, node.Act, acts), path, (sock, n))
+        r : net.Wire & node.Node <- Wire.send.all(r)
         Node.run.dead(dead, String.is_empty(dead))
-        return (sock, n)
+        return r
 
 def Node.run.flush.drained(+path: String, sock: net.Wire, +n: node.Node) ->
   IO(net.Wire & node.Node):
@@ -1867,7 +1829,7 @@ def Node.run.flush.drained(+path: String, sock: net.Wire, +n: node.Node) ->
 def Node.run.flush.all(+path: String, sock: net.Wire, n: node.Node) ->
   IO(net.Wire & node.Node):
   do IO<net.Wire & node.Node>:
-    n : node.Node <- Disk.save(Disk.dir(path), n)
+    n : node.Node <- Disk.save(disk.Disk.dir(path), n)
     Node.run.flush.drained(path, sock, node.Node.drain(n))
 
 # The blocks at `places`, read from the file at `path`.
@@ -1969,7 +1931,7 @@ def Node.run.turn.tick(
       +secs = node.Node.clock(n)
       same = word.U64.is_eq(secs, last)
       do IO<Unit>:
-        n : node.Node <- Node.run.tick(same, Disk.dir(path), n)
+        n : node.Node <- Node.run.tick(same, disk.Disk.dir(path), n)
         flushed : net.Wire & node.Node <- Node.run.flush(path, sock, n)
         Node.run.turn.end(web, secs, rest, flushed)
 
@@ -2006,7 +1968,7 @@ def Node.run.turn.web(
   match pumped:
     case (sock, n):
       do IO<Unit>:
-        n : node.Node <- Disk.turn(Disk.TRIES(), Disk.dir(path), n)
+        n : node.Node <- Disk.turn(Disk.TRIES(), disk.Disk.dir(path), n)
         served : Node.Web() & node.Node <-
           Node.run.serve(path, web, node.Node.turn(n))
         Node.run.turn.tick(path, sock, last, rest, served)
@@ -2031,7 +1993,7 @@ def Node.run.turn(
   now: word.U64,
   rest: net.Wire -> Node.Web() -> node.Node -> word.U64 -> IO(Unit)
 ) -> IO(Unit):
-  +dir = Disk.dir(path)
+  +dir = disk.Disk.dir(path)
   do IO<Unit>:
     n : node.Node <- Disk.mine(Disk.TRIES(), dir, depth, node.Node.set.now(n, now), nonc)
     pumped : net.Wire & node.Node <- Node.run.turn.pump(dir, sock, n)
