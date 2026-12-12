@@ -73,6 +73,12 @@ enum { FAIL, ANSWER, CALLED };
 #define WORK_INST ((u64)1 << 13)
 #define WORK_SEND ((u64)16)
 
+// Whether a Tx is at SPEC 7's least: no block holds one under it.
+static u32 tx_least(const Tx* tx) {
+  return tx->work >= LEAST_WORK
+      && tx->size >= tx_bytes(tx) + 16 * LEAST_ROOM;
+}
+
 // Exec
 // ----
 
@@ -343,22 +349,19 @@ static u32 tx_apply(Val* root, const Tx* tx, Hash key, u64 height,
   Entry from  = state_get(*root, tx->from);
   PAY = NULL;
   Mark  mark  = book_mark();
-  u64   room  = tx->size < tx_bytes(tx) ? 0 : (tx->size - tx_bytes(tx)) / 16;
+  u64   room  = (tx->size - tx_bytes(tx)) / 16;
   u32*  entry = NULL;
   Def   last  = {0};
   u32   stat  = 0;
   Val   io;
   why[0] = 0;
-  if (from.kind != USER || from.coin < tx->fees) {
-    snprintf(why, 160, "the account cannot pay the fee");
-    return 0;
-  }
-  if (tx->work < LEAST_WORK || room < LEAST_ROOM) {
-    snprintf(why, 160, "the work or the size is under a Tx's least");
-    return 0;
-  }
-  if (!hash_same(key, from.key)) {
-    snprintf(why, 160, "the signature is not of the account's key");
+  const char* no =
+      from.kind != USER || from.coin < tx->fees ? "the account cannot pay the fee"
+    : !tx_least(tx) ? "the work or the size is under a Tx's least"
+    : !hash_same(key, from.key) ? "the signature is not of the account's key"
+    : NULL;
+  if (no) {
+    snprintf(why, 160, "%s", no);
     return 0;
   }
   from.coin -= tx->fees;
