@@ -182,7 +182,7 @@ static void node_network(char* dir, u64 room) {
 
 // Runs a node: forever. Every option is read before a file opens. The loop
 // waits for a stream, or for the next tick; a node that mines does not
-// wait, and tries nonces between turns.
+// wait, and tries nonces between turns, nor one with an answer to spend.
 static int node_run(Args* a) {
   static Node n;
   char        dir[1024];
@@ -216,10 +216,10 @@ static int node_run(Args* a) {
     fd_set reads;
     fd_set writes;
     int    top  = 0;
-    struct timeval wait = {0, n.mining ? 0 : 50000};
     FD_ZERO(&reads);
     FD_ZERO(&writes);
-    node_wait(&n, &reads, &writes, &top);
+    u32 busy = node_wait(&n, &reads, &writes, &top);
+    struct timeval wait = {0, n.mining || busy ? 0 : 50000};
     http_wait(&n, &reads, &writes, &top);
     if (select(top + 1, &reads, &writes, NULL, &wait) < 0) {
       FD_ZERO(&reads);

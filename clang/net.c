@@ -30,8 +30,9 @@ typedef struct {
 
 // A peer: its connection, the address it listens on (its hello says the
 // port), whether it was dialed, whether its hello came, its name, the tip
-// it told last, whether a question to it waits, and its Txs that wait
-// (each after its size).
+// it told last, whether a question to it waits, the bytes of its answer
+// (the first of what came) already applied, and its Txs that wait (each
+// after its size).
 // And its walk (Node): the hashes of the heads that it showed, after the
 // block of the tree at `base` (NOWHERE: before the first), how many of
 // the first the tree has, the line's count, last time and summed work, and
@@ -46,6 +47,7 @@ typedef struct {
   u64   name;
   Hash  tip;
   u32   asked;
+  u64   done;
   Bytes txs;
   Hash* line;
   u32   size;

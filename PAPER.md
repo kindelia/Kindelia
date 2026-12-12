@@ -368,12 +368,12 @@ Example contract that increments and returns a counter on every call:
 The node runs NanoBend on one interpreter: a file is checked and compiled,
 to instructions that one loop runs, when a Tx reaches it; the Book keeps
 only texts and each entry's place, on the disk, and what a Tx loads is
-forgotten after it. Over 24 benchmarks it is 4.4 times slower than the native compiler
-it replaced (M4 and Ryzen alike); over the 16 that both run, 2.0 (M4) and
-1.26 (Ryzen) times slower than NanoBend's own fastest interpreter. Of that
-gap, metering costs 5 to 8 %; the rest is its instruction format. The
+forgotten after it. Over 24 benchmarks it is 4.4 (M4) and 4.7 (Ryzen) times
+slower than the native compiler it replaced; over the 16 that both run, 2.0
+(M4) and 1.3 (Ryzen) times slower than NanoBend's own fastest interpreter.
+Of that gap, metering costs 5 to 8 %; the rest is its instruction format. The
 compiler was dropped to keep the client small: the engine fell from
-47,112 tokens (with two assemblers) to 21,529.
+47,112 tokens (with two assemblers) to 21,324.
 
 Execution time is bounded by `work`. A run counts on the program's text,
 each step before it is taken:

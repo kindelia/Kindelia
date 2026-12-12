@@ -590,14 +590,15 @@ do: an attacker of thousands of networks shortens the stay in proportion
 (4,800: under 1 s), as he holds that many slots of the table: the premise
 of k networks (gap 23).
 
-**Turns** [M]. What peers say is done in turns: one message of each, and
-one Tx of one; a peer's Txs wait apart, 2^20 bytes at most (more are not
-heard), so no flood of Txs keeps a node from a block. A peer's message is
-done only while less than a block's bytes (16,384) wait to go to it, and a
-Tx is told to it only then: so an answer is made on a drained stream (gap
-24). So what waits to a peer that reads nothing is under a block's bytes,
-one answer (under 2^20) and its tips (45 bytes each second and at each new
-best); one that lets 4 MiB wait is closed, after about 15 hours of tips.
+**Turns** [M]. What peers say is done in turns: of each, one message or one
+block of an answer, and one Tx of one; a peer's Txs wait apart, 2^20 bytes
+at most (more are not heard), so no flood of Txs keeps a node from a block.
+A peer's message is done only while less than a block's bytes wait to go to
+it, and a Tx is told to it only then: so an answer is made on a drained
+stream (gap 24). So what waits to a peer that reads nothing is under a
+block's bytes, one answer (under 2^20) and its tips (45 bytes each second
+and at each new best); one that lets 4 MiB wait is closed, after about 15
+hours of tips.
 
 **Sync** [U]. The law: a node spends memory or disk on a block only when
 work pays for it. The tree holds whole blocks alone. A block from the

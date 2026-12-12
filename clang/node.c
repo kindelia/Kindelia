@@ -173,6 +173,12 @@ static u32 peer_wants(Chain* c, Peer* p) {
   return p->goal && ends && p->took < p->size;
 }
 
+// Whether a peer is heard this turn: only while less than a block's bytes
+// wait to go to it.
+static u32 peer_heard(Peer* p) {
+  return p->conn.sock >= 0 && p->conn.out.size - p->conn.sent < BLOCK_SIZE;
+}
+
 // The next message of a peer, its Txs put aside: 1 if one is whole.
 static u32 peer_next(Peer* p, u8* kind, Reader* r) {
   u32 bad = 0;
@@ -782,16 +788,19 @@ static void node_take(Node* n, Peer* p, u8 kind, Reader r) {
       return;
     }
     case 'a': {
-      u32 tree = c->size;
-      p->asked = 0;
-      while (r.size) {
-        u64       size = reader_u64(&r);
-        const u8* data = reader_take(&r, size);
-        if (!r.bad) {
-          node_block(n, data, size, p);
-        }
+      // One block a turn: the answer stays where it came, `done` of its
+      // bytes applied, and nothing else of the peer is heard until it is
+      // spent; then, if its last block grew the tree, the next is asked.
+      u64 whole = r.size;
+      if (!p->done) {
+        p->asked = 0;
       }
-      if (c->size > tree) {
+      reader_take(&r, p->done);
+      u64       size = reader_u64(&r);
+      const u8* data = reader_take(&r, size);
+      u32       took = r.bad ? VOID : node_block(n, data, size, p);
+      p->done        = r.bad || !r.size ? 0 : whole - r.size;
+      if (!p->done && took == TOOK) {
         node_ask(n, p);
       }
       return;
@@ -800,8 +809,8 @@ static void node_take(Node* n, Peer* p, u8 kind, Reader r) {
 }
 
 // Reads and writes the streams that the wait found ready, takes a new one,
-// and does a turn of what came: a peer's message only while less than a
-// block's bytes wait to go to it. A stream that ended leaves its place.
+// and does a turn of what came: of each peer heard, one message, or one
+// block of an answer. A stream that ended leaves its place.
 static void node_talk(Node* n, fd_set* reads, fd_set* writes) {
   static u32 next;
   Net* net = &n->net;
@@ -820,11 +829,10 @@ static void node_talk(Node* n, fd_set* reads, fd_set* writes) {
     if (!ok) {
       conn_shut(c);
     }
-    if (c->sock >= 0 && c->out.size - c->sent < BLOCK_SIZE
-        && peer_next(p, &kind, &r)) {
+    if (peer_heard(p) && peer_next(p, &kind, &r)) {
       u64 size = r.size;
       node_take(n, p, kind, r);
-      if (c->sock >= 0) {
+      if (c->sock >= 0 && !p->done) {
         conn_take(c, 5 + size);
       }
     }
@@ -851,15 +859,20 @@ static void node_talk(Node* n, fd_set* reads, fd_set* writes) {
 }
 
 // Adds the streams to the loop's wait: to read while less than a message
-// waits, to write what waits to go.
-static void node_wait(Node* n, fd_set* reads, fd_set* writes, int* top) {
-  Net* net = &n->net;
+// waits, to write what waits to go. 1 if an answer heard is not spent:
+// the loop does not wait then.
+static u32 node_wait(Node* n, fd_set* reads, fd_set* writes, int* top) {
+  Net* net  = &n->net;
+  u32  busy = 0;
   FD_SET(net->sock, reads);
   *top = *top > net->sock ? *top : net->sock;
   for (u32 i = 0; i < net->size; i++) {
-    Conn* c = &net->peers[i].conn;
+    Peer* p = &net->peers[i];
+    Conn* c = &p->conn;
     conn_wait(c, c->in.size < MESSAGE_MOST + 5, reads, writes, top);
+    busy |= p->done && peer_heard(p);
   }
+  return busy;
 }
 
 // What a node does every second: says its best block (32 zeros: none) and
