@@ -7124,23 +7124,52 @@ def Chain.fst_ends(-B: Data, p: chain.Chain & B, e: word.U64) -> Data:
     case (c, b):
       Chain.ends(c, e)
 
+# The chain a block's put makes keeps the file's end it was given.
+def Chain.held_end(
+  r: word.Tab<chain.Link> & chain.Held, -size: U32, -index: chain.Index, -line: word.Tab<U32>, -best: U32, -place: U32,
+  -root: state.Tree, -book: vm.Vm, -near: word.Tab<chain.Near>, -end: word.U64
+) -> {chain.Chain.end(chain.Chain.apply.held(r, size, index, line, best, place, root, book, near, end)) == end : word.U64}:
+  match r:
+    case (links, held):
+      {==}
+
 # Chain.apply.put leaves the file's end, whatever the state kept.
 def Chain.apply.put_ends(
   c: chain.Chain,
-  -place: U32,
-  -h: U32,
-  -l: chain.Link,
-  k: chain.Kept,
-  -n: chain.Near,
+  +place: U32,
+  +h: U32,
+  +l: chain.Link,
+  +k: chain.Kept,
+  -book: vm.Vm,
+  +n: chain.Near,
   -e: word.U64,
   hc: Chain.ends(c, e)
-) -> Chain.ends(chain.Chain.apply.put(c, place, h, l, k, n), e):
-  match c k:
+) -> Chain.ends(chain.Chain.apply.put(c, place, h, l, k, book, n), e):
+  match c:
     case chain.Chain{
-      links, size, index, line, best, at, ahead, root, book, near,
-      end
-    } chain.Kept{r, v, kout}:
-      hc
+      +links, +size, +index, +line, +best, at, ahead, root, bk, +near,
+      +end, +hd
+    }:
+      +root2 = chain.Kept.tree(k)
+      +links2 = word.Tab.set(chain.Link, links, place, l)
+      +line2 = word.Tab.set(U32, line, h, place)
+      +held2 = chain.Held.keep(hd, place, Some{k})
+      +held3 = chain.Held.spend(held2, h, chain.Link.spent(l))
+      +held4 = chain.Chain.thin(9n, U32.is_ge(h, chain.KEEP()), held3, line2, h, chain.KEEP())
+      +old = chain.Link.since(l)
+      +left = (h - old : U32)
+      +most = Bool.pick(U32, U32.is_lt(left, 65536), left, 65536)
+      +turns = Nat.add(1n, U32.to_nat(most))
+      +near2 = word.Tab.set(chain.Near, near, (h % chain.KEEP() : U32), n)
+      Equal.trans(word.U64, chain.Chain.end(chain.Chain.apply.held(chain.Chain.hold(turns, links2, held4, line2, chain.Link.spent(l), place, old), size, index, line2, best, place, root2, book, near2, end)), end, e,
+        Chain.held_end(chain.Chain.hold(turns, links2, held4, line2, chain.Link.spent(l), place, old), size, index, line2, best, place, root2, book, near2, end), hc)
+
+def Chain.apply.kept_ends(
+  c: chain.Chain, +place: U32, +h: U32, +l: chain.Link, kb: chain.Kept & vm.Vm, +n: chain.Near, -e: word.U64, hc: Chain.ends(c, e)
+) -> Chain.ends(chain.Chain.apply.kept(c, place, h, l, kb, n), e):
+  match kb:
+    case (+k, bk):
+      Chain.apply.put_ends(c, place, h, l, k, bk, n, e, hc)
 
 def Chain.apply.end_ends(
   +c: chain.Chain,
@@ -7159,17 +7188,17 @@ def Chain.apply.end_ends(
       +more = word.U64.add(block.Block.reward(high), fees)
       +to = chain.Entry.gain(state.State.get(root, mine), mine, more)
       +g = state.Tree.kept(state.State.set(root, mine, to), vm.Vm.fill(book))
-      +k = chain.Kept.made(book, g, from)
+      kb = chain.Kept.made(book, g, from)
       +many = Nat.add(1n, List.length(&2, tx.Tx, chain.Block.txns(b)))
       +each = word.U64.mul(
         word.U64.from_nat(520n), word.U64.from_nat(chain.HOLD_WORK())
       )
       +path = word.U64.mul(word.U64.from_nat(many), each)
-      +done = chain.Link.done(l, k, word.U64.add(spent, path))
-      -n = {
+      +done = chain.Link.done(l, word.U64.add(spent, path))
+      +n = {
         chain.Near{place, b, List.reverse(&2, String, whys)} : chain.Near
       }
-      Chain.apply.put_ends(c, place, word.U64.lo(high), done, k, n, e, hc)
+      Chain.apply.kept_ends(c, place, word.U64.lo(high), done, kb, n, e, hc)
 
 def Chain.apply.near_ends(
   c: chain.Chain,
@@ -7181,7 +7210,7 @@ def Chain.apply.near_ends(
   match c:
     case chain.Chain{
       links, size, index, line, best, at, ahead, root, book, near,
-      end
+      end, hd
     }:
       hc
 
@@ -7246,12 +7275,12 @@ def Chain.apply_ends(
   match c:
     case chain.Chain{
       +links, +size, +index, +line, +best, +at, +ahead, +root, +book,
-      +near, +end
+      +near, +end, +hd
     }:
       +c0 = {
         chain.Chain{
           links, size, index, line, best, at, ahead, root, book, near,
-          end
+          end, hd
         } : chain.Chain
       }
       +l0 = chain.Chain.link(c0, place)
@@ -7280,22 +7309,22 @@ def Chain.bad_ends(
   match c:
     case chain.Chain{
       links, size, index, line, best, at, ahead, root, book, near,
-      end
+      end, hd
     }:
       hc
 
 def Chain.back.end_ends(
   c: chain.Chain,
-  -links: word.Tab<chain.Link>,
+  -held: chain.Held,
   -to: U32,
-  kept: chain.Kept,
+  -kept: chain.Kept,
   -e: word.U64,
   hc: Chain.ends(c, e)
-) -> Chain.ends(chain.Chain.back.end(c, links, to, kept), e):
-  match c kept:
+) -> Chain.ends(chain.Chain.back.end(c, held, to, kept), e):
+  match c:
     case chain.Chain{
-      was, size, index, line, best, at, ahead, old, vm, near, end
-    } chain.Kept{root, book, kout}:
+      was, size, index, line, best, at, ahead, old, vm, near, end, hd
+    }:
       hc
 
 def Chain.back_ends(
@@ -7304,20 +7333,19 @@ def Chain.back_ends(
   match c:
     case chain.Chain{
       +links, +size, +index, +line, +best, +at, +ahead, +root, +book,
-      +near, +end
+      +near, +end, +hd
     }:
       +c0 = {
         chain.Chain{
           links, size, index, line, best, at, ahead, root, book, near,
-          end
+          end, hd
         } : chain.Chain
       }
       -from = chain.Chain.count(c0, to)
       -k = U32.to_nat((chain.Chain.count(c0, at) - from : U32))
-      +had = chain.Link.kept(chain.Chain.link(c0, to))
-      +kept = chain.Chain.back.kept(had)
-      -links1 = chain.Chain.back.go(k, links, line, from)
-      Chain.back.end_ends(c0, links1, to, kept, e, hc)
+      -kept = chain.Chain.back.kept(chain.Held.kept(hd, to))
+      -held1 = chain.Chain.back.go(k, hd, line, from)
+      Chain.back.end_ends(c0, held1, to, kept, e, hc)
 
 def Chain.back.if_ends(
   moved: Bool, +c: chain.Chain, +to: U32, -e: word.U64, hc: Chain.ends(c, e)
@@ -7346,7 +7374,7 @@ def Chain.built_files(c: chain.Chain, -book: vm.Vm, -root: state.Tree) -> {
   match c:
     case chain.Chain{
       links, size, index, line, best, at, ahead, old, held, near,
-      end
+      end, hd
     }:
       {==}
 
@@ -7730,7 +7758,7 @@ def Node.keeps_files(+n: node.Node, -f: word.U64) -> (
 def Laws.file_end(c: chain.Chain) -> {laws.Laws.file(c) == chain.Chain.end(c) : word.U64}:
   match c:
     case chain.Chain{
-      links, size, index, line, best, at, ahead, root, book, near, end
+      links, size, index, line, best, at, ahead, root, book, near, end, hd
     }:
       {==}
 
@@ -8022,12 +8050,12 @@ def laws.made_signed(net, c, place, b):
   match c:
     case chain.Chain{
       +links, +size, +index, +line, +best, +at, +ahead, +root, +book,
-      +near, +end
+      +near, +end, +hd
     }:
       +c0 = {
         chain.Chain{
           links, size, index, line, best, at, ahead, root, book, near,
-          end
+          end, hd
         } : chain.Chain
       }
       +own = chain.Chain.link(c0, place)
@@ -8312,14 +8340,14 @@ def laws.made_refuses(net, c, place, b, before, t, rest, book1, root1, sum, spen
   match c:
     case chain.Chain{
       +links, +size, +index, +line, +best, +at, +ahead, +root, +book,
-      +near, +end
+      +near, +end, +hd
     }:
       -M = Result<&2, &2, exec.Stop, chain.After>
       -L = List<&2, tx.Tx>
       +c0 = {
         chain.Chain{
           links, size, index, line, best, at, ahead, root, book, near,
-          end
+          end, hd
         } : chain.Chain
       }
       +own = chain.Chain.link(c0, place)

@@ -194,6 +194,10 @@ def SEEK() -> Nat:
 def SERVE_HEADS() -> U32:
   256
 
+# The most hashes a question names (each is read at its height).
+def ASK_MOST() -> U32:
+  64
+
 # The most heads of a walk, and the most marks of a line.
 def WALK_MOST() -> U32:
   65536
@@ -2092,6 +2096,25 @@ def Node.add(+n: Node, +data: bytes.Bytes) -> Node & chain.Took:
 def Node.peer.wants(+n: Node, p: net.Peer) -> net.Peer & Bool:
   Peer.wants(Node.get.home(n), Node.get.chain(n), p)
 
+# A hash of the question, after its height.
+def Node.ask.push(b: bytes.Bytes, +h: word.U64, hash: hash.Hash) -> bytes.Bytes:
+  hash.Bytes.push_hash(bytes.Bytes.push_u64(b, h), hash)
+
+# The locator's foot (Chain.foot) under the height `under`: each block the line's
+# file gave (a height it did not give is not named).
+def Node.ask.foot(hs: List<&2, U32>, +c: chain.Chain, +under: U32, +b: bytes.Bytes) ->
+  bytes.Bytes:
+  match hs:
+    case Nil{}:
+      b
+    case +h <> hs:
+      +hash = chain.Link.hash(chain.Chain.on(c, h))
+      named = U32.is_lt(h, under) && Bool.not(chain.Hash.zero(hash))
+      +more = Node.ask.push(b, word.U64.from_u32(h), hash)
+      Node.ask.foot(hs, c, under, Bool.pick(bytes.Bytes, named, more, b))
+
+# The best line's hashes from the top down, as long as memory holds them, then
+# the locator's foot.
 def Node.ask.line(
   turns: Nat,
   +c: chain.Chain,
@@ -2102,46 +2125,58 @@ def Node.ask.line(
 ) -> bytes.Bytes:
   match turns:
     case 0n:
-      b
+      Node.ask.foot(chain.Chain.foot(c), c, word.U64.lo(h), b)
     case 1n+turns:
       under = word.U64.is_lt(step, h)
       +low = Bool.pick(word.U64, under, word.U64.sub(h, step), word.U64.zero())
       one = word.U64.from_u32(1)
       next = Bool.pick(word.U64, U32.is_lt(i, 3), one, word.U64.add(step, step))
-      place = chain.Chain.best.line(c, word.U64.lo(low))
-      hash = chain.Link.hash(chain.Chain.link(c, place))
+      +hash = chain.Link.hash(chain.Chain.on(c, word.U64.lo(low)))
+      gone = chain.Hash.zero(hash)
       word.Bool.if(
         bytes.Bytes,
-        word.U64.is_zero(h),
-        u => b,
+        word.U64.is_zero(h) || gone,
+        u => Node.ask.foot(chain.Chain.foot(c), c, word.U64.lo(h), b),
         u => Node.ask.line(
-          turns, c, low, next, (i + 1 : U32), hash.Bytes.push_hash(b, hash)
+          turns, c, low, next, (i + 1 : U32), Node.ask.push(b, low, hash)
         )
       )
 
+# The block the question names first, after its height: the walk's last taken
+# (want) or last (more) hash, at the height the walk gives it; else the walk's
+# base block; else none.
 def Node.ask.at(c: chain.Chain, +p: net.Peer, +want: Bool, +more: Bool) ->
-  hash.Hash:
+  word.U64 & hash.Hash:
   +base = Peer.get.base(p)
   +took = Peer.get.took(p)
   +size = Peer.get.size(p)
-  based = U32.is_ne(base, chain.NOWHERE()) && (want || more)
-  at = chain.Link.hash(chain.Chain.link(c, base))
-  at = Bool.pick(hash.Hash, based, at, hash.Hash.zero())
+  +based = U32.is_ne(base, chain.NOWHERE()) && (want || more)
+  +l = chain.Chain.link(c, base)
+  at = Bool.pick(hash.Hash, based, chain.Link.hash(l), hash.Hash.zero())
+  high = Bool.pick(word.U64, based, chain.Link.high(l), word.U64.zero())
   +first = want && U32.is_ne(took, 0)
   last = Bool.not(first) && more && U32.is_ne(size, 0)
-  a = Line.at(Peer.get.line(p), (took - 1 : U32))
-  b = Line.at(Peer.get.line(p), (size - 1 : U32))
-  Bool.pick(hash.Hash, last, b, Bool.pick(hash.Hash, first, a, at))
+  +k = Bool.pick(U32, first, took, size)
+  +walk = first || last
+  +top = word.U64.add(Peer.get.high(p), word.U64.from_u32(k))
+  walked = word.U64.sub(top, word.U64.from_u32((size + 1 : U32)))
+  hash = Bool.pick(hash.Hash, walk, Line.at(Peer.get.line(p), (k - 1 : U32)), at)
+  {(Bool.pick(word.U64, walk, walked, high), hash) : word.U64 & hash.Hash}
+
+def Node.ask.named(b: bytes.Bytes, r: word.U64 & hash.Hash) -> bytes.Bytes:
+  match r:
+    case (h, hash):
+      Node.ask.push(b, h, hash)
 
 def Node.ask.send(+n: Node, p: net.Peer, +want: Bool, +more: Bool) -> Node:
   +c = Node.get.chain(n)
   +p = Peer.set.asked(p, Node.get.now(n))
   +b = {bytes.BCon{word.Byte.from_u32(Bool.to_u32(more)), bytes.BNil{}} : bytes.Bytes}
-  at = hash.Bytes.push_hash(b, Node.ask.at(c, p, want, more))
+  at = Node.ask.named(b, Node.ask.at(c, p, want, more))
   b = Bool.pick(bytes.Bytes, want || more, at, b)
   one = word.U64.from_u32(1)
   b = Node.ask.line(29n, c, Node.height(n), one, 0, b)
-  b = hash.Bytes.push_hash(b, hash.Hash.zero())
+  b = Node.ask.push(b, word.U64.zero(), hash.Hash.zero())
   net = net.Net.put(Node.get.net(n), p)
   Node.set.net(n, net.Net.send(net, net.Peer.addr(p), 'g', b))
 
@@ -2165,10 +2200,10 @@ def Node.ask.go(+n: Node, must: Bool, r: net.Peer & Bool) -> Node:
 # its base if it has none, if the peer's last answer of heads was full (a
 # short one is the end of the peer's line: such a walk is stale) or its
 # line has a mark to reach; else the blocks after this node's best. The
-# question says the peer's token, names that block, then the best line's
-# hashes: the last one,
+# question names that block, then the best line's hashes: the last one,
 # each of the first 4 one lower than the one before, then twice as far
-# each time, then 32 zeros (the hash before the first block). Not twice
+# each time while memory holds them, then the locator's foot, then 32 zeros
+# (the hash before the first block); each hash after its height. Not twice
 # within ASK_WAIT, unless it `must`: the last answer came; never while blocks
 # of its last answer wait to be taken (the answer would be those again: the
 # last of them taken asks, Node.turn.asked).
@@ -2223,7 +2258,8 @@ def Node.owes(+net: net.Net, +to: net.Addr, now: word.U64) -> net.Net & U32:
   Node.owes.go(net, i, now)
 
 # An answer starts after the first block that r names that the best line holds
-# (32 zeros name the one before the first block), or at `top`.
+# at the height named with it (32 zeros name the one before the first block),
+# or at `top`.
 def Node.serve.from(
   turns: Nat, +c: chain.Chain, +r: bytes.Bytes, +top: word.U64, +named: U32
 ) -> word.U64 & U32:
@@ -2231,22 +2267,22 @@ def Node.serve.from(
     case 0n:
       (top, named)
     case 1n+turns:
-      +hash = chain.Head.at(r, 0n)
-      +place = chain.Chain.find(c, hash)
+      +high = word.U64.from_bytes(bytes.Bytes.vec(8n, r))
+      +hash = chain.Head.at(r, 8n)
       +zero = chain.Hash.zero(hash)
-      leads = U32.is_ne(place, chain.NOWHERE()) && chain.Chain.leads(c, place)
-      high = chain.Link.high(chain.Chain.link(c, place))
+      line = chain.Link.hash(chain.Chain.on(c, word.U64.lo(high)))
+      held = word.U64.is_lt(high, top) && hash.Hash.same(line, hash)
       next = word.U64.add(high, word.U64.from_u32(1))
       from = Bool.pick(word.U64, zero, word.U64.zero(), next)
       +count = (named + 1 : U32)
       word.Bool.if(
         word.U64 & U32,
-        bytes.Bytes.has(32n, r),
+        bytes.Bytes.has(40n, r),
         u => word.Bool.if(
           word.U64 & U32,
-          zero || leads,
+          zero || held,
           u => (from, count),
-          u => Node.serve.from(turns, c, bytes.Bytes.drop(32n, r), top, count)
+          u => Node.serve.from(turns, c, bytes.Bytes.drop(40n, r), top, count)
         ),
         u => (top, named)
       )
@@ -2266,7 +2302,7 @@ def Node.serve.go(
     case 0n:
       (owed, all)
     case 1n+turns:
-      +l = chain.Chain.link(c, chain.Chain.line(c, word.U64.lo(h)))
+      +l = chain.Chain.on(c, word.U64.lo(h))
       +lies = chain.Link.lies(l)
       +many = chain.Link.size(l)
       pack = hash.Bytes.push_hash(bytes.BNil{}, chain.Link.pack(l))
@@ -2278,7 +2314,8 @@ def Node.serve.go(
       +more = Bool.pick(Nat, heads, block.HEAD_BYTES(), long)
       fits = Nat.is_le(Nat.add(size, more), PART_ROOM())
       near = Bool.not(heads) || word.U64.is_lt(h, last)
-      on = word.U64.is_lt(h, top) && near
+      there = Bool.not(chain.Hash.zero(chain.Link.hash(l)))
+      on = word.U64.is_lt(h, top) && near && there
       next = word.U64.add(h, word.U64.from_u32(1))
       +cost = word.U64.from_nat(more)
       pays = Bool.not(word.U64.is_lt(owed, cost))
@@ -2368,13 +2405,23 @@ def Node.serve.heads(r: bytes.Bytes) -> Bool:
     case bytes.BNil{}:
       False{}
 
-def Node.serve(+n: Node, to: net.Addr, +q: bytes.Bytes) -> Node:
+def Node.serve.ask(+n: Node, +to: net.Addr, +q: bytes.Bytes) -> Node:
   +top = Node.height(n)
   asked = Node.serve.heads(q)
   +r = bytes.Bytes.drop(1n, q)
-  turns = Nat.add(1n, Nat.div(bytes.Bytes.size(r), 32n))
+  turns = Nat.add(1n, Nat.div(bytes.Bytes.size(r), 40n))
   from = Node.serve.from(turns, Node.get.chain(n), r, top, 0)
   Node.serve.end(n, to, asked, top, from)
+
+# A question naming more than ASK_MOST hashes ends the stream.
+def Node.serve(+n: Node, +to: net.Addr, +q: bytes.Bytes) -> Node:
+  long = Nat.is_lt(Nat.mul(40n, U32.to_nat(ASK_MOST())), Nat.sub(bytes.Bytes.size(q), 1n))
+  word.Bool.if(
+    Node,
+    long,
+    u => Node.set.net(n, net.Net.shut(Node.get.net(n), to)),
+    u => Node.serve.ask(n, to, q)
+  )
 
 # The best block said, and its tip told to the peers but `not` (who lacks
 # it asks).
@@ -2868,10 +2915,12 @@ def Node.left.go(peers: List<&2, net.Peer>) -> Bool:
     case +p <> peers:
       Peer.left(p) || Peer.left.blocks(p) || Node.left.go(peers)
 
-# Whether a Tx or a block waits at a peer: the next turn does not wait on the
-# socket.
-def Node.left(n: Node) -> Bool:
-  Node.left.go(Net.peers(Node.get.net(n)))
+# Whether a Tx or a block waits at a peer, or the state is not after the best
+# block yet (the walk lays one block a turn): the next turn does not wait on
+# the socket.
+def Node.left(+n: Node) -> Bool:
+  stands = chain.Chain.stands(Node.get.chain(n))
+  Node.left.go(Net.peers(Node.get.net(n))) || Bool.not(stands)
 
 # A Tx that a peer says waits at that peer, if WAITS_SIZE holds it with
 # those that wait there: else it is as if not heard.

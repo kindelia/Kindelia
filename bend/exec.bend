@@ -183,7 +183,7 @@ def LEAST_ROOM() -> Nat:
   64n
 
 def WORK_HASH() -> Nat:
-  21n
+  23n
 
 # The cells that a hand makes for a main's argument.
 def CALL_CELLS() -> Nat:

@@ -594,7 +594,340 @@ def Head.write(+dir: String, +c: chain.Chain) -> IO(Unit):
     ok : Bool <- bytes.Bytes.save(path, "w", Head.bytes(Head.of(c)))
     Head.ok(ok)
 
-# A cut: the cells are written, then the head, then memory is let go of.
+# The line's file (design F, bend_tree.md): the record of the block at each
+# height of the walked line, 112 bytes: its hash, the hash of its Txs, where it
+# lies in the blocks file, its size, its time, its height and its line's work
+# (low, then high); 2^24 records a file (DIR/line.K), so that an offset fits
+# a U32. A block laid writes its record; a reorg's blocks write over theirs.
+# The driver alone reads it: what the tree no longer holds (the blocks deeper
+# than KEEP under its top) is read by height into the tree's `deep` (Held):
+# the locator's foot at each cut, and what a question names before it is heard.
+def Line.PER() -> U32:
+  16777216
+
+def Line.SIZE() -> U32:
+  112
+
+# The records an answer may need past the first named: more than a message of
+# heads (256) or of the least blocks (32,544 / 120) holds.
+def Line.SERVE() -> U32:
+  512
+
+def Line.path(dir: String, +h: U32) -> String:
+  String.append(dir, String.append("/line.", U32.show((h / Line.PER() : U32))))
+
+def Line.work(w: word.U128, b: bytes.Bytes) -> bytes.Bytes:
+  match w:
+    case word.U128{lo, hi}:
+      bytes.Bytes.push_u64(bytes.Bytes.push_u64(b, lo), hi)
+
+def Line.bytes(+l: chain.Link) -> bytes.Bytes:
+  b = hash.Bytes.push_hash(bytes.BNil{}, chain.Link.hash(l))
+  b = hash.Bytes.push_hash(b, chain.Link.pack(l))
+  b = bytes.Bytes.push_u64(b, chain.Link.lies(l))
+  b = bytes.Bytes.push_u64(b, word.U64.from_u32(chain.Link.size(l)))
+  b = bytes.Bytes.push_u64(b, chain.Link.time(l))
+  b = bytes.Bytes.push_u64(b, chain.Link.high(l))
+  Line.work(chain.Link.work(l), b)
+
+def Line.write.at(+h: U32, data: List<&2, U32>, file: File) -> IO(Unit):
+  do IO<Unit>:
+    r : File & Result<&1, &1, U32 & String, Unit> <-
+      File.write_at(file, ((h % Line.PER() : U32) * Line.SIZE() : U32), data)
+    disk.Disk.write.end(r)
+
+def Line.write.made(+h: U32, data: List<&2, U32>, f: Result<&1, &1, U32 & String, File>) ->
+  IO(Unit):
+  match f:
+    case Done{file}:
+      Line.write.at(h, data, file)
+    case Fail{why}:
+      bytes.die(Unit, "the line's file: cannot make")
+
+def Line.write.open(
+  +path: String, +h: U32, data: List<&2, U32>, f: Result<&1, &1, U32 & String, File>
+) -> IO(Unit):
+  match f:
+    case Done{file}:
+      Line.write.at(h, data, file)
+    case Fail{why}:
+      do IO<Unit>:
+        g : Result<&1, &1, U32 & String, File> <- File.open(path, "w")
+        Line.write.made(h, data, g)
+
+# The record of the block at `place`, laid at the height h, written.
+def Line.write(+dir: String, +h: U32, +c: chain.Chain, +place: U32) -> IO(Unit):
+  +path = Line.path(dir, h)
+  data = bytes.Bytes.list(Line.bytes(chain.Chain.link(c, place)))
+  do IO<Unit>:
+    f : Result<&1, &1, U32 & String, File> <- File.open(path, "r+")
+    Line.write.open(path, h, data, f)
+
+# The `many` records from the height h, read: none if the file does not hold
+# them all.
+def Line.read(+dir: String, +h: U32, many: U32) -> IO(bytes.Bytes):
+  at = ((h % Line.PER() : U32) * Line.SIZE() : U32)
+  bytes.Bytes.read(Line.path(dir, h), at, (many * Line.SIZE() : U32))
+
+def Line.word(b: bytes.Bytes, at: Nat) -> word.U64:
+  word.U64.from_bytes(bytes.Bytes.vec(8n, bytes.Bytes.drop(at, b)))
+
+# A record as a block of the tree: its fields by their places (Line.bytes),
+# no parent in memory.
+def Line.link(+b: bytes.Bytes) -> chain.Link:
+  chain.Link{
+    Line.word(b, 64n),
+    word.U64.lo(Line.word(b, 72n)),
+    Line.word(b, 80n),
+    chain.Head.at(b, 32n),
+    chain.Head.at(b, 0n),
+    Line.word(b, 88n),
+    word.U64.zero(),
+    0,
+    word.U128{Line.word(b, 96n), Line.word(b, 104n)},
+    chain.NOWHERE(),
+    False{}
+  }
+
+# The record b put in `deep` at the height h, if it is the record of that height.
+def Line.put(deep: word.Tab<chain.Link>, +h: U32, +b: bytes.Bytes) -> word.Tab<chain.Link>:
+  +there = Nat.is_le(U32.to_nat(Line.SIZE()), bytes.Bytes.size(b))
+  +l = Line.link(b)
+  at = there && word.U64.is_eq(chain.Link.high(l), word.U64.from_u32(h))
+  +deep = deep
+  word.Bool.if(word.Tab<chain.Link>, at, u => word.Tab.set(chain.Link, deep, h, l), u => deep)
+
+# The k records of b, from the height h, put in `deep`.
+def Line.puts(k: Nat, deep: word.Tab<chain.Link>, +h: U32, +b: bytes.Bytes) -> word.Tab<chain.Link>:
+  match k:
+    case 0n:
+      deep
+    case 1n+k:
+      +size = U32.to_nat(Line.SIZE())
+      deep = Line.put(deep, h, bytes.Bytes.take(size, b))
+      Line.puts(k, deep, (h + 1 : U32), bytes.Bytes.drop(size, b))
+
+def Line.get(+dir: String, +h: U32, deep: word.Tab<chain.Link>) -> IO(word.Tab<chain.Link>):
+  do IO<word.Tab<chain.Link>>:
+    b : bytes.Bytes <- Line.read(dir, h, 1)
+    return Line.put(deep, h, b)
+
+# The locator's foot (chain.Chain.foot), read: the tree's `deep` after a cut.
+def Line.foot(hs: List<&2, U32>, +dir: String, deep: word.Tab<chain.Link>) -> IO(word.Tab<chain.Link>):
+  match hs:
+    case Nil{}:
+      IO.pure(word.Tab<chain.Link>, deep)
+    case +h <> hs:
+      do IO<word.Tab<chain.Link>>:
+        deep : word.Tab<chain.Link> <- Line.get(dir, h, deep)
+        Line.foot(hs, dir, deep)
+
+# The height of the lowest block that memory holds: under it, the line's file.
+def Line.floor(+c: chain.Chain) -> U32:
+  chain.Link.height(chain.Chain.link(c, chain.Held.low(chain.Chain.held(c))))
+
+# The record at the height h, read if it is under the floor.
+def Line.under(+dir: String, under: Bool, +h: U32, +deep: word.Tab<chain.Link>) ->
+  IO(word.Tab<chain.Link>):
+  word.Bool.if(
+    IO(word.Tab<chain.Link>),
+    under,
+    u => Line.get(dir, h, deep),
+    u => IO.pure(word.Tab<chain.Link>, deep)
+  )
+
+# The blocks that a question r names under the floor (ASK_MOST at most),
+# read.
+def Line.named(
+  k: Nat, +dir: String, +floor: U32, +r: bytes.Bytes, +deep: word.Tab<chain.Link>
+) -> IO(word.Tab<chain.Link>):
+  match k:
+    case 0n:
+      IO.pure(word.Tab<chain.Link>, deep)
+    case 1n+k:
+      +h = word.U64.from_bytes(bytes.Bytes.vec(8n, r))
+      under = word.U64.is_lt(h, word.U64.from_u32(floor))
+      word.Bool.if(
+        IO(word.Tab<chain.Link>),
+        bytes.Bytes.has(40n, r),
+        u => do IO<word.Tab<chain.Link>>:
+          deep : word.Tab<chain.Link> <- Line.under(dir, under, word.U64.lo(h), deep)
+          Line.named(k, dir, floor, bytes.Bytes.drop(40n, r), deep),
+        u => IO.pure(word.Tab<chain.Link>, deep)
+      )
+
+# The line's records an answer from the height `from` may serve, under the
+# floor and in from's file (Line.SERVE at most), read.
+def Line.served(+dir: String, +floor: U32, +from: word.U64, +deep: word.Tab<chain.Link>) ->
+  IO(word.Tab<chain.Link>):
+  +h = word.U64.lo(from)
+  +under = word.U64.is_lt(from, word.U64.from_u32(floor))
+  +left = (Line.PER() - (h % Line.PER() : U32) : U32)
+  +most = Bool.pick(U32, U32.is_lt(left, Line.SERVE()), left, Line.SERVE())
+  +below = (floor - h : U32)
+  +many = Bool.pick(U32, U32.is_lt(below, most), below, most)
+  word.Bool.if(
+    IO(word.Tab<chain.Link>),
+    under,
+    u => do IO<word.Tab<chain.Link>>:
+      b : bytes.Bytes <- Line.read(dir, h, many)
+      return Line.puts(U32.to_nat(many), deep, h, b),
+    u => IO.pure(word.Tab<chain.Link>, deep)
+  )
+
+# The records the answer serves, on the chain with what the question named.
+def Line.from(+dir: String, +floor: U32, +top: word.U64, +r: bytes.Bytes, +c: chain.Chain) ->
+  IO(word.Tab<chain.Link>):
+  turns = Nat.add(1n, U32.to_nat(node.ASK_MOST()))
+  from = Pair.fst(word.U64, U32, node.Node.serve.from(turns, c, r, top, 0))
+  Line.served(dir, floor, from, chain.Chain.deep(c))
+
+# What a question ('g') will read of the line's file: the blocks it names,
+# then those its answer serves.
+def Line.asked(+dir: String, +n: node.Node, +q: bytes.Bytes, deep: word.Tab<chain.Link>) ->
+  IO(word.Tab<chain.Link>):
+  +c = node.Node.get.chain(n)
+  +floor = Line.floor(c)
+  +r = bytes.Bytes.drop(1n, q)
+  +top = node.Node.height(n)
+  do IO<word.Tab<chain.Link>>:
+    deep : word.Tab<chain.Link> <- Line.named(U32.to_nat(node.ASK_MOST()), dir, floor, r, deep)
+    Line.from(dir, floor, top, r, chain.Chain.dig(c, deep))
+
+def Line.came.one(+kind: Char, +dir: String, +n: node.Node, +data: bytes.Bytes, +deep: word.Tab<chain.Link>) ->
+  IO(word.Tab<chain.Link>):
+  word.Bool.if(
+    IO(word.Tab<chain.Link>),
+    Char.is_eq(kind, 'g'),
+    u => Line.asked(dir, n, data, deep),
+    u => IO.pure(word.Tab<chain.Link>, deep)
+  )
+
+# What the messages that came will read of the line's file, on the foot that
+# the last cut read (so each batch of messages lets the last one's records go).
+def Line.came(msgs: List<&2, net.Came>, +dir: String, +n: node.Node, deep: word.Tab<chain.Link>) ->
+  IO(word.Tab<chain.Link>):
+  match msgs:
+    case Nil{}:
+      IO.pure(word.Tab<chain.Link>, deep)
+    case net.Came{kind, data} <> msgs:
+      do IO<word.Tab<chain.Link>>:
+        deep : word.Tab<chain.Link> <- Line.came.one(kind, dir, n, data, deep)
+        Line.came(msgs, dir, n, deep)
+
+# The foot's height whose block is `prev` (the peer matched the locator
+# there), or NOWHERE.
+def Line.fork.at(hs: List<&2, U32>, +c: chain.Chain, +prev: hash.Hash) -> U32:
+  match hs:
+    case Nil{}:
+      chain.NOWHERE()
+    case +h <> hs:
+      same = hash.Hash.same(chain.Link.hash(chain.Chain.on(c, h)), prev)
+      Bool.pick(U32, same, h, Line.fork.at(hs, c, prev))
+
+# The records of b from the height h raised (chain.Chain.raise), k of them; the
+# tree as it was if one is not the record of its height.
+def Line.raise(k: Nat, c: chain.Chain, +h: U32, +b: bytes.Bytes) -> Maybe<&2, chain.Chain>:
+  match k:
+    case 0n:
+      Some{c}
+    case 1n+k:
+      +size = U32.to_nat(Line.SIZE())
+      +l = Line.link(bytes.Bytes.take(size, b))
+      there = Nat.is_le(size, bytes.Bytes.size(b))
+      at = there && word.U64.is_eq(chain.Link.high(l), word.U64.from_u32(h))
+      word.Bool.if(
+        Maybe<&2, chain.Chain>,
+        at,
+        u => Line.raise(k, chain.Chain.raise(c, h, l), (h + 1 : U32), bytes.Bytes.drop(size, b)),
+        u => None{}
+      )
+
+# The line's records from the height h to `top`, raised, Line.SERVE a read.
+def Line.rise.go(k: Nat, +dir: String, +h: U32, +top: U32, r: Maybe<&2, chain.Chain>) ->
+  IO(Maybe<&2, chain.Chain>):
+  match k r:
+    case _ None{}:
+      IO.pure(Maybe<&2, chain.Chain>, None{})
+    case 0n _:
+      IO.pure(Maybe<&2, chain.Chain>, None{})
+    case 1n+k Some{+c}:
+      +left = (top - h + 1 : U32)
+      +room = (Line.PER() - (h % Line.PER() : U32) : U32)
+      +most = Bool.pick(U32, U32.is_lt(room, Line.SERVE()), room, Line.SERVE())
+      +many = Bool.pick(U32, U32.is_lt(left, most), left, most)
+      word.Bool.if(
+        IO(Maybe<&2, chain.Chain>),
+        U32.is_gt(h, top),
+        u => IO.pure(Maybe<&2, chain.Chain>, Some{c}),
+        u => do IO<Maybe<&2, chain.Chain>>:
+          b : bytes.Bytes <- Line.read(dir, h, many)
+          Line.rise.go(k, dir, (h + many : U32), top, Line.raise(U32.to_nat(many), c, h, b))
+      )
+
+def Line.rise.end(+c: chain.Chain, +low: U32, r: Maybe<&2, chain.Chain>) -> chain.Chain:
+  match r:
+    case None{}:
+      c
+    case Some{raised}:
+      chain.Chain.raised(raised, low)
+
+# The walked line raised from the nearest block under the height fh that holds
+# its state up to fh.
+def Line.rise.from(+dir: String, +c: chain.Chain, +fh: U32) -> IO(chain.Chain):
+  +h0 = chain.Chain.kept.under(U32.to_nat(chain.SPAN()), c, fh)
+  turns = Nat.add(3n, Nat.div(U32.to_nat((fh - h0 : U32)), U32.to_nat(Line.SERVE())))
+  word.Bool.if(
+    IO(chain.Chain),
+    U32.is_ne(h0, chain.NOWHERE()),
+    u => do IO<chain.Chain>:
+      r : Maybe<&2, chain.Chain> <- Line.rise.go(turns, dir, h0, fh, Some{c})
+      return Line.rise.end(c, chain.Chain.line(c, h0), r),
+    u => IO.pure(chain.Chain, c)
+  )
+
+# An answer whose first block's parent `prev` the tree lacks and the foot has.
+def Line.rise(+dir: String, +c: chain.Chain, +prev: hash.Hash) -> IO(chain.Chain):
+  +fh = Line.fork.at(chain.Chain.foot(c), c, prev)
+  lone = U32.is_eq(chain.Chain.find(c, prev), chain.NOWHERE())
+  word.Bool.if(
+    IO(chain.Chain),
+    lone && U32.is_ne(fh, chain.NOWHERE()),
+    u => Line.rise.from(dir, c, fh),
+    u => IO.pure(chain.Chain, c)
+  )
+
+# The parent named by a message's first block: of an answer of heads ('d'),
+# its first head's; of blocks ('a'), its first block's (after its size).
+def Line.fork.of(+kind: Char, +data: bytes.Bytes) -> hash.Hash:
+  at = Bool.pick(Nat, Char.is_eq(kind, 'a'), 8n, 0n)
+  chain.Head.at(data, at)
+
+def Line.fork.one(+kind: Char, +dir: String, +data: bytes.Bytes, +c: chain.Chain) -> IO(chain.Chain):
+  word.Bool.if(
+    IO(chain.Chain),
+    Char.is_eq(kind, 'd') || Char.is_eq(kind, 'a'),
+    u => Line.rise(dir, c, Line.fork.of(kind, data)),
+    u => IO.pure(chain.Chain, c)
+  )
+
+# The messages that came, each answer that forks under the floor raised for.
+def Line.forks(msgs: List<&2, net.Came>, +dir: String, c: chain.Chain) -> IO(chain.Chain):
+  match msgs:
+    case Nil{}:
+      IO.pure(chain.Chain, c)
+    case net.Came{kind, data} <> msgs:
+      do IO<chain.Chain>:
+        c : chain.Chain <- Line.fork.one(kind, dir, data, c)
+        Line.forks(msgs, dir, c)
+
+def Disk.cut.foot(+dir: String, +c: chain.Chain) -> IO(chain.Chain):
+  do IO<chain.Chain>:
+    deep : word.Tab<chain.Link> <- Line.foot(chain.Chain.foot(c), dir, word.Tip{})
+    return chain.Chain.dig(c, deep)
+
+# A cut: the cells are written, then the head, then memory is let go of,
+# and the locator's foot is read from the line's file.
 def Disk.cut(cut: Bool, +dir: String, +c: chain.Chain) -> IO(chain.Chain):
   match cut:
     case False{}:
@@ -602,7 +935,7 @@ def Disk.cut(cut: Bool, +dir: String, +c: chain.Chain) -> IO(chain.Chain):
     case True{}:
       do IO<chain.Chain>:
         Head.write(dir, c)
-        return chain.Chain.cut(c)
+        Disk.cut.foot(dir, chain.Chain.cut(c))
 
 def Disk.save.chain.go(+dir: String, r: chain.Chain & List<&2, disk.Out>) -> IO(chain.Chain):
   match r:
@@ -1000,10 +1333,11 @@ def Node.run.drive(fuel: Nat, +dir: String, +book: nanobend.Book, +r: chain.Run)
         got : Nat & exec.Read <- Disk.read.need(dir, book, Run.need(r))
         Node.run.drive(f, dir, book, chain.Run.go(r, Pair.snd(Nat, exec.Read, got)))
 
-def Node.run.laid(+path: String, +h: word.U64, r: chain.Chain & Bool) -> IO(chain.Chain & Bool):
+def Node.run.laid(+path: String, +h: word.U64, +place: U32, r: chain.Chain & Bool) -> IO(chain.Chain & Bool):
   match r:
-    case (c, True{}):
+    case (+c, True{}):
       do IO<chain.Chain & Bool>:
+        Line.write(disk.Disk.dir(path), word.U64.lo(h), c, place)
         c : chain.Chain <- Disk.save.chain(disk.Disk.dir(path), c)
         return (c, True{})
     case (c, False{}):
@@ -1018,7 +1352,7 @@ def Node.run.block(+path: String, +net: tx.Net, +place: U32, +b: block.Block, +c
   +h = chain.Link.high(chain.Chain.link(c, place))
   do IO<chain.Chain & Bool>:
     d : Maybe<&2, chain.After> <- Node.run.drive(chain.Run.WAITS(), disk.Disk.dir(path), book, chain.Run.start(net, c, place, b))
-    Node.run.laid(path, h, chain.Chain.lay(c, place, b, d))
+    Node.run.laid(path, h, place, chain.Chain.lay(c, place, b, d))
 
 def Node.run.walked(
   r: chain.Chain & Bool, on: chain.Chain -> IO(chain.Chain & Bool)
@@ -1029,6 +1363,13 @@ def Node.run.walked(
     case (c, False{}):
       IO.pure(chain.Chain & Bool, (c, False{}))
 
+# A block that ran 100 ms or more says so on stderr ("walk: block H, N ms"):
+# a turn's silence is one block's run.
+def Node.run.timed(+h: U32, +t0: Nat, +t1: Nat) -> IO(Unit):
+  +ms = Nat.sub(t1, t0)
+  line = String.concat(["walk: block ", U32.show(h), ", ", word.U64.show(word.U64.from_nat(ms)), " ms"])
+  word.Bool.if(IO(Unit), Nat.is_le(100n, ms), u => IO.print_err(line), u => IO.pure(Unit, Unit{}))
+
 # The blocks of a plan applied, each read from the file at `path`: False at
 # one that is not valid (marked, the state before it).
 def Node.run.walk(
@@ -1038,9 +1379,13 @@ def Node.run.walk(
     case Nil{}:
       IO.pure(chain.Chain & Bool, (c, True{}))
     case +place <> rest:
+      +h = chain.Link.height(chain.Chain.link(c, place))
       do IO<chain.Chain & Bool>:
         b : block.Block <- chain.Chain.read(path, c, place)
+        t0 : Nat <- IO.now()
         r : chain.Chain & Bool <- Node.run.block(path, net, place, b, c)
+        t1 : Nat <- IO.now()
+        Node.run.timed(h, t0, t1)
         Node.run.walked(r, c => Node.run.walk(path, net, rest, c))
 
 def Node.run.plan(
@@ -1049,6 +1394,23 @@ def Node.run.plan(
   match p:
     case (c, places):
       Node.run.walk(path, net, places, c)
+
+def Node.run.step.end(r: chain.Chain & Bool) -> chain.Chain:
+  match r:
+    case (c, ok):
+      c
+
+# One block of the walk to the best a turn (the C lays a block a turn so): the
+# first of the plan run and laid; the next turn plans again (after a block that
+# is not valid, too).
+def Node.run.step(+path: String, +net: tx.Net, p: chain.Chain & List<&2, U32>) -> IO(chain.Chain):
+  match p:
+    case (c, Nil{}):
+      IO.pure(chain.Chain, c)
+    case (c, place <> rest):
+      do IO<chain.Chain>:
+        r : chain.Chain & Bool <- Node.run.walk(path, net, [place], c)
+        return Node.run.step.end(r)
 
 def Node.run.led(
   r: chain.Chain & Bool, again: chain.Chain -> IO(chain.Chain)
@@ -1150,7 +1512,6 @@ def Head.holds(k: Nat, +dir: String, +at: Nat, +fill: Nat) -> IO(Bool):
         ok : Bool <- Head.size(f, Nat.add(need, 16n))
         Head.holds.next(ok, last, u => Head.holds(k, dir, Nat.add(at, disk.Disk.room(at)), fill))
 
-
 # Whether the Book's file `name` holds n bytes (its last file is long enough).
 def Head.has(+dir: String, +name: String, +n: Nat) -> IO(Bool):
   +last = Nat.sub(n, 1n)
@@ -1225,21 +1586,98 @@ def Head.install(head: Maybe<&2, Head>, +c: chain.Chain) -> chain.Chain:
         u => Head.set(c, place, h)
       )
 
-def Node.run.chain.laid(home: tx.Net, +path: String, full: Nat, l: Laid()) ->
+def Line.made.one(+dir: String, +h: U32, +c: chain.Chain, there: Bool) -> IO(Unit):
+  word.Bool.if(IO(Unit), there, u => Line.write(dir, h, c, chain.Chain.line(c, h)), u => IO.pure(Unit, Unit{}))
+
+# The line's file written from the tree at each height from h up to `top` whose
+# block the tree holds (k turns): a start writes it before its walk, whose cuts
+# let the lower blocks go (the walk writes the blocks it lays). A start that read
+# the whole blocks file so makes the line's file anew.
+def Line.made(k: Nat, +dir: String, +c: chain.Chain, +h: U32, +top: U32) -> IO(Unit):
+  match k:
+    case 0n:
+      IO.pure(Unit, Unit{})
+    case 1n+k:
+      there = Bool.not(chain.Hash.zero(chain.Link.hash(chain.Chain.link(c, chain.Chain.line(c, h)))))
+      word.Bool.if(
+        IO(Unit),
+        U32.is_gt(h, top),
+        u => IO.pure(Unit, Unit{}),
+        u => do IO<Unit>:
+          Line.made.one(dir, h, c, there)
+          Line.made(k, dir, c, (h + 1 : U32), top)
+      )
+
+# The tree on its head: the line's file written up to the head, then the walk
+# to the best block.
+def Node.run.chain.walk(+home: tx.Net, +path: String, +full: Nat, +whole: Nat, +c: chain.Chain) ->
+  IO(chain.Chain):
+  +at = chain.Chain.at(c)
+  +top = Bool.pick(U32, U32.is_eq(at, chain.NOWHERE()), 0, chain.Link.height(chain.Chain.link(c, at)))
+  turns = Nat.add(1n, U32.to_nat(chain.Chain.size(c)))
+  do IO<chain.Chain>:
+    Line.made(Nat.add(2n, U32.to_nat(top)), disk.Disk.dir(path), c, 0, top)
+    c : chain.Chain <- Node.run.lead(turns, path, home, c)
+    Node.run.chain.done(path, full, {(c, whole) : chain.Chain & Nat})
+
+def Node.run.chain.laid(+home: tx.Net, +path: String, +full: Nat, l: Laid()) ->
   IO(chain.Chain):
   match l:
-    case (file, +c, whole):
-      turns = Nat.add(1n, U32.to_nat(chain.Chain.size(c)))
+    case (file, c, whole):
       do IO<chain.Chain>:
         File.close(file)
         head : Maybe<&2, Head> <- Head.load(disk.Disk.dir(path))
-        c : chain.Chain <- Node.run.lead(turns, path, home, Head.install(head, c))
-        Node.run.chain.done(path, full, {(c, whole) : chain.Chain & Nat})
+        Node.run.chain.walk(home, path, full, whole, Head.install(head, c))
 
+# The first `left` bytes of the file read past, a MiB a read (a start on the
+# line's file takes only the blocks past the line's top); False if it is short.
+def Node.run.chain.skip(turns: Nat, r: File & Maybe<&2, bytes.Bytes>, left: Nat) ->
+  IO(File & Bool):
+  match turns:
+    case 0n:
+      match r:
+        case (file, None{}):
+          IO.pure(File & Bool, (file, False{}))
+        case (file, Some{b}):
+          IO.pure(File & Bool, (file, Nat.is_eq(left, 0n)))
+    case 1n+turns:
+      match r:
+        case (file, None{}):
+          IO.pure(File & Bool, (file, False{}))
+        case (file, Some{b}):
+          match left:
+            case 0n:
+              IO.pure(File & Bool, (file, True{}))
+            case 1n+less:
+              +left = Nat.add(1n, less)
+              +many = Bool.pick(Nat, Nat.is_lt(left, 1048576n), left, 1048576n)
+              do IO<File & Bool>:
+                r : File & Maybe<&2, bytes.Bytes> <- Node.run.chain.read(file, U32.from_nat(many))
+                Node.run.chain.skip(turns, r, Nat.sub(left, many))
+
+def Node.run.chain.past(
+  +home: tx.Net, +path: String, +now: word.U64, +full: Nat, c: chain.Chain,
+  +after: Nat, r: File & Bool
+) -> IO(chain.Chain):
+  match r:
+    case (file, False{}):
+      do IO<chain.Chain>:
+        File.close(file)
+        bytes.die(chain.Chain, String.append("cannot read ", path))
+    case (file, True{}):
+      turns = Nat.add(1n, Nat.div(Nat.sub(full, after), 8n))
+      c = chain.Chain.ended(c, word.U64.from_nat(after))
+      do IO<chain.Chain>:
+        l : Laid() <- Node.run.chain.next(turns, home, now, c, after, file)
+        Node.run.chain.laid(home, path, full, l)
+
+# The file's blocks past its first `after` bytes taken by c.
 def Node.run.chain.sized(
   +home: tx.Net,
   +path: String,
   now: word.U64,
+  c: chain.Chain,
+  +after: Nat,
   size: File & Result<&1, &1, U32 & String, U32>
 ) -> IO(chain.Chain):
   match size:
@@ -1249,34 +1687,139 @@ def Node.run.chain.sized(
         bytes.die(chain.Chain, String.append("cannot read ", path))
     case (file, Done{size}):
       +full = U32.to_nat(size)
-      turns = Nat.add(1n, Nat.div(full, 8n))
-      c = chain.Chain.init(vm.Vm.init())
+      turns = Nat.add(2n, Nat.div(after, 1048576n))
       do IO<chain.Chain>:
-        l : Laid() <- Node.run.chain.next(turns, home, now, c, 0n, file)
-        Node.run.chain.laid(home, path, full, l)
+        r : File & Bool <- Node.run.chain.skip(turns, {(file, Some{bytes.BNil{}}) : File & Maybe<&2, bytes.Bytes>}, after)
+        Node.run.chain.past(home, path, now, full, c, after, r)
 
 def Node.run.chain.open(
   +home: tx.Net,
   +path: String,
   now: word.U64,
+  c: chain.Chain,
+  +after: Nat,
   file: Result<&1, &1, U32 & String, File>
 ) -> IO(chain.Chain):
   match file:
     case Fail{why}:
-      c = chain.Chain.init(vm.Vm.init())
       Node.run.chain.done(path, 0n, {(c, 0n) : chain.Chain & Nat})
     case Done{file}:
       do IO<chain.Chain>:
         size : File & Result<&1, &1, U32 & String, U32> <- File.size(file)
-        Node.run.chain.sized(home, path, now, size)
+        Node.run.chain.sized(home, path, now, c, after, size)
 
-# The C's chain_init: the file is read a record at a time and cut, with a word,
-# at its first record that the chain does not take again.
-def Node.run.chain(home: tx.Net, +path: String, now: word.U64) ->
+# The C's chain_init: the file is read a record at a time from `after` and cut,
+# with a word, at its first record that the chain does not take again.
+def Node.run.chain.file(home: tx.Net, +path: String, now: word.U64, c: chain.Chain, +after: Nat) ->
   IO(chain.Chain):
   do IO<chain.Chain>:
     file : Result<&1, &1, U32 & String, File> <- File.open(path, "r")
-    Node.run.chain.open(home, path, now, file)
+    Node.run.chain.open(home, path, now, c, after, file)
+
+# The line's records b, each pushed after the one before (k of them; r: the
+# tree and the last place pushed): the tree a start stands on.
+def Line.tree(k: Nat, r: chain.Chain & U32, +b: bytes.Bytes) -> chain.Chain:
+  match k:
+    case 0n:
+      match r:
+        case (c, prev):
+          c
+    case 1n+k:
+      match r:
+        case (c, prev):
+          +size = U32.to_nat(Line.SIZE())
+          l = chain.Link.under(Line.link(bytes.Bytes.take(size, b)), prev, word.U64.zero())
+          Line.tree(k, chain.Chain.push(c, l), bytes.Bytes.drop(size, b))
+
+def Line.count.end(r: File & Result<&1, &1, U32 & String, U32>) -> IO(U32):
+  match r:
+    case (file, Fail{why}):
+      do IO<U32>:
+        File.close(file)
+        return 0
+    case (file, Done{size}):
+      do IO<U32>:
+        File.close(file)
+        return (size / Line.SIZE() : U32)
+
+# The records the line's file holds (its first file's: 2^24 heights, two years
+# of blocks).
+def Line.count.of(f: Result<&1, &1, U32 & String, File>) -> IO(U32):
+  match f:
+    case Fail{why}:
+      IO.pure(U32, 0)
+    case Done{file}:
+      do IO<U32>:
+        r : File & Result<&1, &1, U32 & String, U32> <- File.size(file)
+        Line.count.end(r)
+
+def Line.count(+dir: String) -> IO(U32):
+  do IO<U32>:
+    f : Result<&1, &1, U32 & String, File> <- File.open(Line.path(dir, 0), "r")
+    Line.count.of(f)
+
+# A start that read the whole blocks file: the floor cut at once.
+def Node.run.chain.whole(+dir: String, +c: chain.Chain) -> IO(chain.Chain):
+  IO.pure(chain.Chain, chain.Chain.floor(c))
+
+# The tree from the line's records lo .. top (b), if it holds the head's block.
+def Node.run.chain.lined(
+  +home: tx.Net, +path: String, +now: word.U64, +lo: U32, +top: U32, +x: hash.Hash, +b: bytes.Bytes
+) -> IO(chain.Chain):
+  +dir = disk.Disk.dir(path)
+  +k = U32.to_nat((top - lo + 1 : U32))
+  +c = Line.tree(k, {(chain.Chain.init(vm.Vm.init()), chain.NOWHERE()) : chain.Chain & U32}, b)
+  +last = chain.Chain.link(c, (top - lo : U32))
+  +after = word.U64.to_nat(word.U64.add(chain.Link.lies(last), word.U64.from_u32((chain.Link.size(last) + 8 : U32))))
+  whole = Nat.is_eq(bytes.Bytes.size(b), Nat.mul(k, U32.to_nat(Line.SIZE())))
+  held = whole && U32.is_ne(chain.Chain.find(c, x), chain.NOWHERE())
+  word.Bool.if(
+    IO(chain.Chain),
+    held,
+    u => Node.run.chain.file(home, path, now, c, after),
+    u => do IO<chain.Chain>:
+      c : chain.Chain <- Node.run.chain.file(home, path, now, chain.Chain.init(vm.Vm.init()), 0n)
+      Node.run.chain.whole(dir, c)
+  )
+
+# The start (design F): on a trusted head whose block the line's file holds,
+# the tree is the line's records from KEEP under its top (or the head, if
+# lower) up, and the blocks the file holds past the line's top; else the whole
+# blocks file is read (the C's chain_init) and the line's file made anew from
+# it. Either reads the locator's foot.
+def Node.run.chain.head(
+  +home: tx.Net, +path: String, +now: word.U64, head: Maybe<&2, Head>, +n: U32
+) -> IO(chain.Chain):
+  match head:
+    case Some{Head{+height, +x, root, fill, spent, since, kept, text}}:
+      +dir = disk.Disk.dir(path)
+      +h = word.U64.lo(height)
+      +top = (n - 1 : U32)
+      +under = Bool.pick(U32, U32.is_ge(top, chain.KEEP()), (top - chain.KEEP() : U32), 0)
+      +lo = Bool.pick(U32, U32.is_lt(h, under), h, under)
+      word.Bool.if(
+        IO(chain.Chain),
+        U32.is_gt(n, h) && word.U64.is_eq(height, word.U64.from_u32(h)),
+        u => do IO<chain.Chain>:
+          b : bytes.Bytes <- Line.read(dir, lo, (top - lo + 1 : U32))
+          Node.run.chain.lined(home, path, now, lo, top, x, b),
+        u => do IO<chain.Chain>:
+          c : chain.Chain <- Node.run.chain.file(home, path, now, chain.Chain.init(vm.Vm.init()), 0n)
+          Node.run.chain.whole(dir, c)
+      )
+    case None{}:
+      do IO<chain.Chain>:
+        c : chain.Chain <- Node.run.chain.file(home, path, now, chain.Chain.init(vm.Vm.init()), 0n)
+        Node.run.chain.whole(disk.Disk.dir(path), c)
+
+def Node.run.chain(home: tx.Net, +path: String, now: word.U64) ->
+  IO(chain.Chain):
+  +dir = disk.Disk.dir(path)
+  do IO<chain.Chain>:
+    head : Maybe<&2, Head> <- Head.load(dir)
+    n : U32 <- Line.count(dir)
+    c : chain.Chain <- Node.run.chain.head(home, path, now, head, n)
+    Disk.cut.foot(dir, c)
 
 def Node.run.mine.of(mine: Maybe<&2, hash.Hash>) -> IO(Maybe<&2, hash.Hash>):
   match mine:
@@ -1368,12 +1911,14 @@ def Disk.said.at(t0: Nat, +t1: Nat, t2: Nat) -> IO(Unit):
 def Disk.came.pre(+dir: String, +n: node.Node, +addr: net.Addr, +data: bytes.Bytes) ->
   IO(node.Node & Bool):
   +c = node.Node.get.chain(n)
-  msgs = Pre.came.msgs(net.Net.came(node.Node.get.net(n), addr, data))
+  +msgs = Pre.came.msgs(net.Net.came(node.Node.get.net(n), addr, data))
   do IO<node.Node & Bool>:
     t0 : Nat <- IO.now()
     cells : word.Tab<exec.Read> <- Pre.msgs(msgs, dir, node.Node.get.home(n), c, word.Tip{})
+    deep : word.Tab<chain.Link> <- Line.came(msgs, dir, n, chain.Chain.foot.deep(c))
+    c : chain.Chain <- Line.forks(msgs, dir, chain.Chain.dig(c, deep))
     t1 : Nat <- IO.now()
-    r : node.Node & Bool <- Disk.came(Disk.TRIES(), dir, Pre.put(n, cells), addr, data)
+    r : node.Node & Bool <- Disk.came(Disk.TRIES(), dir, Pre.put(node.Node.set.chain(n, c), cells), addr, data)
     t2 : Nat <- IO.now()
     Disk.said.at(t0, t1, t2)
     return r
@@ -1874,14 +2419,14 @@ def Node.run.settle.if(+path: String, +n: node.Node, stands: Bool) ->
       +c = node.Node.get.chain(n)
       +was = chain.Chain.at(c)
       home = node.Node.get.home(n)
-      turns = Nat.add(1n, U32.to_nat(chain.Chain.size(c)))
       do IO<node.Node>:
-        c : chain.Chain <- Node.run.lead(turns, path, home, c)
+        c : chain.Chain <- Node.run.step(path, home, chain.Chain.plan(c))
         Node.run.settled(path, node.Node.set.chain(n, c), was)
 
 # A state that does not stand after the best block (a line that overtook the
 # state's, or a block whose parent the state is not after) walks there once
-# the blocks taken are in the file; then the node does what Node.best does.
+# the blocks taken are in the file, one block a turn; then the node does what
+# Node.best does.
 def Node.run.settle(+path: String, +n: node.Node) -> IO(node.Node):
   Node.run.settle.if(path, n, chain.Chain.stands(node.Node.get.chain(n)))
 
@@ -1935,28 +2480,80 @@ def Node.run.turn.tick(
         flushed : net.Wire & node.Node <- Node.run.flush(path, sock, n)
         Node.run.turn.end(web, secs, rest, flushed)
 
-def Node.run.serve.end(
-  door: Listener, now: word.U64, r: node.Node & List<&1, http.Conn>
-) -> IO(Node.Web() & node.Node):
+def Node.run.serve.end(door: Listener, +now: word.U64, r: node.Node & List<&1, http.Conn>) ->
+  IO(Node.Web() & node.Node):
   match r:
     case (n, conns):
       do IO<Node.Web() & node.Node>:
-        open : Node.Web() <- http.Http.serve.end(door, now, conns)
-        return (open, n)
+        conns : List<&1, http.Conn> <- http.Http.serve.sends(conns, now)
+        return ((door, conns), n)
 
-# The explorer's connections: each one's turn (http.bend's IO, which holds no
-# node), the requests read answered by the node (Http.answers), a connection
-# taken.
+# What an explorer's request shows that the disk holds, read first, as a
+# wallet's question is (Pre): an entry's walk.
+# An entry's walk; the line's records that a page of blocks or a block by its
+# height shows under the floor, and the one before each (its parent's time).
+def Http.pre(+dir: String, +n: node.Node, +text: String) -> IO(node.Node):
+  +c = node.Node.get.chain(n)
+  +name = http.Http.answer.name(String.drop(text, 11n))
+  entry = String.starts_with(text, "GET /entry/")
+  addr = Bool.pick(Maybe<&2, hash.Hash>, entry, hash.Hash.read(name), None{})
+  page = String.starts_with(text, "GET /blocks")
+  one = String.starts_with(text, "GET /block/") && Char.is_digit(Chr{word.String.at(name, 0n)})
+  +from = http.Http.blocks.from(n, name)
+  +back = U32.from_nat(Nat.add(1n, http.HTTP_PAGE()))
+  +low = Bool.pick(U32, U32.is_lt(from, back), 0, (from - back : U32))
+  +at = word.U64.lo(word.U64.numb(name, 10))
+  +before = Bool.pick(U32, U32.is_eq(at, 0), 0, (at - 1 : U32))
+  +floor = Line.floor(c)
+  start = Bool.pick(U32, page, low, Bool.pick(U32, one, before, floor))
+  do IO<node.Node>:
+    deep : word.Tab<chain.Link> <- Line.served(dir, floor, word.U64.from_u32(start), chain.Chain.foot.deep(c))
+    cells : word.Tab<exec.Read> <- Pre.addr(dir, c, addr, word.Tip{})
+    return Pre.put(node.Node.set.chain(n, chain.Chain.dig(c, deep)), cells)
+
+def Http.pre.all(texts: List<&2, String>, +dir: String, n: node.Node) -> IO(node.Node):
+  match texts:
+    case Nil{}:
+      IO.pure(node.Node, n)
+    case text <> texts:
+      do IO<node.Node>:
+        n : node.Node <- Http.pre(dir, n, text)
+        Http.pre.all(texts, dir, n)
+
+# The requests read: what they show read from the disk first (Http.pre), then
+# answered by the node (Http.answers).
+def Node.run.serve.read(
+  +path: String, door: Listener, +now: word.U64, +n: node.Node,
+  r: List<&2, String> & List<&1, http.Got>
+) -> IO(Node.Web() & node.Node):
+  match r:
+    case (texts, gots):
+      do IO<Node.Web() & node.Node>:
+        n : node.Node <- Http.pre.all(texts, disk.Disk.dir(path), n)
+        r : node.Node & List<&1, http.Conn> <-
+          http.Http.answers(path, gots, n, Nil{})
+        Node.run.serve.end(door, now, r)
+
+def Node.run.serve.open(path: String, +now: word.U64, +n: node.Node, web: Node.Web()) ->
+  IO(Node.Web() & node.Node):
+  match web:
+    case (door, conns):
+      do IO<Node.Web() & node.Node>:
+        gots : List<&1, http.Got> <- http.Http.serve.all(conns, now)
+        Node.run.serve.read(path, door, now, n, http.Http.asked(gots))
+
+# The explorer's connections: one that waits taken, then each one's turn
+# (http.bend's IO, which holds no node), the requests read answered by the node
+# (Http.answers) and the answers sent (Http.serve.sends): a request is answered
+# in the turn its connection is taken.
 def Node.run.serve(path: String, web: Node.Web(), +n: node.Node) ->
   IO(Node.Web() & node.Node):
   match web:
     case (door, conns):
       +now = node.Node.get.now(n)
       do IO<Node.Web() & node.Node>:
-        gots : List<&1, http.Got> <- http.Http.serve.all(conns, now)
-        r : node.Node & List<&1, http.Conn> <-
-          http.Http.answers(path, gots, n, Nil{})
-        Node.run.serve.end(door, now, r)
+        open : Node.Web() <- http.Http.serve.end(door, now, conns)
+        Node.run.serve.open(path, now, n, open)
 
 def Node.run.turn.web(
   +path: String,
@@ -1969,8 +2566,7 @@ def Node.run.turn.web(
     case (sock, n):
       do IO<Unit>:
         n : node.Node <- Disk.turn(Disk.TRIES(), disk.Disk.dir(path), n)
-        served : Node.Web() & node.Node <-
-          Node.run.serve(path, web, node.Node.turn(n))
+        served : Node.Web() & node.Node <- Node.run.serve(path, web, n)
         Node.run.turn.tick(path, sock, last, rest, served)
 
 # A turn, in the C's order: a slice of mining, the packets that came, the first

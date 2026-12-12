@@ -354,13 +354,13 @@ def Sym.to() -> String:
 
 # What a Tx pays, of its work, for a file that it reaches for the first
 # time: REACH_WORK, and REACH_BYTE a byte of the file's text (manager Fri
-# 22:07, 23:39: REACH_WORK twice the first kept page's price, 2^18; REACH_BYTE 14,
-# named until LoudCat's row fixes it).
+# 22:07, 23:39: REACH_WORK twice the first kept page's price, 2^18; REACH_BYTE
+# the cold load's worst ns a byte over the unit, 1.5, rounded up: price2).
 def REACH_WORK() -> Nat:
   262144n
 
 def REACH_BYTE() -> Nat:
-  14n
+  13n
 
 # How many bytes a file has at most, less one.
 def File.most() -> U32:
@@ -2639,10 +2639,10 @@ def Oper.work(o: Oper) -> Nat:
       W_STEP()
 
 # The work of a read of a run's cell, by the peak: up to 2^13 cells 1, to 2^16
-# 3, to 2^19 7, to 2^22 48, more 68 (the C's RUNGS).
+# 3, to 2^19 6, to 2^22 43, more 56 (the C's RUNGS).
 def Rung.work(+peak: Nat) -> Nat:
-  r4 = Bool.pick(Nat, Nat.is_lt(4194304n, peak), 68n, 48n)
-  r3 = Bool.pick(Nat, Nat.is_lt(524288n, peak), r4, 7n)
+  r4 = Bool.pick(Nat, Nat.is_lt(4194304n, peak), 56n, 43n)
+  r3 = Bool.pick(Nat, Nat.is_lt(524288n, peak), r4, 6n)
   r2 = Bool.pick(Nat, Nat.is_lt(65536n, peak), r3, 3n)
   Bool.pick(Nat, Nat.is_lt(8192n, peak), r2, 1n)
 
