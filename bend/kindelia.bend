@@ -1354,15 +1354,6 @@ def Node.run.block(+path: String, +net: tx.Net, +place: U32, +b: block.Block, +c
     d : Maybe<&2, chain.After> <- Node.run.drive(chain.Run.WAITS(), disk.Disk.dir(path), book, chain.Run.start(net, c, place, b))
     Node.run.laid(path, h, place, chain.Chain.lay(c, place, b, d))
 
-def Node.run.walked(
-  r: chain.Chain & Bool, on: chain.Chain -> IO(chain.Chain & Bool)
-) -> IO(chain.Chain & Bool):
-  match r:
-    case (c, True{}):
-      on(c)
-    case (c, False{}):
-      IO.pure(chain.Chain & Bool, (c, False{}))
-
 # A block that ran 100 ms or more says so on stderr ("walk: block H, N ms"):
 # a turn's silence is one block's run.
 def Node.run.timed(+h: U32, +t0: Nat, +t1: Nat) -> IO(Unit):
@@ -1370,70 +1361,28 @@ def Node.run.timed(+h: U32, +t0: Nat, +t1: Nat) -> IO(Unit):
   line = String.concat(["walk: block ", U32.show(h), ", ", word.U64.show(word.U64.from_nat(ms)), " ms"])
   word.Bool.if(IO(Unit), Nat.is_le(100n, ms), u => IO.print_err(line), u => IO.pure(Unit, Unit{}))
 
-# The blocks of a plan applied, each read from the file at `path`: False at
-# one that is not valid (marked, the state before it).
-def Node.run.walk(
-  +path: String, +net: tx.Net, places: List<&2, U32>, +c: chain.Chain
-) -> IO(chain.Chain & Bool):
-  match places:
-    case Nil{}:
-      IO.pure(chain.Chain & Bool, (c, True{}))
-    case +place <> rest:
-      +h = chain.Link.height(chain.Chain.link(c, place))
-      do IO<chain.Chain & Bool>:
-        b : block.Block <- chain.Chain.read(path, c, place)
-        t0 : Nat <- IO.now()
-        r : chain.Chain & Bool <- Node.run.block(path, net, place, b, c)
-        t1 : Nat <- IO.now()
-        Node.run.timed(h, t0, t1)
-        Node.run.walked(r, c => Node.run.walk(path, net, rest, c))
-
-def Node.run.plan(
-  +path: String, +net: tx.Net, p: chain.Chain & List<&2, U32>
-) -> IO(chain.Chain & Bool):
-  match p:
-    case (c, places):
-      Node.run.walk(path, net, places, c)
-
 def Node.run.step.end(r: chain.Chain & Bool) -> chain.Chain:
   match r:
     case (c, ok):
       c
 
 # One block of the walk to the best a turn (the C lays a block a turn so): the
-# first of the plan run and laid; the next turn plans again (after a block that
-# is not valid, too).
+# first of the plan read from the file at `path`, run and laid; the next turn
+# plans again (after a block that is not valid, too). A start's blocks past its
+# head and a sync's are walked so (Node.run.settle).
 def Node.run.step(+path: String, +net: tx.Net, p: chain.Chain & List<&2, U32>) -> IO(chain.Chain):
   match p:
     case (c, Nil{}):
       IO.pure(chain.Chain, c)
-    case (c, place <> rest):
+    case (+c, +place <> rest):
+      +h = chain.Link.height(chain.Chain.link(c, place))
       do IO<chain.Chain>:
-        r : chain.Chain & Bool <- Node.run.walk(path, net, [place], c)
+        b : block.Block <- chain.Chain.read(path, c, place)
+        t0 : Nat <- IO.now()
+        r : chain.Chain & Bool <- Node.run.block(path, net, place, b, c)
+        t1 : Nat <- IO.now()
+        Node.run.timed(h, t0, t1)
         return Node.run.step.end(r)
-
-def Node.run.led(
-  r: chain.Chain & Bool, again: chain.Chain -> IO(chain.Chain)
-) -> IO(chain.Chain):
-  match r:
-    case (c, True{}):
-      IO.pure(chain.Chain, c)
-    case (c, False{}):
-      again(c)
-
-# The state walked to stand after the best block of the valid (Chain.plan),
-# each block read from the file at `path` as it is run and laid; a
-# block that is not valid makes the plan again. The turns are the tree's
-# blocks and one.
-def Node.run.lead(turns: Nat, +path: String, +net: tx.Net, c: chain.Chain) ->
-  IO(chain.Chain):
-  match turns:
-    case 0n:
-      IO.pure(chain.Chain, c)
-    case 1n+turns:
-      do IO<chain.Chain>:
-        r : chain.Chain & Bool <- Node.run.plan(path, net, chain.Chain.plan(c))
-        Node.run.led(r, c => Node.run.lead(turns, path, net, c))
 
 # A start on a head
 # -----------------
@@ -1590,9 +1539,9 @@ def Line.made.one(+dir: String, +h: U32, +c: chain.Chain, there: Bool) -> IO(Uni
   word.Bool.if(IO(Unit), there, u => Line.write(dir, h, c, chain.Chain.line(c, h)), u => IO.pure(Unit, Unit{}))
 
 # The line's file written from the tree at each height from h up to `top` whose
-# block the tree holds (k turns): a start writes it before its walk, whose cuts
-# let the lower blocks go (the walk writes the blocks it lays). A start that read
-# the whole blocks file so makes the line's file anew.
+# block the tree holds (k turns): a start writes it before the loop's walk,
+# whose cuts let the lower blocks go (the walk writes the blocks it lays). A
+# start that read the whole blocks file so makes the line's file anew.
 def Line.made(k: Nat, +dir: String, +c: chain.Chain, +h: U32, +top: U32) -> IO(Unit):
   match k:
     case 0n:
@@ -1608,26 +1557,25 @@ def Line.made(k: Nat, +dir: String, +c: chain.Chain, +h: U32, +top: U32) -> IO(U
           Line.made(k, dir, c, (h + 1 : U32), top)
       )
 
-# The tree on its head: the line's file written up to the head, then the walk
-# to the best block.
-def Node.run.chain.walk(+home: tx.Net, +path: String, +full: Nat, +whole: Nat, +c: chain.Chain) ->
+# The tree on its head, the line's file written up to the head: the start
+# stands there and opens the loop, which walks the blocks past the head one a
+# turn, as a sync's (Node.run.settle).
+def Node.run.chain.stand(+path: String, +full: Nat, +whole: Nat, +c: chain.Chain) ->
   IO(chain.Chain):
   +at = chain.Chain.at(c)
   +top = Bool.pick(U32, U32.is_eq(at, chain.NOWHERE()), 0, chain.Link.height(chain.Chain.link(c, at)))
-  turns = Nat.add(1n, U32.to_nat(chain.Chain.size(c)))
   do IO<chain.Chain>:
     Line.made(Nat.add(2n, U32.to_nat(top)), disk.Disk.dir(path), c, 0, top)
-    c : chain.Chain <- Node.run.lead(turns, path, home, c)
     Node.run.chain.done(path, full, {(c, whole) : chain.Chain & Nat})
 
-def Node.run.chain.laid(+home: tx.Net, +path: String, +full: Nat, l: Laid()) ->
+def Node.run.chain.laid(+path: String, +full: Nat, l: Laid()) ->
   IO(chain.Chain):
   match l:
     case (file, c, whole):
       do IO<chain.Chain>:
         File.close(file)
         head : Maybe<&2, Head> <- Head.load(disk.Disk.dir(path))
-        Node.run.chain.walk(home, path, full, whole, Head.install(head, c))
+        Node.run.chain.stand(path, full, whole, Head.install(head, c))
 
 # The first `left` bytes of the file read past, a MiB a read (a start on the
 # line's file takes only the blocks past the line's top); False if it is short.
@@ -1669,7 +1617,7 @@ def Node.run.chain.past(
       c = chain.Chain.ended(c, word.U64.from_nat(after))
       do IO<chain.Chain>:
         l : Laid() <- Node.run.chain.next(turns, home, now, c, after, file)
-        Node.run.chain.laid(home, path, full, l)
+        Node.run.chain.laid(path, full, l)
 
 # The file's blocks past its first `after` bytes taken by c.
 def Node.run.chain.sized(
