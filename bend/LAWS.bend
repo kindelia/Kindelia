@@ -1,10 +1,9 @@
 # Laws
 # ====
 #
-# What must hold of Kindelia: eleven laws, each a type. PROOF.bend proves ten
-# of them, with the lemmas each stands on (the eleventh, reach_held, is stated,
-# not proved); a law is proved when `bend PROOF.bend --verdict` says ALL
-# PROOFS CHECK of it.
+# What must hold of Kindelia: eleven laws, each a type. PROOF.bend proves all
+# eleven, with the lemmas each stands on; a law is proved when
+# `bend PROOF.bend --verdict` says ALL PROOFS CHECK of it.
 #
 # A law is here because its breach would lose someone's coin, or would
 # make two honest nodes disagree: a payment lands only if signed by its
@@ -17,7 +16,7 @@
 # signed payments (made_signed), and a stranger's payment makes its block
 # refused (made_refuses); the blocks file changes only where a block is
 # taken (node_files); and the files a Tx loaded before it waited for one
-# change nothing of it (reach_held, below: STATED, NOT PROVED; for the
+# change nothing of it (reach_held, below; for the
 # chain's own files, read for a Tx that starts as the C's does: Read.chain).
 #
 # What no law here says: that SHA3-256 is strong (that no one finds two
@@ -645,7 +644,7 @@ def Laws.tx_resume() -> Type:
   ({exec.Tx.resume(k, r) == Fail{exec.Why{why}} : R} ->
     {exec.Tx.apply(net, Read.book(book, at, r), Tree.load_all(root, at, r), t, high) == Fail{exec.Why{why}} : R})
 
-# reach_held (STATED, NOT PROVED): the files a Tx loaded before it waited for a
+# reach_held (PROVED): the files a Tx loaded before it waited for a
 # file change nothing of it. A Tx that waits for a file its body names (Wants
 # with Again: `held` is its first Vm with the Book of the files it loaded
 # before the wait) and runs again on `held` with that file read (Tx.resume)

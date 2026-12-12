@@ -7111,6 +7111,997 @@ def U32.ne.of(
     )
   )
 
+# Held.put
+# --------
+
+# Whether vm.Held.put(k, _, _, i) sets the index j: j is one of the k indexes
+# i, i + 1, .. (each the one before plus 1, as U32 counts).
+def Held.sets(k: Nat, +i: U32, +j: U32) -> Bool:
+  match k:
+    case 0n:
+      False{}
+    case 1n+k:
+      Bool.pick(Bool, U32.is_eq(i, j), True{}, Held.sets(k, (i + 1 : U32), j))
+
+# vm.Held.put leaves what is got at an index it does not set.
+def Held.put.other(
+  k: Nat,
+  +held: word.Tab<vm.Held>,
+  +h: vm.Held,
+  +i: U32,
+  +j: U32,
+  -d: vm.Held,
+  e: {False{} == Held.sets(k, i, j) : Bool}
+) -> {
+  word.Tab.get(vm.Held, d, vm.Held.put(k, held, h, i), j)
+  == word.Tab.get(vm.Held, d, held, j)
+  : vm.Held
+}:
+  match k:
+    case 0n:
+      {==}
+    case 1n+k:
+      -H = vm.Held
+      -B = Bool
+      -s = Held.sets(k, (i + 1 : U32), j)
+      -G = {
+        word.Tab.get(H, d, vm.Held.put(k, word.Tab.set(H, held, i, h), h, (i + 1 : U32)), j)
+        == word.Tab.get(H, d, held, j)
+        : H
+      }
+      Bool.case(
+        U32.is_eq(i, j),
+        c => {False{} == Bool.pick(B, c, True{}, s) : B} -> G,
+        y => e => Empty.absurd(G, Bool.differ(Equal.sym(B, False{}, True{}, e))),
+        n => e => Equal.trans(
+          H,
+          word.Tab.get(H, d, vm.Held.put(k, word.Tab.set(H, held, i, h), h, (i + 1 : U32)), j),
+          word.Tab.get(H, d, word.Tab.set(H, held, i, h), j),
+          word.Tab.get(H, d, held, j),
+          Held.put.other(k, word.Tab.set(H, held, i, h), h, (i + 1 : U32), j, d, e),
+          Tab.set.other(H, held, i, j, h, d, U32.ne.of(i, j, n))
+        )
+      )(e)
+
+# vm.Held.put gives h at each index it sets.
+def Held.put.same(
+  k: Nat,
+  +held: word.Tab<vm.Held>,
+  +h: vm.Held,
+  +i: U32,
+  +j: U32,
+  -d: vm.Held,
+  e: {True{} == Held.sets(k, i, j) : Bool}
+) -> {word.Tab.get(vm.Held, d, vm.Held.put(k, held, h, i), j) == h : vm.Held}:
+  match k:
+    case 0n:
+      Empty.absurd({word.Tab.get(vm.Held, d, held, j) == h : vm.Held}, Bool.differ(e))
+    case 1n+p:
+      +k = p
+      -H = vm.Held
+      -B = Bool
+      +t = word.Tab.set(H, held, i, h)
+      -G = {
+        word.Tab.get(H, d, vm.Held.put(k, t, h, (i + 1 : U32)), j) == h : H
+      }
+      Bool.case(
+        Held.sets(k, (i + 1 : U32), j),
+        s => {True{} == Bool.pick(B, U32.is_eq(i, j), True{}, s) : B} -> G,
+        l => e => Held.put.same(k, t, h, (i + 1 : U32), j, d, l),
+        l => e => Equal.trans(
+          H,
+          word.Tab.get(H, d, vm.Held.put(k, t, h, (i + 1 : U32)), j),
+          word.Tab.get(H, d, t, j),
+          h,
+          Held.put.other(k, t, h, (i + 1 : U32), j, d, l),
+          Bool.case(
+            U32.is_eq(i, j),
+            c => {True{} == Bool.pick(B, c, True{}, False{}) : B} -> {word.Tab.get(H, d, t, j) == h : H},
+            y => e =>
+              %U32.eq_same(i, j)(Equal.sym(B, True{}, U32.is_eq(i, j), y)) : {
+                word.Tab.get(H, d, t, _) == h : H
+              }
+              Tab.set.same(H, held, i, h, d)
+            ,
+            n => e => Empty.absurd({word.Tab.get(H, d, t, j) == h : H}, Bool.differ(e))
+          )(e)
+        )
+      )(e)
+
+# Words as numbers
+# ----------------
+
+# 1 for True, 0 for False.
+def Bit.nat(b: Bool) -> Nat:
+  match b:
+    case False{}:
+      0n
+    case True{}:
+      1n
+
+# a plus c plus z is c plus a plus z.
+def Nat.swap(+a: Nat, c: Nat, -z: Nat) -> {
+  Nat.add(a, Nat.add(c, z)) == Nat.add(c, Nat.add(a, z)) : Nat
+}:
+  match c:
+    case 0n:
+      {==}
+    case 1n+q:
+      Equal.trans(
+        Nat,
+        Nat.add(a, 1n+Nat.add(q, z)),
+        1n+Nat.add(a, Nat.add(q, z)),
+        1n+Nat.add(q, Nat.add(a, z)),
+        Nat.add_succ(a, Nat.add(q, z)),
+        Equal.cong(
+          Nat, Nat, w => 1n+w, Nat.add(a, Nat.add(q, z)), Nat.add(q, Nat.add(a, z)),
+          Nat.swap(a, q, z)
+        )
+      )
+
+# y plus a bit is the bit plus y.
+def Nat.bit(+y: Nat, b: Bool) -> {
+  Nat.add(y, Bit.nat(b)) == Nat.add(Bit.nat(b), y) : Nat
+}:
+  match b:
+    case False{}:
+      Nat.add.zero(y)
+    case True{}:
+      Equal.trans(
+        Nat,
+        Nat.add(y, 1n),
+        1n+Nat.add(y, 0n),
+        1n+y,
+        Nat.add_succ(y, 0n),
+        Equal.cong(Nat, Nat, w => 1n+w, Nat.add(y, 0n), y, Nat.add.zero(y))
+      )
+
+# A word's number, and 2^n more if c: what a sum and its carry out are worth.
+def Word.val(n: Nat, w: Word(n), c: Bool) -> Nat:
+  match n:
+    case 0n:
+      Bit.nat(c)
+    case 1n+p:
+      match w:
+        case WCon{b, t}:
+          Nat.add(Bit.nat(b), Nat.double(Word.val(p, t, c)))
+
+# What two words and a carry in are worth, bit by bit as a sum takes them:
+# each bit's sum, and twice what the rest are worth after its carry.
+def Word.val2(n: Nat, a: Word(n), b: Word(n), +k: Bool) -> Nat:
+  match n:
+    case 0n:
+      Bit.nat(k)
+    case 1n+p:
+      match a b:
+        case WCon{+ab, at} WCon{+bb, bt}:
+          Nat.add(
+            Bit.nat(Pair.fst(Bool, Bool, Bool.full_add(ab, bb, k))),
+            Nat.double(Word.val2(p, at, bt, Pair.snd(Bool, Bool, Bool.full_add(ab, bb, k))))
+          )
+
+# A sum and its carry out are worth what its two words and carry in are.
+def Word.val.sum(n: Nat, a: Word(n), b: Word(n), k: Bool) -> {
+  Word.val(n, Word.sum(n, a, b, k), Word.carry(n, a, b, k)) == Word.val2(n, a, b, k)
+  : Nat
+}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+p:
+      match a b:
+        case WCon{False{}, at} WCon{bb, bt}:
+          -s = Bool.xor(bb, k)
+          +c = Bool.and(bb, k)
+          Equal.cong(
+            Nat, Nat, z => Nat.add(Bit.nat(s), Nat.double(z)),
+            Word.val(p, Word.sum(p, at, bt, c), Word.carry(p, at, bt, c)),
+            Word.val2(p, at, bt, c),
+            Word.val.sum(p, at, bt, c)
+          )
+        case WCon{True{}, at} WCon{bb, bt}:
+          -s = Bool.not(Bool.xor(bb, k))
+          +c = Bool.or(bb, k)
+          Equal.cong(
+            Nat, Nat, z => Nat.add(Bit.nat(s), Nat.double(z)),
+            Word.val(p, Word.sum(p, at, bt, c), Word.carry(p, at, bt, c)),
+            Word.val2(p, at, bt, c),
+            Word.val.sum(p, at, bt, c)
+          )
+
+# With no carry out, a word is worth its number.
+def Word.val.no(n: Nat, w: Word(n)) -> {Word.val(n, w, False{}) == Word.to_nat(n, w) : Nat}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+p:
+      match w:
+        case WCon{False{}, t}:
+          Equal.cong(
+            Nat, Nat, z => Nat.double(z), Word.val(p, t, False{}), Word.to_nat(p, t),
+            Word.val.no(p, t)
+          )
+        case WCon{True{}, t}:
+          Equal.cong(
+            Nat, Nat, z => 1n+Nat.double(z), Word.val(p, t, False{}), Word.to_nat(p, t),
+            Word.val.no(p, t)
+          )
+
+# Twice x and m plus 1 is twice x, then 2, then twice m.
+def Nat.double_more(+x: Nat, +m: Nat) -> {
+  Nat.double(Nat.add(x, 1n+m)) == Nat.add(Nat.double(x), 2n+Nat.double(m)) : Nat
+}:
+  Equal.sym(
+    Nat, Nat.add(Nat.double(x), Nat.double(1n+m)), Nat.double(Nat.add(x, 1n+m)),
+    Nat.double_add(x, 1n+m)
+  )
+
+# With a carry out, a word is worth its number and 2^n.
+def Word.val.yes(+n: Nat, w: Word(n)) -> {
+  Word.val(n, w, True{}) == Nat.add(Word.to_nat(n, w), 1n+Word.most(n)) : Nat
+}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+p:
+      match w:
+        case WCon{False{}, +t}:
+          +x = Word.to_nat(p, t)
+          +m = Word.most(p)
+          Equal.trans(
+            Nat,
+            Nat.double(Word.val(p, t, True{})),
+            Nat.double(Nat.add(x, 1n+m)),
+            Nat.add(Nat.double(x), 2n+Nat.double(m)),
+            Equal.cong(
+              Nat, Nat, z => Nat.double(z), Word.val(p, t, True{}), Nat.add(x, 1n+m),
+              Word.val.yes(p, t)
+            ),
+            Nat.double_more(x, m)
+          )
+        case WCon{True{}, +t}:
+          +x = Word.to_nat(p, t)
+          +m = Word.most(p)
+          Equal.cong(
+            Nat, Nat, z => 1n+z,
+            Nat.double(Word.val(p, t, True{})),
+            Nat.add(Nat.double(x), 2n+Nat.double(m)),
+            Equal.trans(
+              Nat,
+              Nat.double(Word.val(p, t, True{})),
+              Nat.double(Nat.add(x, 1n+m)),
+              Nat.add(Nat.double(x), 2n+Nat.double(m)),
+              Equal.cong(
+                Nat, Nat, z => Nat.double(z), Word.val(p, t, True{}), Nat.add(x, 1n+m),
+                Word.val.yes(p, t)
+              ),
+              Nat.double_more(x, m)
+            )
+          )
+
+# s, and twice x, y and the bit k: the bits and twice x + y.
+def Nat.bits_r(s: Bool, +k: Bool, +x: Nat, +y: Nat) -> {
+  Nat.add(Bit.nat(s), Nat.double(Nat.add(x, Nat.add(y, Bit.nat(k)))))
+  == Nat.add(Nat.add(Bit.nat(s), Nat.double(Bit.nat(k))), Nat.double(Nat.add(x, y)))
+  : Nat
+}:
+  -bs = Bit.nat(s)
+  -bk = Bit.nat(k)
+  -z = Nat.add(x, y)
+  Equal.trans(
+    Nat,
+    Nat.add(bs, Nat.double(Nat.add(x, Nat.add(y, bk)))),
+    Nat.add(bs, Nat.double(Nat.add(x, Nat.add(bk, y)))),
+    Nat.add(Nat.add(bs, Nat.double(bk)), Nat.double(z)),
+    Equal.cong(
+      Nat, Nat, w => Nat.add(bs, Nat.double(Nat.add(x, w))), Nat.add(y, bk), Nat.add(bk, y),
+      Nat.bit(y, k)
+    ),
+    Equal.trans(
+      Nat,
+      Nat.add(bs, Nat.double(Nat.add(x, Nat.add(bk, y)))),
+      Nat.add(bs, Nat.double(Nat.add(bk, z))),
+      Nat.add(Nat.add(bs, Nat.double(bk)), Nat.double(z)),
+      Equal.cong(
+        Nat, Nat, w => Nat.add(bs, Nat.double(w)), Nat.add(x, Nat.add(bk, y)), Nat.add(bk, z),
+        Nat.swap(x, Bit.nat(k), y)
+      ),
+      Equal.trans(
+        Nat,
+        Nat.add(bs, Nat.double(Nat.add(bk, z))),
+        Nat.add(bs, Nat.add(Nat.double(bk), Nat.double(z))),
+        Nat.add(Nat.add(bs, Nat.double(bk)), Nat.double(z)),
+        Equal.cong(
+          Nat, Nat, w => Nat.add(bs, w), Nat.double(Nat.add(bk, z)),
+          Nat.add(Nat.double(bk), Nat.double(z)),
+          Equal.sym(
+            Nat, Nat.add(Nat.double(bk), Nat.double(z)), Nat.double(Nat.add(bk, z)),
+            Nat.double_add(Bit.nat(k), z)
+          )
+        ),
+        Equal.sym(
+          Nat, Nat.add(Nat.add(bs, Nat.double(bk)), Nat.double(z)),
+          Nat.add(bs, Nat.add(Nat.double(bk), Nat.double(z))),
+          Nat.add.assoc(Bit.nat(s), Nat.double(bk), Nat.double(z))
+        )
+      )
+    )
+  )
+
+# Two numbers of a bit and twice x, y, and the bit k: the three bits and
+# twice x + y.
+def Nat.bits_q(+a: Bool, +b: Bool, +k: Bool, +x: Nat, +y: Nat) -> {
+  Nat.add(Nat.add(Bit.nat(a), Nat.double(x)), Nat.add(Nat.add(Bit.nat(b), Nat.double(y)), Bit.nat(k)))
+  == Nat.add(Nat.add(Bit.nat(a), Nat.add(Bit.nat(b), Bit.nat(k))), Nat.double(Nat.add(x, y)))
+  : Nat
+}:
+  -ba = Bit.nat(a)
+  -bb = Bit.nat(b)
+  -bk = Bit.nat(k)
+  -dx = Nat.double(x)
+  -dy = Nat.double(y)
+  -h = Nat.add(ba, dx)
+  -c = Nat.add(bb, bk)
+  Equal.trans(
+    Nat,
+    Nat.add(h, Nat.add(Nat.add(bb, dy), bk)),
+    Nat.add(h, Nat.add(bb, Nat.add(dy, bk))),
+    Nat.add(Nat.add(ba, c), Nat.double(Nat.add(x, y))),
+    Equal.cong(
+      Nat, Nat, w => Nat.add(h, w), Nat.add(Nat.add(bb, dy), bk), Nat.add(bb, Nat.add(dy, bk)),
+      Nat.add.assoc(Bit.nat(b), dy, bk)
+    ),
+    Equal.trans(
+      Nat,
+      Nat.add(h, Nat.add(bb, Nat.add(dy, bk))),
+      Nat.add(h, Nat.add(bb, Nat.add(bk, dy))),
+      Nat.add(Nat.add(ba, c), Nat.double(Nat.add(x, y))),
+      Equal.cong(
+        Nat, Nat, w => Nat.add(h, Nat.add(bb, w)), Nat.add(dy, bk), Nat.add(bk, dy),
+        Nat.bit(Nat.double(y), k)
+      ),
+      Equal.trans(
+        Nat,
+        Nat.add(h, Nat.add(bb, Nat.add(bk, dy))),
+        Nat.add(h, Nat.add(c, dy)),
+        Nat.add(Nat.add(ba, c), Nat.double(Nat.add(x, y))),
+        Equal.cong(
+          Nat, Nat, w => Nat.add(h, w), Nat.add(bb, Nat.add(bk, dy)), Nat.add(c, dy),
+          Equal.sym(Nat, Nat.add(c, dy), Nat.add(bb, Nat.add(bk, dy)), Nat.add.assoc(Bit.nat(b), bk, dy))
+        ),
+        Equal.trans(
+          Nat,
+          Nat.add(h, Nat.add(c, dy)),
+          Nat.add(ba, Nat.add(dx, Nat.add(c, dy))),
+          Nat.add(Nat.add(ba, c), Nat.double(Nat.add(x, y))),
+          Nat.add.assoc(Bit.nat(a), dx, Nat.add(c, dy)),
+          Equal.trans(
+            Nat,
+            Nat.add(ba, Nat.add(dx, Nat.add(c, dy))),
+            Nat.add(ba, Nat.add(c, Nat.add(dx, dy))),
+            Nat.add(Nat.add(ba, c), Nat.double(Nat.add(x, y))),
+            Equal.cong(
+              Nat, Nat, w => Nat.add(ba, w), Nat.add(dx, Nat.add(c, dy)), Nat.add(c, Nat.add(dx, dy)),
+              Nat.swap(Nat.double(x), Nat.add(Bit.nat(b), Bit.nat(k)), dy)
+            ),
+            Equal.trans(
+              Nat,
+              Nat.add(ba, Nat.add(c, Nat.add(dx, dy))),
+              Nat.add(Nat.add(ba, c), Nat.add(dx, dy)),
+              Nat.add(Nat.add(ba, c), Nat.double(Nat.add(x, y))),
+              Equal.sym(
+                Nat, Nat.add(Nat.add(ba, c), Nat.add(dx, dy)), Nat.add(ba, Nat.add(c, Nat.add(dx, dy))),
+                Nat.add.assoc(Bit.nat(a), c, Nat.add(dx, dy))
+              ),
+              Equal.cong(
+                Nat, Nat, w => Nat.add(Nat.add(ba, c), w), Nat.add(dx, dy), Nat.double(Nat.add(x, y)),
+                Nat.double_add(x, y)
+              )
+            )
+          )
+        )
+      )
+    )
+  )
+
+# One bit's step of the sum: if v is x, y and the carry k1 out of the bits
+# a, b, k (with s their sum bit), then s and twice v are a's and b's numbers
+# with k.
+def Nat.bits_step(
+  +s: Bool, +k1: Bool, +a: Bool, +b: Bool, +k: Bool, +x: Nat, +y: Nat, -v: Nat,
+  ih: {v == Nat.add(x, Nat.add(y, Bit.nat(k1))) : Nat},
+  fa: {Nat.add(Bit.nat(s), Nat.double(Bit.nat(k1))) == Nat.add(Bit.nat(a), Nat.add(Bit.nat(b), Bit.nat(k))) : Nat}
+) -> {
+  Nat.add(Bit.nat(s), Nat.double(v))
+  == Nat.add(Nat.add(Bit.nat(a), Nat.double(x)), Nat.add(Nat.add(Bit.nat(b), Nat.double(y)), Bit.nat(k)))
+  : Nat
+}:
+  -d = Nat.double(Nat.add(x, y))
+  -q = Nat.add(Nat.add(Bit.nat(a), Nat.double(x)), Nat.add(Nat.add(Bit.nat(b), Nat.double(y)), Bit.nat(k)))
+  Equal.trans(
+    Nat,
+    Nat.add(Bit.nat(s), Nat.double(v)),
+    Nat.add(Bit.nat(s), Nat.double(Nat.add(x, Nat.add(y, Bit.nat(k1))))),
+    q,
+    Equal.cong(Nat, Nat, w => Nat.add(Bit.nat(s), Nat.double(w)), v, Nat.add(x, Nat.add(y, Bit.nat(k1))), ih),
+    Equal.trans(
+      Nat,
+      Nat.add(Bit.nat(s), Nat.double(Nat.add(x, Nat.add(y, Bit.nat(k1))))),
+      Nat.add(Nat.add(Bit.nat(s), Nat.double(Bit.nat(k1))), d),
+      q,
+      Nat.bits_r(s, k1, x, y),
+      Equal.trans(
+        Nat,
+        Nat.add(Nat.add(Bit.nat(s), Nat.double(Bit.nat(k1))), d),
+        Nat.add(Nat.add(Bit.nat(a), Nat.add(Bit.nat(b), Bit.nat(k))), d),
+        q,
+        Equal.cong(
+          Nat, Nat, w => Nat.add(w, d), Nat.add(Bit.nat(s), Nat.double(Bit.nat(k1))),
+          Nat.add(Bit.nat(a), Nat.add(Bit.nat(b), Bit.nat(k))), fa
+        ),
+        Equal.sym(Nat, q, Nat.add(Nat.add(Bit.nat(a), Nat.add(Bit.nat(b), Bit.nat(k))), d), Nat.bits_q(a, b, k, x, y))
+      )
+    )
+  )
+
+# Two words and a carry in are worth their numbers and the carry.
+def Word.val2.is(+n: Nat, a: Word(n), b: Word(n), k: Bool) -> {
+  Word.val2(n, a, b, k) == Nat.add(Word.to_nat(n, a), Nat.add(Word.to_nat(n, b), Bit.nat(k))) : Nat
+}:
+  match n:
+    case 0n:
+      {==}
+    case 1n+p:
+      match a b k:
+        case WCon{False{}, +at} WCon{False{}, +bt} False{}:
+          Nat.bits_step(False{}, False{}, False{}, False{}, False{}, Word.to_nat(p, at), Word.to_nat(p, bt), Word.val2(p, at, bt, False{}), Word.val2.is(p, at, bt, False{}), {==})
+        case WCon{False{}, +at} WCon{False{}, +bt} True{}:
+          Nat.bits_step(True{}, False{}, False{}, False{}, True{}, Word.to_nat(p, at), Word.to_nat(p, bt), Word.val2(p, at, bt, False{}), Word.val2.is(p, at, bt, False{}), {==})
+        case WCon{False{}, +at} WCon{True{}, +bt} False{}:
+          Nat.bits_step(True{}, False{}, False{}, True{}, False{}, Word.to_nat(p, at), Word.to_nat(p, bt), Word.val2(p, at, bt, False{}), Word.val2.is(p, at, bt, False{}), {==})
+        case WCon{False{}, +at} WCon{True{}, +bt} True{}:
+          Nat.bits_step(False{}, True{}, False{}, True{}, True{}, Word.to_nat(p, at), Word.to_nat(p, bt), Word.val2(p, at, bt, True{}), Word.val2.is(p, at, bt, True{}), {==})
+        case WCon{True{}, +at} WCon{False{}, +bt} False{}:
+          Nat.bits_step(True{}, False{}, True{}, False{}, False{}, Word.to_nat(p, at), Word.to_nat(p, bt), Word.val2(p, at, bt, False{}), Word.val2.is(p, at, bt, False{}), {==})
+        case WCon{True{}, +at} WCon{False{}, +bt} True{}:
+          Nat.bits_step(False{}, True{}, True{}, False{}, True{}, Word.to_nat(p, at), Word.to_nat(p, bt), Word.val2(p, at, bt, True{}), Word.val2.is(p, at, bt, True{}), {==})
+        case WCon{True{}, +at} WCon{True{}, +bt} False{}:
+          Nat.bits_step(False{}, True{}, True{}, True{}, False{}, Word.to_nat(p, at), Word.to_nat(p, bt), Word.val2(p, at, bt, True{}), Word.val2.is(p, at, bt, True{}), {==})
+        case WCon{True{}, +at} WCon{True{}, +bt} True{}:
+          Nat.bits_step(True{}, True{}, True{}, True{}, True{}, Word.to_nat(p, at), Word.to_nat(p, bt), Word.val2(p, at, bt, True{}), Word.val2.is(p, at, bt, True{}), {==})
+
+# a plus b is b plus a.
+def Nat.comm(a: Nat, +b: Nat) -> {Nat.add(a, b) == Nat.add(b, a) : Nat}:
+  match a:
+    case 0n:
+      Equal.sym(Nat, Nat.add(b, 0n), b, Nat.add.zero(b))
+    case 1n+p:
+      Equal.trans(
+        Nat, 1n+Nat.add(p, b), 1n+Nat.add(b, p), Nat.add(b, 1n+p),
+        Equal.cong(Nat, Nat, w => 1n+w, Nat.add(p, b), Nat.add(b, p), Nat.comm(p, b)),
+        Equal.sym(Nat, Nat.add(b, 1n+p), 1n+Nat.add(b, p), Nat.add_succ(b, p))
+      )
+
+# The same number added first leaves equal sums of equal parts.
+def Nat.cancel(c: Nat, -a: Nat, -b: Nat, e: {Nat.add(c, a) == Nat.add(c, b) : Nat}) ->
+  {a == b : Nat}:
+  match c:
+    case 0n:
+      e
+    case 1n+q:
+      Nat.cancel(q, a, b, Nat.succ_same(Nat.add(q, a), Nat.add(q, b), e))
+
+# No number is more than itself.
+def Nat.no_grow(+k: Nat, +t: Nat, e: {1n+Nat.add(k, t) == t : Nat}) -> Empty:
+  Nat.le_past(k, t)(
+    %Equal.sym(Nat, 1n+Nat.add(k, t), t, e) : {Nat.is_le(_, t) == True{} : Bool}
+    Nat.le_refl(t)
+  )
+
+# Less is at most.
+def Nat.lt_le(a: Nat, b: Nat) -> (
+  {Nat.is_lt(a, b) == True{} : Bool} -> {Nat.is_le(a, b) == True{} : Bool}
+):
+  match a b:
+    case 0n 0n:
+      e => Empty.absurd({True{} == True{} : Bool}, Bool.clash(e))
+    case 0n 1n+q:
+      e => {==}
+    case 1n+p 0n:
+      e => Empty.absurd({False{} == True{} : Bool}, Bool.clash(e))
+    case 1n+p 1n+q:
+      e => Nat.lt_le(p, q)(e)
+
+# Less is at most, after one more.
+def Nat.lt_succ_le(a: Nat, b: Nat) -> (
+  {Nat.is_lt(a, b) == True{} : Bool} -> {Nat.is_le(1n+a, b) == True{} : Bool}
+):
+  match a b:
+    case 0n 0n:
+      e => Empty.absurd({False{} == True{} : Bool}, Bool.clash(e))
+    case 0n 1n+q:
+      e => Nat.le_grow(0n, q)
+    case 1n+p 0n:
+      e => Empty.absurd({False{} == True{} : Bool}, Bool.clash(e))
+    case 1n+p 1n+q:
+      e => Nat.lt_succ_le(p, q)(e)
+
+# At most and not equal is less.
+def Nat.le_ne_lt(a: Nat, b: Nat) -> (
+  {Nat.is_le(a, b) == True{} : Bool} -> ({a == b : Nat} -> Empty) ->
+  {Nat.is_lt(a, b) == True{} : Bool}
+):
+  match a b:
+    case 0n 0n:
+      h => ne => Empty.absurd({False{} == True{} : Bool}, ne({==}))
+    case 0n 1n+q:
+      h => ne => {==}
+    case 1n+p 0n:
+      h => ne => Empty.absurd({False{} == True{} : Bool}, Bool.clash(h))
+    case 1n+p 1n+q:
+      h => ne => Nat.le_ne_lt(p, q)(h)(e => ne(Equal.cong(Nat, Nat, z => 1n+z, p, q, e)))
+
+# Nothing is at most a number and more than it.
+def Nat.le_lt_absurd(a: Nat, b: Nat) -> (
+  {Nat.is_le(a, b) == True{} : Bool} -> {Nat.is_lt(b, a) == True{} : Bool} -> Empty
+):
+  match a b:
+    case 0n 0n:
+      h => g => Bool.clash(g)
+    case 0n 1n+q:
+      h => g => Bool.clash(g)
+    case 1n+p 0n:
+      h => g => Bool.clash(h)
+    case 1n+p 1n+q:
+      h => g => Nat.le_lt_absurd(p, q)(h)(g)
+
+# A word's number is at most the most n bits hold.
+def Word.bound(+n: Nat, +w: Word(n)) -> {Nat.is_le(Word.to_nat(n, w), Word.most(n)) == True{} : Bool}:
+  %Word.not_sum(n, w) : {Nat.is_le(Word.to_nat(n, w), _) == True{} : Bool}
+  Nat.le_grow(Word.to_nat(n, w), Word.to_nat(n, Word.not(n, w)))
+
+# R, and 1 and I + N: N + 1, and R + I.
+def Nat.sub_shape(+r: Nat, +i: Nat, +n: Nat) -> {
+  Nat.add(r, 1n+Nat.add(i, n)) == Nat.add(Nat.add(n, 1n), Nat.add(r, i)) : Nat
+}:
+  -z = Nat.add(r, i)
+  Equal.trans(
+    Nat, Nat.add(r, 1n+Nat.add(i, n)), 1n+Nat.add(r, Nat.add(i, n)), Nat.add(Nat.add(n, 1n), z),
+    Nat.add_succ(r, Nat.add(i, n)),
+    Equal.trans(
+      Nat, 1n+Nat.add(r, Nat.add(i, n)), 1n+Nat.add(z, n), Nat.add(Nat.add(n, 1n), z),
+      Equal.cong(
+        Nat, Nat, w => 1n+w, Nat.add(r, Nat.add(i, n)), Nat.add(z, n),
+        Equal.sym(Nat, Nat.add(z, n), Nat.add(r, Nat.add(i, n)), Nat.add.assoc(r, i, n))
+      ),
+      Equal.trans(
+        Nat, 1n+Nat.add(z, n), 1n+Nat.add(n, z), Nat.add(Nat.add(n, 1n), z),
+        Equal.cong(Nat, Nat, w => 1n+w, Nat.add(z, n), Nat.add(n, z), Nat.comm(Nat.add(r, i), n)),
+        Equal.sym(
+          Nat, Nat.add(Nat.add(n, 1n), z), 1n+Nat.add(n, z),
+          Equal.cong(Nat, Nat, w => Nat.add(w, z), Nat.add(n, 1n), 1n+n, Nat.bit(n, True{}))
+        )
+      )
+    )
+  )
+
+# d + I, N + 1, and Nr: 1, d + Nr, and I + N.
+def Nat.over_shape(+d: Nat, +i: Nat, +n: Nat, +nr: Nat) -> {
+  Nat.add(Nat.add(Nat.add(d, i), Nat.add(n, 1n)), nr) == 1n+Nat.add(Nat.add(d, nr), Nat.add(i, n)) : Nat
+}:
+  -di = Nat.add(d, i)
+  -m = Nat.add(i, n)
+  Equal.trans(
+    Nat, Nat.add(Nat.add(di, Nat.add(n, 1n)), nr), Nat.add(Nat.add(di, 1n+n), nr),
+    1n+Nat.add(Nat.add(d, nr), m),
+    Equal.cong(Nat, Nat, w => Nat.add(Nat.add(di, w), nr), Nat.add(n, 1n), 1n+n, Nat.bit(n, True{})),
+    Equal.trans(
+      Nat, Nat.add(Nat.add(di, 1n+n), nr), 1n+Nat.add(Nat.add(di, n), nr), 1n+Nat.add(Nat.add(d, nr), m),
+      Equal.cong(Nat, Nat, w => Nat.add(w, nr), Nat.add(di, 1n+n), 1n+Nat.add(di, n), Nat.add_succ(Nat.add(d, i), n)),
+      Equal.trans(
+        Nat, 1n+Nat.add(Nat.add(di, n), nr), 1n+Nat.add(Nat.add(d, m), nr), 1n+Nat.add(Nat.add(d, nr), m),
+        Equal.cong(Nat, Nat, w => 1n+Nat.add(w, nr), Nat.add(di, n), Nat.add(d, m), Nat.add.assoc(d, i, n)),
+        Equal.trans(
+          Nat, 1n+Nat.add(Nat.add(d, m), nr), 1n+Nat.add(d, Nat.add(m, nr)), 1n+Nat.add(Nat.add(d, nr), m),
+          Equal.cong(Nat, Nat, w => 1n+w, Nat.add(Nat.add(d, m), nr), Nat.add(d, Nat.add(m, nr)), Nat.add.assoc(d, Nat.add(i, n), nr)),
+          Equal.trans(
+            Nat, 1n+Nat.add(d, Nat.add(m, nr)), 1n+Nat.add(d, Nat.add(nr, m)), 1n+Nat.add(Nat.add(d, nr), m),
+            Equal.cong(Nat, Nat, w => 1n+Nat.add(d, w), Nat.add(m, nr), Nat.add(nr, m), Nat.comm(Nat.add(i, n), nr)),
+            Equal.cong(
+              Nat, Nat, w => 1n+w, Nat.add(d, Nat.add(nr, m)), Nat.add(Nat.add(d, nr), m),
+              Equal.sym(Nat, Nat.add(Nat.add(d, nr), m), Nat.add(d, Nat.add(nr, m)), Nat.add.assoc(d, nr, Nat.add(i, n)))
+            )
+          )
+        )
+      )
+    )
+  )
+
+# The carry out of s less i, when i is at most s: the difference and i make s.
+def Word.sub.yes(
+  +r: Nat, +i: Nat, +n: Nat, +s: Nat, -m: Nat,
+  k: {Nat.add(r, 1n+m) == Nat.add(s, Nat.add(n, 1n)) : Nat},
+  e3: {Nat.add(i, n) == m : Nat}
+) -> {Nat.add(r, i) == s : Nat}:
+  +c = Nat.add(n, 1n)
+  k2 = Equal.trans(
+    Nat, Nat.add(r, 1n+Nat.add(i, n)), Nat.add(r, 1n+m), Nat.add(s, c),
+    Equal.cong(Nat, Nat, w => Nat.add(r, 1n+w), Nat.add(i, n), m, e3), k
+  )
+  Nat.cancel(
+    Nat.add(n, 1n), Nat.add(r, i), s,
+    Equal.trans(
+      Nat, Nat.add(c, Nat.add(r, i)), Nat.add(r, 1n+Nat.add(i, n)), Nat.add(c, s),
+      Equal.sym(Nat, Nat.add(r, 1n+Nat.add(i, n)), Nat.add(c, Nat.add(r, i)), Nat.sub_shape(r, i, n)),
+      Equal.trans(Nat, Nat.add(r, 1n+Nat.add(i, n)), Nat.add(s, c), Nat.add(c, s), k2, Nat.comm(s, c))
+    )
+  )
+
+# No carry out of s less i is impossible when i is at most s.
+def Word.sub.no(
+  +r: Nat, +i: Nat, +n: Nat, +nr: Nat, -s: Nat, +m: Nat, +d: Nat,
+  k: {r == Nat.add(s, Nat.add(n, 1n)) : Nat},
+  e: {Nat.add(d, i) == s : Nat},
+  e3: {Nat.add(i, n) == m : Nat},
+  er: {Nat.add(r, nr) == m : Nat}
+) -> Empty:
+  -c = Nat.add(n, 1n)
+  -t = Nat.add(d, nr)
+  g = Equal.trans(
+    Nat, m, Nat.add(r, nr), 1n+Nat.add(t, m),
+    Equal.sym(Nat, Nat.add(r, nr), m, er),
+    Equal.trans(
+      Nat, Nat.add(r, nr), Nat.add(Nat.add(s, c), nr), 1n+Nat.add(t, m),
+      Equal.cong(Nat, Nat, w => Nat.add(w, nr), r, Nat.add(s, c), k),
+      Equal.trans(
+        Nat, Nat.add(Nat.add(s, c), nr), Nat.add(Nat.add(Nat.add(d, i), c), nr), 1n+Nat.add(t, m),
+        Equal.cong(Nat, Nat, w => Nat.add(Nat.add(w, c), nr), s, Nat.add(d, i), Equal.sym(Nat, Nat.add(d, i), s, e)),
+        Equal.trans(
+          Nat, Nat.add(Nat.add(Nat.add(d, i), c), nr), 1n+Nat.add(t, Nat.add(i, n)), 1n+Nat.add(t, m),
+          Nat.over_shape(d, i, n, nr),
+          Equal.cong(Nat, Nat, w => 1n+Nat.add(t, w), Nat.add(i, n), m, e3)
+        )
+      )
+    )
+  )
+  Nat.no_grow(Nat.add(d, nr), m, Equal.sym(Nat, m, 1n+Nat.add(t, m), g))
+
+def Word.sub.no.go(
+  +r: Nat, +i: Nat, +n: Nat, +nr: Nat, -s: Nat, +m: Nat,
+  k: {r == Nat.add(s, Nat.add(n, 1n)) : Nat},
+  le: laws.Nat.le(i, s),
+  e3: {Nat.add(i, n) == m : Nat},
+  er: {Nat.add(r, nr) == m : Nat}
+) -> Empty:
+  (d, e) = le
+  Word.sub.no(r, i, n, nr, s, m, d, k, e, e3, er)
+
+# s less i, when i is at most s, and i make s.
+def Word.sub.val(
+  +n: Nat, +s: Word(n), +i: Word(n),
+  h: {Nat.is_le(Word.to_nat(n, i), Word.to_nat(n, s)) == True{} : Bool}
+) -> {Nat.add(Word.to_nat(n, Word.sub(n, s, i)), Word.to_nat(n, i)) == Word.to_nat(n, s) : Nat}:
+  +ni = Word.not(n, i)
+  +r = Word.sum(n, s, ni, True{})
+  -G = {Nat.add(Word.to_nat(n, r), Word.to_nat(n, i)) == Word.to_nat(n, s) : Nat}
+  -V = Word.val2(n, s, ni, True{})
+  %Word.sub_not(n, s, i, True{}) : {Nat.add(Word.to_nat(n, _), Word.to_nat(n, i)) == Word.to_nat(n, s) : Nat}
+  Bool.case(
+    Word.carry(n, s, ni, True{}),
+    c => {Word.val(n, r, c) == V : Nat} -> G,
+    y => ev => Word.sub.yes(
+      Word.to_nat(n, r), Word.to_nat(n, i), Word.to_nat(n, ni), Word.to_nat(n, s), Word.most(n),
+      Equal.trans(
+        Nat, Nat.add(Word.to_nat(n, r), 1n+Word.most(n)), Word.val(n, r, True{}),
+        Nat.add(Word.to_nat(n, s), Nat.add(Word.to_nat(n, ni), 1n)),
+        Equal.sym(Nat, Word.val(n, r, True{}), Nat.add(Word.to_nat(n, r), 1n+Word.most(n)), Word.val.yes(n, r)),
+        Equal.trans(Nat, Word.val(n, r, True{}), V, Nat.add(Word.to_nat(n, s), Nat.add(Word.to_nat(n, ni), 1n)), ev, Word.val2.is(n, s, ni, True{}))
+      ),
+      Word.not_sum(n, i)
+    ),
+    f => ev => Empty.absurd(G, Word.sub.no.go(
+      Word.to_nat(n, r), Word.to_nat(n, i), Word.to_nat(n, ni), Word.to_nat(n, Word.not(n, r)), Word.to_nat(n, s),
+      Word.most(n),
+      Equal.trans(
+        Nat, Word.to_nat(n, r), Word.val(n, r, False{}),
+        Nat.add(Word.to_nat(n, s), Nat.add(Word.to_nat(n, ni), 1n)),
+        Equal.sym(Nat, Word.val(n, r, False{}), Word.to_nat(n, r), Word.val.no(n, r)),
+        Equal.trans(Nat, Word.val(n, r, False{}), V, Nat.add(Word.to_nat(n, s), Nat.add(Word.to_nat(n, ni), 1n)), ev, Word.val2.is(n, s, ni, True{}))
+      ),
+      Nat.is_le.le(Word.to_nat(n, i), Word.to_nat(n, s))(h),
+      Word.not_sum(n, i),
+      Word.not_sum(n, r)
+    ))
+  )(Word.val.sum(n, s, ni, True{}))
+
+# Less than b is less than the number after b.
+def Nat.lt_succ(a: Nat, b: Nat) -> (
+  {Nat.is_lt(a, b) == True{} : Bool} -> {Nat.is_lt(a, 1n+b) == True{} : Bool}
+):
+  match a b:
+    case 0n b:
+      e => {==}
+    case 1n+p 0n:
+      e => Empty.absurd({Nat.is_lt(p, 0n) == True{} : Bool}, Bool.clash(e))
+    case 1n+p 1n+q:
+      e => Nat.lt_succ(p, q)(e)
+
+# What one more than a is at most, a is less than.
+def Nat.le_succ_lt(a: Nat, b: Nat) -> (
+  {Nat.is_le(1n+a, b) == True{} : Bool} -> {Nat.is_lt(a, b) == True{} : Bool}
+):
+  match a b:
+    case 0n 0n:
+      e => Empty.absurd({False{} == True{} : Bool}, Bool.clash(e))
+    case 0n 1n+q:
+      e => {==}
+    case 1n+p 0n:
+      e => Empty.absurd({False{} == True{} : Bool}, Bool.clash(e))
+    case 1n+p 1n+q:
+      e => Nat.le_succ_lt(p, q)(e)
+
+# What a plus more is at most, a's next is at most.
+def Nat.le_next(+a: Nat, +b: Nat, +m: Nat, h: {Nat.is_le(Nat.add(a, 1n+b), m) == True{} : Bool}) ->
+  {Nat.is_le(1n+a, m) == True{} : Bool}:
+  Nat.le_trans(1n+a, 1n+Nat.add(a, b), m)(Nat.le_grow(a, b))(
+    %Nat.add_succ(a, b) : {Nat.is_le(_, m) == True{} : Bool}
+    h
+  )
+
+# A word plus one word worth 1, when the word is under the most, is worth one
+# more.
+def Word.inc.over(
+  +r: Nat, +x: Nat, +m: Nat,
+  eq: {Nat.add(r, 1n+m) == Nat.add(x, 1n) : Nat},
+  h: {Nat.is_le(1n+x, m) == True{} : Bool}
+) -> Empty:
+  f = Equal.trans(
+    Nat, 1n+x, Nat.add(x, 1n), 1n+Nat.add(r, m),
+    Equal.sym(Nat, Nat.add(x, 1n), 1n+x, Nat.bit(x, True{})),
+    Equal.trans(
+      Nat, Nat.add(x, 1n), Nat.add(r, 1n+m), 1n+Nat.add(r, m),
+      Equal.sym(Nat, Nat.add(r, 1n+m), Nat.add(x, 1n), eq),
+      Nat.add_succ(r, m)
+    )
+  )
+  Nat.le_past(r, m)(
+    %f : {Nat.is_le(_, m) == True{} : Bool}
+    h
+  )
+
+def Word.inc.val(
+  +n: Nat, +x: Word(n), +o: Word(n), +t: Word(n),
+  ho: {Word.to_nat(n, o) == 1n : Nat},
+  lt: {Nat.is_lt(Word.to_nat(n, x), Word.to_nat(n, t)) == True{} : Bool}
+) -> {Word.to_nat(n, Word.add(n, x, o)) == 1n+Word.to_nat(n, x) : Nat}:
+  h = Nat.le_trans(1n+Word.to_nat(n, x), Word.to_nat(n, t), Word.most(n))(
+    Nat.lt_succ_le(Word.to_nat(n, x), Word.to_nat(n, t))(lt)
+  )(Word.bound(n, t))
+  +r = Word.sum(n, x, o, False{})
+  -X = Word.to_nat(n, x)
+  -G = {Word.to_nat(n, r) == 1n+X : Nat}
+  -V = Word.val2(n, x, o, False{})
+  e2 = Equal.trans(
+    Nat, V, Nat.add(X, Nat.add(Word.to_nat(n, o), 0n)), Nat.add(X, 1n),
+    Word.val2.is(n, x, o, False{}),
+    Equal.cong(Nat, Nat, w => Nat.add(X, Nat.add(w, 0n)), Word.to_nat(n, o), 1n, ho)
+  )
+  Bool.case(
+    Word.carry(n, x, o, False{}),
+    c => {Word.val(n, r, c) == V : Nat} -> {V == Nat.add(X, 1n) : Nat} -> G,
+    y => ev => e2 => Empty.absurd(G, Word.inc.over(
+      Word.to_nat(n, r), Word.to_nat(n, x), Word.most(n),
+      Equal.trans(
+        Nat, Nat.add(Word.to_nat(n, r), 1n+Word.most(n)), Word.val(n, r, True{}), Nat.add(X, 1n),
+        Equal.sym(Nat, Word.val(n, r, True{}), Nat.add(Word.to_nat(n, r), 1n+Word.most(n)), Word.val.yes(n, r)),
+        Equal.trans(Nat, Word.val(n, r, True{}), V, Nat.add(X, 1n), ev, e2)
+      ),
+      h
+    )),
+    f => ev => e2 => Equal.trans(
+      Nat, Word.to_nat(n, r), Word.val(n, r, False{}), 1n+X,
+      Equal.sym(Nat, Word.val(n, r, False{}), Word.to_nat(n, r), Word.val.no(n, r)),
+      Equal.trans(
+        Nat, Word.val(n, r, False{}), V, 1n+X, ev,
+        Equal.trans(Nat, V, Nat.add(X, 1n), 1n+X, e2, Nat.bit(Word.to_nat(n, x), True{}))
+      )
+    )
+  )(Word.val.sum(n, x, o, False{}))(e2)
+
+# s less i, when i is at most s, and i make s (U32).
+def U32.sub.val(
+  +s: U32, +i: U32, h: {Nat.is_le(U32.to_nat(i), U32.to_nat(s)) == True{} : Bool}
+) -> {Nat.add(U32.to_nat((s - i : U32)), U32.to_nat(i)) == U32.to_nat(s) : Nat}:
+  match s i:
+    case U32{+x} U32{+y}:
+      Word.sub.val(32n, x, y, h)
+
+# i + 1 is worth one more than i when i is under some t (U32).
+def U32.inc.val(
+  +i: U32, +t: U32, lt: {Nat.is_lt(U32.to_nat(i), U32.to_nat(t)) == True{} : Bool}
+) -> {U32.to_nat((i + 1 : U32)) == 1n+U32.to_nat(i) : Nat}:
+  match i t:
+    case U32{+x} U32{+w}:
+      Word.inc.val(32n, x, U32.word(1), w, {==}, lt)
+
+# Two U32 that U32.is_eq does not take for one have other numbers.
+def U32.ne.nat(+i: U32, +j: U32, f: {False{} == U32.is_eq(i, j) : Bool}) ->
+  ({U32.to_nat(i) == U32.to_nat(j) : Nat} -> Empty):
+  e => U32.ne.of(i, j, f)(U32.to_nat_same(i, j)(e))
+
+# One step of Held.sets.below past i, given the step's own claim (rec) on i + 1.
+def Held.sets.below.go(
+  q: Nat, +i: U32, +j: U32, +s: U32,
+  hj: {Nat.is_lt(U32.to_nat(j), U32.to_nat(i)) == True{} : Bool},
+  hk1: {Nat.is_le(Nat.add(U32.to_nat(i), 1n+q), U32.to_nat(s)) == True{} : Bool},
+  hk2: {Nat.is_le(Nat.add(U32.to_nat(i), 1n+q), U32.to_nat(s)) == True{} : Bool},
+  rec: {Nat.is_lt(U32.to_nat(j), U32.to_nat((i + 1 : U32))) == True{} : Bool} ->
+    {Nat.is_le(Nat.add(U32.to_nat((i + 1 : U32)), q), U32.to_nat(s)) == True{} : Bool} ->
+    {False{} == Held.sets(q, (i + 1 : U32), j) : Bool}
+) -> {False{} == Held.sets(q, (i + 1 : U32), j) : Bool}:
+  match q:
+    case 0n:
+      {==}
+    case 1n+p:
+      +ti = U32.to_nat(i)
+      +i1 = (i + 1 : U32)
+      -G = {False{} == Held.sets(1n+p, i1, j) : Bool}
+      +ts = U32.to_nat(s)
+      Equal.twice(Nat, U32.to_nat(i1), 1n+ti, G, U32.inc.val(i, s, Nat.le_succ_lt(ti, ts)(Nat.le_next(ti, 1n+p, ts, hk1))))(
+        e1 => e2 => rec(
+          (
+            %Equal.sym(Nat, U32.to_nat(i1), 1n+ti, e1) : {Nat.is_lt(U32.to_nat(j), _) == True{} : Bool}
+            Nat.lt_succ(U32.to_nat(j), ti)(hj)
+          ),
+          (
+            %Equal.sym(Nat, U32.to_nat(i1), 1n+ti, e2) : {Nat.is_le(Nat.add(_, 1n+p), ts) == True{} : Bool}
+            %Nat.add_succ(ti, 1n+p) : {Nat.is_le(_, ts) == True{} : Bool}
+            hk2
+          )
+        )
+      )
+
+# An index under i is not one Held.put(k, _, _, i) sets, when i + k fits.
+def Held.sets.below(
+  +k: Nat, +i: U32, +j: U32, +s: U32,
+  hj: {Nat.is_lt(U32.to_nat(j), U32.to_nat(i)) == True{} : Bool},
+  hk: {Nat.is_le(Nat.add(U32.to_nat(i), k), U32.to_nat(s)) == True{} : Bool}
+) -> {False{} == Held.sets(k, i, j) : Bool}:
+  match k:
+    case 0n:
+      {==}
+    case 1n+q:
+      -B = Bool
+      -t = Held.sets(q, (i + 1 : U32), j)
+      -HJ = {Nat.is_lt(U32.to_nat(j), U32.to_nat(i)) == True{} : B}
+      -HK = {Nat.is_le(Nat.add(U32.to_nat(i), 1n+q), U32.to_nat(s)) == True{} : B}
+      Bool.case(
+        U32.is_eq(i, j),
+        c => HJ -> HK -> {False{} == Bool.pick(B, c, True{}, t) : B},
+        y => hj => hk => Empty.absurd({False{} == True{} : B}, Nat.le_lt_absurd(U32.to_nat(j), U32.to_nat(j))(Nat.le_refl(U32.to_nat(j)))(
+          %U32.eq_same(i, j)(Equal.sym(B, True{}, U32.is_eq(i, j), y)) : {Nat.is_lt(U32.to_nat(j), U32.to_nat(_)) == True{} : B}
+          hj
+        )),
+        n => hj => hk => Equal.twice(B, Nat.is_le(Nat.add(U32.to_nat(i), 1n+q), U32.to_nat(s)), True{}, {False{} == t : B}, hk)(
+          a => b => Held.sets.below.go(q, i, j, s, hj, a, b, x => y => Held.sets.below(q, (i + 1 : U32), j, s, x, y))
+        )
+      )(hj)(hk)
+
+# One step of Held.sets.in past i, given the step's own claim (rec) on i + 1.
+def Held.sets.in.go(
+  q: Nat, +i: U32, +j: U32,
+  lt: {Nat.is_lt(U32.to_nat(i), U32.to_nat(j)) == True{} : Bool},
+  hk: {Nat.is_lt(U32.to_nat(j), Nat.add(U32.to_nat(i), 1n+q)) == True{} : Bool},
+  rec: {Nat.is_le(U32.to_nat((i + 1 : U32)), U32.to_nat(j)) == True{} : Bool} ->
+    {Nat.is_lt(U32.to_nat(j), Nat.add(U32.to_nat((i + 1 : U32)), q)) == True{} : Bool} ->
+    {True{} == Held.sets(q, (i + 1 : U32), j) : Bool}
+) -> {True{} == Held.sets(q, (i + 1 : U32), j) : Bool}:
+  +ti = U32.to_nat(i)
+  +tj = U32.to_nat(j)
+  +i1 = (i + 1 : U32)
+  -G = {True{} == Held.sets(q, i1, j) : Bool}
+  Equal.twice(Bool, Nat.is_lt(ti, tj), True{}, G, lt)(
+    l1 => l2 => Equal.twice(Nat, U32.to_nat(i1), 1n+ti, G, U32.inc.val(i, j, l1))(
+      e1 => e2 => rec(
+        (
+          %Equal.sym(Nat, U32.to_nat(i1), 1n+ti, e1) : {Nat.is_le(_, tj) == True{} : Bool}
+          Nat.lt_succ_le(ti, tj)(l2)
+        ),
+        (
+          %Equal.sym(Nat, U32.to_nat(i1), 1n+ti, e2) : {Nat.is_lt(tj, Nat.add(_, q)) == True{} : Bool}
+          %Nat.add_succ(ti, q) : {Nat.is_lt(tj, _) == True{} : Bool}
+          hk
+        )
+      )
+    )
+  )
+
+# An index from i on, under i + k, is one Held.put(k, _, _, i) sets.
+def Held.sets.in(
+  +k: Nat, +i: U32, +j: U32,
+  hi: {Nat.is_le(U32.to_nat(i), U32.to_nat(j)) == True{} : Bool},
+  hk: {Nat.is_lt(U32.to_nat(j), Nat.add(U32.to_nat(i), k)) == True{} : Bool}
+) -> {True{} == Held.sets(k, i, j) : Bool}:
+  match k:
+    case 0n:
+      Empty.absurd({True{} == False{} : Bool}, Nat.le_lt_absurd(U32.to_nat(i), U32.to_nat(j))(hi)(
+        %Nat.add.zero(U32.to_nat(i)) : {Nat.is_lt(U32.to_nat(j), _) == True{} : Bool}
+        hk
+      ))
+    case 1n+q:
+      -B = Bool
+      -t = Held.sets(q, (i + 1 : U32), j)
+      -HI = {Nat.is_le(U32.to_nat(i), U32.to_nat(j)) == True{} : B}
+      -HK = {Nat.is_lt(U32.to_nat(j), Nat.add(U32.to_nat(i), 1n+q)) == True{} : B}
+      Bool.case(
+        U32.is_eq(i, j),
+        c => HI -> HK -> {True{} == Bool.pick(B, c, True{}, t) : B},
+        y => hi => hk => {==},
+        n => hi => hk => Held.sets.in.go(
+          q, i, j, Nat.le_ne_lt(U32.to_nat(i), U32.to_nat(j))(hi)(U32.ne.nat(i, j, n)), hk,
+          x => y => Held.sets.in(q, (i + 1 : U32), j, x, y)
+        )
+      )(hi)(hk)
+
+# CozyWalrus's P1: Held.put from i over s - i indexes leaves an index under i.
+def HP.below(
+  held: word.Tab<vm.Held>, +h: vm.Held, +i: U32, +s: U32, +j: U32, -d: vm.Held,
+  hs: {Nat.is_le(U32.to_nat(i), U32.to_nat(s)) == True{} : Bool},
+  hj: {Nat.is_lt(U32.to_nat(j), U32.to_nat(i)) == True{} : Bool}
+) -> {
+  word.Tab.get(vm.Held, d, vm.Held.put(U32.to_nat((s - i : U32)), held, h, i), j)
+  == word.Tab.get(vm.Held, d, held, j)
+  : vm.Held
+}:
+  +k = U32.to_nat((s - i : U32))
+  +ti = U32.to_nat(i)
+  ek = Equal.trans(
+    Nat, U32.to_nat(s), Nat.add(k, ti), Nat.add(ti, k),
+    Equal.sym(Nat, Nat.add(k, ti), U32.to_nat(s), U32.sub.val(s, i, hs)),
+    Nat.comm(k, ti)
+  )
+  Held.put.other(
+    k, held, h, i, j, d,
+    Held.sets.below(
+      k, i, j, s, hj,
+      (
+        %ek : {Nat.is_le(_, U32.to_nat(s)) == True{} : Bool}
+        Nat.le_refl(U32.to_nat(s))
+      )
+    )
+  )
+
+# CozyWalrus's P1: Held.put from i over s - i indexes gives h from i to s.
+def HP.within(
+  held: word.Tab<vm.Held>, +h: vm.Held, +i: U32, +s: U32, +j: U32, -d: vm.Held,
+  hi: {Nat.is_le(U32.to_nat(i), U32.to_nat(j)) == True{} : Bool},
+  hs: {Nat.is_lt(U32.to_nat(j), U32.to_nat(s)) == True{} : Bool}
+) -> {word.Tab.get(vm.Held, d, vm.Held.put(U32.to_nat((s - i : U32)), held, h, i), j) == h : vm.Held}:
+  +k = U32.to_nat((s - i : U32))
+  +ti = U32.to_nat(i)
+  +tj = U32.to_nat(j)
+  +ts = U32.to_nat(s)
+  -B = Bool
+  -G = {word.Tab.get(vm.Held, d, vm.Held.put(k, held, h, i), j) == h : vm.Held}
+  Equal.twice(B, Nat.is_le(ti, tj), True{}, G, hi)(
+    hi1 => hi2 => Equal.twice(B, Nat.is_lt(tj, ts), True{}, G, hs)(
+      hs1 => hs2 => Held.put.same(
+        k, held, h, i, j, d,
+        Held.sets.in(
+          k, i, j, hi1,
+          (
+            %Equal.trans(
+              Nat, ts, Nat.add(k, ti), Nat.add(ti, k),
+              Equal.sym(Nat, Nat.add(k, ti), ts, U32.sub.val(s, i, Nat.le_trans(ti, tj, ts)(hi2)(Nat.lt_le(tj, ts)(hs1)))),
+              Nat.comm(k, ti)
+            ) : {Nat.is_lt(tj, _) == True{} : B}
+            hs2
+          )
+        )
+      )
+    )
+  )
+
 # Where the block of a place lies in the file.
 def Chain.ends(c: chain.Chain, e: word.U64) -> Data:
   {chain.Chain.end(c) == e : word.U64}
@@ -27297,3 +28288,2723 @@ def TXR.goal(+net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: wo
   ({exec.Tx.resume(k, r) == Fail{exec.Why{why}} : R} ->
     {exec.Tx.apply(net, laws.Read.book(book, at, r), laws.Tree.load_all(root, at, r), t, high) == Fail{exec.Why{why}} : R})
 
+
+# reach_held: the Tx's path to its first wait for a file
+# -------------------------------------------------------
+
+# A Tx past its account's path whose body ran never waits with an Again.
+def NG(x: Result<&2, &2, exec.Stop, exec.Land>) -> Type:
+  match x:
+    case Fail{exec.Wants{a, exec.Again{n2, b2, w2, r2, t2, h2, k2}}}:
+      Empty
+    case _:
+      Unit
+
+def NG.end(+book: vm.Vm, +root: state.Tree, +from: hash.Hash, +user: state.Entry, +room: Nat, x: Result<&2, &2, exec.Stop, exec.Exec>, hw: WS(x)) ->
+  NG(exec.Tx.apply.end(book, root, from, user, room, x)):
+  match x:
+    case Done{exec.Exec{next, tree, high, heat, code, wait, fun, gave, sent}}:
+      Unit{}
+    case Fail{exec.Why{w}}:
+      Unit{}
+    case Fail{exec.Hold{a, w, tu}}:
+      Unit{}
+    case Fail{exec.Wants{a, k}}:
+      Empty.absurd(NG(Fail{exec.Wants{a, k}}), hw)
+    case Fail{exec.Unread{un, uv}}:
+      Unit{}
+    case Fail{exec.Want{a, k}}:
+      Unit{}
+    case Fail{exec.Lack{a, t}}:
+      Unit{}
+    case Fail{exec.Stall{a, t, ran, e3, th}}:
+      Unit{}
+
+def NG.reached_go(+book: vm.Vm, +root: state.Tree, +from: hash.Hash, +user: state.Entry, +room: Nat, +e: exec.Exec, +owed: Nat, +turns: Nat, main: Bool) ->
+  NG(word.Bool.if(Result<&2, &2, exec.Stop, exec.Land>, main,
+    u => exec.Tx.apply.end(book, root, from, user, room, exec.Tx.apply.run(e, owed, turns)),
+    u => Done{exec.Tx.apply.fail(book, root, from, user, "body: its last definition is not a main")})):
+  match main:
+    case True{}:
+      NG.end(book, root, from, user, room, exec.Tx.apply.run(e, owed, turns), WS.tx_run(e, owed, turns))
+    case False{}:
+      Unit{}
+
+def NG.reached(+book: vm.Vm, +v: vm.Vm, p: exec.Paid, +high: word.U64, +work: Nat, +room: Nat, body: nanobend.Body) ->
+  NG(exec.Tx.apply.reached(book, v, p, high, work, room, body)):
+  match p body:
+    case exec.Paid{root, from, user, paid, owed, born, seen} nanobend.Body{b, None{}}:
+      Unit{}
+    case exec.Paid{+root, +from, +user, +paid, +owed, +born, +seen} nanobend.Body{+b, Some{+last}}:
+      +next = vm.Vm.body(v, b)
+      +main = exec.Tx.apply.main(b, vm.Def.main(b, last))
+      +zero = word.U64.zero()
+      +stat = nanobend.Val.sign(nanobend.VOne{}, False{})
+      +wait = {[exec.Call{from, from, zero, zero, stat}] : List<&2, exec.Call>}
+      +turns = Nat.add(2n, Nat.div(work, exec.WORK_CALL()))
+      +fun = nanobend.Def.fun(last)
+      +none = vm.Data.val([], 0n)
+      +heat = nanobend.Heat.hand(nanobend.Heat.new(work, seen), born)
+      +e = {exec.Exec{next, paid, high, heat, 0n, wait, fun, none, zero} : exec.Exec}
+      NG.reached_go(book, root, from, user, room, e, owed, turns, main)
+
+def NG.body(+book: vm.Vm, +v: vm.Vm, p: exec.Paid, +high: word.U64, +work: Nat, +room: Nat, load: Result<&2, &2, String, nanobend.Body>) ->
+  NG(exec.Tx.apply.body(book, v, p, high, work, room, load)):
+  match p load:
+    case exec.Paid{root, from, user, paid, owed, born, seen} Fail{why}:
+      Unit{}
+    case p Done{nanobend.Body{+b, +last}}:
+      NG.reached(book, v, p, high, work, room, nanobend.Body{b, last})
+
+# An Again's result is none other: what NG holds of is no Again.
+def Win.clash(
+  -y: Result<&2, &2, exec.Stop, exec.Land>, -a: Nat, -n2: tx.Net, -b2: vm.Vm, -w2: vm.Vm, -r2: state.Tree, -t2: tx.Tx, -h2: word.U64, -k2: word.U64,
+  e: {y == Fail{exec.Wants{a, exec.Again{n2, b2, w2, r2, t2, h2, k2}}} : Result<&2, &2, exec.Stop, exec.Land>}, hn: NG(y)
+) -> Empty:
+  %e : NG(_)
+  hn
+
+def Win.held_of(+d: vm.Vm, x: Result<&2, &2, exec.Stop, exec.Land>) -> vm.Vm:
+  match x:
+    case Fail{exec.Wants{a, exec.Again{n2, b2, w2, r2, t2, h2, k2}}}:
+      w2
+    case _:
+      d
+
+def Win.n_of(+d: word.U64, x: Result<&2, &2, exec.Stop, exec.Land>) -> word.U64:
+  match x:
+    case Fail{exec.Wants{a, exec.Again{n2, b2, w2, r2, t2, h2, k2}}}:
+      k2
+    case _:
+      d
+
+# The Tx's goal at its body's reach: the run again on the window's Book (held)
+# with the file read is the run from the start with it read.
+def Win.goal(+net: tx.Net, +book: vm.Vm, -held: vm.Vm, +f: vm.Read, +root: state.Tree, +t: tx.Tx, +high: word.U64, +p: exec.Paid, +room: Nat, +src: String, +work: Nat, +names: List<&2, word.U64>) -> Type:
+  -R = Result<&2, &2, exec.Stop, exec.Land>
+  {exec.Tx.apply.named(net, vm.Vm.read.put(book, f), root, t, high, p, room, src, exec.Reach.all(vm.Vm.read.put(held, f), work, names)) ==
+    exec.Tx.apply.named(net, vm.Vm.read.put(book, f), root, t, high, p, room, src, exec.Reach.all(vm.Vm.read.put(book, f), work, names)) : R}
+
+def Win.nclash(-net: tx.Net, -book: vm.Vm, -held: vm.Vm, -root: state.Tree, -t: tx.Tx, -high: word.U64, -at: Nat, -n: word.U64, -p: exec.Paid, -room: Nat, -src: String,
+  -rr: Result<&2, &2, exec.Stop, exec.Reached>,
+  e: {exec.Tx.apply.named(net, book, root, t, high, p, room, src, rr) == Fail{exec.Wants{at, exec.Again{net, book, held, root, t, high, n}}} : Result<&2, &2, exec.Stop, exec.Land>},
+  hn: NG(exec.Tx.apply.named(net, book, root, t, high, p, room, src, rr))
+) -> Empty:
+  %e : NG(_)
+  hn
+
+# The window lemma at the Tx's own reach (Win.reach), for the file f.
+def Win.wl(+book: vm.Vm, +f: vm.Read, +n: word.U64, +work: Nat, +names: List<&2, word.U64>) -> Type:
+  -RR = Result<&2, &2, exec.Stop, exec.Reached>
+  @v: vm.Vm -> {exec.Reach.all(book, work, names) == Fail{exec.Unread{n, v}} : RR} ->
+    {exec.Reach.all(vm.Vm.read.put(vm.Vm.window(book, v), f), work, names) == exec.Reach.all(vm.Vm.read.put(book, f), work, names) : RR}
+
+def Win.held_is(-L: Result<&2, &2, exec.Stop, exec.Land>, -a: Nat, -n2: tx.Net, -b2: vm.Vm, -w2: vm.Vm, -r2: state.Tree, -t2: tx.Tx, -h2: word.U64, -k2: word.U64, +d: vm.Vm,
+  e: {L == Fail{exec.Wants{a, exec.Again{n2, b2, w2, r2, t2, h2, k2}}} : Result<&2, &2, exec.Stop, exec.Land>}) -> {Win.held_of(d, L) == w2 : vm.Vm}:
+  -R = Result<&2, &2, exec.Stop, exec.Land>
+  %(Equal.flip(R, L, Fail{exec.Wants{a, exec.Again{n2, b2, w2, r2, t2, h2, k2}}}, e)) : {Win.held_of(d, _) == w2 : vm.Vm}
+  {==}
+
+def Win.n_is(-L: Result<&2, &2, exec.Stop, exec.Land>, -a: Nat, -n2: tx.Net, -b2: vm.Vm, -w2: vm.Vm, -r2: state.Tree, -t2: tx.Tx, -h2: word.U64, -k2: word.U64, +d: word.U64,
+  e: {L == Fail{exec.Wants{a, exec.Again{n2, b2, w2, r2, t2, h2, k2}}} : Result<&2, &2, exec.Stop, exec.Land>}) -> {Win.n_of(d, L) == k2 : word.U64}:
+  -R = Result<&2, &2, exec.Stop, exec.Land>
+  %(Equal.flip(R, L, Fail{exec.Wants{a, exec.Again{n2, b2, w2, r2, t2, h2, k2}}}, e)) : {Win.n_of(d, _) == k2 : word.U64}
+  {==}
+
+def Win.named(
+  +net: tx.Net, +book: vm.Vm, -held: vm.Vm, +f: vm.Read, +root: state.Tree, +t: tx.Tx, +high: word.U64, -at: Nat, +n: word.U64,
+  +p: exec.Paid, +room: Nat, +src: String, +work: Nat, +names: List<&2, word.U64>, rr: Result<&2, &2, exec.Stop, exec.Reached>,
+  hr: {exec.Reach.all(book, work, names) == rr : Result<&2, &2, exec.Stop, exec.Reached>},
+  +e: {exec.Tx.apply.named(net, book, root, t, high, p, room, src, rr) == Fail{exec.Wants{at, exec.Again{net, book, held, root, t, high, n}}} : Result<&2, &2, exec.Stop, exec.Land>},
+  wl: Win.wl(book, f, n, work, names)
+) -> Win.goal(net, book, held, f, root, t, high, p, room, src, work, names):
+  match p rr:
+    case exec.Paid{+r0, +f0, +u0, +pd, +o, +b0, +s0} Fail{exec.Unread{+n2, +v}}:
+      -R = Result<&2, &2, exec.Stop, exec.Land>
+      -RR = Result<&2, &2, exec.Stop, exec.Reached>
+      e1 = Win.held_is(exec.Tx.apply.named(net, book, root, t, high, exec.Paid{r0, f0, u0, pd, o, b0, s0}, room, src, Fail{exec.Unread{n2, v}}), at, net, book, held, root, t, high, n, book, e)
+      e2 = Win.n_is(exec.Tx.apply.named(net, book, root, t, high, exec.Paid{r0, f0, u0, pd, o, b0, s0}, room, src, Fail{exec.Unread{n2, v}}), at, net, book, held, root, t, high, n, n, e)
+      hr2 = Equal.move(word.U64, z => {exec.Reach.all(book, work, names) == Fail{exec.Unread{z, v}} : RR}, n2, n, e2, hr)
+      w = wl(v, hr2)
+      %e1 : {exec.Tx.apply.named(net, vm.Vm.read.put(book, f), root, t, high, exec.Paid{r0, f0, u0, pd, o, b0, s0}, room, src, exec.Reach.all(vm.Vm.read.put(_, f), work, names)) ==
+        exec.Tx.apply.named(net, vm.Vm.read.put(book, f), root, t, high, exec.Paid{r0, f0, u0, pd, o, b0, s0}, room, src, exec.Reach.all(vm.Vm.read.put(book, f), work, names)) : R}
+      Equal.cong(RR, R, z => exec.Tx.apply.named(net, vm.Vm.read.put(book, f), root, t, high, exec.Paid{r0, f0, u0, pd, o, b0, s0}, room, src, z),
+        exec.Reach.all(vm.Vm.read.put(vm.Vm.window(book, v), f), work, names), exec.Reach.all(vm.Vm.read.put(book, f), work, names), w)
+    case exec.Paid{r0, f0, u0, pd, o, b0, s0} Fail{exec.Why{why}}:
+      Empty.absurd(Win.goal(net, book, held, f, root, t, high, exec.Paid{r0, f0, u0, pd, o, b0, s0}, room, src, work, names),
+        Win.nclash(net, book, held, root, t, high, at, n, exec.Paid{r0, f0, u0, pd, o, b0, s0}, room, src, Fail{exec.Why{why}}, e, Unit{}))
+    case exec.Paid{r0, f0, u0, pd, o, b0, s0} Fail{exec.Want{a, k}}:
+      Empty.absurd(Win.goal(net, book, held, f, root, t, high, exec.Paid{r0, f0, u0, pd, o, b0, s0}, room, src, work, names),
+        Win.nclash(net, book, held, root, t, high, at, n, exec.Paid{r0, f0, u0, pd, o, b0, s0}, room, src, Fail{exec.Want{a, k}}, e, Unit{}))
+    case exec.Paid{r0, f0, u0, pd, o, b0, s0} Fail{exec.Lack{a, lt}}:
+      Empty.absurd(Win.goal(net, book, held, f, root, t, high, exec.Paid{r0, f0, u0, pd, o, b0, s0}, room, src, work, names),
+        Win.nclash(net, book, held, root, t, high, at, n, exec.Paid{r0, f0, u0, pd, o, b0, s0}, room, src, Fail{exec.Lack{a, lt}}, e, Unit{}))
+    case exec.Paid{r0, f0, u0, pd, o, b0, s0} Fail{exec.Stall{a, st, sr, se, sn}}:
+      Empty.absurd(Win.goal(net, book, held, f, root, t, high, exec.Paid{r0, f0, u0, pd, o, b0, s0}, room, src, work, names),
+        Win.nclash(net, book, held, root, t, high, at, n, exec.Paid{r0, f0, u0, pd, o, b0, s0}, room, src, Fail{exec.Stall{a, st, sr, se, sn}}, e, Unit{}))
+    case exec.Paid{r0, f0, u0, pd, o, b0, s0} Fail{exec.Hold{a, hw, ht}}:
+      Empty.absurd(Win.goal(net, book, held, f, root, t, high, exec.Paid{r0, f0, u0, pd, o, b0, s0}, room, src, work, names),
+        Win.nclash(net, book, held, root, t, high, at, n, exec.Paid{r0, f0, u0, pd, o, b0, s0}, room, src, Fail{exec.Hold{a, hw, ht}}, e, Unit{}))
+    case exec.Paid{r0, f0, u0, pd, o, b0, s0} Fail{exec.Wants{a, k}}:
+      Empty.absurd(Win.goal(net, book, held, f, root, t, high, exec.Paid{r0, f0, u0, pd, o, b0, s0}, room, src, work, names),
+        Win.nclash(net, book, held, root, t, high, at, n, exec.Paid{r0, f0, u0, pd, o, b0, s0}, room, src, Fail{exec.Wants{a, k}}, e, Unit{}))
+    case exec.Paid{+r0, +f0, +u0, +pd, +o, +b0, +s0} Done{exec.Reached{+v1, +l}}:
+      Empty.absurd(Win.goal(net, book, held, f, root, t, high, exec.Paid{r0, f0, u0, pd, o, b0, s0}, room, src, work, names),
+        Win.nclash(net, book, held, root, t, high, at, n, p, room, src, Done{exec.Reached{v1, l}}, e,
+          NG.body(book, v1, exec.Paid{r0, f0, u0, pd, o, b0, s0}, high, l, room, nanobend.Book.body(vm.Vm.book(v1), src))))
+
+# The general window lemma, for every work and every list of names.
+def Win.wls(+book: vm.Vm, +f: vm.Read, +n: word.U64) -> Type:
+  @work: Nat -> @names: List<&2, word.U64> -> Win.wl(book, f, n, work, names)
+
+def Win.why(-s: String, -at: Nat, -net: tx.Net, -book: vm.Vm, -held: vm.Vm, -root: state.Tree, -t: tx.Tx, -high: word.U64, -n: word.U64,
+  q: {Fail{exec.Why{s}} == Fail{exec.Wants{at, exec.Again{net, book, held, root, t, high, n}}} : Result<&2, &2, exec.Stop, exec.Land>}) -> Empty:
+  %q : NG(_)
+  Unit{}
+
+# A Bool.if the Tx took on the way: each branch that gives the wait for a file
+# runs the same on the window as from the start.
+def Win.if(
+  c: Bool, -w: Result<&2, &2, exec.Stop, exec.Land>,
+  -yt: Unit -> Result<&2, &2, exec.Stop, exec.Land>, -yf: Unit -> Result<&2, &2, exec.Stop, exec.Land>,
+  -at: Unit -> Result<&2, &2, exec.Stop, exec.Land>, -af: Unit -> Result<&2, &2, exec.Stop, exec.Land>,
+  -bt: Unit -> Result<&2, &2, exec.Stop, exec.Land>, -bf: Unit -> Result<&2, &2, exec.Stop, exec.Land>,
+  e: {word.Bool.if(Result<&2, &2, exec.Stop, exec.Land>, c, yt, yf) == w : Result<&2, &2, exec.Stop, exec.Land>},
+  ht: {yt(Unit{}) == w : Result<&2, &2, exec.Stop, exec.Land>} -> {at(Unit{}) == bt(Unit{}) : Result<&2, &2, exec.Stop, exec.Land>},
+  hf: {yf(Unit{}) == w : Result<&2, &2, exec.Stop, exec.Land>} -> {af(Unit{}) == bf(Unit{}) : Result<&2, &2, exec.Stop, exec.Land>}
+) -> {word.Bool.if(Result<&2, &2, exec.Stop, exec.Land>, c, at, af) == word.Bool.if(Result<&2, &2, exec.Stop, exec.Land>, c, bt, bf) : Result<&2, &2, exec.Stop, exec.Land>}:
+  match c:
+    case True{}:
+      ht(e)
+    case False{}:
+      hf(e)
+
+def Win.paid(+net: tx.Net, +book: vm.Vm, -held: vm.Vm, +f: vm.Read, +root: state.Tree, +t: tx.Tx, +high: word.U64, -at: Nat, +n: word.U64,
+  +coin: word.U64, +work: Nat, +room: Nat, +seen: nanobend.Seen,
+  +e: {exec.Tx.apply.paid(net, book, book, root, t, high, coin, work, room, seen) == Fail{exec.Wants{at, exec.Again{net, book, held, root, t, high, n}}} : Result<&2, &2, exec.Stop, exec.Land>},
+  wl: Win.wls(book, f, n)
+) -> {exec.Tx.apply.paid(net, vm.Vm.read.put(book, f), vm.Vm.read.put(held, f), root, t, high, coin, work, room, seen) ==
+  exec.Tx.apply.paid(net, vm.Vm.read.put(book, f), vm.Vm.read.put(book, f), root, t, high, coin, work, room, seen) : Result<&2, &2, exec.Stop, exec.Land>}:
+  match book t:
+    case vm.Vm{+b0, +b1, +b2, +b3, +b4, +b5, +b6, +b7} tx.Tx{+from, +next, +fees, +w0, +size, +salt, +body, +sign, +name}:
+      +t = {tx.Tx{from, next, fees, w0, size, salt, body, sign, name} : tx.Tx}
+      +book = {vm.Vm{b0, b1, b2, b3, b4, b5, b6, b7} : vm.Vm}
+      +user = {state.User{next, word.U64.sub(coin, fees)} : state.Entry}
+      +paid = state.State.set(root, from, user)
+      +nodes = exec.Walk.work(state.State.set.met(root, from), state.State.set.hashed(root, from))
+      +born = state.State.set.cells(root, from, user)
+      +toll = nanobend.Seen.reads(state.State.set.reads(root, from), seen, 0n)
+      +p = exec.Tx.apply.put(root, from, user, paid, nodes, born, toll)
+      +src = nanobend.String.cut(exec.Bytes.text(body))
+      +names = exec.Names.under(nanobend.Book.names(src), vm.Vm.len(book))
+      Win.named(net, book, held, f, root, t, high, at, n, p, room, src, work, names, exec.Reach.all(book, work, names), {==}, e, wl(work, names))
+
+def Win.go(+net: tx.Net, +book: vm.Vm, -held: vm.Vm, +f: vm.Read, +root: state.Tree, +t: tx.Tx, +high: word.U64, -at: Nat, +n: word.U64,
+  m: Maybe<&2, state.Entry>, +nodes: Nat, toll: nanobend.Toll,
+  e: {exec.Tx.apply.go(net, book, book, root, t, high, m, nodes, toll, True{}) == Fail{exec.Wants{at, exec.Again{net, book, held, root, t, high, n}}} : Result<&2, &2, exec.Stop, exec.Land>},
+  wl: Win.wls(book, f, n)
+) -> {exec.Tx.apply.go(net, vm.Vm.read.put(book, f), vm.Vm.read.put(held, f), root, t, high, m, nodes, toll, True{}) ==
+  exec.Tx.apply.go(net, vm.Vm.read.put(book, f), vm.Vm.read.put(book, f), root, t, high, m, nodes, toll, True{}) : Result<&2, &2, exec.Stop, exec.Land>}:
+  match t m toll:
+    case tx.Tx{+from, +next, +fees, +w0, +size, +salt, +body, +sign, +name} Some{state.User{+key, +coin}} nanobend.Toll{+owed, +seen}:
+      -LR = Result<&2, &2, exec.Stop, exec.Land>
+      +t = {tx.Tx{from, next, fees, w0, size, salt, body, sign, name} : tx.Tx}
+      +bytes = word.U64.from_nat(tx.Tx.bytes(t))
+      +room = exec.Tx.room(size, bytes)
+      +work = word.U64.size(w0)
+      +owed = Nat.add(owed, exec.Walk.work(nodes, 1n))
+      +least = Nat.is_lt(work, exec.LEAST_WORK()) || Nat.is_lt(room, exec.LEAST_ROOM())
+      +unpaid = Nat.is_lt(work, owed)
+      +left = Nat.sub(work, owed)
+      Win.if(unpaid || word.U64.is_lt(coin, fees), Fail{exec.Wants{at, exec.Again{net, book, held, root, t, high, n}}},
+        u => Fail{exec.Why{Bool.pick(String, unpaid, "the work does not pay its account's walk", "the account cannot pay the fee")}}, u => word.Bool.if(LR, least, u => Fail{exec.Why{"the work or the size is under a Tx's least"}}, u => word.Bool.if(LR, Bool.not(True{}) || tx.Tx.signed(net, t, key), u => exec.Tx.apply.paid(net, book, book, root, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}})),
+        u => Fail{exec.Why{Bool.pick(String, unpaid, "the work does not pay its account's walk", "the account cannot pay the fee")}}, u => word.Bool.if(LR, least, u => Fail{exec.Why{"the work or the size is under a Tx's least"}}, u => word.Bool.if(LR, Bool.not(True{}) || tx.Tx.signed(net, t, key), u => exec.Tx.apply.paid(net, vm.Vm.read.put(book, f), vm.Vm.read.put(held, f), root, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}})),
+        u => Fail{exec.Why{Bool.pick(String, unpaid, "the work does not pay its account's walk", "the account cannot pay the fee")}}, u => word.Bool.if(LR, least, u => Fail{exec.Why{"the work or the size is under a Tx's least"}}, u => word.Bool.if(LR, Bool.not(True{}) || tx.Tx.signed(net, t, key), u => exec.Tx.apply.paid(net, vm.Vm.read.put(book, f), vm.Vm.read.put(book, f), root, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}})),
+        e,
+        q => Empty.absurd({Fail{exec.Why{Bool.pick(String, unpaid, "the work does not pay its account's walk", "the account cannot pay the fee")}} == Fail{exec.Why{Bool.pick(String, unpaid, "the work does not pay its account's walk", "the account cannot pay the fee")}} : LR}, Win.why(Bool.pick(String, unpaid, "the work does not pay its account's walk", "the account cannot pay the fee"), at, net, book, held, root, t, high, n, q)),
+        q => Win.if(least, Fail{exec.Wants{at, exec.Again{net, book, held, root, t, high, n}}},
+          u => Fail{exec.Why{"the work or the size is under a Tx's least"}}, u => word.Bool.if(LR, Bool.not(True{}) || tx.Tx.signed(net, t, key), u => exec.Tx.apply.paid(net, book, book, root, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}}),
+          u => Fail{exec.Why{"the work or the size is under a Tx's least"}}, u => word.Bool.if(LR, Bool.not(True{}) || tx.Tx.signed(net, t, key), u => exec.Tx.apply.paid(net, vm.Vm.read.put(book, f), vm.Vm.read.put(held, f), root, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}}),
+          u => Fail{exec.Why{"the work or the size is under a Tx's least"}}, u => word.Bool.if(LR, Bool.not(True{}) || tx.Tx.signed(net, t, key), u => exec.Tx.apply.paid(net, vm.Vm.read.put(book, f), vm.Vm.read.put(book, f), root, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}}),
+          q,
+          q => Empty.absurd({Fail{exec.Why{"the work or the size is under a Tx's least"}} == Fail{exec.Why{"the work or the size is under a Tx's least"}} : LR}, Win.why("the work or the size is under a Tx's least", at, net, book, held, root, t, high, n, q)),
+          q => Win.if(Bool.not(True{}) || tx.Tx.signed(net, t, key), Fail{exec.Wants{at, exec.Again{net, book, held, root, t, high, n}}},
+            u => exec.Tx.apply.paid(net, book, book, root, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}},
+            u => exec.Tx.apply.paid(net, vm.Vm.read.put(book, f), vm.Vm.read.put(held, f), root, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}},
+            u => exec.Tx.apply.paid(net, vm.Vm.read.put(book, f), vm.Vm.read.put(book, f), root, t, high, coin, left, room, seen), u => Fail{exec.Why{"the signature is not of the account's key"}},
+            q,
+            q => Win.paid(net, book, held, f, root, t, high, at, n, coin, left, room, seen, q, wl),
+            q => Empty.absurd({Fail{exec.Why{"the signature is not of the account's key"}} == Fail{exec.Why{"the signature is not of the account's key"}} : LR}, Win.why("the signature is not of the account's key", at, net, book, held, root, t, high, n, q)))))
+    case t Some{state.Cont{a, b, c}} toll:
+      Empty.absurd({exec.Tx.apply.go(net, vm.Vm.read.put(book, f), vm.Vm.read.put(held, f), root, t, high, m, nodes, toll, True{}) == exec.Tx.apply.go(net, vm.Vm.read.put(book, f), vm.Vm.read.put(book, f), root, t, high, m, nodes, toll, True{}) : Result<&2, &2, exec.Stop, exec.Land>},
+        Win.why("the account cannot pay the fee", at, net, book, held, root, t, high, n, e))
+    case t Some{state.Cold{a, b, c}} toll:
+      Empty.absurd({exec.Tx.apply.go(net, vm.Vm.read.put(book, f), vm.Vm.read.put(held, f), root, t, high, m, nodes, toll, True{}) == exec.Tx.apply.go(net, vm.Vm.read.put(book, f), vm.Vm.read.put(book, f), root, t, high, m, nodes, toll, True{}) : Result<&2, &2, exec.Stop, exec.Land>},
+        Win.why("the account cannot pay the fee", at, net, book, held, root, t, high, n, e))
+    case t Some{state.Busy{}} toll:
+      Empty.absurd({exec.Tx.apply.go(net, vm.Vm.read.put(book, f), vm.Vm.read.put(held, f), root, t, high, m, nodes, toll, True{}) == exec.Tx.apply.go(net, vm.Vm.read.put(book, f), vm.Vm.read.put(book, f), root, t, high, m, nodes, toll, True{}) : Result<&2, &2, exec.Stop, exec.Land>},
+        Win.why("the account cannot pay the fee", at, net, book, held, root, t, high, n, e))
+    case t None{} toll:
+      Empty.absurd({exec.Tx.apply.go(net, vm.Vm.read.put(book, f), vm.Vm.read.put(held, f), root, t, high, m, nodes, toll, True{}) == exec.Tx.apply.go(net, vm.Vm.read.put(book, f), vm.Vm.read.put(book, f), root, t, high, m, nodes, toll, True{}) : Result<&2, &2, exec.Stop, exec.Land>},
+        Win.why("the account cannot pay the fee", at, net, book, held, root, t, high, n, e))
+
+def Win.at(+net: tx.Net, +book: vm.Vm, -held: vm.Vm, +f: vm.Read, +root: state.Tree, +t: tx.Tx, +high: word.U64, -at: Nat, +n: word.U64,
+  +from: hash.Hash, +key: hash.Hash, far: Maybe<&2, Nat>,
+  e: {exec.Tx.apply.at(net, book, book, root, t, high, from, key, far, True{}) == Fail{exec.Wants{at, exec.Again{net, book, held, root, t, high, n}}} : Result<&2, &2, exec.Stop, exec.Land>},
+  wl: Win.wls(book, f, n)
+) -> {exec.Tx.apply.at(net, vm.Vm.read.put(book, f), vm.Vm.read.put(held, f), root, t, high, from, key, far, True{}) ==
+  exec.Tx.apply.at(net, vm.Vm.read.put(book, f), vm.Vm.read.put(book, f), root, t, high, from, key, far, True{}) : Result<&2, &2, exec.Stop, exec.Land>}:
+  match far:
+    case Some{a}:
+      Empty.absurd({Fail{exec.Wants{a, exec.Anew{net, vm.Vm.read.put(book, f), root, t, high, key}}} == Fail{exec.Wants{a, exec.Anew{net, vm.Vm.read.put(book, f), root, t, high, key}}} : Result<&2, &2, exec.Stop, exec.Land>},
+        Win.clash(Fail{exec.Wants{a, exec.Anew{net, book, root, t, high, key}}}, at, net, book, held, root, t, high, n, e, Unit{}))
+    case None{}:
+      +nodes = state.State.get.met(root, from)
+      +reads = state.State.get.reads(root, from)
+      +toll = nanobend.Seen.reads(reads, nanobend.Seen.none(), 0n)
+      +entry = state.State.get(root, from)
+      Win.go(net, book, held, f, root, t, high, at, n, entry, nodes, toll, e, wl)
+
+# The Tx run again on the window's Book with the file read (Tx.resume of its
+# Again) is the Tx from its start with the file read: given the window lemma.
+def Win.checked(+net: tx.Net, +book: vm.Vm, -held: vm.Vm, +f: vm.Read, +root: state.Tree, t: tx.Tx, +high: word.U64, -at: Nat, +n: word.U64,
+  e: {exec.Tx.apply.checked(net, book, book, root, t, high, True{}) == Fail{exec.Wants{at, exec.Again{net, book, held, root, t, high, n}}} : Result<&2, &2, exec.Stop, exec.Land>},
+  wl: Win.wls(book, f, n)
+) -> {exec.Tx.apply.checked(net, vm.Vm.read.put(book, f), vm.Vm.read.put(held, f), root, t, high, True{}) ==
+  exec.Tx.apply.checked(net, vm.Vm.read.put(book, f), vm.Vm.read.put(book, f), root, t, high, True{}) : Result<&2, &2, exec.Stop, exec.Land>}:
+  match t:
+    case tx.Tx{+from, +next, +fees, +w0, +size, +salt, +body, +sign, +name}:
+      +t = {tx.Tx{from, next, fees, w0, size, salt, body, sign, name} : tx.Tx}
+      +key = state.Hash.key(from)
+      Win.at(net, book, held, f, root, t, high, at, n, from, key, state.Tree.wants(root, key), e, wl)
+
+# The window lemma: the reach on the window's Book is the reach from the start
+# ----------------------------------------------------------------------------
+#
+# Bend's binders are affine: a hypothesis that is a 'for all' (Files.whole,
+# Vm.bare's first half) is used at most once on a path. So what these lemmas
+# carry is Data (Both, Ex: copyable), and each instance of Files.whole or
+# Vm.bare a step needs is a Bool computed first: True, the hypothesis goes on
+# unused; False, it is applied once to that instance, and gives Empty.
+
+# Both of two Data facts, and a Data fact of some value: copyable.
+type Both<-A: Data, -B: Data> is Data:
+  Both{a: A, b: B}
+
+type Ex<-A: Data, -B: A -> Data> is Data:
+  Ex{x: A, p: B(x)}
+
+# A file the reach loaded: its first number, its text, size and names, and the
+# Book after it.
+type Ld is Data:
+  Ld{x: word.U64, src: String, size: Nat, names: List<&2, word.U64>, nb: nanobend.Book}
+
+# Whether x is the first number of a load among ls.
+def Lds.has(ls: List<&2, Ld>, +x: word.U64) -> Bool:
+  match ls:
+    case Nil{}:
+      False{}
+    case Ld{y, s, z, ns, nb} <> ls:
+      word.U64.is_eq(x, y) || Lds.has(ls, x)
+
+# The file table after the load l on the Book bk (as vm.Vm.hold makes it).
+def Ld.held(hd: word.Tab<vm.Held>, +bk: nanobend.Book, l: Ld) -> word.Tab<vm.Held>:
+  match l:
+    case Ld{x, s, size, names, +nb}:
+      vm.Held.put(U32.to_nat((nanobend.Book.size(nb) - nanobend.Book.size(bk) : U32)), hd, vm.Held{x, size, names}, nanobend.Book.size(bk))
+
+# A load's job is of the chain's file x: its text src is that file's.
+def LOk(-fs: word.U64 -> Maybe<&2, vm.Read>, -len: word.U64, -x: word.U64, -src: String, -size: Nat, -names: List<&2, word.U64>) -> Data:
+  Ex<word.U64, e0 => Ex<String, tx => Both<{fs(e0) == Some{vm.Read{e0, x, tx}} : Maybe<&2, vm.Read>},
+    Both<{src == nanobend.String.cut(tx) : String}, Both<{size == String.length(src) : Nat}, {names == exec.Names.under(nanobend.Book.names(src), len) : List<&2, word.U64>}>>>>>
+
+# The loads ls, oldest first, take the Book bk and file table hd to bk2, hd2.
+def Tr(-fs: word.U64 -> Maybe<&2, vm.Read>, -len: word.U64, -bk: nanobend.Book, -hd: word.Tab<vm.Held>, ls: List<&2, Ld>, -bk2: nanobend.Book, -hd2: word.Tab<vm.Held>) -> Data:
+  match ls:
+    case Nil{}:
+      Both<{bk == bk2 : nanobend.Book}, {hd == hd2 : word.Tab<vm.Held>}>
+    case Ld{x, src, size, names, nb} <> ls:
+      Both<{nanobend.Book.load(bk, src, x) == Done{nb} : Result<&2, &2, String, nanobend.Book>},
+        Both<LOk(fs, len, x, src, size, names), Tr(fs, len, nb, Ld.held(hd, bk, Ld{x, src, size, names, nb}), ls, bk2, hd2)>>
+
+def Win.held(hd: word.Tab<vm.Held>, +i: U32) -> vm.Held:
+  word.Tab.get(vm.Held, vm.Held{word.U64.zero(), 0n, Nil{}}, hd, i)
+
+# Vm.bare's first half, of a Book.
+def VB(-bk: nanobend.Book) -> Type:
+  @e: word.U64 -> {word.U64.is_lt(e, vm.BASE()) == False{} : Bool} -> {nanobend.Book.find(bk, e) == nanobend.ABSENT() : U32}
+
+def Both.a(-A: Data, -B: Data, +p: Both<A, B>) -> A:
+  match p:
+    case Both{a, b}:
+      a
+
+def Both.b(-A: Data, -B: Data, +p: Both<A, B>) -> B:
+  match p:
+    case Both{a, b}:
+      b
+
+def RdN(r: vm.Read) -> word.U64:
+  match r:
+    case vm.Read{n, from, text}:
+      n
+
+# The reads: the files the driver read for the Tx, each the chain's (Data)
+# ------------------------------------------------------------------------
+
+def FC(-fs: word.U64 -> Maybe<&2, vm.Read>, r: vm.Read) -> Data:
+  match r:
+    case vm.Read{m, from, text}:
+      {fs(m) == Some{vm.Read{m, from, text}} : Maybe<&2, vm.Read>}
+
+def FC.of(-fs: word.U64 -> Maybe<&2, vm.Read>, r: vm.Read, h: laws.File.chain(fs, r)) -> FC(fs, r):
+  match r:
+    case vm.Read{m, from, text}:
+      h
+
+def RCD(-fs: word.U64 -> Maybe<&2, vm.Read>, rd: List<&2, vm.Got>) -> Data:
+  match rd:
+    case Nil{}:
+      Unit
+    case vm.File{r} <> rd:
+      Both<FC(fs, r), RCD(fs, rd)>
+    case vm.Cell{at, v} <> rd:
+      RCD(fs, rd)
+
+def RCD.of(-fs: word.U64 -> Maybe<&2, vm.Read>, rd: List<&2, vm.Got>, h: laws.Reads.chain(fs, rd)) -> RCD(fs, rd):
+  match rd:
+    case Nil{}:
+      Unit{}
+    case vm.File{r} <> rd:
+      match h:
+        case (a, b):
+          Both{FC.of(fs, r, a), RCD.of(fs, rd, b)}
+    case vm.Cell{at, v} <> rd:
+      RCD.of(fs, rd, h)
+
+# What a read found for y is the files' file of y.
+def RFi(-fs: word.U64 -> Maybe<&2, vm.Read>, -y: word.U64, m: Maybe<&2, vm.Read>) -> Data:
+  match m:
+    case Some{r}:
+      Both<{fs(y) == Some{r} : Maybe<&2, vm.Read>}, {RdN(r) == y : word.U64}>
+    case None{}:
+      Unit
+
+def RF.find(-fs: word.U64 -> Maybe<&2, vm.Read>, rd: List<&2, vm.Got>, +y: word.U64, +h: RCD(fs, rd)) -> RFi(fs, y, vm.Read.find(rd, y)):
+  match rd:
+    case Nil{}:
+      Unit{}
+    case vm.Cell{at, v} <> rd:
+      RF.find(fs, rd, y, h)
+    case vm.File{vm.Read{+m, +from, +text}} <> rd:
+      match h:
+        case Both{+a, +b}:
+          -M = Maybe<&2, vm.Read>
+          -P = {c => RFi(fs, y, word.Bool.if(M, c, u => Some{vm.Read{m, from, text}}, u => vm.Read.find(rd, y))) : Bool -> Type}
+          Bool.case(word.U64.is_eq(y, m), P,
+            +c => Both{Equal.move(word.U64, z => {fs(z) == Some{vm.Read{m, from, text}} : M}, m, y, Equal.flip(word.U64, y, m, U64.is_eq.is(y, m, c)), a), Equal.flip(word.U64, y, m, U64.is_eq.is(y, m, c))},
+            c => RF.find(fs, rd, y, b))
+
+# The file f read in first changes no read of an entry already read (both are
+# the files' file of it).
+def RF.put(-fs: word.U64 -> Maybe<&2, vm.Read>, +rd: List<&2, vm.Got>, f: vm.Read, +y: word.U64, -r: vm.Read, +h: RCD(fs, rd), +hf: FC(fs, f),
+  +e: {vm.Read.find(rd, y) == Some{r} : Maybe<&2, vm.Read>}) -> {vm.Read.find(vm.File{f} <> rd, y) == Some{r} : Maybe<&2, vm.Read>}:
+  match f:
+    case vm.Read{+m, +from, +text}:
+      -M = Maybe<&2, vm.Read>
+      -P = {c => {word.Bool.if(M, c, u => Some{vm.Read{m, from, text}}, u => vm.Read.find(rd, y)) == Some{r} : M} : Bool -> Type}
+      +hy = Both.a({fs(y) == Some{r} : M}, {RdN(r) == y : word.U64}, Equal.move(M, z => RFi(fs, y, z), vm.Read.find(rd, y), Some{r}, e, RF.find(fs, rd, y, h)))
+      Bool.case(word.U64.is_eq(y, m), P,
+        c => Equal.trans(M, Some{vm.Read{m, from, text}}, fs(y), Some{r},
+          Equal.flip(M, fs(y), Some{vm.Read{m, from, text}}, Equal.move(word.U64, z => {fs(z) == Some{vm.Read{m, from, text}} : M}, m, y, Equal.flip(word.U64, y, m, U64.is_eq.is(y, m, c)), hf)),
+          hy),
+        c => e)
+
+# The run on the window, and the run from the start, by job
+# ---------------------------------------------------------
+
+# The window's jobs: a load of a file the reach loads before its wait (among
+# hs, the loads to the wait) is a mark there (its Book holds that file).
+def JW.load(c: Bool, +x: word.U64, src: String, size: Nat, names: List<&2, word.U64>, rest: List<&2, exec.Job>) -> List<&2, exec.Job>:
+  match c:
+    case True{}:
+      exec.Mark{x} <> rest
+    case False{}:
+      exec.Load{x, src, size, names} <> rest
+
+def JW(+hs: List<&2, Ld>, js: List<&2, exec.Job>) -> List<&2, exec.Job>:
+  match js:
+    case Nil{}:
+      Nil{}
+    case exec.Find{y} <> js:
+      exec.Find{y} <> JW(hs, js)
+    case exec.Mark{x} <> js:
+      exec.Mark{x} <> JW(hs, js)
+    case exec.Load{+x, src, size, names} <> js:
+      JW.load(Lds.has(hs, x), x, src, size, names, JW(hs, js))
+
+def JW.finds(+hs: List<&2, Ld>, ns: List<&2, word.U64>, -js: List<&2, exec.Job>) -> {JW(hs, exec.Jobs.finds(ns, js)) == exec.Jobs.finds(ns, JW(hs, js)) : List<&2, exec.Job>}:
+  match ns:
+    case Nil{}:
+      {==}
+    case n <> ns:
+      Equal.cong(List<&2, exec.Job>, List<&2, exec.Job>, z => exec.Find{n} <> z, JW(hs, exec.Jobs.finds(ns, js)), exec.Jobs.finds(ns, JW(hs, js)), JW.finds(hs, ns, js))
+
+# The loads a run makes, the oldest first: as Reach.go, a load per Load job done.
+def Hist.add(s: exec.Reaching, s2: exec.Reaching, rest: List<&2, Ld>) -> List<&2, Ld>:
+  match s s2:
+    case exec.Reaching{v, l, exec.Load{x, src, size, names} <> js} exec.Reaching{v2, l2, j2}:
+      Ld{x, src, size, names, vm.Vm.book(v2)} <> rest
+    case exec.Reaching{v, l, exec.Find{y} <> js} s2:
+      rest
+    case exec.Reaching{v, l, exec.Mark{x} <> js} s2:
+      rest
+    case exec.Reaching{v, l, Nil{}} s2:
+      rest
+
+def Hist.go(+s: exec.Reaching, r: Result<&2, &2, exec.Stop, exec.Reaching>, rec: exec.Reaching -> List<&2, Ld>) -> List<&2, Ld>:
+  match r:
+    case Fail{e}:
+      Nil{}
+    case Done{+s2}:
+      Hist.add(s, s2, rec(s2))
+
+def Hist.of(k: Nat, s: exec.Reaching) -> List<&2, Ld>:
+  match k s:
+    case 0n s:
+      Nil{}
+    case 1n+k exec.Reaching{v, left, Nil{}}:
+      Nil{}
+    case 1n+k +s:
+      Hist.go(s, exec.Reach.step(s), s2 => Hist.of(k, s2))
+
+# The order of the jobs: what is above a load is under its file's first number
+# (a file names only entries before it), so no file is loaded twice.
+def Top(js: List<&2, exec.Job>) -> Maybe<&2, word.U64>:
+  match js:
+    case Nil{}:
+      None{}
+    case exec.Load{x, src, size, names} <> js:
+      Some{x}
+    case exec.Find{y} <> js:
+      Top(js)
+    case exec.Mark{x} <> js:
+      Top(js)
+
+def Under(-y: word.U64, t: Maybe<&2, word.U64>) -> Data:
+  match t:
+    case None{}:
+      Unit
+    case Some{x}:
+      {Nat.is_lt(word.U64.to_nat(y), word.U64.to_nat(x)) == True{} : Bool}
+
+# The jobs of the run from the start, after the loads hs: each find and load
+# under the load below it; a load's file not loaded yet, its text the chain's;
+# a mark's file loaded.
+def JI(-fs: word.U64 -> Maybe<&2, vm.Read>, -len: word.U64, -hs: List<&2, Ld>, js: List<&2, exec.Job>) -> Data:
+  match js:
+    case Nil{}:
+      Unit
+    case exec.Find{y} <> js:
+      Both<Under(y, Top(js)), JI(fs, len, hs, js)>
+    case exec.Mark{x} <> js:
+      Both<{Lds.has(hs, x) == True{} : Bool}, JI(fs, len, hs, js)>
+    case exec.Load{x, src, size, names} <> js:
+      Both<Under(x, Top(js)), Both<{Lds.has(hs, x) == False{} : Bool}, Both<LOk(fs, len, x, src, size, names), JI(fs, len, hs, js)>>>
+
+# The files the Tx reached: each loaded among hs.
+def RCH(-hs: List<&2, Ld>, rc: List<&2, word.U64>) -> Data:
+  match rc:
+    case Nil{}:
+      Unit
+    case y <> rc:
+      Both<{Lds.has(hs, y) == True{} : Bool}, RCH(hs, rc)>
+
+# What the window lemma holds fixed: the Tx's reads, the file f read, the
+# Vm's other fields, the entry n and Vm v of the wait, the loads to it, the
+# start's Book and file table.
+type Cx is Data:
+  Cx{rd: List<&2, vm.Got>, f: vm.Read, kp: word.U64, tx: Nat, fr: List<&2, vm.Fresh>, fl: Nat, n: word.U64, v: vm.Vm, hsv: List<&2, Ld>, bk0: nanobend.Book, hd0: word.Tab<vm.Held>}
+
+def Cx.rd(c: Cx) -> List<&2, vm.Got>:
+  match c:
+    case Cx{rd, f, kp, tx, fr, fl, n, v, hsv, bk0, hd0}:
+      rd
+
+def Cx.f(c: Cx) -> vm.Read:
+  match c:
+    case Cx{rd, f, kp, tx, fr, fl, n, v, hsv, bk0, hd0}:
+      f
+
+def Cx.kp(c: Cx) -> word.U64:
+  match c:
+    case Cx{rd, f, kp, tx, fr, fl, n, v, hsv, bk0, hd0}:
+      kp
+
+def Cx.tx(c: Cx) -> Nat:
+  match c:
+    case Cx{rd, f, kp, tx, fr, fl, n, v, hsv, bk0, hd0}:
+      tx
+
+def Cx.fr(c: Cx) -> List<&2, vm.Fresh>:
+  match c:
+    case Cx{rd, f, kp, tx, fr, fl, n, v, hsv, bk0, hd0}:
+      fr
+
+def Cx.fl(c: Cx) -> Nat:
+  match c:
+    case Cx{rd, f, kp, tx, fr, fl, n, v, hsv, bk0, hd0}:
+      fl
+
+def Cx.n(c: Cx) -> word.U64:
+  match c:
+    case Cx{rd, f, kp, tx, fr, fl, n, v, hsv, bk0, hd0}:
+      n
+
+def Cx.v(c: Cx) -> vm.Vm:
+  match c:
+    case Cx{rd, f, kp, tx, fr, fl, n, v, hsv, bk0, hd0}:
+      v
+
+def Cx.hsv(c: Cx) -> List<&2, Ld>:
+  match c:
+    case Cx{rd, f, kp, tx, fr, fl, n, v, hsv, bk0, hd0}:
+      hsv
+
+def Cx.bk0(c: Cx) -> nanobend.Book:
+  match c:
+    case Cx{rd, f, kp, tx, fr, fl, n, v, hsv, bk0, hd0}:
+      bk0
+
+def Cx.hd0(c: Cx) -> word.Tab<vm.Held>:
+  match c:
+    case Cx{rd, f, kp, tx, fr, fl, n, v, hsv, bk0, hd0}:
+      hd0
+
+def Cx.len(c: Cx) -> word.U64:
+  word.U64.add(vm.BASE(), Cx.kp(c))
+
+def Vm.hd(v: vm.Vm) -> word.Tab<vm.Held>:
+  match v:
+    case vm.Vm{book, held, reach, read, kept, text, fresh, fill}:
+      held
+
+# The run from the start (read rd), with f read (A), and on the window (W).
+def S1(+c: Cx, bk: nanobend.Book, hd: word.Tab<vm.Held>, rc: List<&2, word.U64>, left: Nat, js: List<&2, exec.Job>) -> exec.Reaching:
+  exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, js}
+
+def SA(+c: Cx, bk: nanobend.Book, hd: word.Tab<vm.Held>, rc: List<&2, word.U64>, left: Nat, js: List<&2, exec.Job>) -> exec.Reaching:
+  exec.Reaching{vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, js}
+
+def SW(+c: Cx, rc: List<&2, word.U64>, left: Nat, js: List<&2, exec.Job>) -> exec.Reaching:
+  exec.Reaching{vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, JW(Cx.hsv(c), js)}
+
+# Each of the names under x.
+def AllLt(ns: List<&2, word.U64>, +x: word.U64) -> Bool:
+  match ns:
+    case Nil{}:
+      True{}
+    case n <> ns:
+      Nat.is_lt(word.U64.to_nat(n), word.U64.to_nat(x)) && AllLt(ns, x)
+
+# Equality of the names of two files, and of two file records, as Bools.
+def Ns.eq(a: List<&2, word.U64>, b: List<&2, word.U64>) -> Bool:
+  match a b:
+    case Nil{} Nil{}:
+      True{}
+    case x <> a y <> b:
+      word.U64.is_eq(x, y) && Ns.eq(a, b)
+    case Nil{} y <> b:
+      False{}
+    case x <> a Nil{}:
+      False{}
+
+def Held.eq(a: vm.Held, b: vm.Held) -> Bool:
+  match a b:
+    case vm.Held{x1, s1, n1} vm.Held{x2, s2, n2}:
+      word.U64.is_eq(x1, x2) && (Nat.is_eq(s1, s2) && Ns.eq(n1, n2))
+
+# What a check refutes: a step's fact the run from the start breaks only if a
+# file is not the chain's (each refuted by one instance of Files.whole).
+def KAA(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx) -> Type:
+  @k: Nat ->
+  @bk: nanobend.Book ->
+  @hd: word.Tab<vm.Held> ->
+  @rc: List<&2, word.U64> ->
+  @left: Nat ->
+  @y: word.U64 ->
+  @js: List<&2, exec.Job> ->
+  @hs: List<&2, Ld> ->
+  @m: word.U64 ->
+  @x: word.U64 ->
+  @text: String ->
+  @eb: {word.U64.is_lt(y, vm.BASE()) == False{} : Bool} ->
+  @h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>} ->
+  @ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js) ->
+  @rch: RCH(hs, rc) ->
+  @tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd) ->
+  @he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>} ->
+  @hr: RCD(fs, Cx.rd(c)) ->
+  @e3: {U32.is_eq(nanobend.Book.find(bk, y), nanobend.ABSENT()) == True{} : Bool} ->
+  @e3w: {U32.is_eq(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y), nanobend.ABSENT()) == True{} : Bool} ->
+  @em: {vm.Read.find(Cx.rd(c), y) == Some{vm.Read{m, x, text}} : Maybe<&2, vm.Read>} ->
+  @ek: {Bool.and(Bool.not(Lds.has(Cx.hsv(c), x)), Bool.and(Bool.not(Lds.has(hs, x)), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x)))) == False{} : Bool} ->
+  Empty
+
+def KAN(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx) -> Type:
+  @k: Nat ->
+  @bk: nanobend.Book ->
+  @hd: word.Tab<vm.Held> ->
+  @rc: List<&2, word.U64> ->
+  @left: Nat ->
+  @y: word.U64 ->
+  @js: List<&2, exec.Job> ->
+  @hs: List<&2, Ld> ->
+  @m: word.U64 ->
+  @x: word.U64 ->
+  @text: String ->
+  @eb: {word.U64.is_lt(y, vm.BASE()) == False{} : Bool} ->
+  @h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>} ->
+  @ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js) ->
+  @rch: RCH(hs, rc) ->
+  @tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd) ->
+  @he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>} ->
+  @hr: RCD(fs, Cx.rd(c)) ->
+  @e3: {U32.is_eq(nanobend.Book.find(bk, y), nanobend.ABSENT()) == True{} : Bool} ->
+  @e3w: {U32.is_eq(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y), nanobend.ABSENT()) == False{} : Bool} ->
+  @em: {vm.Read.find(Cx.rd(c), y) == Some{vm.Read{m, x, text}} : Maybe<&2, vm.Read>} ->
+  @ek: {Bool.and(Held.eq(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{x, String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))}), Bool.and(Bool.not(vm.U64.elem(rc, x)), Bool.and(Lds.has(Cx.hsv(c), x), Bool.and(Bool.not(Lds.has(hs, x)), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x)))))) == False{} : Bool} ->
+  Empty
+
+def KNN(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx) -> Type:
+  @k: Nat ->
+  @bk: nanobend.Book ->
+  @hd: word.Tab<vm.Held> ->
+  @rc: List<&2, word.U64> ->
+  @left: Nat ->
+  @y: word.U64 ->
+  @js: List<&2, exec.Job> ->
+  @hs: List<&2, Ld> ->
+  @eb: {word.U64.is_lt(y, vm.BASE()) == False{} : Bool} ->
+  @h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>} ->
+  @ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js) ->
+  @rch: RCH(hs, rc) ->
+  @tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd) ->
+  @he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>} ->
+  @hr: RCD(fs, Cx.rd(c)) ->
+  @e3: {U32.is_eq(nanobend.Book.find(bk, y), nanobend.ABSENT()) == False{} : Bool} ->
+  @e3w: {U32.is_eq(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y), nanobend.ABSENT()) == False{} : Bool} ->
+  @x: word.U64 ->
+  @size: Nat ->
+  @names: List<&2, word.U64> ->
+  @eh0: {Win.held(hd, nanobend.Book.find(bk, y)) == vm.Held{x, size, names} : vm.Held} ->
+  @ek: {Bool.and(Held.eq(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{x, size, names}), Bool.or(vm.U64.elem(rc, x), Bool.and(Lds.has(hs, x), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(names, x))))) == False{} : Bool} ->
+  Empty
+
+def KNA(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx) -> Type:
+  @k: Nat ->
+  @bk: nanobend.Book ->
+  @hd: word.Tab<vm.Held> ->
+  @rc: List<&2, word.U64> ->
+  @left: Nat ->
+  @y: word.U64 ->
+  @js: List<&2, exec.Job> ->
+  @hs: List<&2, Ld> ->
+  @eb: {word.U64.is_lt(y, vm.BASE()) == False{} : Bool} ->
+  @h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>} ->
+  @ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js) ->
+  @rch: RCH(hs, rc) ->
+  @tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd) ->
+  @he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>} ->
+  @hr: RCD(fs, Cx.rd(c)) ->
+  @e3: {U32.is_eq(nanobend.Book.find(bk, y), nanobend.ABSENT()) == False{} : Bool} ->
+  @e3w: {U32.is_eq(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y), nanobend.ABSENT()) == True{} : Bool} ->
+  Empty
+
+def KxS(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, tag: Nat) -> Type:
+  match tag:
+    case 0n:
+      KAA(fs, c)
+    case 1n:
+      KAN(fs, c)
+    case 2n:
+      KNN(fs, c)
+    case 3n:
+      KNA(fs, c)
+    case 4n+t:
+      Unit
+
+def Kx(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx) -> Type:
+  @tag: Nat -> KxS(fs, c, tag)
+
+# The window lemma's step, for k steps of the reach.
+def MLT(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, k: Nat) -> Type:
+  -RR = Result<&2, &2, exec.Stop, exec.Reached>
+  @bk: nanobend.Book -> @hd: word.Tab<vm.Held> -> @rc: List<&2, word.U64> -> @left: Nat -> @js: List<&2, exec.Job> -> @hs: List<&2, Ld> ->
+  {exec.Reach.go(k, S1(c, bk, hd, rc, left, js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : RR} ->
+  JI(fs, Cx.len(c), hs, js) -> RCH(hs, rc) -> Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd) ->
+  {List.append(&2, Ld, hs, Hist.of(k, S1(c, bk, hd, rc, left, js))) == Cx.hsv(c) : List<&2, Ld>} ->
+  Kx(fs, c) ->
+  {exec.Reach.go(k, SA(c, bk, hd, rc, left, js)) == exec.Reach.go(k, SW(c, rc, left, js)) : RR}
+
+# A mark: the same on both.
+def ML.mark(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, -k: Nat, ih: MLT(fs, c, k),
+  +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +x: word.U64, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Mark{x} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  ji: JI(fs, Cx.len(c), hs, exec.Mark{x} <> js), rch: RCH(hs, rc), tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Mark{x} <> js))) == Cx.hsv(c) : List<&2, Ld>},
+  kx: Kx(fs, c)
+) -> {exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Mark{x} <> js)) == exec.Reach.go(1n+k, SW(c, rc, left, exec.Mark{x} <> js)) : Result<&2, &2, exec.Stop, exec.Reached>}:
+  match ji:
+    case Both{a, b}:
+      ih(bk, hd, x <> rc, left, js, hs, h, b, Both{a, rch}, tr, he, kx)
+
+# Small facts the lockstep stands on
+# ----------------------------------
+
+def Nat.lt_trans(a: Nat, b: Nat, c: Nat) -> (
+  {Nat.is_lt(a, b) == True{} : Bool} -> {Nat.is_lt(b, c) == True{} : Bool} -> {Nat.is_lt(a, c) == True{} : Bool}
+):
+  match a b c:
+    case 0n 0n c:
+      e => f => Empty.absurd({Nat.is_lt(0n, c) == True{} : Bool}, Bool.clash(e))
+    case 0n 1n+q 0n:
+      e => f => Empty.absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, Bool.clash(f))
+    case 0n 1n+q 1n+r:
+      e => f => {==}
+    case 1n+p 0n c:
+      e => f => Empty.absurd({Nat.is_lt(1n+p, c) == True{} : Bool}, Bool.clash(e))
+    case 1n+p 1n+q 0n:
+      e => f => Empty.absurd({Nat.is_lt(1n+p, 0n) == True{} : Bool}, Bool.clash(f))
+    case 1n+p 1n+q 1n+r:
+      e => f => Nat.lt_trans(p, q, r)(e)(f)
+
+def Nat.lt_irr(a: Nat) -> ({Nat.is_lt(a, a) == True{} : Bool} -> Empty):
+  match a:
+    case 0n:
+      e => Bool.clash(e)
+    case 1n+p:
+      e => Nat.lt_irr(p)(e)
+
+# Two numbers, the first under the second: not one.
+def U64.lt_ne(+x: word.U64, +y: word.U64, +h: {Nat.is_lt(word.U64.to_nat(x), word.U64.to_nat(y)) == True{} : Bool}) ->
+  {word.U64.is_eq(y, x) == False{} : Bool}:
+  Bool.case(word.U64.is_eq(y, x), b => {b == False{} : Bool},
+    e => Empty.absurd({True{} == False{} : Bool},
+      Nat.lt_irr(word.U64.to_nat(x))(Equal.move(word.U64, z => {Nat.is_lt(word.U64.to_nat(x), word.U64.to_nat(z)) == True{} : Bool}, y, x, U64.is_eq.is(y, x, e), h))),
+    e => {==})
+
+def Bool.or_true(b: Bool, -c: Bool, e: {c == True{} : Bool}) -> {Bool.or(b, c) == True{} : Bool}:
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      e
+
+def List.app_snoc(-A: Data, xs: List<&2, A>, -l: A, -rest: List<&2, A>) ->
+  {List.append(&2, A, List.append(&2, A, xs, [l]), rest) == List.append(&2, A, xs, l <> rest) : List<&2, A>}:
+  match xs:
+    case Nil{}:
+      {==}
+    case h <> t:
+      Equal.cong(List<&2, A>, List<&2, A>, z => h <> z, List.append(&2, A, List.append(&2, A, t, [l]), rest), List.append(&2, A, t, l <> rest), List.app_snoc(A, t, l, rest))
+
+def Has.app_hit(hs: List<&2, Ld>, +x: word.U64, -src: String, -size: Nat, -names: List<&2, word.U64>, -nb: nanobend.Book, -rest: List<&2, Ld>) ->
+  {Lds.has(List.append(&2, Ld, hs, Ld{x, src, size, names, nb} <> rest), x) == True{} : Bool}:
+  match hs:
+    case Nil{}:
+      Equal.move(Bool, b => {Bool.or(b, Lds.has(rest, x)) == True{} : Bool}, True{}, word.U64.is_eq(x, x), U64.is_eq.self(x), {==})
+    case Ld{y, s, z, ns, b} <> t:
+      Bool.or_true(word.U64.is_eq(x, y), Lds.has(List.append(&2, Ld, t, Ld{x, src, size, names, nb} <> rest), x), Has.app_hit(t, x, src, size, names, nb, rest))
+
+def Has.app_mono(hs: List<&2, Ld>, -ext: List<&2, Ld>, +x: word.U64, e: {Lds.has(hs, x) == True{} : Bool}) ->
+  {Lds.has(List.append(&2, Ld, hs, ext), x) == True{} : Bool}:
+  match hs:
+    case Nil{}:
+      Empty.absurd({Lds.has(ext, x) == True{} : Bool}, Bool.clash(e))
+    case Ld{+y, s, z, ns, b} <> t:
+      Bool.case(word.U64.is_eq(x, y), c => {Bool.or(c, Lds.has(List.append(&2, Ld, t, ext), x)) == True{} : Bool},
+        c => {==},
+        c => Has.app_mono(t, ext, x, Equal.move(Bool, d => {Bool.or(d, Lds.has(t, x)) == True{} : Bool}, word.U64.is_eq(x, y), False{}, Equal.flip(Bool, False{}, word.U64.is_eq(x, y), c), e)))
+
+def Has.snoc_false(hs: List<&2, Ld>, +x: word.U64, -y: word.U64, -src: String, -size: Nat, -names: List<&2, word.U64>, -nb: nanobend.Book,
+  +e1: {Lds.has(hs, x) == False{} : Bool}, +e2: {word.U64.is_eq(x, y) == False{} : Bool}) ->
+  {Lds.has(List.append(&2, Ld, hs, [Ld{y, src, size, names, nb}]), x) == False{} : Bool}:
+  match hs:
+    case Nil{}:
+      Equal.move(Bool, b => {Bool.or(b, False{}) == False{} : Bool}, False{}, word.U64.is_eq(x, y), Equal.flip(Bool, word.U64.is_eq(x, y), False{}, e2), {==})
+    case Ld{+z, s, w, ns, b} <> t:
+      Bool.case(word.U64.is_eq(x, z), c => {Bool.or(c, Lds.has(List.append(&2, Ld, t, [Ld{y, src, size, names, nb}]), x)) == False{} : Bool},
+        c => Empty.absurd({True{} == False{} : Bool}, Bool.clash(Equal.flip(Bool, True{}, False{}, Equal.move(Bool, d => {Bool.or(d, Lds.has(t, x)) == False{} : Bool}, word.U64.is_eq(x, z), True{}, Equal.flip(Bool, True{}, word.U64.is_eq(x, z), c), e1)))),
+        c => Has.snoc_false(t, x, y, src, size, names, nb, Equal.move(Bool, d => {Bool.or(d, Lds.has(t, x)) == False{} : Bool}, word.U64.is_eq(x, z), False{}, Equal.flip(Bool, False{}, word.U64.is_eq(x, z), c), e1), e2))
+
+def RCH.mono(+hs: List<&2, Ld>, -ext: List<&2, Ld>, rc: List<&2, word.U64>, h: RCH(hs, rc)) -> RCH(List.append(&2, Ld, hs, ext), rc):
+  match rc:
+    case Nil{}:
+      Unit{}
+    case +y <> rc:
+      match h:
+        case Both{a, b}:
+          Both{Has.app_mono(hs, ext, y, a), RCH.mono(hs, ext, rc, b)}
+
+def Under.trans(+x: word.U64, +y: word.U64, t: Maybe<&2, word.U64>, h1: {Nat.is_lt(word.U64.to_nat(x), word.U64.to_nat(y)) == True{} : Bool}, h2: Under(y, t)) -> Under(x, t):
+  match t:
+    case None{}:
+      Unit{}
+    case Some{z}:
+      Nat.lt_trans(word.U64.to_nat(x), word.U64.to_nat(y), word.U64.to_nat(z))(h1)(h2)
+
+# The jobs keep their order and their facts after a load of x, the file under
+# all loads below it.
+def JI.load(-fs: word.U64 -> Maybe<&2, vm.Read>, -len: word.U64, +hs: List<&2, Ld>, +js: List<&2, exec.Job>,
+  +x: word.U64, -src: String, -size: Nat, -names: List<&2, word.U64>, -nb: nanobend.Book,
+  h: JI(fs, len, hs, js), +hx: Under(x, Top(js))) -> JI(fs, len, List.append(&2, Ld, hs, [Ld{x, src, size, names, nb}]), js):
+  match js:
+    case Nil{}:
+      Unit{}
+    case exec.Find{y} <> js:
+      match h:
+        case Both{a, b}:
+          Both{a, JI.load(fs, len, hs, js, x, src, size, names, nb, b, hx)}
+    case exec.Mark{+m} <> js:
+      match h:
+        case Both{a, b}:
+          Both{Has.app_mono(hs, [Ld{x, src, size, names, nb}], m, a), JI.load(fs, len, hs, js, x, src, size, names, nb, b, hx)}
+    case exec.Load{+y, s, z, ns} <> js:
+      match h:
+        case Both{+a, Both{b, Both{c, d}}}:
+          Both{a, Both{Has.snoc_false(hs, y, x, src, size, names, nb, b, U64.lt_ne(x, y, hx)),
+            Both{c, JI.load(fs, len, hs, js, x, src, size, names, nb, d, Under.trans(x, y, Top(js), hx, a))}}}
+
+def Tr.snoc(-fs: word.U64 -> Maybe<&2, vm.Read>, -len: word.U64, hs: List<&2, Ld>, +b0: nanobend.Book, +h0: word.Tab<vm.Held>, +bk: nanobend.Book, +hd: word.Tab<vm.Held>,
+  +x: word.U64, +src: String, +size: Nat, +names: List<&2, word.U64>, +nb: nanobend.Book,
+  t: Tr(fs, len, b0, h0, hs, bk, hd), el: {nanobend.Book.load(bk, src, x) == Done{nb} : Result<&2, &2, String, nanobend.Book>}, lk: LOk(fs, len, x, src, size, names)) ->
+  Tr(fs, len, b0, h0, List.append(&2, Ld, hs, [Ld{x, src, size, names, nb}]), nb, Ld.held(hd, bk, Ld{x, src, size, names, nb})):
+  match hs:
+    case Nil{}:
+      match t:
+        case Both{e1, e2}:
+          %(Equal.flip(nanobend.Book, b0, bk, e1)) : Both<{nanobend.Book.load(_, src, x) == Done{nb} : Result<&2, &2, String, nanobend.Book>},
+            Both<LOk(fs, len, x, src, size, names), Both<{nb == nb : nanobend.Book}, {Ld.held(h0, _, Ld{x, src, size, names, nb}) == Ld.held(hd, bk, Ld{x, src, size, names, nb}) : word.Tab<vm.Held>}>>>
+          %(Equal.flip(word.Tab<vm.Held>, h0, hd, e2)) : Both<{nanobend.Book.load(bk, src, x) == Done{nb} : Result<&2, &2, String, nanobend.Book>},
+            Both<LOk(fs, len, x, src, size, names), Both<{nb == nb : nanobend.Book}, {Ld.held(_, bk, Ld{x, src, size, names, nb}) == Ld.held(hd, bk, Ld{x, src, size, names, nb}) : word.Tab<vm.Held>}>>>
+          Both{el, Both{lk, Both{{==}, {==}}}}
+    case Ld{+x0, +s0, +z0, +n0, +nb0} <> hs:
+      match t:
+        case Both{a, Both{b, c}}:
+          Both{a, Both{b, Tr.snoc(fs, len, hs, nb0, Ld.held(h0, b0, Ld{x0, s0, z0, n0, nb0}), bk, hd, x, src, size, names, nb, c, el, lk)}}
+
+# A reach's step that went on, or failed, and the run and loads after it.
+def RG.step(-k: Nat, -v: vm.Vm, -l: Nat, -j: exec.Job, -js: List<&2, exec.Job>, -s2: exec.Reaching,
+  e: {exec.Reach.step(exec.Reaching{v, l, j <> js}) == Done{s2} : Result<&2, &2, exec.Stop, exec.Reaching>}) ->
+  {exec.Reach.go(1n+k, exec.Reaching{v, l, j <> js}) == exec.Reach.go(k, s2) : Result<&2, &2, exec.Stop, exec.Reached>}:
+  %(Equal.flip(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.step(exec.Reaching{v, l, j <> js}), Done{s2}, e)) :
+    {Result.bind(&2, &2, exec.Stop, exec.Reaching, exec.Reached, _, s => exec.Reach.go(k, s)) == exec.Reach.go(k, s2) : Result<&2, &2, exec.Stop, exec.Reached>}
+  {==}
+
+def RG.fail(-k: Nat, -v: vm.Vm, -l: Nat, -j: exec.Job, -js: List<&2, exec.Job>, -w: exec.Stop,
+  e: {exec.Reach.step(exec.Reaching{v, l, j <> js}) == Fail{w} : Result<&2, &2, exec.Stop, exec.Reaching>}) ->
+  {exec.Reach.go(1n+k, exec.Reaching{v, l, j <> js}) == Fail{w} : Result<&2, &2, exec.Stop, exec.Reached>}:
+  %(Equal.flip(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.step(exec.Reaching{v, l, j <> js}), Fail{w}, e)) :
+    {Result.bind(&2, &2, exec.Stop, exec.Reaching, exec.Reached, _, s => exec.Reach.go(k, s)) == Fail{w} : Result<&2, &2, exec.Stop, exec.Reached>}
+  {==}
+
+def HO.step(-k: Nat, -v: vm.Vm, -l: Nat, -j: exec.Job, -js: List<&2, exec.Job>, -s2: exec.Reaching,
+  e: {exec.Reach.step(exec.Reaching{v, l, j <> js}) == Done{s2} : Result<&2, &2, exec.Stop, exec.Reaching>}) ->
+  {Hist.of(1n+k, exec.Reaching{v, l, j <> js}) == Hist.add(exec.Reaching{v, l, j <> js}, s2, Hist.of(k, s2)) : List<&2, Ld>}:
+  %(Equal.flip(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.step(exec.Reaching{v, l, j <> js}), Done{s2}, e)) :
+    {Hist.go(exec.Reaching{v, l, j <> js}, _, s => Hist.of(k, s)) == Hist.add(exec.Reaching{v, l, j <> js}, s2, Hist.of(k, s2)) : List<&2, Ld>}
+  {==}
+
+def HO.fail(-k: Nat, -v: vm.Vm, -l: Nat, -j: exec.Job, -js: List<&2, exec.Job>, -w: exec.Stop,
+  e: {exec.Reach.step(exec.Reaching{v, l, j <> js}) == Fail{w} : Result<&2, &2, exec.Stop, exec.Reaching>}) ->
+  {Hist.of(1n+k, exec.Reaching{v, l, j <> js}) == Nil{} : List<&2, Ld>}:
+  %(Equal.flip(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.step(exec.Reaching{v, l, j <> js}), Fail{w}, e)) :
+    {Hist.go(exec.Reaching{v, l, j <> js}, _, s => Hist.of(k, s)) == Nil{} : List<&2, Ld>}
+  {==}
+
+# A reach that stops for a file: Unit; else Empty.
+def Win.unread(x: Result<&2, &2, exec.Stop, exec.Reached>) -> Type:
+  match x:
+    case Fail{exec.Unread{a, b}}:
+      Unit
+    case Fail{exec.Why{w}}:
+      Empty
+    case Fail{exec.Want{a, k}}:
+      Empty
+    case Fail{exec.Lack{a, t}}:
+      Empty
+    case Fail{exec.Stall{a, t, r, e, th}}:
+      Empty
+    case Fail{exec.Hold{a, w, t}}:
+      Empty
+    case Fail{exec.Wants{a, k}}:
+      Empty
+    case Done{r}:
+      Empty
+
+def U.of(-x: Result<&2, &2, exec.Stop, exec.Reached>, -n: word.U64, -v: vm.Vm, e: {x == Fail{exec.Unread{n, v}} : Result<&2, &2, exec.Stop, exec.Reached>}) -> Win.unread(x):
+  -RR = Result<&2, &2, exec.Stop, exec.Reached>
+  Equal.move(RR, z => Win.unread(z), Fail{exec.Unread{n, v}}, x, Equal.flip(RR, x, Fail{exec.Unread{n, v}}, e), Unit{})
+
+# The step of a load, on the run from the start (reads rd): its Book's load.
+def Step.load(-r: Result<&2, &2, String, nanobend.Book>, -bk: nanobend.Book, -hd: word.Tab<vm.Held>, -rc: List<&2, word.U64>, -rd: List<&2, vm.Got>,
+  -kp: word.U64, -tx: Nat, -fr: List<&2, vm.Fresh>, -fl: Nat, -left: Nat, -x: word.U64, -src: String, -size: Nat, -names: List<&2, word.U64>, -js: List<&2, exec.Job>,
+  er: {nanobend.Book.load(bk, src, x) == r : Result<&2, &2, String, nanobend.Book>}) ->
+  {exec.Reach.step(exec.Reaching{vm.Vm{bk, hd, rc, rd, kp, tx, fr, fl}, left, exec.Load{x, src, size, names} <> js}) ==
+    exec.Reach.loaded(r, vm.Vm{bk, hd, rc, rd, kp, tx, fr, fl}, nanobend.Book.size(bk), x, size, names, left, js) : Result<&2, &2, exec.Stop, exec.Reaching>}:
+  %(Equal.flip(Result<&2, &2, String, nanobend.Book>, nanobend.Book.load(bk, src, x), r, er)) :
+    {exec.Reach.loaded(_, vm.Vm{bk, hd, rc, rd, kp, tx, fr, fl}, nanobend.Book.size(bk), x, size, names, left, js) ==
+      exec.Reach.loaded(r, vm.Vm{bk, hd, rc, rd, kp, tx, fr, fl}, nanobend.Book.size(bk), x, size, names, left, js) : Result<&2, &2, exec.Stop, exec.Reaching>}
+  {==}
+
+# The load's two steps, by what the load gave.
+def ML.load.on(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, -k: Nat, ih: MLT(fs, c, k),
+  +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +x: word.U64, +src: String, +size: Nat, +names: List<&2, word.U64>, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  r: Result<&2, &2, String, nanobend.Book>, +er: {nanobend.Book.load(bk, src, x) == r : Result<&2, &2, String, nanobend.Book>},
+  +e1: {exec.Reach.step(S1(c, bk, hd, rc, left, exec.Load{x, src, size, names} <> js)) == exec.Reach.loaded(r, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, nanobend.Book.size(bk), x, size, names, left, js) : Result<&2, &2, exec.Stop, exec.Reaching>},
+  +eA: {exec.Reach.step(SA(c, bk, hd, rc, left, exec.Load{x, src, size, names} <> js)) == exec.Reach.loaded(r, vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, nanobend.Book.size(bk), x, size, names, left, js) : Result<&2, &2, exec.Stop, exec.Reaching>},
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Load{x, src, size, names} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  ji: JI(fs, Cx.len(c), hs, exec.Load{x, src, size, names} <> js), rch: RCH(hs, rc), tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  +he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Load{x, src, size, names} <> js))) == Cx.hsv(c) : List<&2, Ld>},
+  kx: Kx(fs, c)
+) -> {exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Load{x, src, size, names} <> js)) == exec.Reach.go(1n+k, SW(c, rc, left, exec.Load{x, src, size, names} <> js)) : Result<&2, &2, exec.Stop, exec.Reached>}:
+  match r:
+    case Fail{why}:
+      -RR = Result<&2, &2, exec.Stop, exec.Reached>
+      -v1 = {vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)} : vm.Vm}
+      hf = RG.fail(k, v1, left, exec.Load{x, src, size, names}, js, exec.Why{why}, e1)
+      Empty.absurd({exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Load{x, src, size, names} <> js)) == exec.Reach.go(1n+k, SW(c, rc, left, exec.Load{x, src, size, names} <> js)) : RR},
+        U.of(Fail{exec.Why{why}}, Cx.n(c), Cx.v(c), Equal.trans(RR, Fail{exec.Why{why}}, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Load{x, src, size, names} <> js)), Fail{exec.Unread{Cx.n(c), Cx.v(c)}},
+          Equal.flip(RR, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Load{x, src, size, names} <> js)), Fail{exec.Why{why}}, hf), h)))
+    case Done{+nb}:
+      match ji:
+        case Both{+a, Both{b, Both{lk, d}}}:
+          -RR = Result<&2, &2, exec.Stop, exec.Reached>
+          -L = List<&2, Ld>
+          -l = {Ld{x, src, size, names, nb} : Ld}
+          -hd2 = Ld.held(hd, bk, Ld{x, src, size, names, nb})
+          -v1 = {vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)} : vm.Vm}
+          -va = {vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)} : vm.Vm}
+          -s1 = S1(c, nb, Ld.held(hd, bk, Ld{x, src, size, names, nb}), x <> rc, left, js)
+          +he2 = Equal.trans(L, List.append(&2, Ld, hs, Ld{x, src, size, names, nb} <> Hist.of(k, S1(c, nb, Ld.held(hd, bk, Ld{x, src, size, names, nb}), x <> rc, left, js))),
+            List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Load{x, src, size, names} <> js))), Cx.hsv(c),
+            Equal.cong(L, L, z => List.append(&2, Ld, hs, z), Ld{x, src, size, names, nb} <> Hist.of(k, S1(c, nb, Ld.held(hd, bk, Ld{x, src, size, names, nb}), x <> rc, left, js)),
+              Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Load{x, src, size, names} <> js)),
+              Equal.flip(L, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Load{x, src, size, names} <> js)), Ld{x, src, size, names, nb} <> Hist.of(k, S1(c, nb, Ld.held(hd, bk, Ld{x, src, size, names, nb}), x <> rc, left, js)),
+                HO.step(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Load{x, src, size, names}, js, S1(c, nb, Ld.held(hd, bk, Ld{x, src, size, names, nb}), x <> rc, left, js), e1))),
+            he)
+          hv = Equal.move(L, z => {Lds.has(z, x) == True{} : Bool}, List.append(&2, Ld, hs, Ld{x, src, size, names, nb} <> Hist.of(k, S1(c, nb, Ld.held(hd, bk, Ld{x, src, size, names, nb}), x <> rc, left, js))), Cx.hsv(c), he2,
+            Has.app_hit(hs, x, src, size, names, nb, Hist.of(k, S1(c, nb, Ld.held(hd, bk, Ld{x, src, size, names, nb}), x <> rc, left, js))))
+          h2 = Equal.trans(RR, exec.Reach.go(k, S1(c, nb, Ld.held(hd, bk, Ld{x, src, size, names, nb}), x <> rc, left, js)), exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Load{x, src, size, names} <> js)), Fail{exec.Unread{Cx.n(c), Cx.v(c)}},
+            Equal.flip(RR, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Load{x, src, size, names} <> js)), exec.Reach.go(k, S1(c, nb, Ld.held(hd, bk, Ld{x, src, size, names, nb}), x <> rc, left, js)),
+              RG.step(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Load{x, src, size, names}, js, S1(c, nb, Ld.held(hd, bk, Ld{x, src, size, names, nb}), x <> rc, left, js), e1)), h)
+          ji2 = JI.load(fs, Cx.len(c), hs, js, x, src, size, names, nb, d, a)
+          tr2 = Tr.snoc(fs, Cx.len(c), hs, Cx.bk0(c), Cx.hd0(c), bk, hd, x, src, size, names, nb, tr, er, lk)
+          he3 = Equal.trans(L, List.append(&2, Ld, List.append(&2, Ld, hs, [Ld{x, src, size, names, nb}]), Hist.of(k, S1(c, nb, Ld.held(hd, bk, Ld{x, src, size, names, nb}), x <> rc, left, js))),
+            List.append(&2, Ld, hs, Ld{x, src, size, names, nb} <> Hist.of(k, S1(c, nb, Ld.held(hd, bk, Ld{x, src, size, names, nb}), x <> rc, left, js))), Cx.hsv(c),
+            List.app_snoc(Ld, hs, Ld{x, src, size, names, nb}, Hist.of(k, S1(c, nb, Ld.held(hd, bk, Ld{x, src, size, names, nb}), x <> rc, left, js))), he2)
+          w = ih(nb, Ld.held(hd, bk, Ld{x, src, size, names, nb}), x <> rc, left, js, List.append(&2, Ld, hs, [Ld{x, src, size, names, nb}]), h2, ji2,
+            Both{Has.app_hit(hs, x, src, size, names, nb, Nil{}), RCH.mono(hs, [Ld{x, src, size, names, nb}], rc, rch)}, tr2, he3, kx)
+          eL = RG.step(k, vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Load{x, src, size, names}, js, SA(c, nb, Ld.held(hd, bk, Ld{x, src, size, names, nb}), x <> rc, left, js), eA)
+          %(Equal.flip(Bool, Lds.has(Cx.hsv(c), x), True{}, hv)) :
+            {exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Load{x, src, size, names} <> js)) ==
+              exec.Reach.go(1n+k, exec.Reaching{vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, JW.load(_, x, src, size, names, JW(Cx.hsv(c), js))}) : RR}
+          Equal.trans(RR, exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Load{x, src, size, names} <> js)), exec.Reach.go(k, SA(c, nb, Ld.held(hd, bk, Ld{x, src, size, names, nb}), x <> rc, left, js)),
+            exec.Reach.go(k, SW(c, x <> rc, left, js)), eL, w)
+
+# A load: the run from the start loads the file (it is the file's first load
+# before the wait), the window's Book holds it already: a mark there.
+def ML.load.go(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, -k: Nat, ih: MLT(fs, c, k),
+  +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +x: word.U64, +src: String, +size: Nat, +names: List<&2, word.U64>, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  r: Result<&2, &2, String, nanobend.Book>, +er: {nanobend.Book.load(bk, src, x) == r : Result<&2, &2, String, nanobend.Book>},
+  h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Load{x, src, size, names} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  ji: JI(fs, Cx.len(c), hs, exec.Load{x, src, size, names} <> js), rch: RCH(hs, rc), tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Load{x, src, size, names} <> js))) == Cx.hsv(c) : List<&2, Ld>},
+  kx: Kx(fs, c)
+) -> {exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Load{x, src, size, names} <> js)) == exec.Reach.go(1n+k, SW(c, rc, left, exec.Load{x, src, size, names} <> js)) : Result<&2, &2, exec.Stop, exec.Reached>}:
+  -RR = Result<&2, &2, exec.Stop, exec.Reached>
+  -RS = Result<&2, &2, exec.Stop, exec.Reaching>
+  -L = List<&2, Ld>
+  -j = {exec.Load{x, src, size, names} : exec.Job}
+  -v1 = {vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)} : vm.Vm}
+  -va = {vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)} : vm.Vm}
+  -G = {exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Load{x, src, size, names} <> js)) == exec.Reach.go(1n+k, SW(c, rc, left, exec.Load{x, src, size, names} <> js)) : RR}
+  e1 = Step.load(r, bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c), left, x, src, size, names, js, er)
+  eA = Step.load(r, bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c), left, x, src, size, names, js, er)
+  ML.load.on(fs, c, k, ih, bk, hd, rc, left, x, src, size, names, js, hs, r, er, e1, eA, h, ji, rch, tr, he, kx)
+
+# A find's step by its three questions: past the Book's length, a genesis
+# entry, held in memory or not.
+def SF.high(+v: vm.Vm, +left: Nat, +n: word.U64, +jobs: List<&2, exec.Job>, e: {word.U64.is_le(vm.Vm.len(v), n) == True{} : Bool}) ->
+  {exec.Reach.find(v, left, n, jobs) == Fail{exec.Why{"the Book has no such entry"}} : Result<&2, &2, exec.Stop, exec.Reaching>}:
+  %(Equal.flip(Bool, word.U64.is_le(vm.Vm.len(v), n), True{}, e)) : {word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, _,
+    u => Fail{exec.Why{"the Book has no such entry"}},
+    u => word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, word.U64.is_lt(n, vm.BASE()),
+      u => Done{exec.Reaching{v, left, jobs}},
+      u => word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, U32.is_eq(nanobend.Book.find(vm.Vm.book(v), n), nanobend.ABSENT()),
+        u => exec.Reach.read(v, left, n, jobs, vm.Vm.read(v, n)),
+        u => exec.Reach.held(v, left, vm.Vm.held(v, nanobend.Book.find(vm.Vm.book(v), n)), jobs)))) == Fail{exec.Why{"the Book has no such entry"}} : Result<&2, &2, exec.Stop, exec.Reaching>}
+  {==}
+
+def SF.base(+v: vm.Vm, +left: Nat, +n: word.U64, +jobs: List<&2, exec.Job>, e1: {word.U64.is_le(vm.Vm.len(v), n) == False{} : Bool}, e2: {word.U64.is_lt(n, vm.BASE()) == True{} : Bool}) ->
+  {exec.Reach.find(v, left, n, jobs) == Done{exec.Reaching{v, left, jobs}} : Result<&2, &2, exec.Stop, exec.Reaching>}:
+  %(Equal.flip(Bool, word.U64.is_le(vm.Vm.len(v), n), False{}, e1)) : {word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, _,
+    u => Fail{exec.Why{"the Book has no such entry"}},
+    u => word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, word.U64.is_lt(n, vm.BASE()),
+      u => Done{exec.Reaching{v, left, jobs}},
+      u => word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, U32.is_eq(nanobend.Book.find(vm.Vm.book(v), n), nanobend.ABSENT()),
+        u => exec.Reach.read(v, left, n, jobs, vm.Vm.read(v, n)),
+        u => exec.Reach.held(v, left, vm.Vm.held(v, nanobend.Book.find(vm.Vm.book(v), n)), jobs)))) == Done{exec.Reaching{v, left, jobs}} : Result<&2, &2, exec.Stop, exec.Reaching>}
+  %(Equal.flip(Bool, word.U64.is_lt(n, vm.BASE()), True{}, e2)) : {word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, _,
+      u => Done{exec.Reaching{v, left, jobs}},
+      u => word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, U32.is_eq(nanobend.Book.find(vm.Vm.book(v), n), nanobend.ABSENT()),
+        u => exec.Reach.read(v, left, n, jobs, vm.Vm.read(v, n)),
+        u => exec.Reach.held(v, left, vm.Vm.held(v, nanobend.Book.find(vm.Vm.book(v), n)), jobs))) == Done{exec.Reaching{v, left, jobs}} : Result<&2, &2, exec.Stop, exec.Reaching>}
+  {==}
+
+def SF.read(+v: vm.Vm, +left: Nat, +n: word.U64, +jobs: List<&2, exec.Job>, e1: {word.U64.is_le(vm.Vm.len(v), n) == False{} : Bool}, e2: {word.U64.is_lt(n, vm.BASE()) == False{} : Bool}, e3: {U32.is_eq(nanobend.Book.find(vm.Vm.book(v), n), nanobend.ABSENT()) == True{} : Bool}) ->
+  {exec.Reach.find(v, left, n, jobs) == exec.Reach.read(v, left, n, jobs, vm.Vm.read(v, n)) : Result<&2, &2, exec.Stop, exec.Reaching>}:
+  %(Equal.flip(Bool, word.U64.is_le(vm.Vm.len(v), n), False{}, e1)) : {word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, _,
+    u => Fail{exec.Why{"the Book has no such entry"}},
+    u => word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, word.U64.is_lt(n, vm.BASE()),
+      u => Done{exec.Reaching{v, left, jobs}},
+      u => word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, U32.is_eq(nanobend.Book.find(vm.Vm.book(v), n), nanobend.ABSENT()),
+        u => exec.Reach.read(v, left, n, jobs, vm.Vm.read(v, n)),
+        u => exec.Reach.held(v, left, vm.Vm.held(v, nanobend.Book.find(vm.Vm.book(v), n)), jobs)))) == exec.Reach.read(v, left, n, jobs, vm.Vm.read(v, n)) : Result<&2, &2, exec.Stop, exec.Reaching>}
+  %(Equal.flip(Bool, word.U64.is_lt(n, vm.BASE()), False{}, e2)) : {word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, _,
+      u => Done{exec.Reaching{v, left, jobs}},
+      u => word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, U32.is_eq(nanobend.Book.find(vm.Vm.book(v), n), nanobend.ABSENT()),
+        u => exec.Reach.read(v, left, n, jobs, vm.Vm.read(v, n)),
+        u => exec.Reach.held(v, left, vm.Vm.held(v, nanobend.Book.find(vm.Vm.book(v), n)), jobs))) == exec.Reach.read(v, left, n, jobs, vm.Vm.read(v, n)) : Result<&2, &2, exec.Stop, exec.Reaching>}
+  %(Equal.flip(Bool, U32.is_eq(nanobend.Book.find(vm.Vm.book(v), n), nanobend.ABSENT()), True{}, e3)) : {word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, _,
+        u => exec.Reach.read(v, left, n, jobs, vm.Vm.read(v, n)),
+        u => exec.Reach.held(v, left, vm.Vm.held(v, nanobend.Book.find(vm.Vm.book(v), n)), jobs)) == exec.Reach.read(v, left, n, jobs, vm.Vm.read(v, n)) : Result<&2, &2, exec.Stop, exec.Reaching>}
+  {==}
+
+def SF.held(+v: vm.Vm, +left: Nat, +n: word.U64, +jobs: List<&2, exec.Job>, e1: {word.U64.is_le(vm.Vm.len(v), n) == False{} : Bool}, e2: {word.U64.is_lt(n, vm.BASE()) == False{} : Bool}, e3: {U32.is_eq(nanobend.Book.find(vm.Vm.book(v), n), nanobend.ABSENT()) == False{} : Bool}) ->
+  {exec.Reach.find(v, left, n, jobs) == exec.Reach.held(v, left, vm.Vm.held(v, nanobend.Book.find(vm.Vm.book(v), n)), jobs) : Result<&2, &2, exec.Stop, exec.Reaching>}:
+  %(Equal.flip(Bool, word.U64.is_le(vm.Vm.len(v), n), False{}, e1)) : {word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, _,
+    u => Fail{exec.Why{"the Book has no such entry"}},
+    u => word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, word.U64.is_lt(n, vm.BASE()),
+      u => Done{exec.Reaching{v, left, jobs}},
+      u => word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, U32.is_eq(nanobend.Book.find(vm.Vm.book(v), n), nanobend.ABSENT()),
+        u => exec.Reach.read(v, left, n, jobs, vm.Vm.read(v, n)),
+        u => exec.Reach.held(v, left, vm.Vm.held(v, nanobend.Book.find(vm.Vm.book(v), n)), jobs)))) == exec.Reach.held(v, left, vm.Vm.held(v, nanobend.Book.find(vm.Vm.book(v), n)), jobs) : Result<&2, &2, exec.Stop, exec.Reaching>}
+  %(Equal.flip(Bool, word.U64.is_lt(n, vm.BASE()), False{}, e2)) : {word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, _,
+      u => Done{exec.Reaching{v, left, jobs}},
+      u => word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, U32.is_eq(nanobend.Book.find(vm.Vm.book(v), n), nanobend.ABSENT()),
+        u => exec.Reach.read(v, left, n, jobs, vm.Vm.read(v, n)),
+        u => exec.Reach.held(v, left, vm.Vm.held(v, nanobend.Book.find(vm.Vm.book(v), n)), jobs))) == exec.Reach.held(v, left, vm.Vm.held(v, nanobend.Book.find(vm.Vm.book(v), n)), jobs) : Result<&2, &2, exec.Stop, exec.Reaching>}
+  %(Equal.flip(Bool, U32.is_eq(nanobend.Book.find(vm.Vm.book(v), n), nanobend.ABSENT()), False{}, e3)) : {word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, _,
+        u => exec.Reach.read(v, left, n, jobs, vm.Vm.read(v, n)),
+        u => exec.Reach.held(v, left, vm.Vm.held(v, nanobend.Book.find(vm.Vm.book(v), n)), jobs)) == exec.Reach.held(v, left, vm.Vm.held(v, nanobend.Book.find(vm.Vm.book(v), n)), jobs) : Result<&2, &2, exec.Stop, exec.Reaching>}
+  {==}
+
+# A pay that the work left covers, or not.
+def SP.ok(-v: vm.Vm, +left: Nat, +price: Nat, -J: List<&2, exec.Job>, e: {Nat.is_le(price, left) == True{} : Bool}) ->
+  {Result.bind(&2, &2, exec.Stop, Nat, exec.Reaching, exec.Reach.pay(left, price), n => Done{exec.Reaching{v, n, J}}) == Done{exec.Reaching{v, Nat.sub(left, price), J}} : Result<&2, &2, exec.Stop, exec.Reaching>}:
+  %(Equal.flip(Bool, Nat.is_le(price, left), True{}, e)) : {Result.bind(&2, &2, exec.Stop, Nat, exec.Reaching, Bool.pick(Result<&2, &2, exec.Stop, Nat>, _, Done{Nat.sub(left, price)}, Fail{exec.Why{"out of work"}}), n => Done{exec.Reaching{v, n, J}}) == Done{exec.Reaching{v, Nat.sub(left, price), J}} : Result<&2, &2, exec.Stop, exec.Reaching>}
+  {==}
+
+def SP.no(-v: vm.Vm, +left: Nat, +price: Nat, -J: List<&2, exec.Job>, e: {Nat.is_le(price, left) == False{} : Bool}) ->
+  {Result.bind(&2, &2, exec.Stop, Nat, exec.Reaching, exec.Reach.pay(left, price), n => Done{exec.Reaching{v, n, J}}) == Fail{exec.Why{"out of work"}} : Result<&2, &2, exec.Stop, exec.Reaching>}:
+  %(Equal.flip(Bool, Nat.is_le(price, left), False{}, e)) : {Result.bind(&2, &2, exec.Stop, Nat, exec.Reaching, Bool.pick(Result<&2, &2, exec.Stop, Nat>, _, Done{Nat.sub(left, price)}, Fail{exec.Why{"out of work"}}), n => Done{exec.Reaching{v, n, J}}) == Fail{exec.Why{"out of work"}} : Result<&2, &2, exec.Stop, exec.Reaching>}
+  {==}
+
+# A held file, reached already by the Tx or not.
+def SH.yes(+v: vm.Vm, +left: Nat, +from: word.U64, +size: Nat, +names: List<&2, word.U64>, +jobs: List<&2, exec.Job>, e: {vm.Vm.reached(v, from) == True{} : Bool}) ->
+  {exec.Reach.held(v, left, vm.Held{from, size, names}, jobs) == Done{exec.Reaching{v, left, jobs}} : Result<&2, &2, exec.Stop, exec.Reaching>}:
+  %(Equal.flip(Bool, vm.Vm.reached(v, from), True{}, e)) : {word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, _, u => Done{exec.Reaching{v, left, jobs}}, u => exec.Reach.held.pay(v, from, size, names, left, jobs)) == Done{exec.Reaching{v, left, jobs}} : Result<&2, &2, exec.Stop, exec.Reaching>}
+  {==}
+
+def SH.no(+v: vm.Vm, +left: Nat, +from: word.U64, +size: Nat, +names: List<&2, word.U64>, +jobs: List<&2, exec.Job>, e: {vm.Vm.reached(v, from) == False{} : Bool}) ->
+  {exec.Reach.held(v, left, vm.Held{from, size, names}, jobs) == exec.Reach.held.pay(v, from, size, names, left, jobs) : Result<&2, &2, exec.Stop, exec.Reaching>}:
+  %(Equal.flip(Bool, vm.Vm.reached(v, from), False{}, e)) : {word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, _, u => Done{exec.Reaching{v, left, jobs}}, u => exec.Reach.held.pay(v, from, size, names, left, jobs)) == exec.Reach.held.pay(v, from, size, names, left, jobs) : Result<&2, &2, exec.Stop, exec.Reaching>}
+  {==}
+
+def Top.finds(ns: List<&2, word.U64>, -rest: List<&2, exec.Job>) -> {Top(exec.Jobs.finds(ns, rest)) == Top(rest) : Maybe<&2, word.U64>}:
+  match ns:
+    case Nil{}:
+      {==}
+    case n <> ns:
+      Top.finds(ns, rest)
+
+# Finds of names under the top load x keep the jobs' order.
+def JI.finds(-fs: word.U64 -> Maybe<&2, vm.Read>, -len: word.U64, -hs: List<&2, Ld>, +ns: List<&2, word.U64>, +rest: List<&2, exec.Job>, +x: word.U64,
+  e: {AllLt(ns, x) == True{} : Bool}, +et: {Top(rest) == Some{x} : Maybe<&2, word.U64>}, h: JI(fs, len, hs, rest)) -> JI(fs, len, hs, exec.Jobs.finds(ns, rest)):
+  match ns:
+    case Nil{}:
+      h
+    case +n <> ns:
+      Bool.and_both(Nat.is_lt(word.U64.to_nat(n), word.U64.to_nat(x)), AllLt(ns, x), JI(fs, len, hs, exec.Jobs.finds(n <> ns, rest)), e,
+        e1 => e2 => Both{Equal.move(Maybe<&2, word.U64>, t => Under(n, t), Some{x}, Top(exec.Jobs.finds(ns, rest)),
+          Equal.flip(Maybe<&2, word.U64>, Top(exec.Jobs.finds(ns, rest)), Some{x}, Equal.trans(Maybe<&2, word.U64>, Top(exec.Jobs.finds(ns, rest)), Top(rest), Some{x}, Top.finds(ns, rest), et)), e1),
+          JI.finds(fs, len, hs, ns, rest, x, e2, et, h)})
+
+def Nat.le_lt(a: Nat, b: Nat, c: Nat) -> (
+  {Nat.is_le(a, b) == True{} : Bool} -> {Nat.is_lt(b, c) == True{} : Bool} -> {Nat.is_lt(a, c) == True{} : Bool}
+):
+  match a b c:
+    case 0n +b 0n:
+      e => f => Empty.absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, Bool.clash(Equal.trans(Bool, False{}, Nat.is_lt(b, 0n), True{}, Equal.flip(Bool, Nat.is_lt(b, 0n), False{}, Lt.zero(b)), f)))
+    case 0n b 1n+r:
+      e => f => {==}
+    case 1n+p 0n c:
+      e => f => Empty.absurd({Nat.is_lt(1n+p, c) == True{} : Bool}, Bool.clash(e))
+    case 1n+p 1n+q 0n:
+      e => f => Empty.absurd({Nat.is_lt(1n+p, 0n) == True{} : Bool}, Bool.clash(f))
+    case 1n+p 1n+q 1n+r:
+      e => f => Nat.le_lt(p, q, r)(e)(f)
+
+def List.app_nil(-A: Data, xs: List<&2, A>) -> {List.append(&2, A, xs, Nil{}) == xs : List<&2, A>}:
+  match xs:
+    case Nil{}:
+      {==}
+    case h <> t:
+      Equal.cong(List<&2, A>, List<&2, A>, z => h <> z, List.append(&2, A, t, Nil{}), t, List.app_nil(A, t))
+
+# At the wait no load is of a file loaded: the window's jobs are the jobs.
+def JW.id(-fs: word.U64 -> Maybe<&2, vm.Read>, -len: word.U64, +hs: List<&2, Ld>, js: List<&2, exec.Job>, h: JI(fs, len, hs, js)) -> {JW(hs, js) == js : List<&2, exec.Job>}:
+  match js:
+    case Nil{}:
+      {==}
+    case exec.Find{y} <> js:
+      Equal.cong(List<&2, exec.Job>, List<&2, exec.Job>, z => exec.Find{y} <> z, JW(hs, js), js, JW.id(fs, len, hs, js, Both.b(Under(y, Top(js)), JI(fs, len, hs, js), h)))
+    case exec.Mark{x} <> js:
+      match h:
+        case Both{a, b}:
+          Equal.cong(List<&2, exec.Job>, List<&2, exec.Job>, z => exec.Mark{x} <> z, JW(hs, js), js, JW.id(fs, len, hs, js, b))
+    case exec.Load{+x, src, size, names} <> js:
+      match h:
+        case Both{a, Both{b, Both{c, d}}}:
+          %(Equal.flip(Bool, Lds.has(hs, x), False{}, b)) : {JW.load(_, x, src, size, names, JW(hs, js)) == exec.Load{x, src, size, names} <> js : List<&2, exec.Job>}
+          Equal.cong(List<&2, exec.Job>, List<&2, exec.Job>, z => exec.Load{x, src, size, names} <> z, JW(hs, js), js, JW.id(fs, len, hs, js, d))
+
+# The Vm of a reach's stop for a file.
+def U.v(+d: vm.Vm, x: Result<&2, &2, exec.Stop, exec.Reached>) -> vm.Vm:
+  match x:
+    case Fail{exec.Unread{a, b}}:
+      b
+    case _:
+      d
+
+# The wait itself: the run from the start stops here for y (no read of it):
+# the state then is the wait's, and the window is it.
+def ML.final(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, -k: Nat, ih: MLT(fs, c, k),
+  +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +y: word.U64, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  +ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js), +rch: RCH(hs, rc), +tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  +he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>},
+  kx: Kx(fs, c), +hr: RCD(fs, Cx.rd(c)), +hf: FC(fs, Cx.f(c)),
+  +es: {exec.Reach.step(S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{y, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}}} : Result<&2, &2, exec.Stop, exec.Reaching>}) -> {exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Find{y} <> js)) == exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)) : Result<&2, &2, exec.Stop, exec.Reached>}:
+  hu = Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, Fail{exec.Unread{y, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}}}, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Unread{Cx.n(c), Cx.v(c)}},
+    Equal.flip(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Unread{y, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}}}, RG.fail(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Unread{y, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}}, es)), h)
+  ev = Equal.cong(Result<&2, &2, exec.Stop, exec.Reached>, vm.Vm, z => U.v(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, z), Fail{exec.Unread{y, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}}}, Fail{exec.Unread{Cx.n(c), Cx.v(c)}}, hu)
+  ehs = Equal.trans(List<&2, Ld>, hs, List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))), Cx.hsv(c),
+    Equal.flip(List<&2, Ld>, List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))), hs,
+      Equal.trans(List<&2, Ld>, List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))), List.append(&2, Ld, hs, Nil{}), hs,
+        Equal.cong(List<&2, Ld>, List<&2, Ld>, z => List.append(&2, Ld, hs, z), Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Nil{}, HO.fail(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Unread{y, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}}, es)),
+        List.app_nil(Ld, hs))), he)
+  ej = JW.id(fs, Cx.len(c), hs, exec.Find{y} <> js, ji)
+  %ev : {exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Find{y} <> js)) == exec.Reach.go(1n+k, exec.Reaching{vm.Vm{vm.Vm.book(_), Vm.hd(_), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, JW(Cx.hsv(c), exec.Find{y} <> js)}) : Result<&2, &2, exec.Stop, exec.Reached>}
+  %ehs : {exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Find{y} <> js)) == exec.Reach.go(1n+k, exec.Reaching{vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, JW(_, exec.Find{y} <> js)}) : Result<&2, &2, exec.Stop, exec.Reached>}
+  %(Equal.flip(List<&2, exec.Job>, JW(hs, exec.Find{y} <> js), exec.Find{y} <> js, ej)) : {exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Find{y} <> js)) == exec.Reach.go(1n+k, exec.Reaching{vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, _}) : Result<&2, &2, exec.Stop, exec.Reached>}
+  {==}
+
+def Bool.not_true(b: Bool, e: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Bool}:
+  match b:
+    case True{}:
+      Empty.absurd({True{} == False{} : Bool}, Bool.clash(e))
+    case False{}:
+      {==}
+
+def Under.le_trans(+x: word.U64, +y: word.U64, t: Maybe<&2, word.U64>, h1: {Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)) == True{} : Bool}, h2: Under(y, t)) -> Under(x, t):
+  match t:
+    case None{}:
+      Unit{}
+    case Some{z}:
+      Nat.le_lt(word.U64.to_nat(x), word.U64.to_nat(y), word.U64.to_nat(z))(h1)(h2)
+
+# A read file of the chain is a load's chain text.
+def LOk.of(-fs: word.U64 -> Maybe<&2, vm.Read>, -len: word.U64, +m: word.U64, +x: word.U64, +text: String, -y: word.U64,
+  +hy: Both<{fs(y) == Some{vm.Read{m, x, text}} : Maybe<&2, vm.Read>}, {RdN(vm.Read{m, x, text}) == y : word.U64}>) ->
+  LOk(fs, len, x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), len)):
+  match hy:
+    case Both{a, b}:
+      Ex{m, Ex{text, Both{Equal.move(word.U64, z => {fs(z) == Some{vm.Read{m, x, text}} : Maybe<&2, vm.Read>}, y, m, Equal.flip(word.U64, m, y, b), a), Both{{==}, Both{{==}, {==}}}}}}
+
+# A check: its Bool computed; True, the proof goes on with kx unused; False,
+# the run from the start breaks a file's chain fact: kx refutes it.
+def Chk(b: Bool, -K: Bool, +eb: {K == b : Bool}, -G: Type, -fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, kx: Kx(fs, c),
+  mk: Kx(fs, c) -> {K == False{} : Bool} -> Empty, go: Kx(fs, c) -> {K == True{} : Bool} -> G) -> G:
+  match b:
+    case True{}:
+      go(kx, eb)
+    case False{}:
+      Empty.absurd(G, mk(kx, eb))
+
+def AND.split(p: Bool, -q: Bool, e: {Bool.and(p, q) == True{} : Bool}) -> Both<{p == True{} : Bool}, {q == True{} : Bool}>:
+  match p:
+    case True{}:
+      Both{{==}, e}
+    case False{}:
+      Empty.absurd(Both<{False{} == True{} : Bool}, {q == True{} : Bool}>, Bool.clash(e))
+
+def JW.load_no(c: Bool, -x: word.U64, -src: String, -size: Nat, -names: List<&2, word.U64>, -rest: List<&2, exec.Job>, e: {c == False{} : Bool}) ->
+  {JW.load(c, x, src, size, names, rest) == exec.Load{x, src, size, names} <> rest : List<&2, exec.Job>}:
+  match c:
+    case True{}:
+      Empty.absurd({exec.Mark{x} <> rest == exec.Load{x, src, size, names} <> rest : List<&2, exec.Job>}, Bool.clash(Equal.flip(Bool, True{}, False{}, e)))
+    case False{}:
+      {==}
+
+def JW.load_yes(c: Bool, -x: word.U64, -src: String, -size: Nat, -names: List<&2, word.U64>, -rest: List<&2, exec.Job>, e: {c == True{} : Bool}) ->
+  {JW.load(c, x, src, size, names, rest) == exec.Mark{x} <> rest : List<&2, exec.Job>}:
+  match c:
+    case True{}:
+      {==}
+    case False{}:
+      Empty.absurd({exec.Load{x, src, size, names} <> rest == exec.Mark{x} <> rest : List<&2, exec.Job>}, Bool.clash(e))
+
+# Absent in both: both read the file and load it.
+def ML.AA.go(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, -k: Nat, ih: MLT(fs, c, k),
+  +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +y: word.U64, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  +ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js), +rch: RCH(hs, rc), +tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  +he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>},
+  kx: Kx(fs, c), +hr: RCD(fs, Cx.rd(c)), +hf: FC(fs, Cx.f(c)), +m: word.U64, +x: word.U64, +text: String,
+  +s1: {exec.Reach.step(S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Done{exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)}} : Result<&2, &2, exec.Stop, exec.Reaching>},
+  +sA: {exec.Reach.step(SA(c, bk, hd, rc, left, exec.Find{y} <> js)) == Done{exec.Reaching{vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)}} : Result<&2, &2, exec.Stop, exec.Reaching>},
+  +sW: {exec.Reach.step(exec.Reaching{vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y} <> JW(Cx.hsv(c), js)}) == Done{exec.Reaching{vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> JW(Cx.hsv(c), js))}} : Result<&2, &2, exec.Stop, exec.Reaching>},
+  +hy: Both<{fs(y) == Some{vm.Read{m, x, text}} : Maybe<&2, vm.Read>}, {RdN(vm.Read{m, x, text}) == y : word.U64}>,
+  ek: {Bool.and(Bool.not(Lds.has(Cx.hsv(c), x)), Bool.and(Bool.not(Lds.has(hs, x)), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x)))) == True{} : Bool}) -> {exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Find{y} <> js)) == exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)) : Result<&2, &2, exec.Stop, exec.Reached>}:
+  match ji:
+    case Both{uy, jr}:
+      -LL = List<&2, Ld>
+      +ks1 = AND.split(Bool.not(Lds.has(Cx.hsv(c), x)), Bool.and(Bool.not(Lds.has(hs, x)), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x))), ek)
+      +k1 = Both.a({Bool.not(Lds.has(Cx.hsv(c), x)) == True{} : Bool}, {Bool.and(Bool.not(Lds.has(hs, x)), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x))) == True{} : Bool}, ks1)
+      +ks2 = AND.split(Bool.not(Lds.has(hs, x)), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x)), Both.b({Bool.not(Lds.has(Cx.hsv(c), x)) == True{} : Bool}, {Bool.and(Bool.not(Lds.has(hs, x)), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x))) == True{} : Bool}, ks1))
+      +ks3 = AND.split(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x), Both.b({Bool.not(Lds.has(hs, x)) == True{} : Bool}, {Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x)) == True{} : Bool}, ks2))
+      hnf = Bool.not_true(Lds.has(Cx.hsv(c), x), k1)
+      hnh = Bool.not_true(Lds.has(hs, x), Both.a({Bool.not(Lds.has(hs, x)) == True{} : Bool}, {Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x)) == True{} : Bool}, ks2))
+      ux = Under.le_trans(x, y, Top(js), Both.a({Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)) == True{} : Bool}, {AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x) == True{} : Bool}, ks3), uy)
+      ji2 = JI.finds(fs, Cx.len(c), hs, exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js, x, Both.b({Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)) == True{} : Bool}, {AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x) == True{} : Bool}, ks3), {==},
+        Both{ux, Both{hnh, Both{LOk.of(fs, Cx.len(c), m, x, text, y, hy), jr}}})
+      h2 = Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(k, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)}), exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Unread{Cx.n(c), Cx.v(c)}},
+        Equal.flip(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), exec.Reach.go(k, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)}), RG.step(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)}, s1)), h)
+      he2 = Equal.trans(LL, List.append(&2, Ld, hs, Hist.of(k, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)})), List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))), Cx.hsv(c),
+        Equal.cong(LL, LL, z => List.append(&2, Ld, hs, z), Hist.of(k, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)}), Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)),
+          Equal.flip(LL, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Hist.of(k, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)}), HO.step(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)}, s1))), he)
+      w = ih(bk, hd, rc, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js), hs, h2, ji2, rch, tr, he2, kx)
+      eL = RG.step(k, vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Reaching{vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)}, sA)
+      eR = RG.step(k, vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, JW(Cx.hsv(c), js), exec.Reaching{vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> JW(Cx.hsv(c), js))}, sW)
+      ejw = Equal.trans(List<&2, exec.Job>, JW(Cx.hsv(c), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), JW(Cx.hsv(c), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> JW(Cx.hsv(c), js)),
+        JW.finds(Cx.hsv(c), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js),
+        Equal.cong(List<&2, exec.Job>, List<&2, exec.Job>, z => exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), z), JW(Cx.hsv(c), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> JW(Cx.hsv(c), js),
+          JW.load_no(Lds.has(Cx.hsv(c), x), x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), JW(Cx.hsv(c), js), hnf)))
+      Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Find{y} <> js)), exec.Reach.go(k, exec.Reaching{vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)}), exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)), eL,
+        Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(k, exec.Reaching{vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)}), exec.Reach.go(k, SW(c, rc, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js))), exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)), w,
+          Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(k, SW(c, rc, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js))), exec.Reach.go(k, exec.Reaching{vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> JW(Cx.hsv(c), js))}), exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)),
+            Equal.cong(List<&2, exec.Job>, Result<&2, &2, exec.Stop, exec.Reached>, z => exec.Reach.go(k, exec.Reaching{vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), z}), JW(Cx.hsv(c), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> JW(Cx.hsv(c), js)), ejw),
+            Equal.flip(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)), exec.Reach.go(k, exec.Reaching{vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> JW(Cx.hsv(c), js))}), eR))))
+
+def ML.AA.pay(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, +k: Nat, ih: MLT(fs, c, k),
+  +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +y: word.U64, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  +ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js), +rch: RCH(hs, rc), +tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  +he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>},
+  kx: Kx(fs, c), +hr: RCD(fs, Cx.rd(c)), +hf: FC(fs, Cx.f(c)), +e1: {word.U64.is_le(word.U64.add(vm.BASE(), Cx.kp(c)), y) == False{} : Bool}, +e2: {word.U64.is_lt(y, vm.BASE()) == False{} : Bool},
+  +e3: {U32.is_eq(nanobend.Book.find(bk, y), nanobend.ABSENT()) == True{} : Bool}, +e3w: {U32.is_eq(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y), nanobend.ABSENT()) == True{} : Bool},
+  +m: word.U64, +x: word.U64, +text: String, +em: {vm.Read.find(Cx.rd(c), y) == Some{vm.Read{m, x, text}} : Maybe<&2, vm.Read>},
+  b: Bool, +eb: {Nat.is_le(exec.Reach.price(String.length(nanobend.String.cut(text))), left) == b : Bool}) -> {exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Find{y} <> js)) == exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)) : Result<&2, &2, exec.Stop, exec.Reached>}:
+  match b:
+    case False{}:
+      hf1 = RG.fail(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Why{"out of work"}, Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.find(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js), exec.Reach.read(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, vm.Read.find(Cx.rd(c), y)), Fail{exec.Why{"out of work"}}, SF.read(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, e1, e2, e3), Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.read(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, vm.Read.find(Cx.rd(c), y)), exec.Reach.read(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, Some{vm.Read{m, x, text}}), Fail{exec.Why{"out of work"}}, Equal.cong(Maybe<&2, vm.Read>, Result<&2, &2, exec.Stop, exec.Reaching>, z => exec.Reach.read(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, z), vm.Read.find(Cx.rd(c), y), Some{vm.Read{m, x, text}}, em), SP.no(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Reach.price(String.length(nanobend.String.cut(text))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js), eb))))
+      Empty.absurd({exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Find{y} <> js)) == exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)) : Result<&2, &2, exec.Stop, exec.Reached>}, U.of(Fail{exec.Why{"out of work"}}, Cx.n(c), Cx.v(c), Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, Fail{exec.Why{"out of work"}}, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Unread{Cx.n(c), Cx.v(c)}}, Equal.flip(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Why{"out of work"}}, hf1), h)))
+    case True{}:
+      hy = Equal.move(Maybe<&2, vm.Read>, z => RFi(fs, y, z), vm.Read.find(Cx.rd(c), y), Some{vm.Read{m, x, text}}, em, RF.find(fs, Cx.rd(c), y, hr))
+      Chk(Bool.and(Bool.not(Lds.has(Cx.hsv(c), x)), Bool.and(Bool.not(Lds.has(hs, x)), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x)))), Bool.and(Bool.not(Lds.has(Cx.hsv(c), x)), Bool.and(Bool.not(Lds.has(hs, x)), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x)))), {==}, {exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Find{y} <> js)) == exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)) : Result<&2, &2, exec.Stop, exec.Reached>}, fs, c, kx,
+        kx3 => ek => kx3(0n)(k, bk, hd, rc, left, y, js, hs, m, x, text, e2, h, ji, rch, tr, he, hr, e3, e3w, em, ek),
+        kx2 => ek => ML.AA.go(fs, c, k, ih, bk, hd, rc, left, y, js, hs, h, ji, rch, tr, he, kx2, hr, hf, m, x, text,
+          Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.find(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js), exec.Reach.read(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, vm.Read.find(Cx.rd(c), y)), Done{exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)}}, SF.read(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, e1, e2, e3), Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.read(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, vm.Read.find(Cx.rd(c), y)), exec.Reach.read(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, Some{vm.Read{m, x, text}}), Done{exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)}}, Equal.cong(Maybe<&2, vm.Read>, Result<&2, &2, exec.Stop, exec.Reaching>, z => exec.Reach.read(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, z), vm.Read.find(Cx.rd(c), y), Some{vm.Read{m, x, text}}, em), SP.ok(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Reach.price(String.length(nanobend.String.cut(text))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js), eb))), Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.find(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js), exec.Reach.read(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, vm.Read.find(vm.File{Cx.f(c)} <> Cx.rd(c), y)), Done{exec.Reaching{vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)}}, SF.read(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, e1, e2, e3), Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.read(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, vm.Read.find(vm.File{Cx.f(c)} <> Cx.rd(c), y)), exec.Reach.read(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, Some{vm.Read{m, x, text}}), Done{exec.Reaching{vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)}}, Equal.cong(Maybe<&2, vm.Read>, Result<&2, &2, exec.Stop, exec.Reaching>, z => exec.Reach.read(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, z), vm.Read.find(vm.File{Cx.f(c)} <> Cx.rd(c), y), Some{vm.Read{m, x, text}}, RF.put(fs, Cx.rd(c), Cx.f(c), y, vm.Read{m, x, text}, hr, hf, em)), SP.ok(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Reach.price(String.length(nanobend.String.cut(text))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js), eb))), Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.find(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, JW(Cx.hsv(c), js)), exec.Reach.read(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, JW(Cx.hsv(c), js), vm.Read.find(vm.File{Cx.f(c)} <> Cx.rd(c), y)), Done{exec.Reaching{vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> JW(Cx.hsv(c), js))}}, SF.read(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, JW(Cx.hsv(c), js), e1, e2, e3w), Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.read(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, JW(Cx.hsv(c), js), vm.Read.find(vm.File{Cx.f(c)} <> Cx.rd(c), y)), exec.Reach.read(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, JW(Cx.hsv(c), js), Some{vm.Read{m, x, text}}), Done{exec.Reaching{vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> JW(Cx.hsv(c), js))}}, Equal.cong(Maybe<&2, vm.Read>, Result<&2, &2, exec.Stop, exec.Reaching>, z => exec.Reach.read(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, JW(Cx.hsv(c), js), z), vm.Read.find(vm.File{Cx.f(c)} <> Cx.rd(c), y), Some{vm.Read{m, x, text}}, RF.put(fs, Cx.rd(c), Cx.f(c), y, vm.Read{m, x, text}, hr, hf, em)), SP.ok(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Reach.price(String.length(nanobend.String.cut(text))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> JW(Cx.hsv(c), js)), eb))), hy, ek))
+
+def ML.AA.m(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, +k: Nat, ih: MLT(fs, c, k),
+  +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +y: word.U64, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  +ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js), +rch: RCH(hs, rc), +tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  +he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>},
+  kx: Kx(fs, c), +hr: RCD(fs, Cx.rd(c)), +hf: FC(fs, Cx.f(c)), +e1: {word.U64.is_le(word.U64.add(vm.BASE(), Cx.kp(c)), y) == False{} : Bool}, +e2: {word.U64.is_lt(y, vm.BASE()) == False{} : Bool},
+  +e3: {U32.is_eq(nanobend.Book.find(bk, y), nanobend.ABSENT()) == True{} : Bool}, +e3w: {U32.is_eq(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y), nanobend.ABSENT()) == True{} : Bool},
+  m0: Maybe<&2, vm.Read>, +em: {vm.Read.find(Cx.rd(c), y) == m0 : Maybe<&2, vm.Read>}) -> {exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Find{y} <> js)) == exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)) : Result<&2, &2, exec.Stop, exec.Reached>}:
+  match m0:
+    case None{}:
+      ML.final(fs, c, k, ih, bk, hd, rc, left, y, js, hs, h, ji, rch, tr, he, kx, hr, hf, Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.find(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js), exec.Reach.read(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, vm.Read.find(Cx.rd(c), y)), Fail{exec.Unread{y, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}}}, SF.read(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, e1, e2, e3), Equal.cong(Maybe<&2, vm.Read>, Result<&2, &2, exec.Stop, exec.Reaching>, z => exec.Reach.read(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, z), vm.Read.find(Cx.rd(c), y), None{}, em)))
+    case Some{vm.Read{+m, +x, +text}}:
+      ML.AA.pay(fs, c, k, ih, bk, hd, rc, left, y, js, hs, h, ji, rch, tr, he, kx, hr, hf, e1, e2, e3, e3w, m, x, text, em, Nat.is_le(exec.Reach.price(String.length(nanobend.String.cut(text))), left), {==})
+
+def Ns.eq_is(a: List<&2, word.U64>, b: List<&2, word.U64>, e: {Ns.eq(a, b) == True{} : Bool}) -> {a == b : List<&2, word.U64>}:
+  match a b:
+    case Nil{} Nil{}:
+      {==}
+    case +x <> a +y <> b:
+      +sp = AND.split(word.U64.is_eq(x, y), Ns.eq(a, b), e)
+      ex = U64.is_eq.is(x, y, Equal.flip(Bool, word.U64.is_eq(x, y), True{}, Both.a({word.U64.is_eq(x, y) == True{} : Bool}, {Ns.eq(a, b) == True{} : Bool}, sp)))
+      ea = Ns.eq_is(a, b, Both.b({word.U64.is_eq(x, y) == True{} : Bool}, {Ns.eq(a, b) == True{} : Bool}, sp))
+      %ex : {x <> a == _ <> b : List<&2, word.U64>}
+      Equal.cong(List<&2, word.U64>, List<&2, word.U64>, z => x <> z, a, b, ea)
+    case Nil{} y <> b:
+      Empty.absurd({Nil{} == y <> b : List<&2, word.U64>}, Bool.clash(e))
+    case x <> a Nil{}:
+      Empty.absurd({x <> a == Nil{} : List<&2, word.U64>}, Bool.clash(e))
+
+def Held.eq_is(a: vm.Held, b: vm.Held, e: {Held.eq(a, b) == True{} : Bool}) -> {a == b : vm.Held}:
+  match a b:
+    case vm.Held{+x1, +s1, +n1} vm.Held{+x2, +s2, +n2}:
+      +sp = AND.split(word.U64.is_eq(x1, x2), Bool.and(Nat.is_eq(s1, s2), Ns.eq(n1, n2)), e)
+      +sq = AND.split(Nat.is_eq(s1, s2), Ns.eq(n1, n2), Both.b({word.U64.is_eq(x1, x2) == True{} : Bool}, {Bool.and(Nat.is_eq(s1, s2), Ns.eq(n1, n2)) == True{} : Bool}, sp))
+      ex = U64.is_eq.is(x1, x2, Equal.flip(Bool, word.U64.is_eq(x1, x2), True{}, Both.a({word.U64.is_eq(x1, x2) == True{} : Bool}, {Bool.and(Nat.is_eq(s1, s2), Ns.eq(n1, n2)) == True{} : Bool}, sp)))
+      es = Nat.eq_same(s1, s2)(Both.a({Nat.is_eq(s1, s2) == True{} : Bool}, {Ns.eq(n1, n2) == True{} : Bool}, sq))
+      en = Ns.eq_is(n1, n2, Both.b({Nat.is_eq(s1, s2) == True{} : Bool}, {Ns.eq(n1, n2) == True{} : Bool}, sq))
+      %ex : {vm.Held{x1, s1, n1} == vm.Held{_, s2, n2} : vm.Held}
+      %es : {vm.Held{x1, s1, n1} == vm.Held{x1, _, n2} : vm.Held}
+      %en : {vm.Held{x1, s1, n1} == vm.Held{x1, s1, _} : vm.Held}
+      {==}
+
+# Absent in the run from the start, held on the window (its file loaded before
+# the wait): the first loads it, the second marks it; the same pay and names.
+def ML.AN.go(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, +k: Nat, ih: MLT(fs, c, k),
+  +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +y: word.U64, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  +ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js), +rch: RCH(hs, rc), +tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  +he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>},
+  kx: Kx(fs, c), +hr: RCD(fs, Cx.rd(c)), +hf: FC(fs, Cx.f(c)), +e1: {word.U64.is_le(word.U64.add(vm.BASE(), Cx.kp(c)), y) == False{} : Bool}, +e2: {word.U64.is_lt(y, vm.BASE()) == False{} : Bool},
+  +e3: {U32.is_eq(nanobend.Book.find(bk, y), nanobend.ABSENT()) == True{} : Bool}, +e3w: {U32.is_eq(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y), nanobend.ABSENT()) == False{} : Bool}, +m: word.U64, +x: word.U64, +text: String,
+  +eb: {Nat.is_le(exec.Reach.price(String.length(nanobend.String.cut(text))), left) == True{} : Bool},
+  +s1: {exec.Reach.step(S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Done{exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)}} : Result<&2, &2, exec.Stop, exec.Reaching>},
+  +sA: {exec.Reach.step(SA(c, bk, hd, rc, left, exec.Find{y} <> js)) == Done{exec.Reaching{vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)}} : Result<&2, &2, exec.Stop, exec.Reaching>},
+  +hy: Both<{fs(y) == Some{vm.Read{m, x, text}} : Maybe<&2, vm.Read>}, {RdN(vm.Read{m, x, text}) == y : word.U64}>,
+  ek: {Bool.and(Held.eq(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{x, String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))}), Bool.and(Bool.not(vm.U64.elem(rc, x)), Bool.and(Lds.has(Cx.hsv(c), x), Bool.and(Bool.not(Lds.has(hs, x)), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x)))))) == True{} : Bool}) -> {exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Find{y} <> js)) == exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)) : Result<&2, &2, exec.Stop, exec.Reached>}:
+  match ji:
+    case Both{uy, jr}:
+      +ks0 = AND.split(Held.eq(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{x, String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))}), Bool.and(Bool.not(vm.U64.elem(rc, x)), Bool.and(Lds.has(Cx.hsv(c), x), Bool.and(Bool.not(Lds.has(hs, x)), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x))))), ek)
+      +k0 = Both.a({Held.eq(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{x, String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))}) == True{} : Bool}, {Bool.and(Bool.not(vm.U64.elem(rc, x)), Bool.and(Lds.has(Cx.hsv(c), x), Bool.and(Bool.not(Lds.has(hs, x)), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x))))) == True{} : Bool}, ks0)
+      +ks1 = AND.split(Bool.not(vm.U64.elem(rc, x)), Bool.and(Lds.has(Cx.hsv(c), x), Bool.and(Bool.not(Lds.has(hs, x)), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x)))), Both.b({Held.eq(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{x, String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))}) == True{} : Bool}, {Bool.and(Bool.not(vm.U64.elem(rc, x)), Bool.and(Lds.has(Cx.hsv(c), x), Bool.and(Bool.not(Lds.has(hs, x)), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x))))) == True{} : Bool}, ks0))
+      +k1 = Both.a({Bool.not(vm.U64.elem(rc, x)) == True{} : Bool}, {Bool.and(Lds.has(Cx.hsv(c), x), Bool.and(Bool.not(Lds.has(hs, x)), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x)))) == True{} : Bool}, ks1)
+      +ks2 = AND.split(Lds.has(Cx.hsv(c), x), Bool.and(Bool.not(Lds.has(hs, x)), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x))), Both.b({Bool.not(vm.U64.elem(rc, x)) == True{} : Bool}, {Bool.and(Lds.has(Cx.hsv(c), x), Bool.and(Bool.not(Lds.has(hs, x)), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x)))) == True{} : Bool}, ks1))
+      +k2 = Both.a({Lds.has(Cx.hsv(c), x) == True{} : Bool}, {Bool.and(Bool.not(Lds.has(hs, x)), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x))) == True{} : Bool}, ks2)
+      +ks3 = AND.split(Bool.not(Lds.has(hs, x)), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x)), Both.b({Lds.has(Cx.hsv(c), x) == True{} : Bool}, {Bool.and(Bool.not(Lds.has(hs, x)), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x))) == True{} : Bool}, ks2))
+      +k3 = Both.a({Bool.not(Lds.has(hs, x)) == True{} : Bool}, {Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x)) == True{} : Bool}, ks3)
+      +ks4 = AND.split(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x), Both.b({Bool.not(Lds.has(hs, x)) == True{} : Bool}, {Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x)) == True{} : Bool}, ks3))
+      +k4 = Both.a({Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)) == True{} : Bool}, {AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x) == True{} : Bool}, ks4)
+      +k5 = Both.b({Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)) == True{} : Bool}, {AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x) == True{} : Bool}, ks4)
+      ehv = Held.eq_is(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{x, String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))}, k0)
+      sW = Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.find(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, JW(Cx.hsv(c), js)), exec.Reach.held(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), JW(Cx.hsv(c), js)), Done{exec.Reaching{vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Mark{x} <> JW(Cx.hsv(c), js))}}, SF.held(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, JW(Cx.hsv(c), js), e1, e2, e3w), Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.held(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), JW(Cx.hsv(c), js)), exec.Reach.held(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, vm.Held{x, String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))}, JW(Cx.hsv(c), js)), Done{exec.Reaching{vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Mark{x} <> JW(Cx.hsv(c), js))}}, Equal.cong(vm.Held, Result<&2, &2, exec.Stop, exec.Reaching>, z => exec.Reach.held(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, z, JW(Cx.hsv(c), js)), Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{x, String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))}, ehv), Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.held(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, vm.Held{x, String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))}, JW(Cx.hsv(c), js)), exec.Reach.held.pay(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, x, String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), left, JW(Cx.hsv(c), js)), Done{exec.Reaching{vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Mark{x} <> JW(Cx.hsv(c), js))}}, SH.no(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, x, String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), JW(Cx.hsv(c), js), Bool.not_true(vm.U64.elem(rc, x), k1)), SP.ok(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Reach.price(String.length(nanobend.String.cut(text))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Mark{x} <> JW(Cx.hsv(c), js)), eb))))
+      ux = Under.le_trans(x, y, Top(js), k4, uy)
+      ji2 = JI.finds(fs, Cx.len(c), hs, exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js, x, k5, {==}, Both{ux, Both{Bool.not_true(Lds.has(hs, x), k3), Both{LOk.of(fs, Cx.len(c), m, x, text, y, hy), jr}}})
+      h2 = Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(k, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)}), exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Unread{Cx.n(c), Cx.v(c)}}, Equal.flip(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), exec.Reach.go(k, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)}), RG.step(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)}, s1)), h)
+      he2 = Equal.trans(List<&2, Ld>, List.append(&2, Ld, hs, Hist.of(k, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)})), List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))), Cx.hsv(c), Equal.cong(List<&2, Ld>, List<&2, Ld>, z => List.append(&2, Ld, hs, z), Hist.of(k, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)}), Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Equal.flip(List<&2, Ld>, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Hist.of(k, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)}), HO.step(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)}, s1))), he)
+      w = ih(bk, hd, rc, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js), hs, h2, ji2, rch, tr, he2, kx)
+      eL = RG.step(k, vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Reaching{vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)}, sA)
+      eR = RG.step(k, vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, JW(Cx.hsv(c), js), exec.Reaching{vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Mark{x} <> JW(Cx.hsv(c), js))}, sW)
+      ejw = Equal.trans(List<&2, exec.Job>, JW(Cx.hsv(c), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), JW(Cx.hsv(c), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Mark{x} <> JW(Cx.hsv(c), js)), JW.finds(Cx.hsv(c), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js), Equal.cong(List<&2, exec.Job>, List<&2, exec.Job>, z => exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), z), JW(Cx.hsv(c), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js), exec.Mark{x} <> JW(Cx.hsv(c), js), JW.load_yes(Lds.has(Cx.hsv(c), x), x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), JW(Cx.hsv(c), js), k2)))
+      Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Find{y} <> js)), exec.Reach.go(k, exec.Reaching{vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)}), exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)), eL, Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(k, exec.Reaching{vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)}), exec.Reach.go(k, SW(c, rc, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js))), exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)), w, Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(k, SW(c, rc, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js))), exec.Reach.go(k, exec.Reaching{vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Mark{x} <> JW(Cx.hsv(c), js))}), exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)), Equal.cong(List<&2, exec.Job>, Result<&2, &2, exec.Stop, exec.Reached>, z => exec.Reach.go(k, exec.Reaching{vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), z}), JW(Cx.hsv(c), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Mark{x} <> JW(Cx.hsv(c), js)), ejw), Equal.flip(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)), exec.Reach.go(k, exec.Reaching{vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Mark{x} <> JW(Cx.hsv(c), js))}), eR))))
+
+def ML.AN.pay(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, +k: Nat, ih: MLT(fs, c, k),
+  +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +y: word.U64, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  +ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js), +rch: RCH(hs, rc), +tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  +he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>},
+  kx: Kx(fs, c), +hr: RCD(fs, Cx.rd(c)), +hf: FC(fs, Cx.f(c)), +e1: {word.U64.is_le(word.U64.add(vm.BASE(), Cx.kp(c)), y) == False{} : Bool}, +e2: {word.U64.is_lt(y, vm.BASE()) == False{} : Bool},
+  +e3: {U32.is_eq(nanobend.Book.find(bk, y), nanobend.ABSENT()) == True{} : Bool}, +e3w: {U32.is_eq(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y), nanobend.ABSENT()) == False{} : Bool},
+  +m: word.U64, +x: word.U64, +text: String, +em: {vm.Read.find(Cx.rd(c), y) == Some{vm.Read{m, x, text}} : Maybe<&2, vm.Read>},
+  b: Bool, +eb: {Nat.is_le(exec.Reach.price(String.length(nanobend.String.cut(text))), left) == b : Bool}) -> {exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Find{y} <> js)) == exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)) : Result<&2, &2, exec.Stop, exec.Reached>}:
+  match b:
+    case False{}:
+      hf1 = RG.fail(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Why{"out of work"}, Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.find(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js), exec.Reach.read(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, vm.Read.find(Cx.rd(c), y)), Fail{exec.Why{"out of work"}}, SF.read(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, e1, e2, e3), Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.read(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, vm.Read.find(Cx.rd(c), y)), exec.Reach.read(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, Some{vm.Read{m, x, text}}), Fail{exec.Why{"out of work"}}, Equal.cong(Maybe<&2, vm.Read>, Result<&2, &2, exec.Stop, exec.Reaching>, z => exec.Reach.read(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, z), vm.Read.find(Cx.rd(c), y), Some{vm.Read{m, x, text}}, em), SP.no(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Reach.price(String.length(nanobend.String.cut(text))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js), eb))))
+      Empty.absurd({exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Find{y} <> js)) == exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)) : Result<&2, &2, exec.Stop, exec.Reached>}, U.of(Fail{exec.Why{"out of work"}}, Cx.n(c), Cx.v(c), Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, Fail{exec.Why{"out of work"}}, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Unread{Cx.n(c), Cx.v(c)}}, Equal.flip(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Why{"out of work"}}, hf1), h)))
+    case True{}:
+      hy = Equal.move(Maybe<&2, vm.Read>, z => RFi(fs, y, z), vm.Read.find(Cx.rd(c), y), Some{vm.Read{m, x, text}}, em, RF.find(fs, Cx.rd(c), y, hr))
+      Chk(Bool.and(Held.eq(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{x, String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))}), Bool.and(Bool.not(vm.U64.elem(rc, x)), Bool.and(Lds.has(Cx.hsv(c), x), Bool.and(Bool.not(Lds.has(hs, x)), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x)))))), Bool.and(Held.eq(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{x, String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))}), Bool.and(Bool.not(vm.U64.elem(rc, x)), Bool.and(Lds.has(Cx.hsv(c), x), Bool.and(Bool.not(Lds.has(hs, x)), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x)))))), {==}, {exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Find{y} <> js)) == exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)) : Result<&2, &2, exec.Stop, exec.Reached>}, fs, c, kx,
+        kx3 => ek => kx3(1n)(k, bk, hd, rc, left, y, js, hs, m, x, text, e2, h, ji, rch, tr, he, hr, e3, e3w, em, ek),
+        kx2 => ek => ML.AN.go(fs, c, k, ih, bk, hd, rc, left, y, js, hs, h, ji, rch, tr, he, kx2, hr, hf, e1, e2, e3, e3w, m, x, text, eb,
+          Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.find(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js), exec.Reach.read(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, vm.Read.find(Cx.rd(c), y)), Done{exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)}}, SF.read(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, e1, e2, e3), Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.read(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, vm.Read.find(Cx.rd(c), y)), exec.Reach.read(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, Some{vm.Read{m, x, text}}), Done{exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)}}, Equal.cong(Maybe<&2, vm.Read>, Result<&2, &2, exec.Stop, exec.Reaching>, z => exec.Reach.read(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, z), vm.Read.find(Cx.rd(c), y), Some{vm.Read{m, x, text}}, em), SP.ok(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Reach.price(String.length(nanobend.String.cut(text))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js), eb))), Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.find(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js), exec.Reach.read(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, vm.Read.find(vm.File{Cx.f(c)} <> Cx.rd(c), y)), Done{exec.Reaching{vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)}}, SF.read(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, e1, e2, e3), Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.read(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, vm.Read.find(vm.File{Cx.f(c)} <> Cx.rd(c), y)), exec.Reach.read(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, Some{vm.Read{m, x, text}}), Done{exec.Reaching{vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(String.length(nanobend.String.cut(text)))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js)}}, Equal.cong(Maybe<&2, vm.Read>, Result<&2, &2, exec.Stop, exec.Reaching>, z => exec.Reach.read(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, z), vm.Read.find(vm.File{Cx.f(c)} <> Cx.rd(c), y), Some{vm.Read{m, x, text}}, RF.put(fs, Cx.rd(c), Cx.f(c), y, vm.Read{m, x, text}, hr, hf, em)), SP.ok(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Reach.price(String.length(nanobend.String.cut(text))), exec.Jobs.finds(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), exec.Load{x, nanobend.String.cut(text), String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))} <> js), eb))), hy, ek))
+
+# Absent in the run from the start, held on the window: the wait cannot be here
+# (there both Books are one).
+def ML.AN.m(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, +k: Nat, ih: MLT(fs, c, k),
+  +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +y: word.U64, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  +ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js), +rch: RCH(hs, rc), +tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  +he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>},
+  kx: Kx(fs, c), +hr: RCD(fs, Cx.rd(c)), +hf: FC(fs, Cx.f(c)), +e1: {word.U64.is_le(word.U64.add(vm.BASE(), Cx.kp(c)), y) == False{} : Bool}, +e2: {word.U64.is_lt(y, vm.BASE()) == False{} : Bool},
+  +e3: {U32.is_eq(nanobend.Book.find(bk, y), nanobend.ABSENT()) == True{} : Bool}, +e3w: {U32.is_eq(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y), nanobend.ABSENT()) == False{} : Bool},
+  m0: Maybe<&2, vm.Read>, +em: {vm.Read.find(Cx.rd(c), y) == m0 : Maybe<&2, vm.Read>}) -> {exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Find{y} <> js)) == exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)) : Result<&2, &2, exec.Stop, exec.Reached>}:
+  match m0:
+    case None{}:
+      es = Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.find(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js), exec.Reach.read(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, vm.Read.find(Cx.rd(c), y)), Fail{exec.Unread{y, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}}}, SF.read(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, e1, e2, e3), Equal.cong(Maybe<&2, vm.Read>, Result<&2, &2, exec.Stop, exec.Reaching>, z => exec.Reach.read(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, z), vm.Read.find(Cx.rd(c), y), None{}, em))
+      hu = Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, Fail{exec.Unread{y, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}}}, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Unread{Cx.n(c), Cx.v(c)}}, Equal.flip(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Unread{y, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}}}, RG.fail(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Unread{y, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}}, es)), h)
+      ev = Equal.cong(Result<&2, &2, exec.Stop, exec.Reached>, vm.Vm, z => U.v(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, z), Fail{exec.Unread{y, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}}}, Fail{exec.Unread{Cx.n(c), Cx.v(c)}}, hu)
+      e3v = Equal.move(vm.Vm, z => {U32.is_eq(nanobend.Book.find(vm.Vm.book(z), y), nanobend.ABSENT()) == True{} : Bool}, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Cx.v(c), ev, e3)
+      Empty.absurd({exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Find{y} <> js)) == exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)) : Result<&2, &2, exec.Stop, exec.Reached>}, Bool.clash(Equal.trans(Bool, False{}, U32.is_eq(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y), nanobend.ABSENT()), True{},
+        Equal.flip(Bool, U32.is_eq(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y), nanobend.ABSENT()), False{}, e3w), e3v)))
+    case Some{vm.Read{+m, +x, +text}}:
+      ML.AN.pay(fs, c, k, ih, bk, hd, rc, left, y, js, hs, h, ji, rch, tr, he, kx, hr, hf, e1, e2, e3, e3w, m, x, text, em, Nat.is_le(exec.Reach.price(String.length(nanobend.String.cut(text))), left), {==})
+
+def OR.right(a: Bool, -b: Bool, e: {Bool.or(a, b) == True{} : Bool}, f: {a == False{} : Bool}) -> {b == True{} : Bool}:
+  match a:
+    case True{}:
+      Empty.absurd({b == True{} : Bool}, Bool.clash(Equal.flip(Bool, True{}, False{}, f)))
+    case False{}:
+      e
+
+# Finds of the names of a file x held for y, above a mark: under the load below.
+def JI.finds.mark(-fs: word.U64 -> Maybe<&2, vm.Read>, -len: word.U64, -hs: List<&2, Ld>, +ns: List<&2, word.U64>, +rest: List<&2, exec.Job>, +x: word.U64, +y: word.U64,
+  e: {AllLt(ns, x) == True{} : Bool}, +hxy: {Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)) == True{} : Bool}, +uy: Under(y, Top(rest)), h: JI(fs, len, hs, rest)) ->
+  JI(fs, len, hs, exec.Jobs.finds(ns, rest)):
+  match ns:
+    case Nil{}:
+      h
+    case +n <> ns:
+      +sp = AND.split(Nat.is_lt(word.U64.to_nat(n), word.U64.to_nat(x)), AllLt(ns, x), e)
+      un = Under.trans(n, x, Top(rest), Both.a({Nat.is_lt(word.U64.to_nat(n), word.U64.to_nat(x)) == True{} : Bool}, {AllLt(ns, x) == True{} : Bool}, sp), Under.le_trans(x, y, Top(rest), hxy, uy))
+      Both{Equal.move(Maybe<&2, word.U64>, t => Under(n, t), Top(rest), Top(exec.Jobs.finds(ns, rest)), Equal.flip(Maybe<&2, word.U64>, Top(exec.Jobs.finds(ns, rest)), Top(rest), Top.finds(ns, rest)), un),
+        JI.finds.mark(fs, len, hs, ns, rest, x, y, Both.b({Nat.is_lt(word.U64.to_nat(n), word.U64.to_nat(x)) == True{} : Bool}, {AllLt(ns, x) == True{} : Bool}, sp), hxy, uy, h)}
+
+# Held in both: the same record (a file loaded before the wait keeps its
+# entries' numbers), so the same pay and marks.
+def ML.NN.pay(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, +k: Nat, ih: MLT(fs, c, k),
+  +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +y: word.U64, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  +ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js), +rch: RCH(hs, rc), +tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  +he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>},
+  kx: Kx(fs, c), +hr: RCD(fs, Cx.rd(c)), +hf: FC(fs, Cx.f(c)), +e1: {word.U64.is_le(word.U64.add(vm.BASE(), Cx.kp(c)), y) == False{} : Bool}, +e2: {word.U64.is_lt(y, vm.BASE()) == False{} : Bool},
+  +e3: {U32.is_eq(nanobend.Book.find(bk, y), nanobend.ABSENT()) == False{} : Bool}, +e3w: {U32.is_eq(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y), nanobend.ABSENT()) == False{} : Bool}, +x: word.U64, +size: Nat, +names: List<&2, word.U64>,
+  +eh0: {Win.held(hd, nanobend.Book.find(bk, y)) == vm.Held{x, size, names} : vm.Held}, +ehv: {Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)) == vm.Held{x, size, names} : vm.Held}, +eor: {Bool.or(vm.U64.elem(rc, x), Bool.and(Lds.has(hs, x), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(names, x)))) == True{} : Bool},
+  +eb: {vm.U64.elem(rc, x) == False{} : Bool}, b: Bool, +ep: {Nat.is_le(exec.Reach.price(size), left) == b : Bool}) -> {exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Find{y} <> js)) == exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)) : Result<&2, &2, exec.Stop, exec.Reached>}:
+  match b:
+    case False{}:
+      hf1 = RG.fail(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Why{"out of work"}, Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.find(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js), exec.Reach.held(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, Win.held(hd, nanobend.Book.find(bk, y)), js), Fail{exec.Why{"out of work"}}, SF.held(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, e1, e2, e3), Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.held(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, Win.held(hd, nanobend.Book.find(bk, y)), js), exec.Reach.held(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, vm.Held{x, size, names}, js), Fail{exec.Why{"out of work"}}, Equal.cong(vm.Held, Result<&2, &2, exec.Stop, exec.Reaching>, z => exec.Reach.held(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, z, js), Win.held(hd, nanobend.Book.find(bk, y)), vm.Held{x, size, names}, eh0), Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.held(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, vm.Held{x, size, names}, js), exec.Reach.held.pay(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, x, size, names, left, js), Fail{exec.Why{"out of work"}}, SH.no(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, x, size, names, js, eb), SP.no(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Reach.price(size), exec.Jobs.finds(names, exec.Mark{x} <> js), ep)))))
+      Empty.absurd({exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Find{y} <> js)) == exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)) : Result<&2, &2, exec.Stop, exec.Reached>}, U.of(Fail{exec.Why{"out of work"}}, Cx.n(c), Cx.v(c), Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, Fail{exec.Why{"out of work"}}, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Unread{Cx.n(c), Cx.v(c)}}, Equal.flip(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Why{"out of work"}}, hf1), h)))
+    case True{}:
+      +uy = Both.a(Under(y, Top(js)), JI(fs, Cx.len(c), hs, js), ji)
+      +jr = Both.b(Under(y, Top(js)), JI(fs, Cx.len(c), hs, js), ji)
+      +o = OR.right(vm.U64.elem(rc, x), Bool.and(Lds.has(hs, x), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(names, x))), eor, eb)
+      +q1 = AND.split(Lds.has(hs, x), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(names, x)), o)
+      +q2 = AND.split(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(names, x), Both.b({Lds.has(hs, x) == True{} : Bool}, {Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(names, x)) == True{} : Bool}, q1))
+      ji2 = JI.finds.mark(fs, Cx.len(c), hs, names, exec.Mark{x} <> js, x, y, Both.b({Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)) == True{} : Bool}, {AllLt(names, x) == True{} : Bool}, q2),
+        Both.a({Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)) == True{} : Bool}, {AllLt(names, x) == True{} : Bool}, q2), uy,
+        Both{Both.a({Lds.has(hs, x) == True{} : Bool}, {Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(names, x)) == True{} : Bool}, q1), jr})
+      +s1 = Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.find(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js), exec.Reach.held(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, Win.held(hd, nanobend.Book.find(bk, y)), js), Done{exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(size)), exec.Jobs.finds(names, exec.Mark{x} <> js)}}, SF.held(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, e1, e2, e3), Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.held(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, Win.held(hd, nanobend.Book.find(bk, y)), js), exec.Reach.held(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, vm.Held{x, size, names}, js), Done{exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(size)), exec.Jobs.finds(names, exec.Mark{x} <> js)}}, Equal.cong(vm.Held, Result<&2, &2, exec.Stop, exec.Reaching>, z => exec.Reach.held(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, z, js), Win.held(hd, nanobend.Book.find(bk, y)), vm.Held{x, size, names}, eh0), Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.held(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, vm.Held{x, size, names}, js), exec.Reach.held.pay(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, x, size, names, left, js), Done{exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(size)), exec.Jobs.finds(names, exec.Mark{x} <> js)}}, SH.no(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, x, size, names, js, eb), SP.ok(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Reach.price(size), exec.Jobs.finds(names, exec.Mark{x} <> js), ep))))
+      sA = Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.find(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js), exec.Reach.held(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, Win.held(hd, nanobend.Book.find(bk, y)), js), Done{exec.Reaching{vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(size)), exec.Jobs.finds(names, exec.Mark{x} <> js)}}, SF.held(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, e1, e2, e3), Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.held(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, Win.held(hd, nanobend.Book.find(bk, y)), js), exec.Reach.held(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, vm.Held{x, size, names}, js), Done{exec.Reaching{vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(size)), exec.Jobs.finds(names, exec.Mark{x} <> js)}}, Equal.cong(vm.Held, Result<&2, &2, exec.Stop, exec.Reaching>, z => exec.Reach.held(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, z, js), Win.held(hd, nanobend.Book.find(bk, y)), vm.Held{x, size, names}, eh0), Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.held(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, vm.Held{x, size, names}, js), exec.Reach.held.pay(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, x, size, names, left, js), Done{exec.Reaching{vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(size)), exec.Jobs.finds(names, exec.Mark{x} <> js)}}, SH.no(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, x, size, names, js, eb), SP.ok(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Reach.price(size), exec.Jobs.finds(names, exec.Mark{x} <> js), ep))))
+      sW = Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.find(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, JW(Cx.hsv(c), js)), exec.Reach.held(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), JW(Cx.hsv(c), js)), Done{exec.Reaching{vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(size)), exec.Jobs.finds(names, exec.Mark{x} <> JW(Cx.hsv(c), js))}}, SF.held(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, JW(Cx.hsv(c), js), e1, e2, e3w), Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.held(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), JW(Cx.hsv(c), js)), exec.Reach.held(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, vm.Held{x, size, names}, JW(Cx.hsv(c), js)), Done{exec.Reaching{vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(size)), exec.Jobs.finds(names, exec.Mark{x} <> JW(Cx.hsv(c), js))}}, Equal.cong(vm.Held, Result<&2, &2, exec.Stop, exec.Reaching>, z => exec.Reach.held(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, z, JW(Cx.hsv(c), js)), Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{x, size, names}, ehv), Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.held(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, vm.Held{x, size, names}, JW(Cx.hsv(c), js)), exec.Reach.held.pay(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, x, size, names, left, JW(Cx.hsv(c), js)), Done{exec.Reaching{vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(size)), exec.Jobs.finds(names, exec.Mark{x} <> JW(Cx.hsv(c), js))}}, SH.no(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, x, size, names, JW(Cx.hsv(c), js), eb), SP.ok(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Reach.price(size), exec.Jobs.finds(names, exec.Mark{x} <> JW(Cx.hsv(c), js)), ep))))
+      w = ih(bk, hd, rc, Nat.sub(left, exec.Reach.price(size)), exec.Jobs.finds(names, exec.Mark{x} <> js), hs, Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(k, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(size)), exec.Jobs.finds(names, exec.Mark{x} <> js)}), exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Unread{Cx.n(c), Cx.v(c)}}, Equal.flip(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), exec.Reach.go(k, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(size)), exec.Jobs.finds(names, exec.Mark{x} <> js)}), RG.step(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(size)), exec.Jobs.finds(names, exec.Mark{x} <> js)}, s1)), h), ji2, rch, tr, Equal.trans(List<&2, Ld>, List.append(&2, Ld, hs, Hist.of(k, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(size)), exec.Jobs.finds(names, exec.Mark{x} <> js)})), List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))), Cx.hsv(c), Equal.cong(List<&2, Ld>, List<&2, Ld>, z => List.append(&2, Ld, hs, z), Hist.of(k, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(size)), exec.Jobs.finds(names, exec.Mark{x} <> js)}), Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Equal.flip(List<&2, Ld>, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Hist.of(k, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(size)), exec.Jobs.finds(names, exec.Mark{x} <> js)}), HO.step(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(size)), exec.Jobs.finds(names, exec.Mark{x} <> js)}, s1))), he), kx)
+      eL = RG.step(k, vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Reaching{vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(size)), exec.Jobs.finds(names, exec.Mark{x} <> js)}, sA)
+      eR = RG.step(k, vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, JW(Cx.hsv(c), js), exec.Reaching{vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(size)), exec.Jobs.finds(names, exec.Mark{x} <> JW(Cx.hsv(c), js))}, sW)
+      ejw = JW.finds(Cx.hsv(c), names, exec.Mark{x} <> js)
+      Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Find{y} <> js)), exec.Reach.go(k, exec.Reaching{vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(size)), exec.Jobs.finds(names, exec.Mark{x} <> js)}), exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)), eL, Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(k, exec.Reaching{vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(size)), exec.Jobs.finds(names, exec.Mark{x} <> js)}), exec.Reach.go(k, SW(c, rc, Nat.sub(left, exec.Reach.price(size)), exec.Jobs.finds(names, exec.Mark{x} <> js))), exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)), w, Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(k, SW(c, rc, Nat.sub(left, exec.Reach.price(size)), exec.Jobs.finds(names, exec.Mark{x} <> js))), exec.Reach.go(k, exec.Reaching{vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(size)), exec.Jobs.finds(names, exec.Mark{x} <> JW(Cx.hsv(c), js))}), exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)), Equal.cong(List<&2, exec.Job>, Result<&2, &2, exec.Stop, exec.Reached>, z => exec.Reach.go(k, exec.Reaching{vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(size)), z}), JW(Cx.hsv(c), exec.Jobs.finds(names, exec.Mark{x} <> js)), exec.Jobs.finds(names, exec.Mark{x} <> JW(Cx.hsv(c), js)), ejw), Equal.flip(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)), exec.Reach.go(k, exec.Reaching{vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Nat.sub(left, exec.Reach.price(size)), exec.Jobs.finds(names, exec.Mark{x} <> JW(Cx.hsv(c), js))}), eR))))
+
+def ML.NN.r(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, +k: Nat, ih: MLT(fs, c, k),
+  +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +y: word.U64, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  +ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js), +rch: RCH(hs, rc), +tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  +he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>},
+  kx: Kx(fs, c), +hr: RCD(fs, Cx.rd(c)), +hf: FC(fs, Cx.f(c)), +e1: {word.U64.is_le(word.U64.add(vm.BASE(), Cx.kp(c)), y) == False{} : Bool}, +e2: {word.U64.is_lt(y, vm.BASE()) == False{} : Bool},
+  +e3: {U32.is_eq(nanobend.Book.find(bk, y), nanobend.ABSENT()) == False{} : Bool}, +e3w: {U32.is_eq(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y), nanobend.ABSENT()) == False{} : Bool}, +x: word.U64, +size: Nat, +names: List<&2, word.U64>,
+  +eh0: {Win.held(hd, nanobend.Book.find(bk, y)) == vm.Held{x, size, names} : vm.Held}, +ehv: {Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)) == vm.Held{x, size, names} : vm.Held}, +eor: {Bool.or(vm.U64.elem(rc, x), Bool.and(Lds.has(hs, x), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(names, x)))) == True{} : Bool},
+  b: Bool, +eb: {vm.U64.elem(rc, x) == b : Bool}) -> {exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Find{y} <> js)) == exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)) : Result<&2, &2, exec.Stop, exec.Reached>}:
+  match b:
+    case True{}:
+      +s1 = Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.find(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js), exec.Reach.held(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, Win.held(hd, nanobend.Book.find(bk, y)), js), Done{exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, js}}, SF.held(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, e1, e2, e3), Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.held(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, Win.held(hd, nanobend.Book.find(bk, y)), js), exec.Reach.held(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, vm.Held{x, size, names}, js), Done{exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, js}}, Equal.cong(vm.Held, Result<&2, &2, exec.Stop, exec.Reaching>, z => exec.Reach.held(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, z, js), Win.held(hd, nanobend.Book.find(bk, y)), vm.Held{x, size, names}, eh0), SH.yes(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, x, size, names, js, eb)))
+      sA = Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.find(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js), exec.Reach.held(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, Win.held(hd, nanobend.Book.find(bk, y)), js), Done{exec.Reaching{vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, js}}, SF.held(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, e1, e2, e3), Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.held(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, Win.held(hd, nanobend.Book.find(bk, y)), js), exec.Reach.held(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, vm.Held{x, size, names}, js), Done{exec.Reaching{vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, js}}, Equal.cong(vm.Held, Result<&2, &2, exec.Stop, exec.Reaching>, z => exec.Reach.held(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, z, js), Win.held(hd, nanobend.Book.find(bk, y)), vm.Held{x, size, names}, eh0), SH.yes(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, x, size, names, js, eb)))
+      sW = Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.find(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, JW(Cx.hsv(c), js)), exec.Reach.held(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), JW(Cx.hsv(c), js)), Done{exec.Reaching{vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, JW(Cx.hsv(c), js)}}, SF.held(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, JW(Cx.hsv(c), js), e1, e2, e3w), Equal.trans(Result<&2, &2, exec.Stop, exec.Reaching>, exec.Reach.held(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), JW(Cx.hsv(c), js)), exec.Reach.held(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, vm.Held{x, size, names}, JW(Cx.hsv(c), js)), Done{exec.Reaching{vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, JW(Cx.hsv(c), js)}}, Equal.cong(vm.Held, Result<&2, &2, exec.Stop, exec.Reaching>, z => exec.Reach.held(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, z, JW(Cx.hsv(c), js)), Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{x, size, names}, ehv), SH.yes(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, x, size, names, JW(Cx.hsv(c), js), eb)))
+      w = ih(bk, hd, rc, left, js, hs, Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(k, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, js}), exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Unread{Cx.n(c), Cx.v(c)}}, Equal.flip(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), exec.Reach.go(k, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, js}), RG.step(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, js}, s1)), h), Both.b(Under(y, Top(js)), JI(fs, Cx.len(c), hs, js), ji), rch, tr, Equal.trans(List<&2, Ld>, List.append(&2, Ld, hs, Hist.of(k, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, js})), List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))), Cx.hsv(c), Equal.cong(List<&2, Ld>, List<&2, Ld>, z => List.append(&2, Ld, hs, z), Hist.of(k, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, js}), Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Equal.flip(List<&2, Ld>, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Hist.of(k, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, js}), HO.step(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, js}, s1))), he), kx)
+      eL = RG.step(k, vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Reaching{vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, js}, sA)
+      eR = RG.step(k, vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, JW(Cx.hsv(c), js), exec.Reaching{vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, JW(Cx.hsv(c), js)}, sW)
+      Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Find{y} <> js)), exec.Reach.go(k, exec.Reaching{vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, js}), exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)), eL, Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(k, exec.Reaching{vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, js}), exec.Reach.go(k, SW(c, rc, left, js)), exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)), w, Equal.flip(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)), exec.Reach.go(k, exec.Reaching{vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, JW(Cx.hsv(c), js)}), eR)))
+    case False{}:
+      ML.NN.pay(fs, c, k, ih, bk, hd, rc, left, y, js, hs, h, ji, rch, tr, he, kx, hr, hf, e1, e2, e3, e3w, x, size, names, eh0, ehv, eor, eb, Nat.is_le(exec.Reach.price(size), left), {==})
+
+def ML.NN.go(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, +k: Nat, ih: MLT(fs, c, k),
+  +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +y: word.U64, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  +ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js), +rch: RCH(hs, rc), +tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  +he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>},
+  kx: Kx(fs, c), +hr: RCD(fs, Cx.rd(c)), +hf: FC(fs, Cx.f(c)), +e1: {word.U64.is_le(word.U64.add(vm.BASE(), Cx.kp(c)), y) == False{} : Bool}, +e2: {word.U64.is_lt(y, vm.BASE()) == False{} : Bool},
+  +e3: {U32.is_eq(nanobend.Book.find(bk, y), nanobend.ABSENT()) == False{} : Bool}, +e3w: {U32.is_eq(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y), nanobend.ABSENT()) == False{} : Bool}, +x: word.U64, +size: Nat, +names: List<&2, word.U64>,
+  +eh0: {Win.held(hd, nanobend.Book.find(bk, y)) == vm.Held{x, size, names} : vm.Held}, ek: {Bool.and(Held.eq(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{x, size, names}), Bool.or(vm.U64.elem(rc, x), Bool.and(Lds.has(hs, x), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(names, x))))) == True{} : Bool}) -> {exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Find{y} <> js)) == exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)) : Result<&2, &2, exec.Stop, exec.Reached>}:
+  +sp = AND.split(Held.eq(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{x, size, names}), Bool.or(vm.U64.elem(rc, x), Bool.and(Lds.has(hs, x), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(names, x)))), ek)
+  ML.NN.r(fs, c, k, ih, bk, hd, rc, left, y, js, hs, h, ji, rch, tr, he, kx, hr, hf, e1, e2, e3, e3w, x, size, names, eh0, Held.eq_is(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{x, size, names}, Both.a({Held.eq(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{x, size, names}) == True{} : Bool}, {Bool.or(vm.U64.elem(rc, x), Bool.and(Lds.has(hs, x), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(names, x)))) == True{} : Bool}, sp)),
+    Both.b({Held.eq(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{x, size, names}) == True{} : Bool}, {Bool.or(vm.U64.elem(rc, x), Bool.and(Lds.has(hs, x), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(names, x)))) == True{} : Bool}, sp), vm.U64.elem(rc, x), {==})
+
+def ML.NN.h(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, +k: Nat, ih: MLT(fs, c, k),
+  +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +y: word.U64, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  +ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js), +rch: RCH(hs, rc), +tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  +he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>},
+  kx: Kx(fs, c), +hr: RCD(fs, Cx.rd(c)), +hf: FC(fs, Cx.f(c)), +e1: {word.U64.is_le(word.U64.add(vm.BASE(), Cx.kp(c)), y) == False{} : Bool}, +e2: {word.U64.is_lt(y, vm.BASE()) == False{} : Bool},
+  +e3: {U32.is_eq(nanobend.Book.find(bk, y), nanobend.ABSENT()) == False{} : Bool}, +e3w: {U32.is_eq(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y), nanobend.ABSENT()) == False{} : Bool}, h0: vm.Held, +eh0: {Win.held(hd, nanobend.Book.find(bk, y)) == h0 : vm.Held}) -> {exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Find{y} <> js)) == exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)) : Result<&2, &2, exec.Stop, exec.Reached>}:
+  match h0:
+    case vm.Held{+x, +size, +names}:
+      Chk(Bool.and(Held.eq(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{x, size, names}), Bool.or(vm.U64.elem(rc, x), Bool.and(Lds.has(hs, x), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(names, x))))), Bool.and(Held.eq(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{x, size, names}), Bool.or(vm.U64.elem(rc, x), Bool.and(Lds.has(hs, x), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(names, x))))), {==}, {exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Find{y} <> js)) == exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)) : Result<&2, &2, exec.Stop, exec.Reached>}, fs, c, kx,
+        kx3 => ek => kx3(2n)(k, bk, hd, rc, left, y, js, hs, e2, h, ji, rch, tr, he, hr, e3, e3w, x, size, names, eh0, ek),
+        kx2 => ek => ML.NN.go(fs, c, k, ih, bk, hd, rc, left, y, js, hs, h, ji, rch, tr, he, kx2, hr, hf, e1, e2, e3, e3w, x, size, names, eh0, ek))
+
+def ML.f3(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, +k: Nat, ih: MLT(fs, c, k),
+  +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +y: word.U64, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  +ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js), +rch: RCH(hs, rc), +tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  +he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>},
+  kx: Kx(fs, c), +hr: RCD(fs, Cx.rd(c)), +hf: FC(fs, Cx.f(c)), +e1: {word.U64.is_le(word.U64.add(vm.BASE(), Cx.kp(c)), y) == False{} : Bool}, +e2: {word.U64.is_lt(y, vm.BASE()) == False{} : Bool},
+  b3: Bool, +eb3: {U32.is_eq(nanobend.Book.find(bk, y), nanobend.ABSENT()) == b3 : Bool},
+  b3w: Bool, +eb3w: {U32.is_eq(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y), nanobend.ABSENT()) == b3w : Bool}) -> {exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Find{y} <> js)) == exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)) : Result<&2, &2, exec.Stop, exec.Reached>}:
+  match b3 b3w:
+    case True{} True{}:
+      ML.AA.m(fs, c, k, ih, bk, hd, rc, left, y, js, hs, h, ji, rch, tr, he, kx, hr, hf, e1, e2, eb3, eb3w, vm.Read.find(Cx.rd(c), y), {==})
+    case True{} False{}:
+      ML.AN.m(fs, c, k, ih, bk, hd, rc, left, y, js, hs, h, ji, rch, tr, he, kx, hr, hf, e1, e2, eb3, eb3w, vm.Read.find(Cx.rd(c), y), {==})
+    case False{} False{}:
+      ML.NN.h(fs, c, k, ih, bk, hd, rc, left, y, js, hs, h, ji, rch, tr, he, kx, hr, hf, e1, e2, eb3, eb3w, Win.held(hd, nanobend.Book.find(bk, y)), {==})
+    case False{} True{}:
+      Empty.absurd({exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Find{y} <> js)) == exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)) : Result<&2, &2, exec.Stop, exec.Reached>}, kx(3n)(k, bk, hd, rc, left, y, js, hs, e2, h, ji, rch, tr, he, hr, eb3, eb3w))
+
+def ML.f2(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, +k: Nat, ih: MLT(fs, c, k),
+  +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +y: word.U64, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  +ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js), +rch: RCH(hs, rc), +tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  +he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>},
+  kx: Kx(fs, c), +hr: RCD(fs, Cx.rd(c)), +hf: FC(fs, Cx.f(c)), +e1: {word.U64.is_le(word.U64.add(vm.BASE(), Cx.kp(c)), y) == False{} : Bool},
+  b2: Bool, +eb2: {word.U64.is_lt(y, vm.BASE()) == b2 : Bool}) -> {exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Find{y} <> js)) == exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)) : Result<&2, &2, exec.Stop, exec.Reached>}:
+  match b2:
+    case True{}:
+      +s1 = SF.base(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, e1, eb2)
+      sA = SF.base(vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, e1, eb2)
+      sW = SF.base(vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, JW(Cx.hsv(c), js), e1, eb2)
+      w = ih(bk, hd, rc, left, js, hs, Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(k, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, js}), exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Unread{Cx.n(c), Cx.v(c)}}, Equal.flip(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), exec.Reach.go(k, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, js}), RG.step(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, js}, s1)), h), Both.b(Under(y, Top(js)), JI(fs, Cx.len(c), hs, js), ji), rch, tr, Equal.trans(List<&2, Ld>, List.append(&2, Ld, hs, Hist.of(k, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, js})), List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))), Cx.hsv(c), Equal.cong(List<&2, Ld>, List<&2, Ld>, z => List.append(&2, Ld, hs, z), Hist.of(k, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, js}), Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Equal.flip(List<&2, Ld>, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Hist.of(k, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, js}), HO.step(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Reaching{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, js}, s1))), he), kx)
+      eL = RG.step(k, vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Reaching{vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, js}, sA)
+      eR = RG.step(k, vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, JW(Cx.hsv(c), js), exec.Reaching{vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, JW(Cx.hsv(c), js)}, sW)
+      Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Find{y} <> js)), exec.Reach.go(k, exec.Reaching{vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, js}), exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)), eL, Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(k, exec.Reaching{vm.Vm{bk, hd, rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, js}), exec.Reach.go(k, SW(c, rc, left, js)), exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)), w, Equal.flip(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)), exec.Reach.go(k, exec.Reaching{vm.Vm{vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), rc, vm.File{Cx.f(c)} <> Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, JW(Cx.hsv(c), js)}), eR)))
+    case False{}:
+      ML.f3(fs, c, k, ih, bk, hd, rc, left, y, js, hs, h, ji, rch, tr, he, kx, hr, hf, e1, eb2, U32.is_eq(nanobend.Book.find(bk, y), nanobend.ABSENT()), {==}, U32.is_eq(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y), nanobend.ABSENT()), {==})
+
+# A find: past the Book's length (the run from the start fails there: no wait),
+# a genesis entry (nothing to reach), or a file: absent or held, on each side.
+def ML.find(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, +k: Nat, ih: MLT(fs, c, k),
+  +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +y: word.U64, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  +ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js), +rch: RCH(hs, rc), +tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  +he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>},
+  kx: Kx(fs, c), +hr: RCD(fs, Cx.rd(c)), +hf: FC(fs, Cx.f(c)), b1: Bool, +eb1: {word.U64.is_le(word.U64.add(vm.BASE(), Cx.kp(c)), y) == b1 : Bool}) -> {exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Find{y} <> js)) == exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)) : Result<&2, &2, exec.Stop, exec.Reached>}:
+  match b1:
+    case True{}:
+      hf1 = RG.fail(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Why{"the Book has no such entry"}, SF.high(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, eb1))
+      Empty.absurd({exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, exec.Find{y} <> js)) == exec.Reach.go(1n+k, SW(c, rc, left, exec.Find{y} <> js)) : Result<&2, &2, exec.Stop, exec.Reached>}, U.of(Fail{exec.Why{"the Book has no such entry"}}, Cx.n(c), Cx.v(c), Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, Fail{exec.Why{"the Book has no such entry"}}, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Unread{Cx.n(c), Cx.v(c)}}, Equal.flip(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Why{"the Book has no such entry"}}, hf1), h)))
+    case False{}:
+      ML.f2(fs, c, k, ih, bk, hd, rc, left, y, js, hs, h, ji, rch, tr, he, kx, hr, hf, eb1, word.U64.is_lt(y, vm.BASE()), {==})
+
+# The lockstep, one job at a time.
+def ML.job(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, +k: Nat, ih: MLT(fs, c, k),
+  +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  +ji: JI(fs, Cx.len(c), hs, js), +rch: RCH(hs, rc), +tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  +he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, js))) == Cx.hsv(c) : List<&2, Ld>},
+  kx: Kx(fs, c), +hr: RCD(fs, Cx.rd(c)), +hf: FC(fs, Cx.f(c))) ->
+  {exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, js)) == exec.Reach.go(1n+k, SW(c, rc, left, js)) : Result<&2, &2, exec.Stop, exec.Reached>}:
+  match js:
+    case Nil{}:
+      Empty.absurd({exec.Reach.go(1n+k, SA(c, bk, hd, rc, left, Nil{})) == exec.Reach.go(1n+k, SW(c, rc, left, Nil{})) : Result<&2, &2, exec.Stop, exec.Reached>},
+        U.of(Done{exec.Reached{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left}}, Cx.n(c), Cx.v(c), h))
+    case exec.Find{+y} <> +js:
+      ML.find(fs, c, k, ih, bk, hd, rc, left, y, js, hs, h, ji, rch, tr, he, kx, hr, hf, word.U64.is_le(word.U64.add(vm.BASE(), Cx.kp(c)), y), {==})
+    case exec.Mark{+x} <> +js:
+      ML.mark(fs, c, k, ih, bk, hd, rc, left, x, js, hs, h, ji, rch, tr, he, kx)
+    case exec.Load{+x, +src, +size, +names} <> +js:
+      ML.load.go(fs, c, k, ih, bk, hd, rc, left, x, src, size, names, js, hs, nanobend.Book.load(bk, src, x), {==}, h, ji, rch, tr, he, kx)
+
+def ML(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, k: Nat, +hr: RCD(fs, Cx.rd(c)), +hf: FC(fs, Cx.f(c))) -> MLT(fs, c, k):
+  match k:
+    case 0n:
+      bk => hd => rc => left => js => hs => h => ji => rch => tr => he => kx => {==}
+    case 1n+(+k):
+      bk => hd => rc => left => js => hs => h => ji => rch => tr => he => kx =>
+        ML.job(fs, c, k, ML(fs, c, k, hr, hf), bk, hd, rc, left, js, hs, h, ji, rch, tr, he, kx, hr, hf)
+
+def JI.start(-fs: word.U64 -> Maybe<&2, vm.Read>, -len: word.U64, -hs: List<&2, Ld>, +ns: List<&2, word.U64>) -> JI(fs, len, hs, exec.Jobs.finds(ns, Nil{})):
+  match ns:
+    case Nil{}:
+      Unit{}
+    case n <> ns:
+      Both{Equal.move(Maybe<&2, word.U64>, t => Under(n, t), None{}, Top(exec.Jobs.finds(ns, Nil{})),
+        Equal.flip(Maybe<&2, word.U64>, Top(exec.Jobs.finds(ns, Nil{})), None{}, Top.finds(ns, Nil{})), Unit{}), JI.start(fs, len, hs, ns)}
+
+# The window lemma, given the refutations kx: the reach run again on the window
+# (the Book of the files loaded before the wait) with the file read, is the
+# reach from the start with it read.
+def WL.go(-fs: word.U64 -> Maybe<&2, vm.Read>, +bk0: nanobend.Book, +hd0: word.Tab<vm.Held>, +rd: List<&2, vm.Got>, +kp: word.U64, +tx: Nat, +fr: List<&2, vm.Fresh>, +fl: Nat,
+  +f: vm.Read, +n: word.U64, +work: Nat, +names: List<&2, word.U64>, v: vm.Vm,
+  +H: {exec.Reach.all(vm.Vm{bk0, hd0, Nil{}, rd, kp, tx, fr, fl}, work, names) == Fail{exec.Unread{n, v}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  +hr: RCD(fs, rd), +hf: FC(fs, f),
+  kx: Kx(fs, Cx{rd, f, kp, tx, fr, fl, n, v, Hist.of(Nat.add(Nat.add(2n, work), List.length(&2, word.U64, names)), exec.Reaching{vm.Vm{bk0, hd0, Nil{}, rd, kp, tx, fr, fl}, work, exec.Jobs.finds(names, Nil{})}), bk0, hd0})) ->
+  {exec.Reach.all(vm.Vm.read.put(vm.Vm.window(vm.Vm{bk0, hd0, Nil{}, rd, kp, tx, fr, fl}, v), f), work, names) == exec.Reach.all(vm.Vm.read.put(vm.Vm{bk0, hd0, Nil{}, rd, kp, tx, fr, fl}, f), work, names) : Result<&2, &2, exec.Stop, exec.Reached>}:
+  match v:
+    case vm.Vm{+vb, +vh, +vr, +vd, +vk, +vt, +vf, +vl}:
+      -RR = Result<&2, &2, exec.Stop, exec.Reached>
+      -K = Nat.add(Nat.add(2n, work), List.length(&2, word.U64, names))
+      -FS = exec.Jobs.finds(names, Nil{})
+      +hsv = Hist.of(Nat.add(Nat.add(2n, work), List.length(&2, word.U64, names)), exec.Reaching{vm.Vm{bk0, hd0, Nil{}, rd, kp, tx, fr, fl}, work, exec.Jobs.finds(names, Nil{})})
+      +c = {Cx{rd, f, kp, tx, fr, fl, n, vm.Vm{vb, vh, vr, vd, vk, vt, vf, vl}, hsv, bk0, hd0} : Cx}
+      w = ML(fs, c, Nat.add(Nat.add(2n, work), List.length(&2, word.U64, names)), hr, hf)(bk0, hd0, Nil{}, work, exec.Jobs.finds(names, Nil{}), Nil{}, H,
+        JI.start(fs, Cx.len(c), Nil{}, names), Unit{}, Both{{==}, {==}}, {==}, kx)
+      ej = JW.finds(hsv, names, Nil{})
+      Equal.flip(RR, exec.Reach.go(Nat.add(Nat.add(2n, work), List.length(&2, word.U64, names)), exec.Reaching{vm.Vm{bk0, hd0, Nil{}, vm.File{f} <> rd, kp, tx, fr, fl}, work, exec.Jobs.finds(names, Nil{})}),
+        exec.Reach.go(Nat.add(Nat.add(2n, work), List.length(&2, word.U64, names)), exec.Reaching{vm.Vm{vb, vh, Nil{}, vm.File{f} <> rd, kp, tx, fr, fl}, work, exec.Jobs.finds(names, Nil{})}),
+        Equal.trans(RR, exec.Reach.go(Nat.add(Nat.add(2n, work), List.length(&2, word.U64, names)), exec.Reaching{vm.Vm{bk0, hd0, Nil{}, vm.File{f} <> rd, kp, tx, fr, fl}, work, exec.Jobs.finds(names, Nil{})}),
+          exec.Reach.go(Nat.add(Nat.add(2n, work), List.length(&2, word.U64, names)), exec.Reaching{vm.Vm{vb, vh, Nil{}, vm.File{f} <> rd, kp, tx, fr, fl}, work, JW(hsv, exec.Jobs.finds(names, Nil{}))}),
+          exec.Reach.go(Nat.add(Nat.add(2n, work), List.length(&2, word.U64, names)), exec.Reaching{vm.Vm{vb, vh, Nil{}, vm.File{f} <> rd, kp, tx, fr, fl}, work, exec.Jobs.finds(names, Nil{})}),
+          w,
+          Equal.cong(List<&2, exec.Job>, RR, z => exec.Reach.go(Nat.add(Nat.add(2n, work), List.length(&2, word.U64, names)), exec.Reaching{vm.Vm{vb, vh, Nil{}, vm.File{f} <> rd, kp, tx, fr, fl}, work, z}),
+            JW(hsv, exec.Jobs.finds(names, Nil{})), exec.Jobs.finds(names, Nil{}), ej)))
+
+# The future: the loads the run from the start makes after a state, each of
+# the chain's text (LI: every pending load's job is a read file's).
+def LI(-fs: word.U64 -> Maybe<&2, vm.Read>, -len: word.U64, js: List<&2, exec.Job>) -> Data:
+  match js:
+    case Nil{}:
+      Unit
+    case exec.Find{y} <> js:
+      LI(fs, len, js)
+    case exec.Mark{x} <> js:
+      LI(fs, len, js)
+    case exec.Load{x, src, size, names} <> js:
+      Both<LOk(fs, len, x, src, size, names), LI(fs, len, js)>
+
+def LI.finds(-fs: word.U64 -> Maybe<&2, vm.Read>, -len: word.U64, ns: List<&2, word.U64>, -rest: List<&2, exec.Job>, h: LI(fs, len, rest)) -> LI(fs, len, exec.Jobs.finds(ns, rest)):
+  match ns:
+    case Nil{}:
+      h
+    case n <> ns:
+      LI.finds(fs, len, ns, rest, h)
+
+# A find's step keeps the Vm, its jobs' loads are read files', and a stop for
+# a file is with that Vm.
+def FS(-fs: word.U64 -> Maybe<&2, vm.Read>, -len: word.U64, -v: vm.Vm, r: Result<&2, &2, exec.Stop, exec.Reaching>) -> Data:
+  match r:
+    case Done{exec.Reaching{v2, l, j}}:
+      Both<{v2 == v : vm.Vm}, LI(fs, len, j)>
+    case Fail{exec.Unread{a, b}}:
+      {b == v : vm.Vm}
+    case Fail{exec.Why{w}}:
+      Unit
+    case Fail{exec.Want{a, k}}:
+      Unit
+    case Fail{exec.Lack{a, t}}:
+      Unit
+    case Fail{exec.Stall{a, t, r, e, th}}:
+      Unit
+    case Fail{exec.Hold{a, w, t}}:
+      Unit
+    case Fail{exec.Wants{a, k}}:
+      Unit
+
+def FS.pay(-fs: word.U64 -> Maybe<&2, vm.Read>, -len: word.U64, +v: vm.Vm, +left: Nat, +price: Nat, +J: List<&2, exec.Job>, +lj: LI(fs, len, J)) ->
+  FS(fs, len, v, Result.bind(&2, &2, exec.Stop, Nat, exec.Reaching, exec.Reach.pay(left, price), n => Done{exec.Reaching{v, n, J}})):
+  Pick.both(Result<&2, &2, exec.Stop, Nat>, Nat.is_le(price, left), Done{Nat.sub(left, price)}, Fail{exec.Why{"out of work"}},
+    r => FS(fs, len, v, Result.bind(&2, &2, exec.Stop, Nat, exec.Reaching, r, n => Done{exec.Reaching{v, n, J}})), Both{{==}, lj}, Unit{})
+
+def FS.held(-fs: word.U64 -> Maybe<&2, vm.Read>, -len: word.U64, +v: vm.Vm, +left: Nat, h: vm.Held, +jobs: List<&2, exec.Job>, +li: LI(fs, len, jobs)) ->
+  FS(fs, len, v, exec.Reach.held(v, left, h, jobs)):
+  match h:
+    case vm.Held{+from, +size, +names}:
+      If.both(Result<&2, &2, exec.Stop, exec.Reaching>, vm.Vm.reached(v, from), u => Done{exec.Reaching{v, left, jobs}}, u => exec.Reach.held.pay(v, from, size, names, left, jobs),
+        r => FS(fs, len, v, r), Both{{==}, li},
+        FS.pay(fs, len, v, left, exec.Reach.price(size), exec.Jobs.finds(names, exec.Mark{from} <> jobs), LI.finds(fs, len, names, exec.Mark{from} <> jobs, li)))
+
+def FS.read(-fs: word.U64 -> Maybe<&2, vm.Read>, +v: vm.Vm, +left: Nat, +n: word.U64, +jobs: List<&2, exec.Job>, r: Maybe<&2, vm.Read>, +li: LI(fs, vm.Vm.len(v), jobs), hy: RFi(fs, n, r)) ->
+  FS(fs, vm.Vm.len(v), v, exec.Reach.read(v, left, n, jobs, r)):
+  match r:
+    case None{}:
+      {==}
+    case Some{vm.Read{+m, +from, +text}}:
+      +src = nanobend.String.cut(text)
+      +size = String.length(src)
+      +names = exec.Names.under(nanobend.Book.names(src), vm.Vm.len(v))
+      FS.pay(fs, vm.Vm.len(v), v, left, exec.Reach.price(size), exec.Jobs.finds(names, exec.Load{from, src, size, names} <> jobs),
+        LI.finds(fs, vm.Vm.len(v), names, exec.Load{from, src, size, names} <> jobs, Both{LOk.of(fs, vm.Vm.len(v), m, from, text, n, hy), li}))
+
+def FS.find(-fs: word.U64 -> Maybe<&2, vm.Read>, +v: vm.Vm, +left: Nat, +n: word.U64, +jobs: List<&2, exec.Job>, +li: LI(fs, vm.Vm.len(v), jobs), +hy: RFi(fs, n, vm.Vm.read(v, n))) ->
+  FS(fs, vm.Vm.len(v), v, exec.Reach.find(v, left, n, jobs)):
+  +len = vm.Vm.len(v)
+  +i = nanobend.Book.find(vm.Vm.book(v), n)
+  If.both(Result<&2, &2, exec.Stop, exec.Reaching>, word.U64.is_le(len, n),
+    u => Fail{exec.Why{"the Book has no such entry"}},
+    u => word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, word.U64.is_lt(n, vm.BASE()),
+      u => Done{exec.Reaching{v, left, jobs}},
+      u => word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, U32.is_eq(i, nanobend.ABSENT()),
+        u => exec.Reach.read(v, left, n, jobs, vm.Vm.read(v, n)),
+        u => exec.Reach.held(v, left, vm.Vm.held(v, i), jobs))),
+    r => FS(fs, vm.Vm.len(v), v, r), Unit{},
+    If.both(Result<&2, &2, exec.Stop, exec.Reaching>, word.U64.is_lt(n, vm.BASE()),
+      u => Done{exec.Reaching{v, left, jobs}},
+      u => word.Bool.if(Result<&2, &2, exec.Stop, exec.Reaching>, U32.is_eq(i, nanobend.ABSENT()),
+        u => exec.Reach.read(v, left, n, jobs, vm.Vm.read(v, n)),
+        u => exec.Reach.held(v, left, vm.Vm.held(v, i), jobs)),
+      r => FS(fs, vm.Vm.len(v), v, r), Both{{==}, li},
+      If.both(Result<&2, &2, exec.Stop, exec.Reaching>, U32.is_eq(i, nanobend.ABSENT()),
+        u => exec.Reach.read(v, left, n, jobs, vm.Vm.read(v, n)),
+        u => exec.Reach.held(v, left, vm.Vm.held(v, i), jobs),
+        r => FS(fs, vm.Vm.len(v), v, r), FS.read(fs, v, left, n, jobs, vm.Vm.read(v, n), li, hy), FS.held(fs, vm.Vm.len(v), v, left, vm.Vm.held(v, i), jobs, li))))
+
+def FTT(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, k: Nat) -> Type:
+  @bk: nanobend.Book -> @hd: word.Tab<vm.Held> -> @rc: List<&2, word.U64> -> @left: Nat -> @js: List<&2, exec.Job> ->
+  {exec.Reach.go(k, S1(c, bk, hd, rc, left, js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>} -> LI(fs, Cx.len(c), js) ->
+  Tr(fs, Cx.len(c), bk, hd, Hist.of(k, S1(c, bk, hd, rc, left, js)), vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)))
+
+def FT.find.r(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, +k: Nat, ih: FTT(fs, c, k), +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +y: word.U64, +js: List<&2, exec.Job>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  r: Result<&2, &2, exec.Stop, exec.Reaching>, +er: {exec.Reach.find(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js) == r : Result<&2, &2, exec.Stop, exec.Reaching>}, fsr: FS(fs, Cx.len(c), vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, r)) -> Tr(fs, Cx.len(c), bk, hd, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c))):
+  match r:
+    case Done{exec.Reaching{+v2, +l2, +j2}}:
+      match fsr:
+        case Both{+ev, lj}:
+          h2 = Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(k, exec.Reaching{v2, l2, j2}), exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Unread{Cx.n(c), Cx.v(c)}}, Equal.flip(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), exec.Reach.go(k, exec.Reaching{v2, l2, j2}), RG.step(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Reaching{v2, l2, j2}, er)), h)
+          h3 = Equal.move(vm.Vm, z => {exec.Reach.go(k, exec.Reaching{z, l2, j2}) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>}, v2, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, ev, h2)
+          t = ih(bk, hd, rc, l2, j2, h3, lj)
+          eh = Equal.trans(List<&2, Ld>, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Hist.of(k, exec.Reaching{v2, l2, j2}), Hist.of(k, S1(c, bk, hd, rc, l2, j2)), HO.step(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Reaching{v2, l2, j2}, er), Equal.cong(vm.Vm, List<&2, Ld>, z => Hist.of(k, exec.Reaching{z, l2, j2}), v2, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, ev))
+          Equal.move(List<&2, Ld>, z => Tr(fs, Cx.len(c), bk, hd, z, vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c))), Hist.of(k, S1(c, bk, hd, rc, l2, j2)), Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Equal.flip(List<&2, Ld>, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Hist.of(k, S1(c, bk, hd, rc, l2, j2)), eh), t)
+    case Fail{exec.Unread{+a, +b}}:
+      hf1 = RG.fail(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Unread{a, b}, er)
+      hu = Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, Fail{exec.Unread{a, b}}, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Unread{Cx.n(c), Cx.v(c)}}, Equal.flip(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Unread{a, b}}, hf1), h)
+      +ev = Equal.trans(vm.Vm, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, b, Cx.v(c), Equal.flip(vm.Vm, b, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, fsr), Equal.cong(Result<&2, &2, exec.Stop, exec.Reached>, vm.Vm, z => U.v(b, z), Fail{exec.Unread{a, b}}, Fail{exec.Unread{Cx.n(c), Cx.v(c)}}, hu))
+      Equal.move(List<&2, Ld>, z => Tr(fs, Cx.len(c), bk, hd, z, vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c))), Nil{}, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)),
+        Equal.flip(List<&2, Ld>, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Nil{}, HO.fail(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Unread{a, b}, er)), Both{Equal.cong(vm.Vm, nanobend.Book, z => vm.Vm.book(z), vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Cx.v(c), ev), Equal.cong(vm.Vm, word.Tab<vm.Held>, z => Vm.hd(z), vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, Cx.v(c), ev)})
+    case Fail{exec.Why{w}}:
+      hf1 = RG.fail(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Why{w}, er)
+      Empty.absurd(Tr(fs, Cx.len(c), bk, hd, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c))), U.of(Fail{exec.Why{w}}, Cx.n(c), Cx.v(c), Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, Fail{exec.Why{w}}, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Unread{Cx.n(c), Cx.v(c)}}, Equal.flip(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Why{w}}, hf1), h)))
+    case Fail{exec.Want{a, kk}}:
+      hf1 = RG.fail(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Want{a, kk}, er)
+      Empty.absurd(Tr(fs, Cx.len(c), bk, hd, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c))), U.of(Fail{exec.Want{a, kk}}, Cx.n(c), Cx.v(c), Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, Fail{exec.Want{a, kk}}, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Unread{Cx.n(c), Cx.v(c)}}, Equal.flip(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Want{a, kk}}, hf1), h)))
+    case Fail{exec.Lack{a, t}}:
+      hf1 = RG.fail(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Lack{a, t}, er)
+      Empty.absurd(Tr(fs, Cx.len(c), bk, hd, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c))), U.of(Fail{exec.Lack{a, t}}, Cx.n(c), Cx.v(c), Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, Fail{exec.Lack{a, t}}, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Unread{Cx.n(c), Cx.v(c)}}, Equal.flip(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Lack{a, t}}, hf1), h)))
+    case Fail{exec.Stall{a, t, rr, e, th}}:
+      hf1 = RG.fail(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Stall{a, t, rr, e, th}, er)
+      Empty.absurd(Tr(fs, Cx.len(c), bk, hd, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c))), U.of(Fail{exec.Stall{a, t, rr, e, th}}, Cx.n(c), Cx.v(c), Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, Fail{exec.Stall{a, t, rr, e, th}}, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Unread{Cx.n(c), Cx.v(c)}}, Equal.flip(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Stall{a, t, rr, e, th}}, hf1), h)))
+    case Fail{exec.Hold{a, w, t}}:
+      hf1 = RG.fail(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Hold{a, w, t}, er)
+      Empty.absurd(Tr(fs, Cx.len(c), bk, hd, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c))), U.of(Fail{exec.Hold{a, w, t}}, Cx.n(c), Cx.v(c), Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, Fail{exec.Hold{a, w, t}}, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Unread{Cx.n(c), Cx.v(c)}}, Equal.flip(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Hold{a, w, t}}, hf1), h)))
+    case Fail{exec.Wants{a, kk}}:
+      hf1 = RG.fail(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Find{y}, js, exec.Wants{a, kk}, er)
+      Empty.absurd(Tr(fs, Cx.len(c), bk, hd, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c))), U.of(Fail{exec.Wants{a, kk}}, Cx.n(c), Cx.v(c), Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, Fail{exec.Wants{a, kk}}, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Unread{Cx.n(c), Cx.v(c)}}, Equal.flip(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), Fail{exec.Wants{a, kk}}, hf1), h)))
+
+def FT.load(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, +k: Nat, ih: FTT(fs, c, k), +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat,
+  +x: word.U64, +src: String, +size: Nat, +names: List<&2, word.U64>, +js: List<&2, exec.Job>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Load{x, src, size, names} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>}, +li: LI(fs, Cx.len(c), exec.Load{x, src, size, names} <> js),
+  r: Result<&2, &2, String, nanobend.Book>, +er: {nanobend.Book.load(bk, src, x) == r : Result<&2, &2, String, nanobend.Book>},
+  +e1: {exec.Reach.step(S1(c, bk, hd, rc, left, exec.Load{x, src, size, names} <> js)) == exec.Reach.loaded(r, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, nanobend.Book.size(bk), x, size, names, left, js) : Result<&2, &2, exec.Stop, exec.Reaching>}) -> Tr(fs, Cx.len(c), bk, hd, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Load{x, src, size, names} <> js)), vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c))):
+  match r:
+    case Fail{why}:
+      hf1 = RG.fail(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Load{x, src, size, names}, js, exec.Why{why}, e1)
+      Empty.absurd(Tr(fs, Cx.len(c), bk, hd, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Load{x, src, size, names} <> js)), vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c))), U.of(Fail{exec.Why{why}}, Cx.n(c), Cx.v(c), Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, Fail{exec.Why{why}}, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Load{x, src, size, names} <> js)), Fail{exec.Unread{Cx.n(c), Cx.v(c)}}, Equal.flip(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Load{x, src, size, names} <> js)), Fail{exec.Why{why}}, hf1), h)))
+    case Done{+nb}:
+      h2 = Equal.trans(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(k, S1(c, nb, Ld.held(hd, bk, Ld{x, src, size, names, nb}), x <> rc, left, js)), exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Load{x, src, size, names} <> js)), Fail{exec.Unread{Cx.n(c), Cx.v(c)}}, Equal.flip(Result<&2, &2, exec.Stop, exec.Reached>, exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Load{x, src, size, names} <> js)), exec.Reach.go(k, S1(c, nb, Ld.held(hd, bk, Ld{x, src, size, names, nb}), x <> rc, left, js)), RG.step(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Load{x, src, size, names}, js, S1(c, nb, Ld.held(hd, bk, Ld{x, src, size, names, nb}), x <> rc, left, js), e1)), h)
+      t = ih(nb, Ld.held(hd, bk, Ld{x, src, size, names, nb}), x <> rc, left, js, h2, Both.b(LOk(fs, Cx.len(c), x, src, size, names), LI(fs, Cx.len(c), js), li))
+      Equal.move(List<&2, Ld>, z => Tr(fs, Cx.len(c), bk, hd, z, vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c))), Ld{x, src, size, names, nb} <> Hist.of(k, S1(c, nb, Ld.held(hd, bk, Ld{x, src, size, names, nb}), x <> rc, left, js)), Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Load{x, src, size, names} <> js)),
+        Equal.flip(List<&2, Ld>, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Load{x, src, size, names} <> js)), Ld{x, src, size, names, nb} <> Hist.of(k, S1(c, nb, Ld.held(hd, bk, Ld{x, src, size, names, nb}), x <> rc, left, js)), HO.step(k, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, exec.Load{x, src, size, names}, js, S1(c, nb, Ld.held(hd, bk, Ld{x, src, size, names, nb}), x <> rc, left, js), e1)),
+        Both{er, Both{Both.a(LOk(fs, Cx.len(c), x, src, size, names), LI(fs, Cx.len(c), js), li), t}})
+
+def FT.job(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, +k: Nat, ih: FTT(fs, c, k), +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +js: List<&2, exec.Job>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>}, +li: LI(fs, Cx.len(c), js), +hr: RCD(fs, Cx.rd(c))) ->
+  Tr(fs, Cx.len(c), bk, hd, Hist.of(1n+k, S1(c, bk, hd, rc, left, js)), vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c))):
+  match js:
+    case Nil{}:
+      Empty.absurd(Tr(fs, Cx.len(c), bk, hd, Hist.of(1n+k, S1(c, bk, hd, rc, left, Nil{})), vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c))), U.of(Done{exec.Reached{vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left}}, Cx.n(c), Cx.v(c), h))
+    case exec.Find{+y} <> +js:
+      FT.find.r(fs, c, k, ih, bk, hd, rc, left, y, js, h, exec.Reach.find(vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js), {==},
+        FS.find(fs, vm.Vm{bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c)}, left, y, js, li, RF.find(fs, Cx.rd(c), y, hr)))
+    case exec.Mark{+x} <> +js:
+      ih(bk, hd, x <> rc, left, js, h, li)
+    case exec.Load{+x, +src, +size, +names} <> +js:
+      FT.load(fs, c, k, ih, bk, hd, rc, left, x, src, size, names, js, h, li, nanobend.Book.load(bk, src, x), {==},
+        Step.load(nanobend.Book.load(bk, src, x), bk, hd, rc, Cx.rd(c), Cx.kp(c), Cx.tx(c), Cx.fr(c), Cx.fl(c), left, x, src, size, names, js, {==}))
+
+# The loads the run from the start makes up to its wait: the chain's, and they
+# take its Book to the wait's.
+def FT(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, k: Nat, +hr: RCD(fs, Cx.rd(c))) -> FTT(fs, c, k):
+  match k:
+    case 0n:
+      bk => hd => rc => left => js => h => li => Empty.absurd(Tr(fs, Cx.len(c), bk, hd, Hist.of(0n, S1(c, bk, hd, rc, left, js)), vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c))),
+        U.of(Fail{exec.Why{"out of work"}}, Cx.n(c), Cx.v(c), h))
+    case 1n+(+k):
+      bk => hd => rc => left => js => h => li => FT.job(fs, c, k, FT(fs, c, k, hr), bk, hd, rc, left, js, h, li, hr)
+
+
+
+def U32.absent_inc() -> {U32.to_nat((nanobend.ABSENT() + 1 : U32)) == 0n : Nat}:
+  {==}
+
+def U32.lt_absent.no(+i: U32, +s: U32, ei: {i == nanobend.ABSENT() : U32}, h: {Nat.is_lt(U32.to_nat(i), U32.to_nat(s)) == True{} : Bool}) -> {True{} == False{} : Bool}:
+  e1 = U32.inc.val(i, s, h)
+  e2 = Equal.trans(Nat, U32.to_nat((i + 1 : U32)), U32.to_nat((nanobend.ABSENT() + 1 : U32)), 0n,
+    Equal.cong(U32, Nat, z => U32.to_nat((z + 1 : U32)), i, nanobend.ABSENT(), ei), U32.absent_inc())
+  e3 = Equal.trans(Nat, 0n, U32.to_nat((i + 1 : U32)), 1n+U32.to_nat(i), Equal.flip(Nat, U32.to_nat((i + 1 : U32)), 0n, e2), e1)
+  Empty.absurd({True{} == False{} : Bool}, Nat.succ.clash(U32.to_nat(i), Equal.flip(Nat, 0n, 1n+U32.to_nat(i), e3)))
+
+# An index under a U32 is not ABSENT (the most there is: one more wraps to 0).
+def U32.lt_absent(+i: U32, +s: U32, +h: {Nat.is_lt(U32.to_nat(i), U32.to_nat(s)) == True{} : Bool}) -> {U32.is_eq(i, nanobend.ABSENT()) == False{} : Bool}:
+  Bool.case(U32.is_eq(i, nanobend.ABSENT()), b => {b == False{} : Bool},
+    e => U32.lt_absent.no(i, s, U32.eq_same(i, nanobend.ABSENT())(Equal.flip(Bool, True{}, U32.is_eq(i, nanobend.ABSENT()), e)), h),
+    e => {==})
+
+# Refutations: one instance of Files.whole at the load where a fact flips
+# -----------------------------------------------------------------------
+
+def Tr.append(-fs: word.U64 -> Maybe<&2, vm.Read>, -len: word.U64, hs: List<&2, Ld>, -b0: nanobend.Book, -h0: word.Tab<vm.Held>, -b1: nanobend.Book, -h1: word.Tab<vm.Held>,
+  -rest: List<&2, Ld>, -b2: nanobend.Book, -h2: word.Tab<vm.Held>, t1: Tr(fs, len, b0, h0, hs, b1, h1), t2: Tr(fs, len, b1, h1, rest, b2, h2)) ->
+  Tr(fs, len, b0, h0, List.append(&2, Ld, hs, rest), b2, h2):
+  match hs:
+    case Nil{}:
+      match t1:
+        case Both{e1, e2}:
+          %(Equal.flip(nanobend.Book, b0, b1, e1)) : Tr(fs, len, _, h0, rest, b2, h2)
+          %(Equal.flip(word.Tab<vm.Held>, h0, h1, e2)) : Tr(fs, len, b1, _, rest, b2, h2)
+          t2
+    case Ld{x, src, size, names, nb} <> hs:
+      match t1:
+        case Both{a, Both{b, c}}:
+          Both{a, Both{b, Tr.append(fs, len, hs, nb, Ld.held(h0, b0, Ld{x, src, size, names, nb}), b1, h1, rest, b2, h2, c, t2)}}
+
+def JI.li(-fs: word.U64 -> Maybe<&2, vm.Read>, -len: word.U64, -hs: List<&2, Ld>, js: List<&2, exec.Job>, h: JI(fs, len, hs, js)) -> LI(fs, len, js):
+  match js:
+    case Nil{}:
+      Unit{}
+    case exec.Find{y} <> js:
+      match h:
+        case Both{a, b}:
+          JI.li(fs, len, hs, js, b)
+    case exec.Mark{x} <> js:
+      match h:
+        case Both{a, b}:
+          JI.li(fs, len, hs, js, b)
+    case exec.Load{x, src, size, names} <> js:
+      match h:
+        case Both{a, Both{b, Both{c, d}}}:
+          Both{c, JI.li(fs, len, hs, js, d)}
+
+# One instance of Files.whole, taken apart.
+def HW.go(-fs: word.U64 -> Maybe<&2, vm.Read>, -fr: word.U64, -tx: String, -G: Type,
+  p: {fs(fr) == Some{vm.Read{fr, fr, tx}} : Maybe<&2, vm.Read>} & laws.Names.before(nanobend.Book.names(nanobend.String.cut(tx)), fr) &
+    (@e: word.U64 -> {laws.Files.of(fs, e, fr) == True{} : Bool} -> laws.File.entry(fs, e, fr, tx)) &
+    (@b: nanobend.Book -> @next: nanobend.Book -> {nanobend.Book.load(b, nanobend.String.cut(tx), fr) == Done{next} : Result<&2, &2, String, nanobend.Book>} ->
+      {Nat.is_le(U32.to_nat(nanobend.Book.size(b)), U32.to_nat(nanobend.Book.size(next))) == True{} : Bool} &
+      (@e: word.U64 -> laws.File.load(fs, fr, b, next, e))),
+  k: laws.Names.before(nanobend.Book.names(nanobend.String.cut(tx)), fr) ->
+    (@e: word.U64 -> {laws.Files.of(fs, e, fr) == True{} : Bool} -> laws.File.entry(fs, e, fr, tx)) ->
+    (@b: nanobend.Book -> @next: nanobend.Book -> {nanobend.Book.load(b, nanobend.String.cut(tx), fr) == Done{next} : Result<&2, &2, String, nanobend.Book>} ->
+      {Nat.is_le(U32.to_nat(nanobend.Book.size(b)), U32.to_nat(nanobend.Book.size(next))) == True{} : Bool} &
+      (@e: word.U64 -> laws.File.load(fs, fr, b, next, e))) -> G) -> G:
+  match p:
+    case (a, (b, (c, d))):
+      k(b, c, d)
+
+# Either x is not loaded among acc, or y is numbered in b.
+def PA(acc: List<&2, Ld>, +x: word.U64, b: nanobend.Book, +y: word.U64) -> Bool:
+  Bool.or(Bool.not(Lds.has(acc, x)), Bool.not(U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT())))
+
+def OR.false(a: Bool, -b: Bool, e: {Bool.or(a, b) == False{} : Bool}) -> Both<{a == False{} : Bool}, {b == False{} : Bool}>:
+  match a:
+    case True{}:
+      Empty.absurd(Both<{True{} == False{} : Bool}, {b == False{} : Bool}>, Bool.clash(Equal.flip(Bool, True{}, False{}, e)))
+    case False{}:
+      Both{{==}, e}
+
+def Bool.not_false(b: Bool, e: {Bool.not(b) == False{} : Bool}) -> {b == True{} : Bool}:
+  match b:
+    case True{}:
+      {==}
+    case False{}:
+      Empty.absurd({False{} == True{} : Bool}, Bool.clash(Equal.flip(Bool, True{}, False{}, e)))
+
+def OR.left(a: Bool, -b: Bool, e: {Bool.or(a, b) == True{} : Bool}, f: {b == False{} : Bool}) -> {a == True{} : Bool}:
+  match a:
+    case True{}:
+      {==}
+    case False{}:
+      Empty.absurd({False{} == True{} : Bool}, Bool.clash(Equal.trans(Bool, False{}, b, True{}, Equal.flip(Bool, b, False{}, f), e)))
+
+
+def Brk.A.in(+b0: nanobend.Book, +nb: nanobend.Book, +y: word.U64,
+  r: {Bool.and(Nat.is_le(U32.to_nat(nanobend.Book.size(b0)), U32.to_nat(nanobend.Book.find(nb, y))), Nat.is_lt(U32.to_nat(nanobend.Book.find(nb, y)), U32.to_nat(nanobend.Book.size(nb)))) == True{} : Bool},
+  absA: {U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT()) == True{} : Bool}) -> Empty:
+  +lt = Both.b({Nat.is_le(U32.to_nat(nanobend.Book.size(b0)), U32.to_nat(nanobend.Book.find(nb, y))) == True{} : Bool}, {Nat.is_lt(U32.to_nat(nanobend.Book.find(nb, y)), U32.to_nat(nanobend.Book.size(nb))) == True{} : Bool},
+    AND.split(Nat.is_le(U32.to_nat(nanobend.Book.size(b0)), U32.to_nat(nanobend.Book.find(nb, y))), Nat.is_lt(U32.to_nat(nanobend.Book.find(nb, y)), U32.to_nat(nanobend.Book.size(nb))), r))
+  Bool.clash(Equal.trans(Bool, False{}, U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT()), True{},
+    Equal.flip(Bool, U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT()), False{}, U32.lt_absent(nanobend.Book.find(nb, y), nanobend.Book.size(nb), lt)), absA))
+
+def Brk.A.out(+acc: List<&2, Ld>, +x: word.U64, +b: nanobend.Book, +y: word.U64, +xl: word.U64, -src: String, -size: Nat, -names: List<&2, word.U64>, +nb: nanobend.Book,
+  +e1: {PA(acc, x, b, y) == True{} : Bool}, +hasA: {Lds.has(List.append(&2, Ld, acc, [Ld{xl, src, size, names, nb}]), x) == True{} : Bool},
+  +absA: {U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT()) == True{} : Bool},
+  eq: {nanobend.Book.find(nb, y) == nanobend.Book.find(b, y) : U32}, +ne: {word.U64.is_eq(x, xl) == False{} : Bool}) -> Empty:
+  absB = Equal.move(U32, z => {U32.is_eq(z, nanobend.ABSENT()) == True{} : Bool}, nanobend.Book.find(nb, y), nanobend.Book.find(b, y), eq, absA)
+  e1b = Equal.move(Bool, z => {Bool.or(Bool.not(Lds.has(acc, x)), Bool.not(z)) == True{} : Bool}, U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT()), True{}, absB, e1)
+  nh = Bool.not_true(Lds.has(acc, x), OR.left(Bool.not(Lds.has(acc, x)), False{}, e1b, {==}))
+  Bool.clash(Equal.trans(Bool, False{}, Lds.has(List.append(&2, Ld, acc, [Ld{xl, src, size, names, nb}]), x), True{},
+    Equal.flip(Bool, Lds.has(List.append(&2, Ld, acc, [Ld{xl, src, size, names, nb}]), x), False{}, Has.snoc_false(acc, x, xl, src, size, names, nb, nh, ne)), hasA))
+
+def Brk.A.f(-fs: word.U64 -> Maybe<&2, vm.Read>, +acc: List<&2, Ld>, +x: word.U64, +b: nanobend.Book, +y: word.U64, -text: String,
+  +xl: word.U64, -src: String, -size: Nat, -names: List<&2, word.U64>, +nb: nanobend.Book,
+  +fy: {fs(y) == Some{vm.Read{y, x, text}} : Maybe<&2, vm.Read>},
+  +e1: {PA(acc, x, b, y) == True{} : Bool}, +hasA: {Lds.has(List.append(&2, Ld, acc, [Ld{xl, src, size, names, nb}]), x) == True{} : Bool},
+  +absA: {U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT()) == True{} : Bool},
+  f: laws.File.load(fs, xl, b, nb, y)) -> Empty:
+  match f:
+    case (ft, ff):
+      Bool.case(word.U64.is_eq(x, xl), c => ({laws.File.from(fs(y), xl) == c : Bool} -> Empty),
+        c => o => Brk.A.in(b, nb, y, ft(o), absA),
+        c => o => Brk.A.out(acc, x, b, y, xl, src, size, names, nb, e1, hasA, absA, ff(o), Equal.flip(Bool, False{}, word.U64.is_eq(x, xl), c)))(
+        Equal.move(Maybe<&2, vm.Read>, z => {laws.File.from(z, xl) == word.U64.is_eq(x, xl) : Bool}, Some{vm.Read{y, x, text}}, fs(y), Equal.flip(Maybe<&2, vm.Read>, fs(y), Some{vm.Read{y, x, text}}, fy), {==}))
+
+
+def Brk.A.d(-fs: word.U64 -> Maybe<&2, vm.Read>, +acc: List<&2, Ld>, +x: word.U64, +b: nanobend.Book, +y: word.U64, -text: String,
+  +xl: word.U64, -src: String, -size: Nat, -names: List<&2, word.U64>, +nb: nanobend.Book,
+  +fy: {fs(y) == Some{vm.Read{y, x, text}} : Maybe<&2, vm.Read>},
+  +e1: {PA(acc, x, b, y) == True{} : Bool}, +hasA: {Lds.has(List.append(&2, Ld, acc, [Ld{xl, src, size, names, nb}]), x) == True{} : Bool},
+  +absA: {U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT()) == True{} : Bool},
+  dl: {Nat.is_le(U32.to_nat(nanobend.Book.size(b)), U32.to_nat(nanobend.Book.size(nb))) == True{} : Bool} & (@e: word.U64 -> laws.File.load(fs, xl, b, nb, e))) -> Empty:
+  match dl:
+    case (sl, fl):
+      Brk.A.f(fs, acc, x, b, y, text, xl, src, size, names, nb, fy, e1, hasA, absA, fl(y))
+
+# The load l flips PA: refuted by l's file's instance at y.
+def Brk.A(-fs: word.U64 -> Maybe<&2, vm.Read>, -len: word.U64, hw: laws.Files.whole(fs), +acc: List<&2, Ld>, +x: word.U64, +b: nanobend.Book, +y: word.U64, -text: String,
+  +xl: word.U64, +src: String, +size: Nat, +names: List<&2, word.U64>, +nb: nanobend.Book,
+  +el: {nanobend.Book.load(b, src, xl) == Done{nb} : Result<&2, &2, String, nanobend.Book>}, lok: LOk(fs, len, xl, src, size, names),
+  +fy: {fs(y) == Some{vm.Read{y, x, text}} : Maybe<&2, vm.Read>},
+  +e1: {PA(acc, x, b, y) == True{} : Bool}, +e2: {PA(List.append(&2, Ld, acc, [Ld{xl, src, size, names, nb}]), x, nb, y) == False{} : Bool}) -> Empty:
+  match lok:
+    case Ex{+e0, Ex{+tx, Both{eF, Both{+es, Both{ez, en}}}}}:
+      el2 = Equal.move(String, z => {nanobend.Book.load(b, z, xl) == Done{nb} : Result<&2, &2, String, nanobend.Book>}, src, nanobend.String.cut(tx), es, el)
+      +o2 = OR.false(Bool.not(Lds.has(List.append(&2, Ld, acc, [Ld{xl, src, size, names, nb}]), x)), Bool.not(U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT())), e2)
+      +hasA = Bool.not_false(Lds.has(List.append(&2, Ld, acc, [Ld{xl, src, size, names, nb}]), x), Both.a({Bool.not(Lds.has(List.append(&2, Ld, acc, [Ld{xl, src, size, names, nb}]), x)) == False{} : Bool}, {Bool.not(U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT())) == False{} : Bool}, o2))
+      +absA = Bool.not_false(U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT()), Both.b({Bool.not(Lds.has(List.append(&2, Ld, acc, [Ld{xl, src, size, names, nb}]), x)) == False{} : Bool}, {Bool.not(U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT())) == False{} : Bool}, o2))
+      HW.go(fs, xl, tx, Empty, hw(e0, xl, tx, eF), nb4 => ce => d => Brk.A.d(fs, acc, x, b, y, text, xl, src, size, names, nb, fy, e1, hasA, absA, d(b, nb, el2)))
+
+def Srch.go(c: Bool, -K: Bool, ec: {K == c : Bool}, -H: Type, hw: H, rec: H -> {K == True{} : Bool} -> Empty, brk: H -> {K == False{} : Bool} -> Empty) -> Empty:
+  match c:
+    case True{}:
+      rec(hw, ec)
+    case False{}:
+      brk(hw, ec)
+
+# PA holds at the trace's start and not at its end: some load flips it.
+def Srch.A(-fs: word.U64 -> Maybe<&2, vm.Read>, -len: word.U64, ls: List<&2, Ld>, hw: laws.Files.whole(fs), +acc: List<&2, Ld>, +x: word.U64, +b: nanobend.Book, +h: word.Tab<vm.Held>, +y: word.U64, -text: String,
+  -bend: nanobend.Book, -hend: word.Tab<vm.Held>, +tr: Tr(fs, len, b, h, ls, bend, hend), +fy: {fs(y) == Some{vm.Read{y, x, text}} : Maybe<&2, vm.Read>},
+  +e1: {PA(acc, x, b, y) == True{} : Bool}, +e2: {PA(List.append(&2, Ld, acc, ls), x, bend, y) == False{} : Bool}) -> Empty:
+  match ls:
+    case Nil{}:
+      match tr:
+        case Both{eb, eh}:
+          e3 = Equal.move(List<&2, Ld>, z => {PA(z, x, bend, y) == False{} : Bool}, List.append(&2, Ld, acc, Nil{}), acc, List.app_nil(Ld, acc), e2)
+          e4 = Equal.move(nanobend.Book, z => {PA(acc, x, z, y) == False{} : Bool}, bend, b, Equal.flip(nanobend.Book, b, bend, eb), e3)
+          Bool.clash(Equal.trans(Bool, False{}, PA(acc, x, b, y), True{}, Equal.flip(Bool, PA(acc, x, b, y), False{}, e4), e1))
+    case Ld{+xl, +src, +size, +names, +nb} <> +ls:
+      match tr:
+        case Both{+el, Both{+lok, +tr2}}:
+          -l = {Ld{xl, src, size, names, nb} : Ld}
+          e3 = Equal.move(List<&2, Ld>, z => {PA(z, x, bend, y) == False{} : Bool}, List.append(&2, Ld, acc, Ld{xl, src, size, names, nb} <> ls), List.append(&2, Ld, List.append(&2, Ld, acc, [Ld{xl, src, size, names, nb}]), ls),
+            Equal.flip(List<&2, Ld>, List.append(&2, Ld, List.append(&2, Ld, acc, [Ld{xl, src, size, names, nb}]), ls), List.append(&2, Ld, acc, Ld{xl, src, size, names, nb} <> ls), List.app_snoc(Ld, acc, Ld{xl, src, size, names, nb}, ls)), e2)
+          Srch.go(PA(List.append(&2, Ld, acc, [Ld{xl, src, size, names, nb}]), x, nb, y), PA(List.append(&2, Ld, acc, [Ld{xl, src, size, names, nb}]), x, nb, y), {==}, laws.Files.whole(fs), hw,
+            hw2 => ec => Srch.A(fs, len, ls, hw2, List.append(&2, Ld, acc, [Ld{xl, src, size, names, nb}]), x, nb, Ld.held(h, b, Ld{xl, src, size, names, nb}), y, text, bend, hend, tr2, fy, ec, e3),
+            hw2 => ec => Brk.A(fs, len, hw2, acc, x, b, y, text, xl, src, size, names, nb, el, lok, fy, e1, ec))
+
+# Either x is loaded among acc, or y is not numbered in b.
+def PC(acc: List<&2, Ld>, +x: word.U64, b: nanobend.Book, +y: word.U64) -> Bool:
+  Bool.or(Lds.has(acc, x), U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT()))
+
+def Has.snoc_hit(hs: List<&2, Ld>, +x: word.U64, +xl: word.U64, -src: String, -size: Nat, -names: List<&2, word.U64>, -nb: nanobend.Book, +e: {word.U64.is_eq(x, xl) == True{} : Bool}) ->
+  {Lds.has(List.append(&2, Ld, hs, [Ld{xl, src, size, names, nb}]), x) == True{} : Bool}:
+  match hs:
+    case Nil{}:
+      Equal.move(Bool, b => {Bool.or(b, False{}) == True{} : Bool}, True{}, word.U64.is_eq(x, xl), Equal.flip(Bool, word.U64.is_eq(x, xl), True{}, e), {==})
+    case Ld{y, s, z, ns, b} <> t:
+      Bool.or_true(word.U64.is_eq(x, y), Lds.has(List.append(&2, Ld, t, [Ld{xl, src, size, names, nb}]), x), Has.snoc_hit(t, x, xl, src, size, names, nb, e))
+
+def Brk.C.out(+acc: List<&2, Ld>, +x: word.U64, +b: nanobend.Book, +y: word.U64, +xl: word.U64, -src: String, -size: Nat, -names: List<&2, word.U64>, +nb: nanobend.Book,
+  +e1: {PC(acc, x, b, y) == True{} : Bool}, +hasN: {Lds.has(List.append(&2, Ld, acc, [Ld{xl, src, size, names, nb}]), x) == False{} : Bool},
+  +numN: {U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT()) == False{} : Bool},
+  eq: {nanobend.Book.find(nb, y) == nanobend.Book.find(b, y) : U32}) -> Empty:
+  numB = Equal.move(U32, z => {U32.is_eq(z, nanobend.ABSENT()) == False{} : Bool}, nanobend.Book.find(nb, y), nanobend.Book.find(b, y), eq, numN)
+  ha = OR.left(Lds.has(acc, x), U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT()), e1, numB)
+  Bool.clash(Equal.trans(Bool, False{}, Lds.has(List.append(&2, Ld, acc, [Ld{xl, src, size, names, nb}]), x), True{}, Equal.flip(Bool, Lds.has(List.append(&2, Ld, acc, [Ld{xl, src, size, names, nb}]), x), False{}, hasN), Has.app_mono(acc, [Ld{xl, src, size, names, nb}], x, ha)))
+
+def Brk.C.f(-fs: word.U64 -> Maybe<&2, vm.Read>, +acc: List<&2, Ld>, +x: word.U64, +b: nanobend.Book, +y: word.U64, -text: String,
+  +xl: word.U64, -src: String, -size: Nat, -names: List<&2, word.U64>, +nb: nanobend.Book,
+  +fy: {fs(y) == Some{vm.Read{y, x, text}} : Maybe<&2, vm.Read>},
+  +e1: {PC(acc, x, b, y) == True{} : Bool}, +hasN: {Lds.has(List.append(&2, Ld, acc, [Ld{xl, src, size, names, nb}]), x) == False{} : Bool},
+  +numN: {U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT()) == False{} : Bool},
+  f: laws.File.load(fs, xl, b, nb, y)) -> Empty:
+  match f:
+    case (ft, ff):
+      Bool.case(word.U64.is_eq(x, xl), c => ({laws.File.from(fs(y), xl) == c : Bool} -> Empty),
+        +c => o => Bool.clash(Equal.trans(Bool, False{}, Lds.has(List.append(&2, Ld, acc, [Ld{xl, src, size, names, nb}]), x), True{}, Equal.flip(Bool, Lds.has(List.append(&2, Ld, acc, [Ld{xl, src, size, names, nb}]), x), False{}, hasN),
+          Has.snoc_hit(acc, x, xl, src, size, names, nb, Equal.flip(Bool, True{}, word.U64.is_eq(x, xl), c)))),
+        c => o => Brk.C.out(acc, x, b, y, xl, src, size, names, nb, e1, hasN, numN, ff(o)))(
+        Equal.move(Maybe<&2, vm.Read>, z => {laws.File.from(z, xl) == word.U64.is_eq(x, xl) : Bool}, Some{vm.Read{y, x, text}}, fs(y), Equal.flip(Maybe<&2, vm.Read>, fs(y), Some{vm.Read{y, x, text}}, fy), {==}))
+
+def Brk.C.d(-fs: word.U64 -> Maybe<&2, vm.Read>, +acc: List<&2, Ld>, +x: word.U64, +b: nanobend.Book, +y: word.U64, -text: String,
+  +xl: word.U64, -src: String, -size: Nat, -names: List<&2, word.U64>, +nb: nanobend.Book,
+  +fy: {fs(y) == Some{vm.Read{y, x, text}} : Maybe<&2, vm.Read>},
+  +e1: {PC(acc, x, b, y) == True{} : Bool}, +hasN: {Lds.has(List.append(&2, Ld, acc, [Ld{xl, src, size, names, nb}]), x) == False{} : Bool},
+  +numN: {U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT()) == False{} : Bool},
+  dl: {Nat.is_le(U32.to_nat(nanobend.Book.size(b)), U32.to_nat(nanobend.Book.size(nb))) == True{} : Bool} & (@e: word.U64 -> laws.File.load(fs, xl, b, nb, e))) -> Empty:
+  match dl:
+    case (sl, fl):
+      Brk.C.f(fs, acc, x, b, y, text, xl, src, size, names, nb, fy, e1, hasN, numN, fl(y))
+
+def Brk.C(-fs: word.U64 -> Maybe<&2, vm.Read>, -len: word.U64, hw: laws.Files.whole(fs), +acc: List<&2, Ld>, +x: word.U64, +b: nanobend.Book, +y: word.U64, -text: String,
+  +xl: word.U64, +src: String, +size: Nat, +names: List<&2, word.U64>, +nb: nanobend.Book,
+  +el: {nanobend.Book.load(b, src, xl) == Done{nb} : Result<&2, &2, String, nanobend.Book>}, lok: LOk(fs, len, xl, src, size, names),
+  +fy: {fs(y) == Some{vm.Read{y, x, text}} : Maybe<&2, vm.Read>},
+  +e1: {PC(acc, x, b, y) == True{} : Bool}, +e2: {PC(List.append(&2, Ld, acc, [Ld{xl, src, size, names, nb}]), x, nb, y) == False{} : Bool}) -> Empty:
+  match lok:
+    case Ex{+e0, Ex{+tx, Both{eF, Both{+es, Both{ez, en}}}}}:
+      el2 = Equal.move(String, z => {nanobend.Book.load(b, z, xl) == Done{nb} : Result<&2, &2, String, nanobend.Book>}, src, nanobend.String.cut(tx), es, el)
+      +o2 = OR.false(Lds.has(List.append(&2, Ld, acc, [Ld{xl, src, size, names, nb}]), x), U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT()), e2)
+      HW.go(fs, xl, tx, Empty, hw(e0, xl, tx, eF), nb4 => ce => d => Brk.C.d(fs, acc, x, b, y, text, xl, src, size, names, nb, fy, e1,
+        Both.a({Lds.has(List.append(&2, Ld, acc, [Ld{xl, src, size, names, nb}]), x) == False{} : Bool}, {U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT()) == False{} : Bool}, o2),
+        Both.b({Lds.has(List.append(&2, Ld, acc, [Ld{xl, src, size, names, nb}]), x) == False{} : Bool}, {U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT()) == False{} : Bool}, o2), d(b, nb, el2)))
+
+def Srch.C(-fs: word.U64 -> Maybe<&2, vm.Read>, -len: word.U64, ls: List<&2, Ld>, hw: laws.Files.whole(fs), +acc: List<&2, Ld>, +x: word.U64, +b: nanobend.Book, +h: word.Tab<vm.Held>, +y: word.U64, -text: String,
+  -bend: nanobend.Book, -hend: word.Tab<vm.Held>, +tr: Tr(fs, len, b, h, ls, bend, hend), +fy: {fs(y) == Some{vm.Read{y, x, text}} : Maybe<&2, vm.Read>},
+  +e1: {PC(acc, x, b, y) == True{} : Bool}, +e2: {PC(List.append(&2, Ld, acc, ls), x, bend, y) == False{} : Bool}) -> Empty:
+  match ls:
+    case Nil{}:
+      match tr:
+        case Both{eb, eh}:
+          e3 = Equal.move(List<&2, Ld>, z => {PC(z, x, bend, y) == False{} : Bool}, List.append(&2, Ld, acc, Nil{}), acc, List.app_nil(Ld, acc), e2)
+          e4 = Equal.move(nanobend.Book, z => {PC(acc, x, z, y) == False{} : Bool}, bend, b, Equal.flip(nanobend.Book, b, bend, eb), e3)
+          Bool.clash(Equal.trans(Bool, False{}, PC(acc, x, b, y), True{}, Equal.flip(Bool, PC(acc, x, b, y), False{}, e4), e1))
+    case Ld{+xl, +src, +size, +names, +nb} <> +ls:
+      match tr:
+        case Both{+el, Both{+lok, +tr2}}:
+          e3 = Equal.move(List<&2, Ld>, z => {PC(z, x, bend, y) == False{} : Bool}, List.append(&2, Ld, acc, Ld{xl, src, size, names, nb} <> ls), List.append(&2, Ld, List.append(&2, Ld, acc, [Ld{xl, src, size, names, nb}]), ls),
+            Equal.flip(List<&2, Ld>, List.append(&2, Ld, List.append(&2, Ld, acc, [Ld{xl, src, size, names, nb}]), ls), List.append(&2, Ld, acc, Ld{xl, src, size, names, nb} <> ls), List.app_snoc(Ld, acc, Ld{xl, src, size, names, nb}, ls)), e2)
+          Srch.go(PC(List.append(&2, Ld, acc, [Ld{xl, src, size, names, nb}]), x, nb, y), PC(List.append(&2, Ld, acc, [Ld{xl, src, size, names, nb}]), x, nb, y), {==}, laws.Files.whole(fs), hw,
+            hw2 => ec => Srch.C(fs, len, ls, hw2, List.append(&2, Ld, acc, [Ld{xl, src, size, names, nb}]), x, nb, Ld.held(h, b, Ld{xl, src, size, names, nb}), y, text, bend, hend, tr2, fy, ec, e3),
+            hw2 => ec => Brk.C(fs, len, hw2, acc, x, b, y, text, xl, src, size, names, nb, el, lok, fy, e1, ec))
+
+# Either y is not numbered in b, or (y's file the files' file of y) it is under
+# the Book's size and its record is that file's.
+def PR(+b: nanobend.Book, h: word.Tab<vm.Held>, +y: word.U64, +m: word.U64, +xr: word.U64, +tr: String, len: word.U64) -> Bool:
+  +i = nanobend.Book.find(b, y)
+  Bool.or(U32.is_eq(i, nanobend.ABSENT()), Bool.and(word.U64.is_eq(m, y), Bool.and(Nat.is_lt(U32.to_nat(i), U32.to_nat(nanobend.Book.size(b))),
+    Held.eq(Win.held(h, i), vm.Held{xr, String.length(nanobend.String.cut(tr)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tr)), len)}))))
+
+def AND.mk(a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
+  match a:
+    case True{}:
+      eb
+    case False{}:
+      Empty.absurd({False{} == True{} : Bool}, Bool.clash(ea))
+
+def Ns.eq_refl(a: List<&2, word.U64>) -> {Ns.eq(a, a) == True{} : Bool}:
+  match a:
+    case Nil{}:
+      {==}
+    case +x <> a:
+      AND.mk(word.U64.is_eq(x, x), Ns.eq(a, a), Equal.flip(Bool, True{}, word.U64.is_eq(x, x), U64.is_eq.self(x)), Ns.eq_refl(a))
+
+def Held.eq_refl(h: vm.Held) -> {Held.eq(h, h) == True{} : Bool}:
+  match h:
+    case vm.Held{+x, +s, +n}:
+      AND.mk(word.U64.is_eq(x, x), Bool.and(Nat.is_eq(s, s), Ns.eq(n, n)), Equal.flip(Bool, True{}, word.U64.is_eq(x, x), U64.is_eq.self(x)),
+        AND.mk(Nat.is_eq(s, s), Ns.eq(n, n), Ld.eqself(s), Ns.eq_refl(n)))
+
+def Nat.lt_le_trans(a: Nat, b: Nat, c: Nat) -> (
+  {Nat.is_lt(a, b) == True{} : Bool} -> {Nat.is_le(b, c) == True{} : Bool} -> {Nat.is_lt(a, c) == True{} : Bool}
+):
+  match a b c:
+    case a 0n c:
+      e => f => Empty.absurd({Nat.is_lt(a, c) == True{} : Bool}, Bool.clash(Equal.trans(Bool, False{}, Nat.is_lt(a, 0n), True{}, Equal.flip(Bool, Nat.is_lt(a, 0n), False{}, Lt.zero(a)), e)))
+    case 0n 1n+q 0n:
+      e => f => Empty.absurd({Nat.is_lt(0n, 0n) == True{} : Bool}, Bool.clash(f))
+    case 0n 1n+q 1n+r:
+      e => f => {==}
+    case 1n+p 1n+q 0n:
+      e => f => Empty.absurd({Nat.is_lt(1n+p, 0n) == True{} : Bool}, Bool.clash(f))
+    case 1n+p 1n+q 1n+r:
+      e => f => Nat.lt_le_trans(p, q, r)(e)(f)
+
+def MR.n(+d: word.U64, x: Maybe<&2, vm.Read>) -> word.U64:
+  match x:
+    case Some{vm.Read{n, f, t}}:
+      n
+    case None{}:
+      d
+
+def MR.from(+d: word.U64, x: Maybe<&2, vm.Read>) -> word.U64:
+  match x:
+    case Some{vm.Read{n, f, t}}:
+      f
+    case None{}:
+      d
+
+def MR.text(+d: String, x: Maybe<&2, vm.Read>) -> String:
+  match x:
+    case Some{vm.Read{n, f, t}}:
+      t
+    case None{}:
+      d
+
+# The load is of y's file: it numbers y anew, and its record is y's file's.
+def Brk.R.in(-fs: word.U64 -> Maybe<&2, vm.Read>, +len: word.U64, +b: nanobend.Book, +h: word.Tab<vm.Held>, +y: word.U64, +m: word.U64, +xr: word.U64, +tr: String,
+  +xl: word.U64, +src: String, +size: Nat, +names: List<&2, word.U64>, +nb: nanobend.Book, +tl: String,
+  +es: {src == nanobend.String.cut(tl) : String}, +ez: {size == String.length(src) : Nat}, +en: {names == exec.Names.under(nanobend.Book.names(src), len) : List<&2, word.U64>},
+  +fy: {fs(y) == Some{vm.Read{m, xr, tr}} : Maybe<&2, vm.Read>}, +nand: {Bool.and(word.U64.is_eq(m, y), Bool.and(Nat.is_lt(U32.to_nat(nanobend.Book.find(nb, y)), U32.to_nat(nanobend.Book.size(nb))), Held.eq(Win.held(Ld.held(h, b, Ld{xl, src, size, names, nb}), nanobend.Book.find(nb, y)), vm.Held{xr, String.length(nanobend.String.cut(tr)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tr)), len)}))) == False{} : Bool},
+  fe: laws.File.entry(fs, y, xl, tl),
+  +r: {Bool.and(Nat.is_le(U32.to_nat(nanobend.Book.size(b)), U32.to_nat(nanobend.Book.find(nb, y))), Nat.is_lt(U32.to_nat(nanobend.Book.find(nb, y)), U32.to_nat(nanobend.Book.size(nb)))) == True{} : Bool}) -> Empty:
+  match fe:
+    case (fe1, fo):
+      +eq = Equal.trans(Maybe<&2, vm.Read>, Some{vm.Read{m, xr, tr}}, fs(y), Some{vm.Read{y, xl, tl}}, Equal.flip(Maybe<&2, vm.Read>, fs(y), Some{vm.Read{m, xr, tr}}, fy), fe1)
+      +em = Equal.cong(Maybe<&2, vm.Read>, word.U64, z => MR.n(y, z), Some{vm.Read{m, xr, tr}}, Some{vm.Read{y, xl, tl}}, eq)
+      +ex = Equal.cong(Maybe<&2, vm.Read>, word.U64, z => MR.from(y, z), Some{vm.Read{m, xr, tr}}, Some{vm.Read{y, xl, tl}}, eq)
+      +et = Equal.cong(Maybe<&2, vm.Read>, String, z => MR.text(tl, z), Some{vm.Read{m, xr, tr}}, Some{vm.Read{y, xl, tl}}, eq)
+      +sp = AND.split(Nat.is_le(U32.to_nat(nanobend.Book.size(b)), U32.to_nat(nanobend.Book.find(nb, y))), Nat.is_lt(U32.to_nat(nanobend.Book.find(nb, y)), U32.to_nat(nanobend.Book.size(nb))), r)
+      +ge = Both.a({Nat.is_le(U32.to_nat(nanobend.Book.size(b)), U32.to_nat(nanobend.Book.find(nb, y))) == True{} : Bool}, {Nat.is_lt(U32.to_nat(nanobend.Book.find(nb, y)), U32.to_nat(nanobend.Book.size(nb))) == True{} : Bool}, sp)
+      +lt = Both.b({Nat.is_le(U32.to_nat(nanobend.Book.size(b)), U32.to_nat(nanobend.Book.find(nb, y))) == True{} : Bool}, {Nat.is_lt(U32.to_nat(nanobend.Book.find(nb, y)), U32.to_nat(nanobend.Book.size(nb))) == True{} : Bool}, sp)
+      hw1 = HP.within(h, vm.Held{xl, size, names}, nanobend.Book.size(b), nanobend.Book.size(nb), nanobend.Book.find(nb, y), vm.Held{word.U64.zero(), 0n, Nil{}}, ge, lt)
+      a1 = Equal.move(word.U64, z => {word.U64.is_eq(z, y) == True{} : Bool}, y, m, Equal.flip(word.U64, m, y, em), Equal.flip(Bool, True{}, word.U64.is_eq(y, y), U64.is_eq.self(y)))
+      r0 = Held.eq_refl(vm.Held{xl, String.length(nanobend.String.cut(tl)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tl)), len)})
+      r1 = Equal.move(String, z => {Held.eq(vm.Held{xl, String.length(z), exec.Names.under(nanobend.Book.names(z), len)}, vm.Held{xl, String.length(nanobend.String.cut(tl)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tl)), len)}) == True{} : Bool},
+        nanobend.String.cut(tl), src, Equal.flip(String, src, nanobend.String.cut(tl), es), r0)
+      r2 = Equal.move(Nat, z => {Held.eq(vm.Held{xl, z, exec.Names.under(nanobend.Book.names(src), len)}, vm.Held{xl, String.length(nanobend.String.cut(tl)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tl)), len)}) == True{} : Bool},
+        String.length(src), size, Equal.flip(Nat, size, String.length(src), ez), r1)
+      r3 = Equal.move(List<&2, word.U64>, z => {Held.eq(vm.Held{xl, size, z}, vm.Held{xl, String.length(nanobend.String.cut(tl)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tl)), len)}) == True{} : Bool},
+        exec.Names.under(nanobend.Book.names(src), len), names, Equal.flip(List<&2, word.U64>, names, exec.Names.under(nanobend.Book.names(src), len), en), r2)
+      r4 = Equal.move(vm.Held, z => {Held.eq(z, vm.Held{xl, String.length(nanobend.String.cut(tl)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tl)), len)}) == True{} : Bool}, vm.Held{xl, size, names}, Win.held(Ld.held(h, b, Ld{xl, src, size, names, nb}), nanobend.Book.find(nb, y)),
+        Equal.flip(vm.Held, Win.held(Ld.held(h, b, Ld{xl, src, size, names, nb}), nanobend.Book.find(nb, y)), vm.Held{xl, size, names}, hw1), r3)
+      r5 = Equal.move(word.U64, z => {Held.eq(Win.held(Ld.held(h, b, Ld{xl, src, size, names, nb}), nanobend.Book.find(nb, y)), vm.Held{z, String.length(nanobend.String.cut(tl)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tl)), len)}) == True{} : Bool}, xl, xr, Equal.flip(word.U64, xr, xl, ex), r4)
+      r6 = Equal.move(String, z => {Held.eq(Win.held(Ld.held(h, b, Ld{xl, src, size, names, nb}), nanobend.Book.find(nb, y)), vm.Held{xr, String.length(nanobend.String.cut(z)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(z)), len)}) == True{} : Bool}, tl, tr, Equal.flip(String, tr, tl, et), r5)
+      Bool.clash(Equal.trans(Bool, False{}, Bool.and(word.U64.is_eq(m, y), Bool.and(Nat.is_lt(U32.to_nat(nanobend.Book.find(nb, y)), U32.to_nat(nanobend.Book.size(nb))), Held.eq(Win.held(Ld.held(h, b, Ld{xl, src, size, names, nb}), nanobend.Book.find(nb, y)), vm.Held{xr, String.length(nanobend.String.cut(tr)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tr)), len)}))), True{}, Equal.flip(Bool, Bool.and(word.U64.is_eq(m, y), Bool.and(Nat.is_lt(U32.to_nat(nanobend.Book.find(nb, y)), U32.to_nat(nanobend.Book.size(nb))), Held.eq(Win.held(Ld.held(h, b, Ld{xl, src, size, names, nb}), nanobend.Book.find(nb, y)), vm.Held{xr, String.length(nanobend.String.cut(tr)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tr)), len)}))), False{}, nand),
+        AND.mk(word.U64.is_eq(m, y), Bool.and(Nat.is_lt(U32.to_nat(nanobend.Book.find(nb, y)), U32.to_nat(nanobend.Book.size(nb))), Held.eq(Win.held(Ld.held(h, b, Ld{xl, src, size, names, nb}), nanobend.Book.find(nb, y)), vm.Held{xr, String.length(nanobend.String.cut(tr)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tr)), len)})), a1, AND.mk(Nat.is_lt(U32.to_nat(nanobend.Book.find(nb, y)), U32.to_nat(nanobend.Book.size(nb))), Held.eq(Win.held(Ld.held(h, b, Ld{xl, src, size, names, nb}), nanobend.Book.find(nb, y)), vm.Held{xr, String.length(nanobend.String.cut(tr)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tr)), len)}), lt, r6))))
+
+# The load is of another file: y keeps its number, and its record (under b's size).
+def Brk.R.out(+len: word.U64, +b: nanobend.Book, +h: word.Tab<vm.Held>, +y: word.U64, +m: word.U64, +xr: word.U64, +tr: String,
+  +xl: word.U64, +src: String, +size: Nat, +names: List<&2, word.U64>, +nb: nanobend.Book,
+  +e1: {PR(b, h, y, m, xr, tr, len) == True{} : Bool}, +nabs: {U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT()) == False{} : Bool}, +nand: {Bool.and(word.U64.is_eq(m, y), Bool.and(Nat.is_lt(U32.to_nat(nanobend.Book.find(nb, y)), U32.to_nat(nanobend.Book.size(nb))), Held.eq(Win.held(Ld.held(h, b, Ld{xl, src, size, names, nb}), nanobend.Book.find(nb, y)), vm.Held{xr, String.length(nanobend.String.cut(tr)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tr)), len)}))) == False{} : Bool},
+  +sl: {Nat.is_le(U32.to_nat(nanobend.Book.size(b)), U32.to_nat(nanobend.Book.size(nb))) == True{} : Bool},
+  +eq: {nanobend.Book.find(nb, y) == nanobend.Book.find(b, y) : U32}) -> Empty:
+  nabsB = Equal.move(U32, z => {U32.is_eq(z, nanobend.ABSENT()) == False{} : Bool}, nanobend.Book.find(nb, y), nanobend.Book.find(b, y), eq, nabs)
+  +a = OR.right(U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT()), Bool.and(word.U64.is_eq(m, y), Bool.and(Nat.is_lt(U32.to_nat(nanobend.Book.find(b, y)), U32.to_nat(nanobend.Book.size(b))), Held.eq(Win.held(h, nanobend.Book.find(b, y)), vm.Held{xr, String.length(nanobend.String.cut(tr)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tr)), len)}))), e1, nabsB)
+  +s1 = AND.split(word.U64.is_eq(m, y), Bool.and(Nat.is_lt(U32.to_nat(nanobend.Book.find(b, y)), U32.to_nat(nanobend.Book.size(b))), Held.eq(Win.held(h, nanobend.Book.find(b, y)), vm.Held{xr, String.length(nanobend.String.cut(tr)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tr)), len)})), a)
+  +s2 = AND.split(Nat.is_lt(U32.to_nat(nanobend.Book.find(b, y)), U32.to_nat(nanobend.Book.size(b))), Held.eq(Win.held(h, nanobend.Book.find(b, y)), vm.Held{xr, String.length(nanobend.String.cut(tr)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tr)), len)}), Both.b({word.U64.is_eq(m, y) == True{} : Bool}, {Bool.and(Nat.is_lt(U32.to_nat(nanobend.Book.find(b, y)), U32.to_nat(nanobend.Book.size(b))), Held.eq(Win.held(h, nanobend.Book.find(b, y)), vm.Held{xr, String.length(nanobend.String.cut(tr)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tr)), len)})) == True{} : Bool}, s1))
+  +lb = Both.a({Nat.is_lt(U32.to_nat(nanobend.Book.find(b, y)), U32.to_nat(nanobend.Book.size(b))) == True{} : Bool}, {Held.eq(Win.held(h, nanobend.Book.find(b, y)), vm.Held{xr, String.length(nanobend.String.cut(tr)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tr)), len)}) == True{} : Bool}, s2)
+  hb2 = HP.below(h, vm.Held{xl, size, names}, nanobend.Book.size(b), nanobend.Book.size(nb), nanobend.Book.find(b, y), vm.Held{word.U64.zero(), 0n, Nil{}}, sl, lb)
+  ltn = Equal.move(U32, z => {Nat.is_lt(U32.to_nat(z), U32.to_nat(nanobend.Book.size(nb))) == True{} : Bool}, nanobend.Book.find(b, y), nanobend.Book.find(nb, y), Equal.flip(U32, nanobend.Book.find(nb, y), nanobend.Book.find(b, y), eq),
+    Nat.lt_le_trans(U32.to_nat(nanobend.Book.find(b, y)), U32.to_nat(nanobend.Book.size(b)), U32.to_nat(nanobend.Book.size(nb)))(lb)(sl))
+  he1 = Equal.move(vm.Held, z => {Held.eq(z, vm.Held{xr, String.length(nanobend.String.cut(tr)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tr)), len)}) == True{} : Bool}, Win.held(h, nanobend.Book.find(b, y)), Win.held(Ld.held(h, b, Ld{xl, src, size, names, nb}), nanobend.Book.find(b, y)),
+    Equal.flip(vm.Held, Win.held(Ld.held(h, b, Ld{xl, src, size, names, nb}), nanobend.Book.find(b, y)), Win.held(h, nanobend.Book.find(b, y)), hb2), Both.b({Nat.is_lt(U32.to_nat(nanobend.Book.find(b, y)), U32.to_nat(nanobend.Book.size(b))) == True{} : Bool}, {Held.eq(Win.held(h, nanobend.Book.find(b, y)), vm.Held{xr, String.length(nanobend.String.cut(tr)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tr)), len)}) == True{} : Bool}, s2))
+  he2 = Equal.move(U32, z => {Held.eq(Win.held(Ld.held(h, b, Ld{xl, src, size, names, nb}), z), vm.Held{xr, String.length(nanobend.String.cut(tr)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tr)), len)}) == True{} : Bool}, nanobend.Book.find(b, y), nanobend.Book.find(nb, y), Equal.flip(U32, nanobend.Book.find(nb, y), nanobend.Book.find(b, y), eq), he1)
+  Bool.clash(Equal.trans(Bool, False{}, Bool.and(word.U64.is_eq(m, y), Bool.and(Nat.is_lt(U32.to_nat(nanobend.Book.find(nb, y)), U32.to_nat(nanobend.Book.size(nb))), Held.eq(Win.held(Ld.held(h, b, Ld{xl, src, size, names, nb}), nanobend.Book.find(nb, y)), vm.Held{xr, String.length(nanobend.String.cut(tr)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tr)), len)}))), True{}, Equal.flip(Bool, Bool.and(word.U64.is_eq(m, y), Bool.and(Nat.is_lt(U32.to_nat(nanobend.Book.find(nb, y)), U32.to_nat(nanobend.Book.size(nb))), Held.eq(Win.held(Ld.held(h, b, Ld{xl, src, size, names, nb}), nanobend.Book.find(nb, y)), vm.Held{xr, String.length(nanobend.String.cut(tr)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tr)), len)}))), False{}, nand),
+    AND.mk(word.U64.is_eq(m, y), Bool.and(Nat.is_lt(U32.to_nat(nanobend.Book.find(nb, y)), U32.to_nat(nanobend.Book.size(nb))), Held.eq(Win.held(Ld.held(h, b, Ld{xl, src, size, names, nb}), nanobend.Book.find(nb, y)), vm.Held{xr, String.length(nanobend.String.cut(tr)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tr)), len)})), Both.a({word.U64.is_eq(m, y) == True{} : Bool}, {Bool.and(Nat.is_lt(U32.to_nat(nanobend.Book.find(b, y)), U32.to_nat(nanobend.Book.size(b))), Held.eq(Win.held(h, nanobend.Book.find(b, y)), vm.Held{xr, String.length(nanobend.String.cut(tr)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tr)), len)})) == True{} : Bool}, s1), AND.mk(Nat.is_lt(U32.to_nat(nanobend.Book.find(nb, y)), U32.to_nat(nanobend.Book.size(nb))), Held.eq(Win.held(Ld.held(h, b, Ld{xl, src, size, names, nb}), nanobend.Book.find(nb, y)), vm.Held{xr, String.length(nanobend.String.cut(tr)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tr)), len)}), ltn, he2))))
+
+def Brk.R.f(-fs: word.U64 -> Maybe<&2, vm.Read>, +len: word.U64, +b: nanobend.Book, +h: word.Tab<vm.Held>, +y: word.U64, +m: word.U64, +xr: word.U64, +tr: String,
+  +xl: word.U64, +src: String, +size: Nat, +names: List<&2, word.U64>, +nb: nanobend.Book, +tl: String,
+  +es: {src == nanobend.String.cut(tl) : String}, +ez: {size == String.length(src) : Nat}, +en: {names == exec.Names.under(nanobend.Book.names(src), len) : List<&2, word.U64>},
+  +fy: {fs(y) == Some{vm.Read{m, xr, tr}} : Maybe<&2, vm.Read>}, +e1: {PR(b, h, y, m, xr, tr, len) == True{} : Bool}, +nabs: {U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT()) == False{} : Bool}, +nand: {Bool.and(word.U64.is_eq(m, y), Bool.and(Nat.is_lt(U32.to_nat(nanobend.Book.find(nb, y)), U32.to_nat(nanobend.Book.size(nb))), Held.eq(Win.held(Ld.held(h, b, Ld{xl, src, size, names, nb}), nanobend.Book.find(nb, y)), vm.Held{xr, String.length(nanobend.String.cut(tr)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tr)), len)}))) == False{} : Bool}, ce: (@e: word.U64 -> {laws.Files.of(fs, e, xl) == True{} : Bool} -> laws.File.entry(fs, e, xl, tl)), +sl: {Nat.is_le(U32.to_nat(nanobend.Book.size(b)), U32.to_nat(nanobend.Book.size(nb))) == True{} : Bool},
+  f: laws.File.load(fs, xl, b, nb, y)) -> Empty:
+  match f:
+    case (ft, ff):
+      Bool.case(word.U64.is_eq(xr, xl), c => ({laws.File.from(fs(y), xl) == c : Bool} -> Empty),
+        c => +o => Brk.R.in(fs, len, b, h, y, m, xr, tr, xl, src, size, names, nb, tl, es, ez, en, fy, nand, ce(y, o), ft(o)),
+        c => o => Brk.R.out(len, b, h, y, m, xr, tr, xl, src, size, names, nb, e1, nabs, nand, sl, ff(o)))(
+        Equal.move(Maybe<&2, vm.Read>, z => {laws.File.from(z, xl) == word.U64.is_eq(xr, xl) : Bool}, Some{vm.Read{m, xr, tr}}, fs(y), Equal.flip(Maybe<&2, vm.Read>, fs(y), Some{vm.Read{m, xr, tr}}, fy), {==}))
+
+def Brk.R.k(-fs: word.U64 -> Maybe<&2, vm.Read>, +len: word.U64, +b: nanobend.Book, +h: word.Tab<vm.Held>, +y: word.U64, +m: word.U64, +xr: word.U64, +tr: String,
+  +xl: word.U64, +src: String, +size: Nat, +names: List<&2, word.U64>, +nb: nanobend.Book, +tl: String,
+  +es: {src == nanobend.String.cut(tl) : String}, +ez: {size == String.length(src) : Nat}, +en: {names == exec.Names.under(nanobend.Book.names(src), len) : List<&2, word.U64>},
+  +fy: {fs(y) == Some{vm.Read{m, xr, tr}} : Maybe<&2, vm.Read>}, +e1: {PR(b, h, y, m, xr, tr, len) == True{} : Bool}, +nabs: {U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT()) == False{} : Bool}, +nand: {Bool.and(word.U64.is_eq(m, y), Bool.and(Nat.is_lt(U32.to_nat(nanobend.Book.find(nb, y)), U32.to_nat(nanobend.Book.size(nb))), Held.eq(Win.held(Ld.held(h, b, Ld{xl, src, size, names, nb}), nanobend.Book.find(nb, y)), vm.Held{xr, String.length(nanobend.String.cut(tr)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tr)), len)}))) == False{} : Bool}, ce: (@e: word.U64 -> {laws.Files.of(fs, e, xl) == True{} : Bool} -> laws.File.entry(fs, e, xl, tl)), dl: {Nat.is_le(U32.to_nat(nanobend.Book.size(b)), U32.to_nat(nanobend.Book.size(nb))) == True{} : Bool} & (@e: word.U64 -> laws.File.load(fs, xl, b, nb, e))) -> Empty:
+  match dl:
+    case (sl, fl):
+      Brk.R.f(fs, len, b, h, y, m, xr, tr, xl, src, size, names, nb, tl, es, ez, en, fy, e1, nabs, nand, ce, sl, fl(y))
+
+# The load l flips PR: refuted by l's file's instance at y.
+def Brk.R(-fs: word.U64 -> Maybe<&2, vm.Read>, +len: word.U64, hw: laws.Files.whole(fs), +b: nanobend.Book, +h: word.Tab<vm.Held>, +y: word.U64, +m: word.U64, +xr: word.U64, +tr: String,
+  +xl: word.U64, +src: String, +size: Nat, +names: List<&2, word.U64>, +nb: nanobend.Book,
+  +el: {nanobend.Book.load(b, src, xl) == Done{nb} : Result<&2, &2, String, nanobend.Book>}, lok: LOk(fs, len, xl, src, size, names),
+  +fy: {fs(y) == Some{vm.Read{m, xr, tr}} : Maybe<&2, vm.Read>}, +e1: {PR(b, h, y, m, xr, tr, len) == True{} : Bool}, +e2: {PR(nb, Ld.held(h, b, Ld{xl, src, size, names, nb}), y, m, xr, tr, len) == False{} : Bool}) -> Empty:
+  match lok:
+    case Ex{+e0, Ex{+tl, Both{eF, Both{+es, Both{+ez, +en}}}}}:
+      el2 = Equal.move(String, z => {nanobend.Book.load(b, z, xl) == Done{nb} : Result<&2, &2, String, nanobend.Book>}, src, nanobend.String.cut(tl), es, el)
+      +o2 = OR.false(U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT()), Bool.and(word.U64.is_eq(m, y), Bool.and(Nat.is_lt(U32.to_nat(nanobend.Book.find(nb, y)), U32.to_nat(nanobend.Book.size(nb))), Held.eq(Win.held(Ld.held(h, b, Ld{xl, src, size, names, nb}), nanobend.Book.find(nb, y)), vm.Held{xr, String.length(nanobend.String.cut(tr)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tr)), len)}))), e2)
+      HW.go(fs, xl, tl, Empty, hw(e0, xl, tl, eF), nbf => ce => d => Brk.R.k(fs, len, b, h, y, m, xr, tr, xl, src, size, names, nb, tl, es, ez, en, fy, e1,
+        Both.a({U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT()) == False{} : Bool}, {Bool.and(word.U64.is_eq(m, y), Bool.and(Nat.is_lt(U32.to_nat(nanobend.Book.find(nb, y)), U32.to_nat(nanobend.Book.size(nb))), Held.eq(Win.held(Ld.held(h, b, Ld{xl, src, size, names, nb}), nanobend.Book.find(nb, y)), vm.Held{xr, String.length(nanobend.String.cut(tr)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tr)), len)}))) == False{} : Bool}, o2), Both.b({U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT()) == False{} : Bool}, {Bool.and(word.U64.is_eq(m, y), Bool.and(Nat.is_lt(U32.to_nat(nanobend.Book.find(nb, y)), U32.to_nat(nanobend.Book.size(nb))), Held.eq(Win.held(Ld.held(h, b, Ld{xl, src, size, names, nb}), nanobend.Book.find(nb, y)), vm.Held{xr, String.length(nanobend.String.cut(tr)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tr)), len)}))) == False{} : Bool}, o2), ce, d(b, nb, el2)))
+
+def Srch.R(-fs: word.U64 -> Maybe<&2, vm.Read>, +len: word.U64, ls: List<&2, Ld>, hw: laws.Files.whole(fs), +b: nanobend.Book, +h: word.Tab<vm.Held>, +y: word.U64, +m: word.U64, +xr: word.U64, +tr: String,
+  -bend: nanobend.Book, -hend: word.Tab<vm.Held>, +trc: Tr(fs, len, b, h, ls, bend, hend), +fy: {fs(y) == Some{vm.Read{m, xr, tr}} : Maybe<&2, vm.Read>},
+  +e1: {PR(b, h, y, m, xr, tr, len) == True{} : Bool}, +e2: {PR(bend, hend, y, m, xr, tr, len) == False{} : Bool}) -> Empty:
+  match ls:
+    case Nil{}:
+      match trc:
+        case Both{eb, eh}:
+          e3 = Equal.move(nanobend.Book, z => {PR(z, hend, y, m, xr, tr, len) == False{} : Bool}, bend, b, Equal.flip(nanobend.Book, b, bend, eb), e2)
+          e4 = Equal.move(word.Tab<vm.Held>, z => {PR(b, z, y, m, xr, tr, len) == False{} : Bool}, hend, h, Equal.flip(word.Tab<vm.Held>, h, hend, eh), e3)
+          Bool.clash(Equal.trans(Bool, False{}, PR(b, h, y, m, xr, tr, len), True{}, Equal.flip(Bool, PR(b, h, y, m, xr, tr, len), False{}, e4), e1))
+    case Ld{+xl, +src, +size, +names, +nb} <> +ls:
+      match trc:
+        case Both{+el, Both{+lok, +tr2}}:
+          Srch.go(PR(nb, Ld.held(h, b, Ld{xl, src, size, names, nb}), y, m, xr, tr, len), PR(nb, Ld.held(h, b, Ld{xl, src, size, names, nb}), y, m, xr, tr, len), {==}, laws.Files.whole(fs), hw,
+            hw2 => ec => Srch.R(fs, len, ls, hw2, nb, Ld.held(h, b, Ld{xl, src, size, names, nb}), y, m, xr, tr, bend, hend, tr2, fy, ec, e2),
+            hw2 => ec => Brk.R(fs, len, hw2, b, h, y, m, xr, tr, xl, src, size, names, nb, el, lok, fy, e1, ec))
+
+# Brk.N: y numbered before the load l, not after: refuted by l's file's instance.
+def Brk.N.f(-fs: word.U64 -> Maybe<&2, vm.Read>, +b: nanobend.Book, +y: word.U64, r: Maybe<&2, vm.Read>, +xl: word.U64, +src: String, +size: Nat, +names: List<&2, word.U64>, +nb: nanobend.Book, +fy: {fs(y) == r : Maybe<&2, vm.Read>},
+  +e1: {U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT()) == False{} : Bool}, +e2: {U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT()) == True{} : Bool}, f: laws.File.load(fs, xl, b, nb, y)) -> Empty:
+  match f:
+    case (ft, ff):
+      Bool.case(laws.File.from(r, xl), cc => ({laws.File.from(fs(y), xl) == cc : Bool} -> Empty),
+        c => o => Brk.A.in(b, nb, y, ft(o), e2),
+        c => o => Bool.clash(Equal.trans(Bool, False{}, U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT()), True{}, Equal.flip(Bool, U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT()), False{}, e1),
+          Equal.move(U32, z => {U32.is_eq(z, nanobend.ABSENT()) == True{} : Bool}, nanobend.Book.find(nb, y), nanobend.Book.find(b, y), ff(o), e2))))(
+        Equal.move(Maybe<&2, vm.Read>, z => {laws.File.from(z, xl) == laws.File.from(r, xl) : Bool}, r, fs(y), Equal.flip(Maybe<&2, vm.Read>, fs(y), r, fy), {==}))
+
+def Brk.N.d(-fs: word.U64 -> Maybe<&2, vm.Read>, +b: nanobend.Book, +y: word.U64, r: Maybe<&2, vm.Read>, +xl: word.U64, +src: String, +size: Nat, +names: List<&2, word.U64>, +nb: nanobend.Book, +fy: {fs(y) == r : Maybe<&2, vm.Read>},
+  +e1: {U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT()) == False{} : Bool}, +e2: {U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT()) == True{} : Bool}, dl: {Nat.is_le(U32.to_nat(nanobend.Book.size(b)), U32.to_nat(nanobend.Book.size(nb))) == True{} : Bool} & (@e: word.U64 -> laws.File.load(fs, xl, b, nb, e))) -> Empty:
+  match dl:
+    case (sl, fl):
+      Brk.N.f(fs, b, y, r, xl, src, size, names, nb, fy, e1, e2, fl(y))
+
+def Brk.N(-fs: word.U64 -> Maybe<&2, vm.Read>, -len: word.U64, hw: laws.Files.whole(fs), +b: nanobend.Book, +y: word.U64, +r: Maybe<&2, vm.Read>, +xl: word.U64, +src: String, +size: Nat, +names: List<&2, word.U64>, +nb: nanobend.Book,
+  +el: {nanobend.Book.load(b, src, xl) == Done{nb} : Result<&2, &2, String, nanobend.Book>}, lok: LOk(fs, len, xl, src, size, names),
+  +fy: {fs(y) == r : Maybe<&2, vm.Read>}, +e1: {U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT()) == False{} : Bool}, +e2: {U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT()) == True{} : Bool}) -> Empty:
+  match lok:
+    case Ex{+e0, Ex{+tl, Both{eF, Both{+es, Both{ez, en}}}}}:
+      el2 = Equal.move(String, z => {nanobend.Book.load(b, z, xl) == Done{nb} : Result<&2, &2, String, nanobend.Book>}, src, nanobend.String.cut(tl), es, el)
+      HW.go(fs, xl, tl, Empty, hw(e0, xl, tl, eF), nbf => ce => d => Brk.N.d(fs, b, y, r, xl, src, size, names, nb, fy, e1, e2, d(b, nb, el2)))
+
+# y numbered at the trace's start (and not at its end): some load drops it.
+def Srch.N(-fs: word.U64 -> Maybe<&2, vm.Read>, -len: word.U64, ls: List<&2, Ld>, hw: laws.Files.whole(fs), +b: nanobend.Book, +h: word.Tab<vm.Held>, +y: word.U64, +r: Maybe<&2, vm.Read>,
+  -bend: nanobend.Book, -hend: word.Tab<vm.Held>, +trc: Tr(fs, len, b, h, ls, bend, hend), +fy: {fs(y) == r : Maybe<&2, vm.Read>},
+  +e1: {U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT()) == False{} : Bool}, +e2: {U32.is_eq(nanobend.Book.find(bend, y), nanobend.ABSENT()) == True{} : Bool}) -> Empty:
+  match ls:
+    case Nil{}:
+      match trc:
+        case Both{eb, eh}:
+          Bool.clash(Equal.trans(Bool, False{}, U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT()), True{}, Equal.flip(Bool, U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT()), False{}, e1),
+            Equal.move(nanobend.Book, z => {U32.is_eq(nanobend.Book.find(z, y), nanobend.ABSENT()) == True{} : Bool}, bend, b, Equal.flip(nanobend.Book, b, bend, eb), e2)))
+    case Ld{+xl, +src, +size, +names, +nb} <> +ls:
+      match trc:
+        case Both{+el, Both{+lok, +tr2}}:
+          Srch.go(Bool.not(U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT())), Bool.not(U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT())), {==}, laws.Files.whole(fs), hw,
+            hw2 => ec => Srch.N(fs, len, ls, hw2, nb, Ld.held(h, b, Ld{xl, src, size, names, nb}), y, r, bend, hend, tr2, fy, Bool.not_true(U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT()), ec), e2),
+            hw2 => ec => Brk.N(fs, len, hw2, b, y, r, xl, src, size, names, nb, el, lok, fy, e1, Bool.not_false(U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT()), ec)))
+
+# fs(y) none: y is the file of no load, so absent at the start, it stays absent.
+def Brk.Z.f(-fs: word.U64 -> Maybe<&2, vm.Read>, +b: nanobend.Book, +y: word.U64, +xl: word.U64, +src: String, +size: Nat, +names: List<&2, word.U64>, +nb: nanobend.Book, +fy: {fs(y) == None{} : Maybe<&2, vm.Read>},
+  +e1: {U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT()) == True{} : Bool}, +e2: {U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT()) == False{} : Bool}, f: laws.File.load(fs, xl, b, nb, y)) -> Empty:
+  match f:
+    case (ft, ff):
+      eq = ff(Equal.move(Maybe<&2, vm.Read>, z => {laws.File.from(z, xl) == False{} : Bool}, None{}, fs(y), Equal.flip(Maybe<&2, vm.Read>, fs(y), None{}, fy), {==}))
+      Bool.clash(Equal.trans(Bool, False{}, U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT()), True{}, Equal.flip(Bool, U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT()), False{}, e2),
+        Equal.move(U32, z => {U32.is_eq(z, nanobend.ABSENT()) == True{} : Bool}, nanobend.Book.find(b, y), nanobend.Book.find(nb, y), Equal.flip(U32, nanobend.Book.find(nb, y), nanobend.Book.find(b, y), eq), e1)))
+
+def Brk.Z.d(-fs: word.U64 -> Maybe<&2, vm.Read>, +b: nanobend.Book, +y: word.U64, +xl: word.U64, +src: String, +size: Nat, +names: List<&2, word.U64>, +nb: nanobend.Book, +fy: {fs(y) == None{} : Maybe<&2, vm.Read>},
+  +e1: {U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT()) == True{} : Bool}, +e2: {U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT()) == False{} : Bool}, dl: {Nat.is_le(U32.to_nat(nanobend.Book.size(b)), U32.to_nat(nanobend.Book.size(nb))) == True{} : Bool} & (@e: word.U64 -> laws.File.load(fs, xl, b, nb, e))) -> Empty:
+  match dl:
+    case (sl, fl):
+      Brk.Z.f(fs, b, y, xl, src, size, names, nb, fy, e1, e2, fl(y))
+
+def Brk.Z(-fs: word.U64 -> Maybe<&2, vm.Read>, -len: word.U64, hw: laws.Files.whole(fs), +b: nanobend.Book, +y: word.U64, +xl: word.U64, +src: String, +size: Nat, +names: List<&2, word.U64>, +nb: nanobend.Book,
+  +el: {nanobend.Book.load(b, src, xl) == Done{nb} : Result<&2, &2, String, nanobend.Book>}, lok: LOk(fs, len, xl, src, size, names),
+  +fy: {fs(y) == None{} : Maybe<&2, vm.Read>}, +e1: {U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT()) == True{} : Bool}, +e2: {U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT()) == False{} : Bool}) -> Empty:
+  match lok:
+    case Ex{+e0, Ex{+tl, Both{eF, Both{+es, Both{ez, en}}}}}:
+      el2 = Equal.move(String, z => {nanobend.Book.load(b, z, xl) == Done{nb} : Result<&2, &2, String, nanobend.Book>}, src, nanobend.String.cut(tl), es, el)
+      HW.go(fs, xl, tl, Empty, hw(e0, xl, tl, eF), nbf => ce => d => Brk.Z.d(fs, b, y, xl, src, size, names, nb, fy, e1, e2, d(b, nb, el2)))
+
+def Srch.Z(-fs: word.U64 -> Maybe<&2, vm.Read>, -len: word.U64, ls: List<&2, Ld>, hw: laws.Files.whole(fs), +b: nanobend.Book, +h: word.Tab<vm.Held>, +y: word.U64,
+  -bend: nanobend.Book, -hend: word.Tab<vm.Held>, +trc: Tr(fs, len, b, h, ls, bend, hend), +fy: {fs(y) == None{} : Maybe<&2, vm.Read>},
+  +e1: {U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT()) == True{} : Bool}, +e2: {U32.is_eq(nanobend.Book.find(bend, y), nanobend.ABSENT()) == False{} : Bool}) -> Empty:
+  match ls:
+    case Nil{}:
+      match trc:
+        case Both{eb, eh}:
+          Bool.clash(Equal.trans(Bool, False{}, U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT()), True{},
+            Equal.flip(Bool, U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT()), False{}, Equal.move(nanobend.Book, z => {U32.is_eq(nanobend.Book.find(z, y), nanobend.ABSENT()) == False{} : Bool}, bend, b, Equal.flip(nanobend.Book, b, bend, eb), e2)), e1))
+    case Ld{+xl, +src, +size, +names, +nb} <> +ls:
+      match trc:
+        case Both{+el, Both{+lok, +tr2}}:
+          Srch.go(U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT()), U32.is_eq(nanobend.Book.find(nb, y), nanobend.ABSENT()), {==}, laws.Files.whole(fs), hw,
+            hw2 => ec => Srch.Z(fs, len, ls, hw2, nb, Ld.held(h, b, Ld{xl, src, size, names, nb}), y, bend, hend, tr2, fy, ec, e2),
+            hw2 => ec => Brk.Z(fs, len, hw2, b, y, xl, src, size, names, nb, el, lok, fy, e1, ec))
+
+def NB.all(ns: List<&2, word.U64>, +x: word.U64, +len: word.U64, h: laws.Names.before(ns, x)) -> {AllLt(exec.Names.under(ns, len), x) == True{} : Bool}:
+  match ns:
+    case Nil{}:
+      {==}
+    case +n <> ns:
+      match h:
+        case (+hm, hr):
+          +ih = NB.all(ns, x, len, hr)
+          Pick.both(List<&2, word.U64>, word.U64.is_lt(n, len), n <> exec.Names.under(ns, len), exec.Names.under(ns, len), l => {AllLt(l, x) == True{} : Bool},
+            AND.mk(Nat.is_lt(word.U64.to_nat(n), word.U64.to_nat(x)), AllLt(exec.Names.under(ns, len), x), hm, ih), ih)
+
+def RCH.elem(+hs: List<&2, Ld>, rc: List<&2, word.U64>, +x: word.U64, h: RCH(hs, rc), e: {vm.U64.elem(rc, x) == True{} : Bool}) -> {Lds.has(hs, x) == True{} : Bool}:
+  match rc:
+    case Nil{}:
+      Empty.absurd({Lds.has(hs, x) == True{} : Bool}, Bool.clash(e))
+    case +y <> rc:
+      match h:
+        case Both{+a, b}:
+          Bool.case(word.U64.is_eq(x, y), cc => ({Bool.or(cc, vm.U64.elem(rc, x)) == True{} : Bool} -> {Lds.has(hs, x) == True{} : Bool}),
+            c => f => Equal.move(word.U64, z => {Lds.has(hs, z) == True{} : Bool}, y, x, Equal.flip(word.U64, x, y, U64.is_eq.is(x, y, c)), a),
+            c => f => RCH.elem(hs, rc, x, b, f))(e)
+
+def AND.rest(a: Bool, -b: Bool, e: {Bool.and(a, b) == False{} : Bool}, f: {a == True{} : Bool}) -> {b == False{} : Bool}:
+  match a:
+    case True{}:
+      e
+    case False{}:
+      Empty.absurd({b == False{} : Bool}, Bool.clash(f))
+
+def OF.self(-fs: word.U64 -> Maybe<&2, vm.Read>, +y: word.U64, +x: word.U64, -m: word.U64, -text: String, +fy: {fs(y) == Some{vm.Read{m, x, text}} : Maybe<&2, vm.Read>}) ->
+  {laws.Files.of(fs, y, x) == True{} : Bool}:
+  Equal.move(Maybe<&2, vm.Read>, z => {laws.File.from(z, x) == True{} : Bool}, Some{vm.Read{m, x, text}}, fs(y), Equal.flip(Maybe<&2, vm.Read>, fs(y), Some{vm.Read{m, x, text}}, fy),
+    Equal.flip(Bool, True{}, word.U64.is_eq(x, x), U64.is_eq.self(x)))
+
+def HW.order.e(-fs: word.U64 -> Maybe<&2, vm.Read>, -y: word.U64, -x: word.U64, -text: String, fe: laws.File.entry(fs, y, x, text)) -> {Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)) == True{} : Bool}:
+  match fe:
+    case (a, b):
+      b
+
+# The file of y (read for it): its first number is at most y, and it names
+# only entries before it (one instance).
+def HW.order.k(-fs: word.U64 -> Maybe<&2, vm.Read>, +y: word.U64, +x: word.U64, -text: String, +fy: {fs(y) == Some{vm.Read{y, x, text}} : Maybe<&2, vm.Read>}, ce: (@e: word.U64 -> {laws.Files.of(fs, e, x) == True{} : Bool} -> laws.File.entry(fs, e, x, text))) ->
+  {Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)) == True{} : Bool}:
+  HW.order.e(fs, y, x, text, ce(y, OF.self(fs, y, x, y, text, fy)))
+
+def HW.order(-fs: word.U64 -> Maybe<&2, vm.Read>, hw: laws.Files.whole(fs), +y: word.U64, +x: word.U64, +text: String, +fy: {fs(y) == Some{vm.Read{y, x, text}} : Maybe<&2, vm.Read>}) ->
+  {Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)) == True{} : Bool}:
+  HW.go(fs, x, text, {Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)) == True{} : Bool}, hw(y, x, text, fy), nb => ce => d => HW.order.k(fs, y, x, text, fy, ce))
+
+def HW.names(-fs: word.U64 -> Maybe<&2, vm.Read>, hw: laws.Files.whole(fs), +y: word.U64, +x: word.U64, +text: String, +len: word.U64, +fy: {fs(y) == Some{vm.Read{y, x, text}} : Maybe<&2, vm.Read>}) ->
+  {AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), len), x) == True{} : Bool}:
+  HW.go(fs, x, text, {AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), len), x) == True{} : Bool}, hw(y, x, text, fy), nb => ce => d => NB.all(nanobend.Book.names(nanobend.String.cut(text)), x, len, nb))
+
+def AB.of(+b: nanobend.Book, +y: word.U64, e: {nanobend.Book.find(b, y) == nanobend.ABSENT() : U32}) -> {U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT()) == True{} : Bool}:
+  Equal.flip(Bool, True{}, U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT()), Equal.move(U32, z => {True{} == U32.is_eq(z, nanobend.ABSENT()) : Bool}, nanobend.ABSENT(), nanobend.Book.find(b, y),
+    Equal.flip(U32, nanobend.Book.find(b, y), nanobend.ABSENT(), e), U32.eq_self(nanobend.ABSENT())))
+
+def PA.false(+acc: List<&2, Ld>, +x: word.U64, +b: nanobend.Book, +y: word.U64, eh: {Lds.has(acc, x) == True{} : Bool}, ea: {U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT()) == True{} : Bool}) ->
+  {PA(acc, x, b, y) == False{} : Bool}:
+  %(Equal.flip(Bool, Lds.has(acc, x), True{}, eh)) : {Bool.or(Bool.not(_), Bool.not(U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT()))) == False{} : Bool}
+  %(Equal.flip(Bool, U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT()), True{}, ea)) : {Bool.or(Bool.not(True{}), Bool.not(_)) == False{} : Bool}
+  {==}
+
+def PC.false(+acc: List<&2, Ld>, +x: word.U64, +b: nanobend.Book, +y: word.U64, eh: {Lds.has(acc, x) == False{} : Bool}, ea: {U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT()) == False{} : Bool}) ->
+  {PC(acc, x, b, y) == False{} : Bool}:
+  %(Equal.flip(Bool, Lds.has(acc, x), False{}, eh)) : {Bool.or(_, U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT())) == False{} : Bool}
+  %(Equal.flip(Bool, U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT()), False{}, ea)) : {Bool.or(False{}, _) == False{} : Bool}
+  {==}
+
+def PC.start(+x: word.U64, +b: nanobend.Book, +y: word.U64, ea: {U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT()) == True{} : Bool}) -> {PC(Nil{}, x, b, y) == True{} : Bool}:
+  %(Equal.flip(Bool, U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT()), True{}, ea)) : {Bool.or(False{}, _) == True{} : Bool}
+  {==}
+
+def PR.start(+b: nanobend.Book, -h: word.Tab<vm.Held>, +y: word.U64, -m: word.U64, -xr: word.U64, -tr: String, -len: word.U64, ea: {U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT()) == True{} : Bool}) ->
+  {PR(b, h, y, m, xr, tr, len) == True{} : Bool}:
+  %(Equal.flip(Bool, U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT()), True{}, ea)) : {Bool.or(_, Bool.and(word.U64.is_eq(m, y), Bool.and(Nat.is_lt(U32.to_nat(nanobend.Book.find(b, y)), U32.to_nat(nanobend.Book.size(b))),
+    Held.eq(Win.held(h, nanobend.Book.find(b, y)), vm.Held{xr, String.length(nanobend.String.cut(tr)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tr)), len)})))) == True{} : Bool}
+  {==}
+
+# The whole trace of the run from the start to the wait: the loads before the
+# state and after it.
+def FullTr(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, +k: Nat, +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +J: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, J)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>}, +ji: JI(fs, Cx.len(c), hs, J),
+  +tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd), +he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, J))) == Cx.hsv(c) : List<&2, Ld>},
+  +hr: RCD(fs, Cx.rd(c))) -> Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), Cx.hsv(c), vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c))):
+  ft = FT(fs, c, 1n+k, hr)(bk, hd, rc, left, J, h, JI.li(fs, Cx.len(c), hs, J, ji))
+  Equal.move(List<&2, Ld>, z => Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), z, vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c))), List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, J))), Cx.hsv(c), he,
+    Tr.append(fs, Cx.len(c), hs, Cx.bk0(c), Cx.hd0(c), bk, hd, Hist.of(1n+k, S1(c, bk, hd, rc, left, J)), vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), tr, ft))
+
+def Ref.ord(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, hw: laws.Files.whole(fs), +y: word.U64, +x: word.U64, +text: String, +fy: {fs(y) == Some{vm.Read{y, x, text}} : Maybe<&2, vm.Read>}, b: Bool, +eb: {Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)) == b : Bool},
+  e: {Bool.and(b, AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x)) == False{} : Bool}) -> Empty:
+  match b:
+    case False{}:
+      Bool.clash(Equal.trans(Bool, False{}, Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), True{}, Equal.flip(Bool, Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), False{}, eb), HW.order(fs, hw, y, x, text, fy)))
+    case True{}:
+      Bool.clash(Equal.trans(Bool, False{}, AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x), True{}, Equal.flip(Bool, AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x), False{}, e), HW.names(fs, hw, y, x, text, Cx.len(c), fy)))
+
+# AA: absent before and after; the read file x of y.
+def Ref.AA.two(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, hw: laws.Files.whole(fs), +k: Nat, +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +y: word.U64, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  +ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js), +rch: RCH(hs, rc), +tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  +he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>}, +hr: RCD(fs, Cx.rd(c)), +x: word.U64, +text: String, +fy: {fs(y) == Some{vm.Read{y, x, text}} : Maybe<&2, vm.Read>},
+  +e3: {U32.is_eq(nanobend.Book.find(bk, y), nanobend.ABSENT()) == True{} : Bool}, b: Bool, +eb: {Bool.not(Lds.has(hs, x)) == b : Bool}, e: {Bool.and(b, Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x))) == False{} : Bool}) -> Empty:
+  match b:
+    case False{}:
+      Srch.A(fs, Cx.len(c), hs, hw, Nil{}, x, Cx.bk0(c), Cx.hd0(c), y, text, bk, hd, tr, fy, {==},
+        PA.false(hs, x, bk, y, Bool.not_false(Lds.has(hs, x), eb), e3))
+    case True{}:
+      Ref.ord(fs, c, hw, y, x, text, fy, Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), {==}, e)
+
+def Ref.AA.one(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, hw: laws.Files.whole(fs), +k: Nat, +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +y: word.U64, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  +ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js), +rch: RCH(hs, rc), +tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  +he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>}, +hr: RCD(fs, Cx.rd(c)), +x: word.U64, +text: String, +fy: {fs(y) == Some{vm.Read{y, x, text}} : Maybe<&2, vm.Read>},
+  +e3: {U32.is_eq(nanobend.Book.find(bk, y), nanobend.ABSENT()) == True{} : Bool}, +e3w: {U32.is_eq(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y), nanobend.ABSENT()) == True{} : Bool},
+  b: Bool, +eb: {Bool.not(Lds.has(Cx.hsv(c), x)) == b : Bool}, e: {Bool.and(b, Bool.and(Bool.not(Lds.has(hs, x)), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x)))) == False{} : Bool}) -> Empty:
+  match b:
+    case False{}:
+      Srch.A(fs, Cx.len(c), Cx.hsv(c), hw, Nil{}, x, Cx.bk0(c), Cx.hd0(c), y, text, vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), FullTr(fs, c, k, bk, hd, rc, left, exec.Find{y} <> js, hs, h, ji, tr, he, hr), fy, {==},
+        PA.false(Cx.hsv(c), x, vm.Vm.book(Cx.v(c)), y, Bool.not_false(Lds.has(Cx.hsv(c), x), eb), e3w))
+    case True{}:
+      Ref.AA.two(fs, c, hw, k, bk, hd, rc, left, y, js, hs, h, ji, rch, tr, he, hr, x, text, fy, e3, Bool.not(Lds.has(hs, x)), {==}, e)
+
+def Ref.AA(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, hw: laws.Files.whole(fs), +k: Nat, +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +y: word.U64, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  +ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js), +rch: RCH(hs, rc), +tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  +he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>}, +hr: RCD(fs, Cx.rd(c)), +m: word.U64, +x: word.U64, +text: String,
+  +e3: {U32.is_eq(nanobend.Book.find(bk, y), nanobend.ABSENT()) == True{} : Bool}, +e3w: {U32.is_eq(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y), nanobend.ABSENT()) == True{} : Bool},
+  +em: {vm.Read.find(Cx.rd(c), y) == Some{vm.Read{m, x, text}} : Maybe<&2, vm.Read>}, ek: {Bool.and(Bool.not(Lds.has(Cx.hsv(c), x)), Bool.and(Bool.not(Lds.has(hs, x)), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x)))) == False{} : Bool}) -> Empty:
+  +hy = Equal.move(Maybe<&2, vm.Read>, z => RFi(fs, y, z), vm.Read.find(Cx.rd(c), y), Some{vm.Read{m, x, text}}, em, RF.find(fs, Cx.rd(c), y, hr))
+  +fy = Equal.move(word.U64, z => {fs(y) == Some{vm.Read{z, x, text}} : Maybe<&2, vm.Read>}, m, y,
+    Both.b({fs(y) == Some{vm.Read{m, x, text}} : Maybe<&2, vm.Read>}, {RdN(vm.Read{m, x, text}) == y : word.U64}, hy), Both.a({fs(y) == Some{vm.Read{m, x, text}} : Maybe<&2, vm.Read>}, {RdN(vm.Read{m, x, text}) == y : word.U64}, hy))
+  Ref.AA.one(fs, c, hw, k, bk, hd, rc, left, y, js, hs, h, ji, rch, tr, he, hr, x, text, fy, e3, e3w, Bool.not(Lds.has(Cx.hsv(c), x)), {==}, ek)
+
+def AND.false_r(a: Bool) -> {Bool.and(a, False{}) == False{} : Bool}:
+  match a:
+    case True{}:
+      {==}
+    case False{}:
+      {==}
+
+def PR.false.rec(+b: nanobend.Book, +h: word.Tab<vm.Held>, +y: word.U64, +m: word.U64, +xr: word.U64, +tr: String, +len: word.U64,
+  ea: {U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT()) == False{} : Bool}, eh: {Held.eq(Win.held(h, nanobend.Book.find(b, y)), vm.Held{xr, String.length(nanobend.String.cut(tr)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tr)), len)}) == False{} : Bool}) ->
+  {PR(b, h, y, m, xr, tr, len) == False{} : Bool}:
+  %(Equal.flip(Bool, U32.is_eq(nanobend.Book.find(b, y), nanobend.ABSENT()), False{}, ea)) : {Bool.or(_, Bool.and(word.U64.is_eq(m, y), Bool.and(Nat.is_lt(U32.to_nat(nanobend.Book.find(b, y)), U32.to_nat(nanobend.Book.size(b))),
+    Held.eq(Win.held(h, nanobend.Book.find(b, y)), vm.Held{xr, String.length(nanobend.String.cut(tr)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tr)), len)})))) == False{} : Bool}
+  %(Equal.flip(Bool, Held.eq(Win.held(h, nanobend.Book.find(b, y)), vm.Held{xr, String.length(nanobend.String.cut(tr)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(tr)), len)}), False{}, eh)) :
+    {Bool.or(False{}, Bool.and(word.U64.is_eq(m, y), Bool.and(Nat.is_lt(U32.to_nat(nanobend.Book.find(b, y)), U32.to_nat(nanobend.Book.size(b))), _))) == False{} : Bool}
+  %(Equal.flip(Bool, Bool.and(Nat.is_lt(U32.to_nat(nanobend.Book.find(b, y)), U32.to_nat(nanobend.Book.size(b))), False{}), False{}, AND.false_r(Nat.is_lt(U32.to_nat(nanobend.Book.find(b, y)), U32.to_nat(nanobend.Book.size(b)))))) :
+    {Bool.or(False{}, Bool.and(word.U64.is_eq(m, y), _)) == False{} : Bool}
+  AND.false_r(word.U64.is_eq(m, y))
+
+def Ref.AN.four(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, hw: laws.Files.whole(fs), hb: VB(Cx.bk0(c)), +k: Nat, +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +y: word.U64, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  +ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js), +rch: RCH(hs, rc), +tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  +he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>}, +hr: RCD(fs, Cx.rd(c)), +x: word.U64, +text: String, +fy: {fs(y) == Some{vm.Read{y, x, text}} : Maybe<&2, vm.Read>}, +e3: {U32.is_eq(nanobend.Book.find(bk, y), nanobend.ABSENT()) == True{} : Bool}, +eb: {word.U64.is_lt(y, vm.BASE()) == False{} : Bool}, +e3w: {U32.is_eq(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y), nanobend.ABSENT()) == False{} : Bool}, b: Bool, +ebb: {Bool.not(Lds.has(hs, x)) == b : Bool}, e: {Bool.and(b, Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x))) == False{} : Bool}) -> Empty:
+  match b:
+    case False{}:
+      Srch.A(fs, Cx.len(c), hs, hw, Nil{}, x, Cx.bk0(c), Cx.hd0(c), y, text, bk, hd, tr, fy, {==}, PA.false(hs, x, bk, y, Bool.not_false(Lds.has(hs, x), ebb), e3))
+    case True{}:
+      Ref.ord(fs, c, hw, y, x, text, fy, Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), {==}, e)
+
+def Ref.AN.three(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, hw: laws.Files.whole(fs), hb: VB(Cx.bk0(c)), +k: Nat, +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +y: word.U64, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  +ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js), +rch: RCH(hs, rc), +tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  +he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>}, +hr: RCD(fs, Cx.rd(c)), +x: word.U64, +text: String, +fy: {fs(y) == Some{vm.Read{y, x, text}} : Maybe<&2, vm.Read>}, +e3: {U32.is_eq(nanobend.Book.find(bk, y), nanobend.ABSENT()) == True{} : Bool}, +eb: {word.U64.is_lt(y, vm.BASE()) == False{} : Bool}, +e3w: {U32.is_eq(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y), nanobend.ABSENT()) == False{} : Bool}, b: Bool, +ebb: {Lds.has(Cx.hsv(c), x) == b : Bool}, e: {Bool.and(b, Bool.and(Bool.not(Lds.has(hs, x)), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x)))) == False{} : Bool}) -> Empty:
+  match b:
+    case False{}:
+      Srch.C(fs, Cx.len(c), Cx.hsv(c), hw, Nil{}, x, Cx.bk0(c), Cx.hd0(c), y, text, vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), FullTr(fs, c, k, bk, hd, rc, left, exec.Find{y} <> js, hs, h, ji, tr, he, hr), fy,
+        PC.start(x, Cx.bk0(c), y, AB.of(Cx.bk0(c), y, hb(y, eb))), PC.false(Cx.hsv(c), x, vm.Vm.book(Cx.v(c)), y, ebb, e3w))
+    case True{}:
+      Ref.AN.four(fs, c, hw, hb, k, bk, hd, rc, left, y, js, hs, h, ji, rch, tr, he, hr, x, text, fy, e3, eb, e3w, Bool.not(Lds.has(hs, x)), {==}, e)
+
+def Ref.AN.two(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, hw: laws.Files.whole(fs), hb: VB(Cx.bk0(c)), +k: Nat, +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +y: word.U64, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  +ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js), +rch: RCH(hs, rc), +tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  +he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>}, +hr: RCD(fs, Cx.rd(c)), +x: word.U64, +text: String, +fy: {fs(y) == Some{vm.Read{y, x, text}} : Maybe<&2, vm.Read>}, +e3: {U32.is_eq(nanobend.Book.find(bk, y), nanobend.ABSENT()) == True{} : Bool}, +eb: {word.U64.is_lt(y, vm.BASE()) == False{} : Bool}, +e3w: {U32.is_eq(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y), nanobend.ABSENT()) == False{} : Bool}, b: Bool, +ebb: {Bool.not(vm.U64.elem(rc, x)) == b : Bool}, e: {Bool.and(b, Bool.and(Lds.has(Cx.hsv(c), x), Bool.and(Bool.not(Lds.has(hs, x)), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x))))) == False{} : Bool}) -> Empty:
+  match b:
+    case False{}:
+      Srch.A(fs, Cx.len(c), hs, hw, Nil{}, x, Cx.bk0(c), Cx.hd0(c), y, text, bk, hd, tr, fy, {==}, PA.false(hs, x, bk, y, RCH.elem(hs, rc, x, rch, Bool.not_false(vm.U64.elem(rc, x), ebb)), e3))
+    case True{}:
+      Ref.AN.three(fs, c, hw, hb, k, bk, hd, rc, left, y, js, hs, h, ji, rch, tr, he, hr, x, text, fy, e3, eb, e3w, Lds.has(Cx.hsv(c), x), {==}, e)
+
+def Ref.AN.one(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, hw: laws.Files.whole(fs), hb: VB(Cx.bk0(c)), +k: Nat, +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +y: word.U64, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  +ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js), +rch: RCH(hs, rc), +tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  +he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>}, +hr: RCD(fs, Cx.rd(c)), +x: word.U64, +text: String, +fy: {fs(y) == Some{vm.Read{y, x, text}} : Maybe<&2, vm.Read>}, +e3: {U32.is_eq(nanobend.Book.find(bk, y), nanobend.ABSENT()) == True{} : Bool}, +eb: {word.U64.is_lt(y, vm.BASE()) == False{} : Bool}, +e3w: {U32.is_eq(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y), nanobend.ABSENT()) == False{} : Bool}, b: Bool, +ebb: {Held.eq(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{x, String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))}) == b : Bool}, e: {Bool.and(b, Bool.and(Bool.not(vm.U64.elem(rc, x)), Bool.and(Lds.has(Cx.hsv(c), x), Bool.and(Bool.not(Lds.has(hs, x)), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x)))))) == False{} : Bool}) -> Empty:
+  match b:
+    case False{}:
+      Srch.R(fs, Cx.len(c), Cx.hsv(c), hw, Cx.bk0(c), Cx.hd0(c), y, y, x, text, vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), FullTr(fs, c, k, bk, hd, rc, left, exec.Find{y} <> js, hs, h, ji, tr, he, hr), fy,
+        PR.start(Cx.bk0(c), Cx.hd0(c), y, y, x, text, Cx.len(c), AB.of(Cx.bk0(c), y, hb(y, eb))),
+        PR.false.rec(vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), y, y, x, text, Cx.len(c), e3w, ebb))
+    case True{}:
+      Ref.AN.two(fs, c, hw, hb, k, bk, hd, rc, left, y, js, hs, h, ji, rch, tr, he, hr, x, text, fy, e3, eb, e3w, Bool.not(vm.U64.elem(rc, x)), {==}, e)
+
+def Ref.AN(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, hw: laws.Files.whole(fs), hb: VB(Cx.bk0(c)), +k: Nat, +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +y: word.U64, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  +ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js), +rch: RCH(hs, rc), +tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  +he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>}, +hr: RCD(fs, Cx.rd(c)), +m: word.U64, +x: word.U64, +text: String, +eb: {word.U64.is_lt(y, vm.BASE()) == False{} : Bool}, +e3: {U32.is_eq(nanobend.Book.find(bk, y), nanobend.ABSENT()) == True{} : Bool}, +e3w: {U32.is_eq(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y), nanobend.ABSENT()) == False{} : Bool},
+  +em: {vm.Read.find(Cx.rd(c), y) == Some{vm.Read{m, x, text}} : Maybe<&2, vm.Read>}, ek: {Bool.and(Held.eq(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{x, String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))}), Bool.and(Bool.not(vm.U64.elem(rc, x)), Bool.and(Lds.has(Cx.hsv(c), x), Bool.and(Bool.not(Lds.has(hs, x)), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c))), x)))))) == False{} : Bool}) -> Empty:
+  +hy = Equal.move(Maybe<&2, vm.Read>, z => RFi(fs, y, z), vm.Read.find(Cx.rd(c), y), Some{vm.Read{m, x, text}}, em, RF.find(fs, Cx.rd(c), y, hr))
+  +fy = Equal.move(word.U64, z => {fs(y) == Some{vm.Read{z, x, text}} : Maybe<&2, vm.Read>}, m, y,
+    Both.b({fs(y) == Some{vm.Read{m, x, text}} : Maybe<&2, vm.Read>}, {RdN(vm.Read{m, x, text}) == y : word.U64}, hy), Both.a({fs(y) == Some{vm.Read{m, x, text}} : Maybe<&2, vm.Read>}, {RdN(vm.Read{m, x, text}) == y : word.U64}, hy))
+  Ref.AN.one(fs, c, hw, hb, k, bk, hd, rc, left, y, js, hs, h, ji, rch, tr, he, hr, x, text, fy, e3, eb, e3w, Held.eq(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{x, String.length(nanobend.String.cut(text)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(text)), word.U64.add(vm.BASE(), Cx.kp(c)))}), {==}, ek)
+
+# NA: held before the state, not on the window: a load after it drops y.
+def Ref.NA(fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, hw: laws.Files.whole(fs), +k: Nat, +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +y: word.U64, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  +ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js), +rch: RCH(hs, rc), +tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  +he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>}, +hr: RCD(fs, Cx.rd(c)), +eb: {word.U64.is_lt(y, vm.BASE()) == False{} : Bool},
+  +e3: {U32.is_eq(nanobend.Book.find(bk, y), nanobend.ABSENT()) == False{} : Bool}, +e3w: {U32.is_eq(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y), nanobend.ABSENT()) == True{} : Bool}) -> Empty:
+  Srch.N(fs, Cx.len(c), Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)), hw, bk, hd, y, fs(y), vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), FT(fs, c, 1n+k, hr)(bk, hd, rc, left, exec.Find{y} <> js, h, JI.li(fs, Cx.len(c), hs, exec.Find{y} <> js, ji)), {==}, e3, e3w)
+
+def Hd.x(h: vm.Held) -> word.U64:
+  match h:
+    case vm.Held{x, s, n}:
+      x
+
+def Hd.names(h: vm.Held) -> List<&2, word.U64>:
+  match h:
+    case vm.Held{x, s, n}:
+      n
+
+def Ref.NN.c(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, hw: laws.Files.whole(fs), hb: VB(Cx.bk0(c)), +k: Nat, +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +y: word.U64, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  +ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js), +rch: RCH(hs, rc), +tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  +he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>}, +hr: RCD(fs, Cx.rd(c)), +eb: {word.U64.is_lt(y, vm.BASE()) == False{} : Bool},
+  +e3: {U32.is_eq(nanobend.Book.find(bk, y), nanobend.ABSENT()) == False{} : Bool}, +e3w: {U32.is_eq(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y), nanobend.ABSENT()) == False{} : Bool},
+  +x: word.U64, +size: Nat, +names: List<&2, word.U64>, +eh0: {Win.held(hd, nanobend.Book.find(bk, y)) == vm.Held{x, size, names} : vm.Held}, +ek: {Bool.and(Held.eq(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{x, size, names}), Bool.or(vm.U64.elem(rc, x), Bool.and(Lds.has(hs, x), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(names, x))))) == False{} : Bool}, +m: word.U64, +xy: word.U64, +ty: String, +er: {fs(y) == Some{vm.Read{m, xy, ty}} : Maybe<&2, vm.Read>}, +fy2: {fs(y) == Some{vm.Read{y, xy, ty}} : Maybe<&2, vm.Read>}, +hes: {Held.eq(Win.held(hd, nanobend.Book.find(bk, y)), vm.Held{xy, String.length(nanobend.String.cut(ty)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(ty)), Cx.len(c))}) == True{} : Bool}, +hev: {Held.eq(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{xy, String.length(nanobend.String.cut(ty)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(ty)), Cx.len(c))}) == True{} : Bool}, b: Bool, +ebb: {PC(hs, xy, bk, y) == b : Bool}) -> Empty:
+  match b:
+    case False{}:
+      Srch.C(fs, Cx.len(c), hs, hw, Nil{}, xy, Cx.bk0(c), Cx.hd0(c), y, ty, bk, hd, tr, fy2, PC.start(xy, Cx.bk0(c), y, AB.of(Cx.bk0(c), y, hb(y, eb))), ebb)
+    case True{}:
+      +hh = OR.left(Lds.has(hs, xy), U32.is_eq(nanobend.Book.find(bk, y), nanobend.ABSENT()), ebb, e3)
+      +eqh = Held.eq_is(vm.Held{x, size, names}, vm.Held{xy, String.length(nanobend.String.cut(ty)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(ty)), Cx.len(c))}, Equal.move(vm.Held, z => {Held.eq(z, vm.Held{xy, String.length(nanobend.String.cut(ty)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(ty)), Cx.len(c))}) == True{} : Bool}, Win.held(hd, nanobend.Book.find(bk, y)), vm.Held{x, size, names}, eh0, hes))
+      +eqx = Equal.cong(vm.Held, word.U64, z => Hd.x(z), vm.Held{x, size, names}, vm.Held{xy, String.length(nanobend.String.cut(ty)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(ty)), Cx.len(c))}, eqh)
+      +eqn = Equal.cong(vm.Held, List<&2, word.U64>, z => Hd.names(z), vm.Held{x, size, names}, vm.Held{xy, String.length(nanobend.String.cut(ty)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(ty)), Cx.len(c))}, eqh)
+      +eqv = Held.eq_is(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{xy, String.length(nanobend.String.cut(ty)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(ty)), Cx.len(c))}, hev)
+      k1 = Equal.move(vm.Held, z => {Held.eq(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), z) == True{} : Bool}, vm.Held{xy, String.length(nanobend.String.cut(ty)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(ty)), Cx.len(c))}, vm.Held{x, size, names}, Equal.flip(vm.Held, vm.Held{x, size, names}, vm.Held{xy, String.length(nanobend.String.cut(ty)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(ty)), Cx.len(c))}, eqh),
+        Equal.move(vm.Held, z => {Held.eq(z, vm.Held{xy, String.length(nanobend.String.cut(ty)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(ty)), Cx.len(c))}) == True{} : Bool}, vm.Held{xy, String.length(nanobend.String.cut(ty)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(ty)), Cx.len(c))}, Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), Equal.flip(vm.Held, Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{xy, String.length(nanobend.String.cut(ty)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(ty)), Cx.len(c))}, eqv), Held.eq_refl(vm.Held{xy, String.length(nanobend.String.cut(ty)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(ty)), Cx.len(c))})))
+      +ek2 = AND.rest(Held.eq(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{x, size, names}), Bool.or(vm.U64.elem(rc, x), Bool.and(Lds.has(hs, x), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(names, x)))), ek, k1)
+      +of = OR.false(vm.U64.elem(rc, x), Bool.and(Lds.has(hs, x), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(names, x))), ek2)
+      hasx = Equal.move(word.U64, z => {Lds.has(hs, z) == True{} : Bool}, xy, x, Equal.flip(word.U64, x, xy, eqx), hh)
+      e5 = AND.rest(Lds.has(hs, x), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(names, x)),
+        Both.b({vm.U64.elem(rc, x) == False{} : Bool}, {Bool.and(Lds.has(hs, x), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(names, x))) == False{} : Bool}, of), hasx)
+      e6 = Equal.move(word.U64, z => {Bool.and(Nat.is_le(word.U64.to_nat(z), word.U64.to_nat(y)), AllLt(names, z)) == False{} : Bool}, x, xy, eqx, e5)
+      e7 = Equal.move(List<&2, word.U64>, z => {Bool.and(Nat.is_le(word.U64.to_nat(xy), word.U64.to_nat(y)), AllLt(z, xy)) == False{} : Bool}, names,
+        exec.Names.under(nanobend.Book.names(nanobend.String.cut(ty)), Cx.len(c)), eqn, e6)
+      Ref.ord(fs, c, hw, y, xy, ty, fy2, Nat.is_le(word.U64.to_nat(xy), word.U64.to_nat(y)), {==}, e7)
+
+def Ref.NN.v(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, hw: laws.Files.whole(fs), hb: VB(Cx.bk0(c)), +k: Nat, +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +y: word.U64, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  +ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js), +rch: RCH(hs, rc), +tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  +he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>}, +hr: RCD(fs, Cx.rd(c)), +eb: {word.U64.is_lt(y, vm.BASE()) == False{} : Bool},
+  +e3: {U32.is_eq(nanobend.Book.find(bk, y), nanobend.ABSENT()) == False{} : Bool}, +e3w: {U32.is_eq(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y), nanobend.ABSENT()) == False{} : Bool},
+  +x: word.U64, +size: Nat, +names: List<&2, word.U64>, +eh0: {Win.held(hd, nanobend.Book.find(bk, y)) == vm.Held{x, size, names} : vm.Held}, +ek: {Bool.and(Held.eq(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{x, size, names}), Bool.or(vm.U64.elem(rc, x), Bool.and(Lds.has(hs, x), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(names, x))))) == False{} : Bool}, +m: word.U64, +xy: word.U64, +ty: String, +er: {fs(y) == Some{vm.Read{m, xy, ty}} : Maybe<&2, vm.Read>}, +fy2: {fs(y) == Some{vm.Read{y, xy, ty}} : Maybe<&2, vm.Read>}, +hes: {Held.eq(Win.held(hd, nanobend.Book.find(bk, y)), vm.Held{xy, String.length(nanobend.String.cut(ty)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(ty)), Cx.len(c))}) == True{} : Bool}, b: Bool, +ebb: {PR(vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), y, m, xy, ty, Cx.len(c)) == b : Bool}) -> Empty:
+  match b:
+    case False{}:
+      Srch.R(fs, Cx.len(c), Cx.hsv(c), hw, Cx.bk0(c), Cx.hd0(c), y, m, xy, ty, vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), FullTr(fs, c, k, bk, hd, rc, left, exec.Find{y} <> js, hs, h, ji, tr, he, hr), er,
+        PR.start(Cx.bk0(c), Cx.hd0(c), y, m, xy, ty, Cx.len(c), AB.of(Cx.bk0(c), y, hb(y, eb))), ebb)
+    case True{}:
+      +a3 = OR.right(U32.is_eq(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y), nanobend.ABSENT()), Bool.and(word.U64.is_eq(m, y), Bool.and(Nat.is_lt(U32.to_nat(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), U32.to_nat(nanobend.Book.size(vm.Vm.book(Cx.v(c))))), Held.eq(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{xy, String.length(nanobend.String.cut(ty)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(ty)), Cx.len(c))}))), ebb, e3w)
+      +s1 = AND.split(word.U64.is_eq(m, y), Bool.and(Nat.is_lt(U32.to_nat(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), U32.to_nat(nanobend.Book.size(vm.Vm.book(Cx.v(c))))), Held.eq(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{xy, String.length(nanobend.String.cut(ty)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(ty)), Cx.len(c))})), a3)
+      +s2 = AND.split(Nat.is_lt(U32.to_nat(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), U32.to_nat(nanobend.Book.size(vm.Vm.book(Cx.v(c))))), Held.eq(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{xy, String.length(nanobend.String.cut(ty)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(ty)), Cx.len(c))}), Both.b({word.U64.is_eq(m, y) == True{} : Bool}, {Bool.and(Nat.is_lt(U32.to_nat(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), U32.to_nat(nanobend.Book.size(vm.Vm.book(Cx.v(c))))), Held.eq(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{xy, String.length(nanobend.String.cut(ty)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(ty)), Cx.len(c))})) == True{} : Bool}, s1))
+      Ref.NN.c(fs, c, hw, hb, k, bk, hd, rc, left, y, js, hs, h, ji, rch, tr, he, hr, eb, e3, e3w, x, size, names, eh0, ek, m, xy, ty, er, fy2, hes, Both.b({Nat.is_lt(U32.to_nat(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), U32.to_nat(nanobend.Book.size(vm.Vm.book(Cx.v(c))))) == True{} : Bool}, {Held.eq(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{xy, String.length(nanobend.String.cut(ty)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(ty)), Cx.len(c))}) == True{} : Bool}, s2), PC(hs, xy, bk, y), {==})
+
+def Ref.NN.s(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, hw: laws.Files.whole(fs), hb: VB(Cx.bk0(c)), +k: Nat, +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +y: word.U64, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  +ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js), +rch: RCH(hs, rc), +tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  +he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>}, +hr: RCD(fs, Cx.rd(c)), +eb: {word.U64.is_lt(y, vm.BASE()) == False{} : Bool},
+  +e3: {U32.is_eq(nanobend.Book.find(bk, y), nanobend.ABSENT()) == False{} : Bool}, +e3w: {U32.is_eq(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y), nanobend.ABSENT()) == False{} : Bool},
+  +x: word.U64, +size: Nat, +names: List<&2, word.U64>, +eh0: {Win.held(hd, nanobend.Book.find(bk, y)) == vm.Held{x, size, names} : vm.Held}, +ek: {Bool.and(Held.eq(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{x, size, names}), Bool.or(vm.U64.elem(rc, x), Bool.and(Lds.has(hs, x), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(names, x))))) == False{} : Bool}, +m: word.U64, +xy: word.U64, +ty: String, +er: {fs(y) == Some{vm.Read{m, xy, ty}} : Maybe<&2, vm.Read>}, b: Bool, +ebb: {PR(bk, hd, y, m, xy, ty, Cx.len(c)) == b : Bool}) -> Empty:
+  match b:
+    case False{}:
+      Srch.R(fs, Cx.len(c), hs, hw, Cx.bk0(c), Cx.hd0(c), y, m, xy, ty, bk, hd, tr, er, PR.start(Cx.bk0(c), Cx.hd0(c), y, m, xy, ty, Cx.len(c), AB.of(Cx.bk0(c), y, hb(y, eb))), ebb)
+    case True{}:
+      +a3 = OR.right(U32.is_eq(nanobend.Book.find(bk, y), nanobend.ABSENT()), Bool.and(word.U64.is_eq(m, y), Bool.and(Nat.is_lt(U32.to_nat(nanobend.Book.find(bk, y)), U32.to_nat(nanobend.Book.size(bk))), Held.eq(Win.held(hd, nanobend.Book.find(bk, y)), vm.Held{xy, String.length(nanobend.String.cut(ty)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(ty)), Cx.len(c))}))), ebb, e3)
+      +s1 = AND.split(word.U64.is_eq(m, y), Bool.and(Nat.is_lt(U32.to_nat(nanobend.Book.find(bk, y)), U32.to_nat(nanobend.Book.size(bk))), Held.eq(Win.held(hd, nanobend.Book.find(bk, y)), vm.Held{xy, String.length(nanobend.String.cut(ty)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(ty)), Cx.len(c))})), a3)
+      +s2 = AND.split(Nat.is_lt(U32.to_nat(nanobend.Book.find(bk, y)), U32.to_nat(nanobend.Book.size(bk))), Held.eq(Win.held(hd, nanobend.Book.find(bk, y)), vm.Held{xy, String.length(nanobend.String.cut(ty)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(ty)), Cx.len(c))}), Both.b({word.U64.is_eq(m, y) == True{} : Bool}, {Bool.and(Nat.is_lt(U32.to_nat(nanobend.Book.find(bk, y)), U32.to_nat(nanobend.Book.size(bk))), Held.eq(Win.held(hd, nanobend.Book.find(bk, y)), vm.Held{xy, String.length(nanobend.String.cut(ty)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(ty)), Cx.len(c))})) == True{} : Bool}, s1))
+      +emy = U64.is_eq.is(m, y, Equal.flip(Bool, word.U64.is_eq(m, y), True{}, Both.a({word.U64.is_eq(m, y) == True{} : Bool}, {Bool.and(Nat.is_lt(U32.to_nat(nanobend.Book.find(bk, y)), U32.to_nat(nanobend.Book.size(bk))), Held.eq(Win.held(hd, nanobend.Book.find(bk, y)), vm.Held{xy, String.length(nanobend.String.cut(ty)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(ty)), Cx.len(c))})) == True{} : Bool}, s1)))
+      +fy2 = Equal.move(word.U64, z => {fs(y) == Some{vm.Read{z, xy, ty}} : Maybe<&2, vm.Read>}, m, y, emy, er)
+      Ref.NN.v(fs, c, hw, hb, k, bk, hd, rc, left, y, js, hs, h, ji, rch, tr, he, hr, eb, e3, e3w, x, size, names, eh0, ek, m, xy, ty, er, fy2, Both.b({Nat.is_lt(U32.to_nat(nanobend.Book.find(bk, y)), U32.to_nat(nanobend.Book.size(bk))) == True{} : Bool}, {Held.eq(Win.held(hd, nanobend.Book.find(bk, y)), vm.Held{xy, String.length(nanobend.String.cut(ty)), exec.Names.under(nanobend.Book.names(nanobend.String.cut(ty)), Cx.len(c))}) == True{} : Bool}, s2), PR(vm.Vm.book(Cx.v(c)), Vm.hd(Cx.v(c)), y, m, xy, ty, Cx.len(c)), {==})
+
+def Ref.NN.ev(-fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, hw: laws.Files.whole(fs), hb: VB(Cx.bk0(c)), +k: Nat, +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +y: word.U64, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  +ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js), +rch: RCH(hs, rc), +tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  +he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>}, +hr: RCD(fs, Cx.rd(c)), +eb: {word.U64.is_lt(y, vm.BASE()) == False{} : Bool},
+  +e3: {U32.is_eq(nanobend.Book.find(bk, y), nanobend.ABSENT()) == False{} : Bool}, +e3w: {U32.is_eq(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y), nanobend.ABSENT()) == False{} : Bool},
+  +x: word.U64, +size: Nat, +names: List<&2, word.U64>, +eh0: {Win.held(hd, nanobend.Book.find(bk, y)) == vm.Held{x, size, names} : vm.Held}, +ek: {Bool.and(Held.eq(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{x, size, names}), Bool.or(vm.U64.elem(rc, x), Bool.and(Lds.has(hs, x), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(names, x))))) == False{} : Bool}, r: Maybe<&2, vm.Read>, +er: {fs(y) == r : Maybe<&2, vm.Read>}) -> Empty:
+  match r:
+    case None{}:
+      Srch.Z(fs, Cx.len(c), hs, hw, Cx.bk0(c), Cx.hd0(c), y, bk, hd, tr, er, AB.of(Cx.bk0(c), y, hb(y, eb)), e3)
+    case Some{vm.Read{+m, +xy, +ty}}:
+      Ref.NN.s(fs, c, hw, hb, k, bk, hd, rc, left, y, js, hs, h, ji, rch, tr, he, hr, eb, e3, e3w, x, size, names, eh0, ek, m, xy, ty, er, PR(bk, hd, y, m, xy, ty, Cx.len(c)), {==})
+
+# NN: held before the state and on the window: the same record.
+def Ref.NN(fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, hw: laws.Files.whole(fs), hb: VB(Cx.bk0(c)), +k: Nat, +bk: nanobend.Book, +hd: word.Tab<vm.Held>, +rc: List<&2, word.U64>, +left: Nat, +y: word.U64, +js: List<&2, exec.Job>, +hs: List<&2, Ld>,
+  +h: {exec.Reach.go(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js)) == Fail{exec.Unread{Cx.n(c), Cx.v(c)}} : Result<&2, &2, exec.Stop, exec.Reached>},
+  +ji: JI(fs, Cx.len(c), hs, exec.Find{y} <> js), +rch: RCH(hs, rc), +tr: Tr(fs, Cx.len(c), Cx.bk0(c), Cx.hd0(c), hs, bk, hd),
+  +he: {List.append(&2, Ld, hs, Hist.of(1n+k, S1(c, bk, hd, rc, left, exec.Find{y} <> js))) == Cx.hsv(c) : List<&2, Ld>}, +hr: RCD(fs, Cx.rd(c)), +eb: {word.U64.is_lt(y, vm.BASE()) == False{} : Bool},
+  +e3: {U32.is_eq(nanobend.Book.find(bk, y), nanobend.ABSENT()) == False{} : Bool}, +e3w: {U32.is_eq(nanobend.Book.find(vm.Vm.book(Cx.v(c)), y), nanobend.ABSENT()) == False{} : Bool},
+  +x: word.U64, +size: Nat, +names: List<&2, word.U64>, +eh0: {Win.held(hd, nanobend.Book.find(bk, y)) == vm.Held{x, size, names} : vm.Held}, +ek: {Bool.and(Held.eq(Win.held(Vm.hd(Cx.v(c)), nanobend.Book.find(vm.Vm.book(Cx.v(c)), y)), vm.Held{x, size, names}), Bool.or(vm.U64.elem(rc, x), Bool.and(Lds.has(hs, x), Bool.and(Nat.is_le(word.U64.to_nat(x), word.U64.to_nat(y)), AllLt(names, x))))) == False{} : Bool}) -> Empty:
+  Ref.NN.ev(fs, c, hw, hb, k, bk, hd, rc, left, y, js, hs, h, ji, rch, tr, he, hr, eb, e3, e3w, x, size, names, eh0, ek, fs(y), {==})
+
+# Every check's failure is refuted: the window lemma's kx, from one instance of
+# Files.whole, of Vm.bare, and one reading of the files, on its path.
+def Refute.sel(fs: word.U64 -> Maybe<&2, vm.Read>, +c: Cx, hw: laws.Files.whole(fs), hb: VB(Cx.bk0(c)), tag: Nat) -> KxS(fs, c, tag):
+  match tag:
+    case 0n:
+      +k => +bk => +hd => +rc => +left => +y => +js => +hs => +m => +x => +text => +eb => +h => +ji => +rch => +tr => +he => +hr => +e3 => +e3w => +em => ek =>
+        Ref.AA(fs, c, hw, k, bk, hd, rc, left, y, js, hs, h, ji, rch, tr, he, hr, m, x, text, e3, e3w, em, ek)
+    case 1n:
+      +k => +bk => +hd => +rc => +left => +y => +js => +hs => +m => +x => +text => +eb => +h => +ji => +rch => +tr => +he => +hr => +e3 => +e3w => +em => ek =>
+        Ref.AN(fs, c, hw, hb, k, bk, hd, rc, left, y, js, hs, h, ji, rch, tr, he, hr, m, x, text, eb, e3, e3w, em, ek)
+    case 2n:
+      +k => +bk => +hd => +rc => +left => +y => +js => +hs => +eb => +h => +ji => +rch => +tr => +he => +hr => +e3 => +e3w => +x => +size => +names => +eh0 => +ek =>
+        Ref.NN(fs, c, hw, hb, k, bk, hd, rc, left, y, js, hs, h, ji, rch, tr, he, hr, eb, e3, e3w, x, size, names, eh0, ek)
+    case 3n:
+      +k => +bk => +hd => +rc => +left => +y => +js => +hs => +eb => +h => +ji => +rch => +tr => +he => +hr => +e3 => +e3w =>
+        Ref.NA(fs, c, hw, k, bk, hd, rc, left, y, js, hs, h, ji, rch, tr, he, hr, eb, e3, e3w)
+    case 4n+t:
+      Unit{}
+
+# The window lemma for a bare start (reach Nil): the files are the chain's.
+def WL.bare(fs: word.U64 -> Maybe<&2, vm.Read>, +bk0: nanobend.Book, +hd0: word.Tab<vm.Held>, +rd: List<&2, vm.Got>, +kp: word.U64, +tx: Nat, +fr: List<&2, vm.Fresh>, +fl: Nat,
+  +f: vm.Read, +n: word.U64, hw: laws.Files.whole(fs), hb: VB(bk0), +hr: RCD(fs, rd), +hf: FC(fs, f)) -> Win.wls(vm.Vm{bk0, hd0, Nil{}, rd, kp, tx, fr, fl}, f, n):
+  +work => +names => +v => H => WL.go(fs, bk0, hd0, rd, kp, tx, fr, fl, f, n, work, names, v, H, hr, hf,
+    tg => Refute.sel(fs, Cx{rd, f, kp, tx, fr, fl, n, v, Hist.of(Nat.add(Nat.add(2n, work), List.length(&2, word.U64, names)), exec.Reaching{vm.Vm{bk0, hd0, Nil{}, rd, kp, tx, fr, fl}, work, exec.Jobs.finds(names, Nil{})}), bk0, hd0}, hw, hb, tg))
+
+# reach_held, proved
+# ------------------
+
+def reach_held.k(+net: tx.Net, +b0: nanobend.Book, +h0: word.Tab<vm.Held>, -r0: List<&2, word.U64>, +rd: List<&2, vm.Got>, +kp: word.U64, +tx: Nat, +fr: List<&2, vm.Fresh>, +fl: Nat,
+  +root: state.Tree, +t: tx.Tx, +high: word.U64, -at: Nat, +n: word.U64, -held: vm.Vm, +f: vm.Read, -land: exec.Land, -why: String,
+  files: word.U64 -> Maybe<&2, vm.Read>, hw: laws.Files.whole(files), fc: laws.File.chain(files, f), rcs: laws.Reads.chain(files, rd), vb: VB(b0),
+  ha: {exec.Tx.apply(net, vm.Vm{b0, h0, r0, rd, kp, tx, fr, fl}, root, t, high) == Fail{exec.Wants{at, exec.Again{net, vm.Vm{b0, h0, r0, rd, kp, tx, fr, fl}, held, root, t, high, n}}} : Result<&2, &2, exec.Stop, exec.Land>},
+  e1: {r0 == Nil{} : List<&2, word.U64>}, e2: {r0 == Nil{} : List<&2, word.U64>}) ->
+  ({exec.Tx.resume(exec.Again{net, vm.Vm{b0, h0, r0, rd, kp, tx, fr, fl}, held, root, t, high, n}, exec.ReadFile{f}) == Done{land} : Result<&2, &2, exec.Stop, exec.Land>} ->
+    {exec.Tx.apply(net, vm.Vm.read.put(vm.Vm{b0, h0, r0, rd, kp, tx, fr, fl}, f), root, t, high) == Done{land} : Result<&2, &2, exec.Stop, exec.Land>}) &
+  ({exec.Tx.resume(exec.Again{net, vm.Vm{b0, h0, r0, rd, kp, tx, fr, fl}, held, root, t, high, n}, exec.ReadFile{f}) == Fail{exec.Why{why}} : Result<&2, &2, exec.Stop, exec.Land>} ->
+    {exec.Tx.apply(net, vm.Vm.read.put(vm.Vm{b0, h0, r0, rd, kp, tx, fr, fl}, f), root, t, high) == Fail{exec.Why{why}} : Result<&2, &2, exec.Stop, exec.Land>}):
+      ha2 = Equal.move(List<&2, word.U64>, z => {exec.Tx.apply(net, vm.Vm{b0, h0, z, rd, kp, tx, fr, fl}, root, t, high) == Fail{exec.Wants{at, exec.Again{net, vm.Vm{b0, h0, z, rd, kp, tx, fr, fl}, held, root, t, high, n}}} : Result<&2, &2, exec.Stop, exec.Land>},
+        r0, Nil{}, e1, ha)
+      +eq = Win.checked(net, vm.Vm{b0, h0, Nil{}, rd, kp, tx, fr, fl}, held, f, root, t, high, at, n, ha2, WL.bare(files, b0, h0, rd, kp, tx, fr, fl, f, n, hw, vb, RCD.of(files, rd, rcs), FC.of(files, f, fc)))
+      %(Equal.flip(List<&2, word.U64>, r0, Nil{}, e2)) : ({exec.Tx.resume(exec.Again{net, vm.Vm{b0, h0, _, rd, kp, tx, fr, fl}, held, root, t, high, n}, exec.ReadFile{f}) == Done{land} : Result<&2, &2, exec.Stop, exec.Land>} ->
+    {exec.Tx.apply(net, vm.Vm.read.put(vm.Vm{b0, h0, _, rd, kp, tx, fr, fl}, f), root, t, high) == Done{land} : Result<&2, &2, exec.Stop, exec.Land>}) &
+  ({exec.Tx.resume(exec.Again{net, vm.Vm{b0, h0, _, rd, kp, tx, fr, fl}, held, root, t, high, n}, exec.ReadFile{f}) == Fail{exec.Why{why}} : Result<&2, &2, exec.Stop, exec.Land>} ->
+    {exec.Tx.apply(net, vm.Vm.read.put(vm.Vm{b0, h0, _, rd, kp, tx, fr, fl}, f), root, t, high) == Fail{exec.Why{why}} : Result<&2, &2, exec.Stop, exec.Land>})
+      (d => Equal.trans(Result<&2, &2, exec.Stop, exec.Land>, exec.Tx.apply(net, vm.Vm.read.put(vm.Vm{b0, h0, Nil{}, rd, kp, tx, fr, fl}, f), root, t, high),
+          exec.Tx.apply.checked(net, vm.Vm.read.put(vm.Vm{b0, h0, Nil{}, rd, kp, tx, fr, fl}, f), vm.Vm.read.put(held, f), root, t, high, True{}), Done{land},
+          Equal.flip(Result<&2, &2, exec.Stop, exec.Land>, exec.Tx.apply.checked(net, vm.Vm.read.put(vm.Vm{b0, h0, Nil{}, rd, kp, tx, fr, fl}, f), vm.Vm.read.put(held, f), root, t, high, True{}), exec.Tx.apply(net, vm.Vm.read.put(vm.Vm{b0, h0, Nil{}, rd, kp, tx, fr, fl}, f), root, t, high), eq), d),
+       d => Equal.trans(Result<&2, &2, exec.Stop, exec.Land>, exec.Tx.apply(net, vm.Vm.read.put(vm.Vm{b0, h0, Nil{}, rd, kp, tx, fr, fl}, f), root, t, high),
+          exec.Tx.apply.checked(net, vm.Vm.read.put(vm.Vm{b0, h0, Nil{}, rd, kp, tx, fr, fl}, f), vm.Vm.read.put(held, f), root, t, high, True{}), Fail{exec.Why{why}},
+          Equal.flip(Result<&2, &2, exec.Stop, exec.Land>, exec.Tx.apply.checked(net, vm.Vm.read.put(vm.Vm{b0, h0, Nil{}, rd, kp, tx, fr, fl}, f), vm.Vm.read.put(held, f), root, t, high, True{}), exec.Tx.apply(net, vm.Vm.read.put(vm.Vm{b0, h0, Nil{}, rd, kp, tx, fr, fl}, f), root, t, high), eq), d))
+
+def reach_held.go(+net: tx.Net, book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: word.U64, -at: Nat, +n: word.U64, -held: vm.Vm, +f: vm.Read, -land: exec.Land, -why: String,
+  files: word.U64 -> Maybe<&2, vm.Read>, hc: laws.Read.chain(files, book, exec.ReadFile{f}),
+  ha: {exec.Tx.apply(net, book, root, t, high) == Fail{exec.Wants{at, exec.Again{net, book, held, root, t, high, n}}} : Result<&2, &2, exec.Stop, exec.Land>}) ->
+  ({exec.Tx.resume(exec.Again{net, book, held, root, t, high, n}, exec.ReadFile{f}) == Done{land} : Result<&2, &2, exec.Stop, exec.Land>} ->
+    {exec.Tx.apply(net, vm.Vm.read.put(book, f), root, t, high) == Done{land} : Result<&2, &2, exec.Stop, exec.Land>}) &
+  ({exec.Tx.resume(exec.Again{net, book, held, root, t, high, n}, exec.ReadFile{f}) == Fail{exec.Why{why}} : Result<&2, &2, exec.Stop, exec.Land>} ->
+    {exec.Tx.apply(net, vm.Vm.read.put(book, f), root, t, high) == Fail{exec.Why{why}} : Result<&2, &2, exec.Stop, exec.Land>}):
+  match book:
+    case vm.Vm{+b0, +h0, r0, +rd, +kp, +tx, +fr, +fl}:
+      match hc:
+        case (hw, (fc, (rcs, (vb, er0)))):
+          Equal.twice(List<&2, word.U64>, r0, Nil{}, ({exec.Tx.resume(exec.Again{net, vm.Vm{b0, h0, r0, rd, kp, tx, fr, fl}, held, root, t, high, n}, exec.ReadFile{f}) == Done{land} : Result<&2, &2, exec.Stop, exec.Land>} ->     {exec.Tx.apply(net, vm.Vm.read.put(vm.Vm{b0, h0, r0, rd, kp, tx, fr, fl}, f), root, t, high) == Done{land} : Result<&2, &2, exec.Stop, exec.Land>}) &   ({exec.Tx.resume(exec.Again{net, vm.Vm{b0, h0, r0, rd, kp, tx, fr, fl}, held, root, t, high, n}, exec.ReadFile{f}) == Fail{exec.Why{why}} : Result<&2, &2, exec.Stop, exec.Land>} ->     {exec.Tx.apply(net, vm.Vm.read.put(vm.Vm{b0, h0, r0, rd, kp, tx, fr, fl}, f), root, t, high) == Fail{exec.Why{why}} : Result<&2, &2, exec.Stop, exec.Land>}), er0, e1 => e2 => reach_held.k(net, b0, h0, r0, rd, kp, tx, fr, fl, root, t, high, at, n, held, f, land, why, files, hw, fc, rcs, vb, ha, e1, e2))
+
+def reach_held.proof() -> laws.Laws.reach_held():
+  net => book => root => t => high => at => n => held => f => land => why => files => hc => ha =>
+    reach_held.go(net, book, root, t, high, at, n, held, f, land, why, files, hc, ha)
