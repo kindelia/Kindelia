@@ -2,9 +2,9 @@
 
 Kindelia is a P2P computer that is:
 - Post-quantum (🤕)
-- Tiny (100x smaller than Ethereum)
-- Fast (100x more ops per second)
-- Secure (client and contracts verified)
+- Tiny (83x smaller than Ethereum)
+- Fast (2.5x Ethereum's computation)
+- Secure (ten laws proved of its Bend client)
 
 And it is actually decentralized:
 - tech: boring proof-of-work
