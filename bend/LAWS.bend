@@ -609,7 +609,7 @@ def Reads.chain(files: word.U64 -> Maybe<&2, vm.Read>, rd: List<&2, vm.Got>) -> 
 # reached yet.
 def Vm.bare(v: vm.Vm) -> Type:
   match v:
-    case vm.Vm{book, first, held, reach, read, kept, text, fresh, fill}:
+    case vm.Vm{book, held, reach, read, kept, text, fresh, fill}:
       (@e: word.U64 -> {word.U64.is_lt(e, vm.BASE()) == False{} : Bool} -> {nanobend.Book.find(book, e) == nanobend.ABSENT() : U32}) &
       {reach == Nil{} : List<&2, word.U64>}
 

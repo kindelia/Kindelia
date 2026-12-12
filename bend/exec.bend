@@ -373,24 +373,24 @@ def Reach.pay(+left: Nat, +price: Nat) -> Result<&2, &2, Stop, Nat>:
   )
 
 def Reach.held.pay(
-  v: vm.Vm, +from: word.U64, h: vm.Held, +left: Nat, jobs: List<&2, Job>
+  v: vm.Vm, +from: word.U64, +size: Nat, names: List<&2, word.U64>, +left: Nat, jobs: List<&2, Job>
 ) -> Result<&2, &2, Stop, Reaching>:
-  match h:
-    case vm.Held{+size, names}:
-      do Result<&2, &2, Stop, Reaching>:
-        left : Nat <- Reach.pay(left, Reach.price(size))
-        return Reaching{v, left, Jobs.finds(names, Mark{from} <> jobs)}
+  do Result<&2, &2, Stop, Reaching>:
+    left : Nat <- Reach.pay(left, Reach.price(size))
+    return Reaching{v, left, Jobs.finds(names, Mark{from} <> jobs)}
 
-# A file the Book holds: paid for and its names reached, unless the Tx at
-# hand reached it.
-def Reach.held(+v: vm.Vm, +left: Nat, +from: word.U64, +jobs: List<&2, Job>) ->
+# A file the Book holds (h, its record): paid for and its names reached,
+# unless the Tx at hand reached it.
+def Reach.held(+v: vm.Vm, +left: Nat, h: vm.Held, +jobs: List<&2, Job>) ->
   Result<&2, &2, Stop, Reaching>:
-  word.Bool.if(
-    Result<&2, &2, Stop, Reaching>,
-    vm.Vm.reached(v, from),
-    u => Done{Reaching{v, left, jobs}},
-    u => Reach.held.pay(v, from, vm.Vm.held(v, from), left, jobs)
-  )
+  match h:
+    case vm.Held{+from, +size, names}:
+      word.Bool.if(
+        Result<&2, &2, Stop, Reaching>,
+        vm.Vm.reached(v, from),
+        u => Done{Reaching{v, left, jobs}},
+        u => Reach.held.pay(v, from, size, names, left, jobs)
+      )
 
 # A file the Book does not hold: the driver reads it for the Tx (Unread), then it
 # is paid for, its names reached, and it is loaded.
@@ -424,7 +424,7 @@ def Reach.find(+v: vm.Vm, +left: Nat, +n: word.U64, +jobs: List<&2, Job>) ->
         Result<&2, &2, Stop, Reaching>,
         U32.is_eq(i, nanobend.ABSENT()),
         u => Reach.read(v, left, n, jobs, vm.Vm.read(v, n)),
-        u => Reach.held(v, left, vm.Vm.first(v, i), jobs)
+        u => Reach.held(v, left, vm.Vm.held(v, i), jobs)
       )
     )
   )
