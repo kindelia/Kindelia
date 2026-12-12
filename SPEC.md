@@ -677,7 +677,7 @@ file (`DIR/state`, mapped; section 5, Storage); the Book is two more:
 its file); a failed body's cells are forgotten [T, A2: no undo list].
 A cell is never written again, so each of the line's last 2^16 blocks
 holds its state as a root and the files' ends, for nothing [M]. Every 64
-blocks the three files are synced to the disk, then a head (the block,
+blocks the blocks file and the three files are synced, then a head (the block,
 the root, the three ends, and SHA3 of these) into one of the state file's
 first two pages, synced: a start stands on the newer good head and applies only
 the blocks after it; a torn head or a file short of its ends is refused,

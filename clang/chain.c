@@ -266,10 +266,10 @@ static Head* head_at(u32 i) {
 }
 
 // Writes h in slot i, after the files are on the disk; and it too.
-static void head_write(Head h, u32 i) {
-  keep_sync();
+static void head_write(Head h, u32 i, int blocks) {
+  keep_sync(blocks);
   keep_write(KEEP_FILE, &h, sizeof h, 4096 * i);
-  keep_sync();
+  keep_sync(blocks);
 }
 
 // Puts the state back after the block `to` of its line, whose state is
@@ -285,7 +285,7 @@ static void chain_back(Chain* c, u32 to) {
   }
   for (u32 i = 0; i < 2; i++) {
     if (head_at(i)->mark.end > mark.end) {
-      head_write(head_make(c, to), i);
+      head_write(head_make(c, to), i, fileno(c->file));
     }
   }
   c->root  = to == NOWHERE ? map_none() : chain_step(c, to)->root;
@@ -342,7 +342,7 @@ static u32 chain_apply(Chain* c, u32 place) {
   Step* s = &c->steps[l->height % HELD];
   *s = (Step){place, c->root, book_mark()};
   if (c->file && l->height % SEAL == 0) {
-    head_write(head_make(c, place), l->height / SEAL % 2);
+    head_write(head_make(c, place), l->height / SEAL % 2, fileno(c->file));
   }
   block_free(b);
   return 1;
