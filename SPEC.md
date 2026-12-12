@@ -570,25 +570,21 @@ dialed peer a network. So one stream holds one slot, a slot one dialed
 place: an attacker of k networks holds at most k of a node's 16 dialed
 places; the price: a node learns at most one address a network of its
 peers, so a peer's tells of many networks do not widen the table by
-themselves. An accepted stream is closed at once if its network holds 2.
-It takes a free accepted place at once; when the 48 are taken, it takes
-the place of a peer drawn at random (the system's), if that is an accepted
-peer and its own network took none in the last 64 s (a second kept for
-each of the 65,536 networks); else it is closed. So no number of incoming
-streams takes a place that the node chose, squatting holds nobody out, and
-closing and reopening his own streams gains an attacker nothing: of k
-networks he puts out k places in 64 s, each a given peer's with chance
-1/48, so a peer keeps an accepted place 48 x 64 / k s on average, 128 s
-against the smallest attacker that fills a node (24 networks), in which a
-peer as far as Tokyo (9.3 blocks a second) fetches about 1,190 blocks while
-the chain makes 32; put out, a joiner dials again and goes on. A wallet is
-an accepted stream too: it is closed at once when the node already holds
-two accepted streams of its /16, and it can be the one put out; either
-way it says "the node hung up" and ends (exit 1). So a wallet speaks to
-its own node (127.0.0.1, which strangers do not crowd). What it does not
-do: an attacker of thousands of networks shortens the stay in proportion
-(4,800: under 1 s), as he holds that many slots of the table: the premise
-of k networks (gap 23).
+themselves. An accepted stream takes a free accepted place at once; when
+the 48 are taken, it takes the place of a peer drawn at random (the
+system's), if that is an accepted peer and its own network took none in
+the last 64 s (a second kept for each of the 65,536 networks); else it is
+closed. So no number of incoming streams takes a place that the node
+chose, squatting holds nobody out, and closing and reopening his own
+streams gains an attacker nothing: of k networks he puts out k places in
+64 s, each a given peer's with chance 1/48, so a peer keeps an accepted
+place 48 x 64 / k s on average, 128 s against 24 networks, in which a peer
+as far as Tokyo (9.3 blocks a second) fetches about 1,190 blocks while the
+chain makes 32; put out, a joiner dials again and goes on. A wallet is an
+accepted stream too, and it can be the one put out: it then says "the node
+hung up" and ends (exit 1). What it does not do: an attacker of thousands
+of networks shortens the stay in proportion (4,800: under 1 s), as he
+holds that many slots of the table: the premise of k networks (gap 23).
 
 **Turns** [M]. What peers say is done in turns: of each, one message or one
 block of an answer, and one Tx of one; a peer's Txs wait apart, 2^20 bytes

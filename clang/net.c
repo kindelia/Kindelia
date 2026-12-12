@@ -10,8 +10,8 @@
 // of streams that others open takes a place that the node chose. It dials
 // the addresses given by hand, and others told by peers, kept one a
 // teller's network (IPv4 /16) in slots that a secret picks: an attacker of
-// k networks holds k slots. Of the ACCEPTS places, a network takes 2 at
-// most, and of full ones a drawn one, once in TAKE_WAIT s.
+// k networks holds k slots. When the ACCEPTS places are full, a stream
+// takes a drawn one, its network once in TAKE_WAIT s.
 
 // Types
 // -----
@@ -288,17 +288,16 @@ static void net_drop(Net* net, Peer* p) {
 }
 
 // A place for a stream of addr: one that the node dialed has one; one
-// that it accepted, while its network holds fewer than 2, a free place,
-// else that of a drawn peer, if accepted and its network took none in
-// TAKE_WAIT s. Else NULL, and the stream is closed.
+// that it accepted, a free place, else that of a drawn peer, if accepted
+// and its network took none in TAKE_WAIT s. Else NULL, and the stream is
+// closed.
 static Peer* net_peer(Net* net, Conn c, Addr addr, u32 dialed) {
   u64*  took = &net->took[net_of(addr)];
   u32   room = dialed || net_count(net, 0, NULL) < ACCEPTS;
   Peer* p    = room ? NULL
              : &net->peers[hash_numb(hash_random(), 0) % net->size];
   u32   take = p && !p->dialed && time_now() >= *took + TAKE_WAIT;
-  if ((!dialed && net_count(net, 0, &addr) >= 2) || !(room || take)
-      || (room && net->size == 64)) {
+  if (!(room || take) || (room && net->size == 64)) {
     conn_shut(&c);
     return NULL;
   }
