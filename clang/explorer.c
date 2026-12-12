@@ -344,6 +344,11 @@ static const char EXPLORER[] =
 // Show
 // ----
 
+// The cell of the heap that v refers to.
+static inline Val* val_at(Val v) {
+  return HEAP + 2 * val_loc(v);
+}
+
 // The chain that the box v holds.
 static inline Val val_rest(Val v) {
   return val_at(v)[0];
@@ -450,10 +455,24 @@ static u64  BORN[16];
 
 // An answer of the node is lines of `name value`.
 
+// The Book's entry n, its file reached with no count of work (the
+// explorer is no Tx, and what it reaches the next Tx forgets).
+static u32 explorer_def(u64 n, Def* d) {
+  book_new();
+  FUEL = ~(u64)0;
+  return book_def(n, d);
+}
+
+// The type of the states of the main numbered `main`.
+static u32 explorer_stat(u64 main) {
+  Def d;
+  return explorer_def(main, &d) ? TYPES[d.arg].a : TYPE_UNIT;
+}
+
 static u32 http_info(Node* n, Bytes* b, const char* name) {
   Chain* c = &n->chain;
-  bytes_print(b, "start %llu\nlevel %u\nclock %llu\nblocks %u\nbook %u\n",
-              START, LEVEL, time_now(), c->size, BOOK_LEN);
+  bytes_print(b, "start %llu\nlevel %u\nclock %llu\nblocks %u\nbook %llu\n",
+              START, LEVEL, time_now(), c->size, book_len());
   bytes_print(b, "pool %u\npeers %u\nmining %u\nmine %s\n", n->pool_size,
               n->net.size, n->mining, hash_text(n->mine));
   if (c->best != NOWHERE) {
@@ -495,7 +514,7 @@ static u32 http_entry(Node* n, Bytes* b, const char* name) {
   if (e.kind == USER) {
     bytes_print(b, "key %s\n", hash_text(e.key));
   } else if (e.kind == CONT) {
-    val_text(e.stat, type_stat(e.main), text, sizeof text);
+    val_text(e.stat, explorer_stat(e.main), text, sizeof text);
     bytes_print(b, "main %llu\nstat ", e.main);
     bytes_push(b, text, strlen(text));
     bytes_print(b, "\n");
@@ -658,7 +677,7 @@ static void json_close(Bytes* b, char bracket) {
   bytes_push(b, &bracket, 1);
 }
 
-// Pushes `"names":[..],`: those of the Book's `size` entries from `from`.
+// Pushes `"names":[..],`: those of the Tx's `size` entries from `from`.
 static void json_names(Bytes* b, u32 from, u32 size) {
   bytes_print(b, "\"names\":[");
   for (u32 i = from; i < from + size; i++) {
@@ -677,7 +696,7 @@ static void json_entry(Bytes* b, Hash addr, Entry e) {
   if (e.kind == USER) {
     bytes_print(b, "\"kind\":\"account\",\"key\":\"%s\"", hash_text(e.key));
   } else if (e.kind == CONT) {
-    u32 stat = type_stat(e.main);
+    u32 stat = explorer_stat(e.main);
     val_text(e.stat, stat, text, sizeof text);
     bytes_print(b, "\"kind\":\"contract\",\"main\":%llu,", e.main);
     json_text(b, "stat", text, strlen(text));
@@ -756,8 +775,8 @@ static u32 http_i(Node* n, Bytes* b, const char* name) {
   Chain* c = &n->chain;
   bytes_print(b, "{\"start\":%llu,\"level\":%u,\"clock\":%llu,",
               START, LEVEL, time_now());
-  bytes_print(b, "\"blocks\":%u,\"book\":%u,\"pool\":%u,\"peers\":%u,",
-              c->size, BOOK_LEN, n->pool_size, n->net.size);
+  bytes_print(b, "\"blocks\":%u,\"book\":%llu,\"pool\":%u,\"peers\":%u,",
+              c->size, book_len(), n->pool_size, n->net.size);
   bytes_print(b, "\"mining\":%u,\"mine\":\"%s\",", n->mining,
               hash_text(n->mine));
   if (c->best != NOWHERE) {
@@ -787,19 +806,26 @@ static u32 http_b(Node* n, Bytes* b, const char* name) {
 }
 
 static u32 http_book(Node* n, Bytes* b, const char* name) {
-  u64 from = http_from(name, 0);
-  u32 i    = 0;
-  while (i < FILES_LEN && file_end(i) <= from) {
-    i++;
-  }
+  u64 at = http_from(name, 0);
+  Def d;
   bytes_print(b, "[");
-  for (u32 top = i + HTTP_PAGE; i < FILES_LEN && i < top; i++) {
-    u32 size = file_end(i) - FILES[i].book;
-    bytes_print(b, "{\"from\":%u,\"size\":%u,", FILES[i].book, size);
-    json_names(b, FILES[i].book, size);
-    json_text(b, "text", FILES[i].text, strlen(FILES[i].text));
+  for (u32 k = 0; k < HTTP_PAGE && at < book_len(); k++) {
+    // the genesis's file, or the last that reaching `at` reached: its own
+    Reach       f    = {0, BASE.book, 0};
+    const char* text = GENESIS;
+    if (at >= BASE.book) {
+      if (!explorer_def(at, &d)) {
+        break;
+      }
+      f    = REACHED[REACHED_LEN - 1];
+      text = (const char*)TEXTS + (ENTRIES[f.from - BASE.book] >> 16) + 8;
+    }
+    bytes_print(b, "{\"from\":%llu,\"size\":%u,", f.from, f.len);
+    json_names(b, f.book, f.len);
+    json_text(b, "text", text, strlen(text));
     json_close(b, '}');
     bytes_print(b, ",");
+    at = f.from + f.len;
   }
   json_close(b, ']');
   return 1;

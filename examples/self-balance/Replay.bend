@@ -63,13 +63,43 @@ def accepted(+h: U32, +payer: hash.Hash, result: chain.Chain & chain.Took,
     case _:
       bytes.die(Unit,"block rejected")
 
+# This fixture is a linear stream with all cells retained in memory.
+def laid(r: chain.Chain & Bool) -> chain.Chain & chain.Took:
+  match r:
+    case (c, True{}):
+      (c, chain.Took{})
+    case (c, False{}):
+      (c, chain.Void{})
+
+def ran(c: chain.Chain, place: U32, b: block.Block, r: chain.Run) -> chain.Chain & chain.Took:
+  match r:
+    case chain.Ran{d}:
+      laid(chain.Chain.lay(c, place, b, d))
+    case _:
+      (c, chain.Void{})
+
+def planned(plan: chain.Chain & List<&2, U32>, b: block.Block) -> chain.Chain & chain.Took:
+  match plan:
+    case (+c, +place <> Nil{}):
+      +b = b
+      ran(c, place, b, chain.Run.start(network(), c, place, b))
+    case (c, _):
+      (c, chain.Void{})
+
+def run_block(r: chain.Chain & chain.Took, b: Maybe<&2, block.Block>) -> chain.Chain & chain.Took:
+  match r b:
+    case (c, chain.Took{}) Some{b}:
+      planned(chain.Chain.plan(c), b)
+    case (c, status) _:
+      (c, chain.Void{})
+
 def loaded(dat: Maybe<&2,bytes.Bytes>, +h: U32, c: chain.Chain, payer: hash.Hash, rest: chain.Chain -> hash.Hash -> IO(Unit)) -> IO(Unit):
   match dat:
     case None{}:
       IO.pure(Unit,Unit{})
-    case Some{dat}:
+    case Some{+dat}:
       r = chain.Chain.add(network(),c,dat,True{},word.U64{2000,0})
-      accepted(h,payer,r,rest)
+      accepted(h,payer,run_block(r, block.Block.read(dat)),rest)
 
 def replay(turns: Nat, +h: U32, c: chain.Chain, payer: hash.Hash) -> IO(Unit):
   match turns:

@@ -74,7 +74,9 @@ type Addr is Data:
 # tree has, its line's length, time and summed difficulty up to the last,
 # whether its last answer of heads was full; and, of a line longer than a walk,
 # its marks, the one the walk must end at, and what the line was proved to be
-# worth (0: not yet).
+# worth (0: not yet); and the tip it told last. The blocks of its answer that
+# wait to be taken, one a turn (`blocks`, each its size and bytes), and, once
+# that answer came whole, the tree's size then (`tree`).
 type Peer is Data:
   Peer{
     addr: Addr,
@@ -84,8 +86,10 @@ type Peer is Data:
     name: word.U64,
     sought: Bool,
     waits: bytes.Bytes,
+    blocks: bytes.Bytes,
+    tree: Maybe<&2, U32>,
     asked: word.U64,
-    came: bytes.Bytes,
+    came: List<&2, Chunk>,
     line: word.Tab<hash.Hash>,
     size: U32,
     took: U32,
@@ -97,7 +101,8 @@ type Peer is Data:
     marks: word.Tab<hash.Hash>,
     full: U32,
     mark: U32,
-    goal: word.U128
+    goal: word.U128,
+    tip: hash.Hash
   }
 
 # `seen` counts the packets put in parts. `owed`: the bytes of blocks that a
@@ -117,8 +122,16 @@ type Net is Data:
 
 # What a node leaves its loop to do on the wire: a message's bytes to send to
 # addr's stream, or that stream to close.
+# A message's bytes that lie in the blocks file: `many` from `at`, then `tail`.
+type Piece is Data:
+  Piece{at: word.U64, many: U32, tail: bytes.Bytes}
+
+# What a node sends, which its loop puts out: a message, its bytes at hand or
+# read from the blocks file when it goes (Read: a frame's head, then pieces);
+# or a stream to close.
 type Sent is Data:
   Sent{addr: Addr, data: bytes.Bytes}
+  Read{addr: Addr, head: bytes.Bytes, pieces: List<&2, Piece>}
   Shut{addr: Addr}
 
 # A peer's stream: the address that names it (one taken: 0 and the wire's
@@ -134,6 +147,12 @@ type Wire is Type:
 # A message that came: its kind and bytes.
 type Came is Data:
   Came{kind: Char, data: bytes.Bytes}
+
+# A read of a stream: its bytes and their count. A stream's bytes that make no
+# whole message yet are its reads, the last first: a read joins them without
+# copying them, and they are joined once, when a message is whole.
+type Chunk is Data:
+  Chunk{size: Nat, data: bytes.Bytes}
 
 # Constants
 # ---------
@@ -159,6 +178,18 @@ def Net.send(net: Net, addr: Addr, kind: Char, +data: bytes.Bytes) -> Net:
       k = word.Byte.from_u32(Char.to_u32(kind))
       frame = {bytes.BCon{k, bytes.Bytes.push(head, data)} : bytes.Bytes}
       Net{Sent{addr, frame} <> sent, name, secret, peers, seen, owed, paid}
+
+# A message to addr's stream whose bytes lie in the blocks file, `size` of
+# them: they are read as it goes (Read).
+def Net.read(
+  net: Net, addr: Addr, kind: Char, +size: Nat, pieces: List<&2, Piece>
+) -> Net:
+  match net:
+    case Net{sent, name, secret, peers, seen, owed, paid}:
+      head = bytes.Bytes.from_vec(4n, word.U32.bytes(U32.from_nat(size)))
+      k = word.Byte.from_u32(Char.to_u32(kind))
+      frame = {bytes.BCon{k, head} : bytes.Bytes}
+      Net{Read{addr, frame, pieces} <> sent, name, secret, peers, seen, owed, paid}
 
 # addr's stream is closed.
 def Net.shut(net: Net, addr: Addr) -> Net:
@@ -296,12 +327,12 @@ def Net.port(net: Net) -> U32:
 
 def Peer.name(p: Peer) -> word.U64:
   match p:
-    case Peer{_, _, _, _, name, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
+    case Peer{_, _, _, _, name, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
       name
 
 def Peer.addr(p: Peer) -> Addr:
   match p:
-    case Peer{a, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
+    case Peer{a, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
       a
 
 def Net.find.go(peers: List<&2, Peer>, +addr: Addr) -> Maybe<&2, Peer>:
@@ -364,12 +395,12 @@ def Net.put(net: Net, peer: Peer) -> Net:
 def Peer.spoke(p: Peer, now: word.U64, hand: Bool) -> Peer:
   match p:
     case Peer{
-      addr, seen, fixed, known, token, sought, waits, asked, parts, line, size,
-      took, base, high, time, work, open, marks, full, mark, goal
+      addr, seen, fixed, known, token, sought, waits, blocks, tree, asked, parts, line, size,
+      took, base, high, time, work, open, marks, full, mark, goal, tip
     }:
       Peer{
-        addr, now, fixed || hand, known, token, sought, waits, asked, parts,
-        line, size, took, base, high, time, work, open, marks, full, mark, goal
+        addr, now, fixed || hand, known, token, sought, waits, blocks, tree, asked, parts,
+        line, size, took, base, high, time, work, open, marks, full, mark, goal, tip
       }
 
 def Peer.new(addr: Addr, now: word.U64, fixed: Bool) -> Peer:
@@ -381,9 +412,9 @@ def Peer.new(addr: Addr, now: word.U64, fixed: Bool) -> Peer:
     False{},
     word.U64.zero(),
     False{},
-    bytes.BNil{},
+    bytes.BNil{}, bytes.BNil{}, None{},
     word.U64.zero(),
-    bytes.BNil{},
+    Nil{},
     word.Tip{},
     0,
     0,
@@ -395,14 +426,15 @@ def Peer.new(addr: Addr, now: word.U64, fixed: Bool) -> Peer:
     word.Tip{},
     0,
     0,
-    none
+    none,
+    hash.Hash.zero()
   }
 
 # A peer may lose its place if it was not given by hand and said nothing for
 # QUIET.
 def Peer.gone(p: Peer, now: word.U64) -> Bool:
   match p:
-    case Peer{_, s, f, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
+    case Peer{_, s, f, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
       quiet = Bool.not(word.U64.is_lt(word.U64.sub(now, s), QUIET()))
       Bool.not(f) && quiet
 
@@ -472,19 +504,19 @@ def Net.peer(+net: Net, now: word.U64, +addr: Addr, fixed: Bool) ->
 # Whether a peer is spoken to: it proved its address, and spoke of late.
 def Peer.live(p: Peer, now: word.U64) -> Bool:
   match p:
-    case Peer{_, s, _, k, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
+    case Peer{_, s, _, k, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
       k && word.U64.is_lt(word.U64.sub(now, s), QUIET())
 
 def Peer.known(p: Peer) -> Bool:
   match p:
-    case Peer{_, _, _, k, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
+    case Peer{_, _, _, k, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
       k
 
 # A peer given by hand is said hello to at a tick while it is not known, or was
 # not heard for a third of QUIET.
 def Peer.calls(p: Peer, now: word.U64) -> Bool:
   match p:
-    case Peer{_, s, f, k, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
+    case Peer{_, s, f, k, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
       third = word.U64.div(QUIET(), word.U64{3, 0})
       late = word.U64.is_lt(third, word.U64.sub(now, s))
       f && (Bool.not(k) || late)
@@ -492,17 +524,17 @@ def Peer.calls(p: Peer, now: word.U64) -> Bool:
 def Peer.proved(p: Peer) -> Peer:
   match p:
     case Peer{
-      addr, seen, fixed, _, token, sought, waits, asked, parts, line, size,
-      took, base, high, time, work, open, marks, full, mark, goal
+      addr, seen, fixed, _, token, sought, waits, blocks, tree, asked, parts, line, size,
+      took, base, high, time, work, open, marks, full, mark, goal, tip
     }:
       Peer{
-        addr, seen, fixed, True{}, token, sought, waits, asked, parts, line,
-        size, took, base, high, time, work, open, marks, full, mark, goal
+        addr, seen, fixed, True{}, token, sought, waits, blocks, tree, asked, parts, line,
+        size, took, base, high, time, work, open, marks, full, mark, goal, tip
       }
 
 def Peer.token(p: Peer) -> word.U64:
   match p:
-    case Peer{_, _, _, _, t, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
+    case Peer{_, _, _, _, t, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
       t
 
 def Net.meet.go(r: Net & Maybe<&2, Peer>) -> Net:
@@ -560,28 +592,125 @@ def Net.tell(
 # The socket
 # ----------
 
-def Peer.came(p: Peer) -> bytes.Bytes:
+def Peer.came(p: Peer) -> List<&2, Chunk>:
   match p:
-    case Peer{_, _, _, _, _, _, _, _, came, _, _, _, _, _, _, _, _, _, _, _, _}:
+    case Peer{_, _, _, _, _, _, _, _, _, _, came, _, _, _, _, _, _, _, _, _, _, _, _, _}:
       came
 
-def Peer.came.set(p: Peer, came: bytes.Bytes) -> Peer:
+def Peer.came.set(p: Peer, came: List<&2, Chunk>) -> Peer:
   match p:
     case Peer{
-      addr, seen, fixed, known, name, sought, waits, asked, _, line, size,
-      took, base, high, time, work, open, marks, full, mark, goal
+      addr, seen, fixed, known, name, sought, waits, blocks, tree, asked, _, line, size,
+      took, base, high, time, work, open, marks, full, mark, goal, tip
     }:
       Peer{
-        addr, seen, fixed, known, name, sought, waits, asked, came, line,
-        size, took, base, high, time, work, open, marks, full, mark, goal
+        addr, seen, fixed, known, name, sought, waits, blocks, tree, asked, came, line,
+        size, took, base, high, time, work, open, marks, full, mark, goal, tip
       }
 
 def Net.came.end(
-  +net: Net, p: Peer, r: (bytes.Bytes & List<&2, Came>) & Bool
+  +net: Net, p: Peer, r: (List<&2, Chunk> & List<&2, Came>) & Bool
 ) -> (Net & List<&2, Came>) & Bool:
   match r:
     case ((rest, got), bad):
       ((Net.put(net, Peer.came.set(p, rest)), got), bad)
+
+def Chunks.size(cs: List<&2, Chunk>) -> Nat:
+  match cs:
+    case Nil{}:
+      0n
+    case Chunk{size, data} <> cs:
+      Nat.add(size, Chunks.size(cs))
+
+# The reads joined, the first first.
+def Chunks.flat(cs: List<&2, Chunk>, +b: bytes.Bytes) -> bytes.Bytes:
+  match cs:
+    case Nil{}:
+      b
+    case Chunk{size, data} <> cs:
+      Chunks.flat(cs, bytes.Bytes.push(data, b))
+
+# The first read (the last of the list).
+def Chunks.first(cs: List<&2, Chunk>) -> bytes.Bytes:
+  match cs:
+    case Nil{}:
+      bytes.BNil{}
+    case Chunk{size, data} <> Nil{}:
+      data
+    case c <> cs:
+      Chunks.first(cs)
+
+def Chunks.of(+b: bytes.Bytes) -> List<&2, Chunk>:
+  +size = bytes.Bytes.size(b)
+  Bool.pick(List<&2, Chunk>, Nat.is_eq(size, 0n), Nil{}, [Chunk{size, b}])
+
+def Frames.join(r: (bytes.Bytes & List<&2, Came>) & Bool) ->
+  (List<&2, Chunk> & List<&2, Came>) & Bool:
+  match r:
+    case ((rest, got), bad):
+      ((Chunks.of(rest), got), bad)
+
+# The bytes at the front of an answer's blocks (each its size, 8 bytes, then
+# its bytes) that make whole blocks.
+def Units.cut(gas: Nat, +b: bytes.Bytes, +n: Nat) -> Nat:
+  match gas:
+    case 0n:
+      n
+    case 1n+g:
+      +has = bytes.Bytes.has(8n, b)
+      +size = Bool.pick(Nat, has, word.U64.to_nat(word.U64.from_bytes(bytes.Bytes.vec(8n, b))), 0n)
+      +unit = Nat.add(8n, size)
+      word.Bool.if(
+        Nat,
+        has && bytes.Bytes.has(unit, b),
+        u => Units.cut(g, bytes.Bytes.drop(unit, b), Nat.add(n, unit)),
+        u => n
+      )
+
+# An answer of blocks ('a', or 'B' for its rest) that is not whole yet gives its
+# whole blocks at once ('A'), and its rest waits as a message 'B' of the bytes
+# still to come: a stream holds one read and one block, never a whole answer.
+def Frames.part(+cs: List<&2, Chunk>, +size: Nat, +total: Nat) ->
+  (List<&2, Chunk> & List<&2, Came>) & Bool:
+  +came = Chunks.flat(cs, bytes.BNil{})
+  +body = bytes.Bytes.drop(5n, came)
+  +k = Units.cut(1n+total, body, 0n)
+  +left = U32.from_nat(Nat.sub(size, k))
+  +head = {bytes.BCon{word.Byte.from_u32(66), bytes.Bytes.from_vec(4n, word.U32.bytes(left))} : bytes.Bytes}
+  +rest = bytes.Bytes.push(head, bytes.Bytes.drop(k, body))
+  word.Bool.if(
+    (List<&2, Chunk> & List<&2, Came>) & Bool,
+    Nat.is_eq(k, 0n),
+    u => ((Chunks.of(came), Nil{}), False{}),
+    u => ((Chunks.of(rest), [Came{'A', bytes.Bytes.take(k, body)}]), False{})
+  )
+
+# The whole messages of a stream's reads: the reads are joined and cut only once
+# the first message is whole (or too big); else they wait as they are, but for
+# an answer of blocks (Frames.part).
+def Frames.take(+cs: List<&2, Chunk>) -> (List<&2, Chunk> & List<&2, Came>) & Bool:
+  +total = Chunks.size(cs)
+  +first = Chunks.first(cs)
+  +known = bytes.Bytes.has(5n, first)
+  +size = Bool.pick(Nat, known, Frames.size(first), 0n)
+  +big = Nat.is_ge(size, MESSAGE_MOST())
+  +whole = Nat.is_le(Nat.add(5n, size), total)
+  +kind = Char.to_u32(Frames.kind(first))
+  +blocks = U32.is_eq(kind, 97) || U32.is_eq(kind, 66)
+  +waits = (Bool.not(known) && Nat.is_lt(total, 5n)) || (known && Bool.not(big) && Bool.not(whole))
+  word.Bool.if(
+    (List<&2, Chunk> & List<&2, Came>) & Bool,
+    waits && known && blocks,
+    u => Frames.part(cs, size, total),
+    u => word.Bool.if(
+      (List<&2, Chunk> & List<&2, Came>) & Bool,
+      waits,
+      u => ((cs, Nil{}), False{}),
+      u =>
+        +came = Chunks.flat(cs, bytes.BNil{})
+        Frames.join(Frames.cut(1n+total, came, Nil{}))
+    )
+  )
 
 def Net.came.go(+net: Net, +data: bytes.Bytes, p: Maybe<&2, Peer>) ->
   (Net & List<&2, Came>) & Bool:
@@ -589,8 +718,8 @@ def Net.came.go(+net: Net, +data: bytes.Bytes, p: Maybe<&2, Peer>) ->
     case None{}:
       ((net, Nil{}), False{})
     case Some{+p}:
-      +came = bytes.Bytes.push(Peer.came(p), data)
-      Net.came.end(net, p, Frames.cut(1n+bytes.Bytes.size(came), came, Nil{}))
+      +cs = {Chunk{bytes.Bytes.size(data), data} <> Peer.came(p) : List<&2, Chunk>}
+      Net.came.end(net, p, Frames.take(cs))
 
 # Bytes that came on addr's stream: the messages that they make whole, and
 # `bad` if one is too big.

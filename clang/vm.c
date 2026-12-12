@@ -2,7 +2,7 @@
 // ==
 //
 // The node's side of NanoBend (nanobend.c): the Book's first entries, the
-// files it keeps, and the values the node hands to programs and reads from
+// files it keeps (on disk), and the values the node hands to programs and reads from
 // them. Hash, Data and Actn: SPEC.md, sections 5 and 8.
 //
 // To a program, a Hash is four numbers and Data is a list of numbers:
@@ -48,47 +48,34 @@ static u32   TYPE_MAP;  // ⊤ | Leaf | Node
 // Book
 // ----
 
-// Loads a file and adds its definitions to the Book, whose copy of the
-// text is in the texts' file (Keep). Returns as book_load does.
-// A file that adds no entry is not kept: the Book holds nothing of it.
-static u32 vm_keep(const char* text) {
-  Mark was = book_mark();
-  u32  ok  = book_load(keep_text(text));
-  if (BOOK_LEN == was.book) {
-    TEXT_END = was.text;
-  }
+// Keeps a file (a Defn's): its definitions take the Book's next numbers
+// (book_keep); in *cells, the cells of size that a Defn pays for the bytes
+// that the Book's two files keep of it, 16 a cell, rounded up: its text's
+// size (8), its text with its 0, and an index word (8) an entry (SPEC 8,
+// Defn). Returns as book_keep does.
+static u32 vm_keep(const char* text, u64* cells) {
+  u64 defs = 0;
+  u32 ok   = book_keep(text, &defs);
+  *cells   = (8 + strlen(text) + 1 + 8 * defs + 15) / 16;
   return ok;
 }
 
-// Goes back to a mark of the Book: the files kept since are forgotten.
-static void vm_undo(Mark m) {
-  book_undo(m);
-}
-
-// The number after the last entry of the Book's file i.
-static u32 file_end(u32 i) {
-  return i + 1 < FILES_LEN ? FILES[i + 1].book : BOOK_LEN;
-}
-
-// The cells of size that a Defn pays for what the Book keeps of its file,
-// loaded since `was`: 1 per 2 numbers of its text, 2 per entry, and 1 per
-// type written.
-static u64 defn_cells(u64 numbers, Mark was) {
-  Mark now = book_mark();
-  return (numbers + 1) / 2 + 2 * (u64)(now.book - was.book)
-       + (now.types - was.types);
-}
-
-// The type S of the states of the main numbered `main`.
+// The type S of the states of the main numbered `main`, as a keep walks a
+// contract's entry. A contract's state gains cells only inside a Tx that
+// reached its main (a run of it makes them), and that Tx keeps them before
+// it ends (exec.c, tx_apply's val_keep). So an entry whose main the Tx did
+// not reach (a block's reward to a contract, chain.c) holds a kept state:
+// no cell to walk, and no type.
 static u32 type_stat(u64 main) {
-  return TYPES[BOOK[main].arg].a;
+  u32 i = book_find(main);
+  return i == ABSENT ? NIL : TYPES[BOOK[i].arg].a;
 }
 
 // Opens NanoBend, loads the Book's first entries, and makes the types of
 // the state.
 static void vm_init(void) {
   book_init();
-  if (!book_load(GENESIS)) {
+  if (!load_run(GENESIS, NULL, NULL)) {
     die("genesis: %s", WHY);
   }
   TYPE_HASH = BOOK[0].type;
@@ -109,6 +96,7 @@ static void vm_init(void) {
   TYPES[TYPE_MAP].b = type_new(SUM, TYPE_LEAF, TYPE_NODE[8]);
   OPEN_PAIR = TYPE_OPEN;
   OPEN_TYPE = type_stat;
+  book_base();
 }
 
 // Whether types a and b are one: the same node, or both ⊤, or both U64. A

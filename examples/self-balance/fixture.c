@@ -23,6 +23,9 @@ static void entry(Hash addr) {
   Entry e = state_get(chain.root,addr);
   printf(" %llu",e.coin);
   if (e.kind == CONT) {
+    book_new();
+    FUEL = ~0ULL;
+    assert(book_reach(e.kindelia_cli_main));
     Val held = e.stat;
     assert(!val_side(&held,type_stat(e.kindelia_cli_main)));
     printf("/%llu", held);
@@ -77,7 +80,7 @@ static void block_at(u32 height) {
     Hash key;
     assert(tx_open(&t, &key) && tx_apply(&root, &t, key, height, why));
     work = t.work - FUEL;
-    vm_undo(mark);
+    book_undo(mark);
   }
   struct timespec start, end;
   clock_gettime(CLOCK_MONOTONIC, &start);
@@ -106,7 +109,8 @@ int main(int argc,char **argv) {
     u32 ret = type_new(SUM,type_new(AND,TYPE_UNIT,TYPE_DATA),type_new(AND,ext,TYPE_UNIT));
     Call calls[2] = {{0}};
     calls[1].retn = ret;
-    Exec e = {.calls=calls,.depth=2,.work=77};
+    Exec e = {.calls=calls,.depth=2};
+    FUEL = 77;
     u64 amounts[] = {0,1,1ULL<<63,~0ULL};
     for (size_t i=0; i<sizeof amounts/sizeof *amounts; ++i) {
       calls[1].coin=amounts[i];
@@ -114,7 +118,7 @@ int main(int argc,char **argv) {
       assert(exec_actn(&e,val_sign(UNIT,TYPE_UNIT,1),&reply)==ANSWER);
       assert(val_side(&reply,TYPE_DATA)); val_open(reply,&n,&reply);
       assert(n==amounts[i] && !val_side(&reply,TYPE_DATA));
-      assert(e.work==77 && calls[1].coin==n);
+      assert(FUEL==77 && calls[1].coin==n);
     }
     puts("C frame passed 0, 1, 2^63, 2^64-1; no map or action surcharge");
     return 0;

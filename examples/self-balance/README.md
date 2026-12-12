@@ -27,11 +27,25 @@ With Lean 4.34.0 on `PATH`, run `bend bend/PROOF.bend --verdict` from the
 repository root. The kernel checked `balance_answer`, `balance_legacy`,
 `balance_forward` and `balance_body` on the Bend semantics.
 
-On upstream `c5e23f6150450b664af017a378a8c41e0d24cab2`, run
+On upstream `60de2c1496d73a48c3595d8bb7d31bee430348ae`, run
 `python3 examples/self-balance/verify.py` with Bend 2.0.40 on PATH.
 The example checks signed C/Bend replays, legacy controls, and valid
 budgets at the measured cost and one unit above. The 2,048-call final
 transaction costs 5,482,715 for SelfBalance and 5,501,147 for legacy
 Hash on this fixture. The ten upstream laws and four SelfBalance laws
 are checked together with `bend bend/PROOF.bend --verdict`. The figures
-in the table above belong to the earlier pin.
+in the table above belong to the earlier pin. At 60de2c1 each additional
+iteration of the measured loop adds 2,605 work for SelfBalance and 2,614 for
+legacy Hash. Admission sums **declared** work (cap 16,777,216) and declared
+size (cap 16,384 bytes). The price fixture reserves the whole size allowance
+for one transaction.
+
+At upstream `0eaa065270532ff281eef3c4c574de7163bcce7e`, run
+`python3 examples/self-balance/verify.py` and `bend bend/PROOF.bend --verdict`.
+The 2,048-iteration transactions cost 5,759,142 work for SelfBalance and
+5,777,574 for legacy Hash. The legacy Hash trace matched the upstream
+control. In a separate production-node restart on a local network, both
+clients reopened at checkpoint 64 and applied the signed payment at height
+65. The contract balance and its saved value both reached 40. The Bend
+launcher used the operating-system lock. Linux file-access events recorded
+reads of the persisted Book and its index before the contract was queried.

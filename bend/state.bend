@@ -34,6 +34,7 @@ import ./nanobend.bend as nanobend
 type Entry is Data:
   User{key: hash.Hash, coin: word.U64}
   Cont{coin: word.U64, main: word.U64, stat: nanobend.Val}
+  Cold{coin: word.U64, main: word.U64, word: word.U64}
   Busy{}
 
 # A leaf or a node is new, or old: kept, its cell the `at`-th of the file.
@@ -48,13 +49,23 @@ type Grown is Data:
 type Filled is Data:
   Filled{entry: Entry, end: Nat}
 
+# Far: a part of the map that is not in memory, whose root is the state file's
+# cell `at` (kept, as Old{at}). No walk enters it: who walks to a key asks
+# Tree.wants first, and Tree.load puts the cell, read, in its place. The walks
+# (Tree.near, Tree.set) read it as the empty map: a walk that met it would
+# have waited.
 type Tree is Data:
   Void{}
   Leaf{age: Age, addr: hash.Hash, body: Entry}
   Node{age: Age, bit: Nat, zero: Tree, one: Tree}
+  Far{at: Nat}
 
 # Entry
 # -----
+#
+# A contract read from the state's files is Cold: its state is its word, read
+# by its main's type once a Tx reaches the main (the main's file may be in no
+# Book in memory when its leaf is read).
 
 # The cells a hand makes for an entry's value (the C's entry_val): an account's
 # 4 (its key's 3 and its pair), a contract's 2, a Busy's none.
@@ -63,6 +74,8 @@ def Entry.made(e: Entry) -> Nat:
     case User{key, coin}:
       4n
     case Cont{coin, main, stat}:
+      2n
+    case Cold{coin, main, word}:
       2n
     case Busy{}:
       0n
@@ -80,6 +93,8 @@ def Entry.kept(e: Entry, end: Nat) -> Filled:
       Filled{User{key, coin}, 4n+end}
     case Cont{coin, main, stat}:
       Entry.cont(coin, main, nanobend.Val.kept(stat, 2n+end))
+    case Cold{coin, main, word}:
+      Filled{Cold{coin, main, word}, 2n+end}
     case Busy{}:
       Filled{Busy{}, end}
 
@@ -94,6 +109,8 @@ def Entry.reads(+at: Nat, e: Entry) -> List<&2, Nat>:
     case User{key, coin}:
       Con{4n+at, Hash.reads(4n+at, Con{4n+at, Nil{}})}
     case Cont{coin, main, stat}:
+      Con{4n+at, Con{4n+at, Con{5n+at, Con{5n+at, Nil{}}}}}
+    case Cold{coin, main, word}:
       Con{4n+at, Con{4n+at, Con{5n+at, Con{5n+at, Nil{}}}}}
     case Busy{}:
       Nil{}
@@ -137,6 +154,8 @@ def Tree.kept(tree: Tree, end: Nat) -> Grown:
       Tree.leaf.kept(at, addr, Entry.kept(body, 4n+at))
     case Node{Old{at}, bit, zero, one}:
       Grown{Node{Old{at}, bit, zero, one}, end}
+    case Far{at}:
+      Grown{Far{at}, end}
     case Node{New{}, bit, zero, one}:
       +at = end
       Tree.node.kept(at, bit, Tree.kept(zero, 1n+at), e => Tree.kept(one, e))
@@ -168,6 +187,8 @@ def Tree.near.reads(tree: Tree, +key: hash.Hash, +addr: hash.Hash, +get: Bool) -
       Con{at, Hash.reads(at, Leaf.reads(at, body, same))}
     case Leaf{New{}, a, body}:
       Nil{}
+    case Far{at}:
+      Con{at, Nil{}}
     case Node{age, +bit, zero, one}:
       Age.reads(
         age,
@@ -211,6 +232,8 @@ def Tree.near(tree: Tree, +key: hash.Hash) -> Tree:
       Void{}
     case Leaf{kept, a, b}:
       Leaf{kept, a, b}
+    case Far{at}:
+      Void{}
     case Node{kept, bit, zero, one}:
       word.Bool.if(
         Tree,
@@ -297,6 +320,8 @@ def Tree.set(tree: Tree, +split: Nat, +key: hash.Hash, +addr: hash.Hash, +body: 
     case Leaf{kept, a, b}:
       same = Nat.is_eq(split, 256n)
       Tree.set.end(Leaf{kept, a, b}, split, key, addr, body, same)
+    case Far{at}:
+      Leaf{New{}, addr, body}
     case Node{kept, +bit, +zero, +one}:
       Tree.set.if(
         kept,
@@ -359,6 +384,49 @@ def Hash.key(h: hash.Hash) -> hash.Hash:
 
 def Tree.get(tree: Tree, +addr: hash.Hash) -> Maybe<&2, Entry>:
   Tree.get.go(Tree.near(tree, Hash.key(addr)), addr)
+
+# The cell of the first Far that the walk of `key` meets (Tree.near's path and
+# its leaf): none if that walk is all in memory.
+def Tree.wants(tree: Tree, +key: hash.Hash) -> Maybe<&2, Nat>:
+  match tree:
+    case Far{at}:
+      Some{at}
+    case Node{kept, bit, zero, one}:
+      word.Bool.if(
+        Maybe<&2, Nat>,
+        hash.Hash.bit(key, bit),
+        u => Tree.wants(one, key),
+        u => Tree.wants(zero, key)
+      )
+    case _:
+      None{}
+
+# The first Far on the walk of `key` replaced by `cell` (as read: a Node whose
+# sides may be Far, or a Leaf).
+def Tree.load(tree: Tree, +key: hash.Hash, +cell: Tree) -> Tree:
+  match tree:
+    case Far{at}:
+      cell
+    case Node{+kept, +bit, +zero, +one}:
+      word.Bool.if(
+        Tree,
+        hash.Hash.bit(key, bit),
+        u => Node{kept, bit, zero, Tree.load(one, key, cell)},
+        u => Node{kept, bit, Tree.load(zero, key, cell), one}
+      )
+    case tree:
+      tree
+
+# The tree as the state file holds it once kept: its root cell Far, nothing
+# in memory (a block's driver cuts the state so after the block's keep).
+def Tree.cut(tree: Tree) -> Tree:
+  match tree:
+    case Node{Old{at}, bit, zero, one}:
+      Far{at}
+    case Leaf{Old{at}, addr, body}:
+      Far{at}
+    case tree:
+      tree
 
 # State
 # -----

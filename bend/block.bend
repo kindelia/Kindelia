@@ -71,7 +71,7 @@ type Diff is Data:
 # ---------
 
 def BLOCK_WORK() -> word.U64:
-  word.U64{33554432, 0}
+  word.U64{16777216, 0}
 
 # The most bytes of a block's Txs, as a count; BLOCK_SIZE is the same as a
 # 64-bit word.

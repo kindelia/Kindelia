@@ -7,101 +7,20 @@
 // dups and no lambda values. A function with no such λ copies and erases
 // nothing.
 //
-// This file is the node's NanoBend: a Book that grows file by file, and a
-// body, the one file that is not kept, run under a count of work (see
-// Library, at the end). Each definition kept takes the Book's next number,
-// and a later file names it by "@" and that number, where a name can
-// stand: a type of another file is equal to itself only. One file at a
-// time is the body: loaded, run and replaced, it takes no number. An
-// error is a verdict, and a load that fails leaves the Book as it was,
-// which can also go back to a mark (book_undo). A value may outlive the
-// runs (val_keep), and no run writes a cell after its birth, so a run that
-// fails is taken back by forgetting the cells it made (heap_back).
+// This file is the node's NanoBend: a Book that grows file by file, on
+// disk, and a body, the one file that is not kept, run under a count of
+// work (see Library, at the end). Each definition kept takes the Book's
+// next number, and a later file names it by "@" and that number, where a
+// name can stand: a type of another file is equal to itself only. One
+// file at a time is the body: loaded, run and replaced, it takes no
+// number. An error is a verdict, and a load that fails leaves the Book as
+// it was, which can also go back to a mark (book_undo). A value may
+// outlive the runs (val_keep), and no run writes a cell after its birth,
+// so a run that fails is taken back by forgetting the cells it made
+// (heap_back).
 //
-// Language
-// ========
-//
-// File ::= (Alias | Def)*
-//   Alias ::= Name "=" Type ";"           a type's name
-//   Def   ::= Name ":" Type ("→" Type)?   a function's type, or a constant's,
-//             "=" Fun ";"                 and its code
-//
-// Type ::=
-//   Bot ::= "⊥"                  the empty type
-//   Top ::= "⊤"                  the unit type
-//   And ::= Type "&" Type        pairs; binds tighter than "|"
-//   Sum ::= Type "|" Type        sums; both are right associative
-//   Fix ::= "μ" Name "." Type    a fixed point, equal to its unrolling
-//   Ref ::= Name | "(" Type ")"
-//
-// Fun ::=
-//   Lam ::= "λ" Name "." Fun     names the next value
-//   Era ::= "λ-" Name "." Fun    names it for no use: it is erased
-//   Dup ::= "λ+" Name "." Fun    names it for any number of uses
-//   Uni ::= "λ$" Fun             the next value is $
-//   Get ::= "λ!" Fun             it is (a, b): a comes next, then b
-//   Mat ::= "λ{" Arm Arm? "}"    it is -a or +a: a comes next, in that arm
-//   Exp                          the body, once no value is left
-//
-// Arm ::= ("-:" | "+:") Fun ";"  the "-:" arm first; the last ";" may go
-//
-// Exp ::=
-//   Var ::= Name                 a variable, or else a constant
-//   One ::= "$"                  : ⊤
-//   Inl ::= "-" x                : A | B, x : A
-//   Inr ::= "+" x                : A | B, x : B
-//   Tup ::= "(" x "," y ")"      : A & B; (x, y, z) is (x, (y, z)), (x) is x
-//   Cal ::= Name "(" Exp ")"     f(x, y) calls f on a pair
-//   Num ::= Dec | "0x" Hex       : U64; a number, in decimal or in hex
-//   Opr ::= "[" x Op y "]"       : U64, x, y : U64; by "==" or "<", : ⊤ | ⊤
-//
-// Op ::= "+" | "-" | "*^" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>"
-//      | "==" | "<"
-//
-// Name ::= 1 or more of [a-zA-Z0-9_], the first not a digit
-// Dec  ::= 1 or more of [0-9]
-// Hex  ::= 1 or more of [0-9a-fA-F]
-//
-// Where the name of a type, a constant or a function can stand, "@" and a
-// Dec stand for the definition of that number in the Book, which keeps
-// those of the files loaded before.
-//
-// "//" starts a comment. A function `f : A → B` is a tree of λs, as in HVM5:
-// its argument is the next value, each λ takes the next value, and what it
-// finds inside comes next, before the values that were left. A constant
-// `c : A` is a body alone, which stands for the constant where it is named:
-// by a name alone, below its definition, so no constant is part of itself.
-// A body's last definition is what its run enters. A value that goes to an
-// arm its λ{} leaves out ends the run: it has no arm.
-//
-// The law
-// -------
-//
-// On each path of a function, from its first λ to a body, the variable of
-// a λx. occurs once in the body, that of a λ-x. never, and that of a λ+x.
-// any number of times; a call's argument is part of the body. So a
-// function with no mark is linear: it copies and erases no value.
-//
-// Numbers
-// -------
-//
-// `U64` is a type's name that every file starts with, as if an alias
-// defined above its first line, which a file's own alias of that name
-// replaces: the numbers from 0 to 2^64 - 1. A number is written in
-// decimal, or in hex after "0x"; one of 2^64 or more is refused. An
-// operation is written in brackets, with its two operands: there is no
-// precedence, and after the first operand comes the operator, so `[a - b]`
-// is no injection. All arithmetic is unsigned, modulo 2^64, and total:
-//
-//   +  -  *    modulo 2^64            &  |  ^    bit by bit
-//   *^         the high 64 bits of the product, which has 128
-//   /  %       0 if y is 0            << >>      0 if y is 64 or more
-//   == <       -$ if it does not hold, +$ if it does
-//
-// A comparison gives a sum: a function branches on a number by taking that
-// sum with a λ{}. A number is a value like any other: named by λx., λ-x. or
-// λ+x., under the law, and an operation uses up both its operands.
-//
+// The language (its grammar, the law of its variables, its numbers) is
+// SPEC.md's section 6, and a body's run its section 8; this file runs it.
 //
 // Evaluation
 // ==========
@@ -122,7 +41,8 @@
 // and the values that the body builds. The code is a list of instructions
 // (Code, below), which one loop runs (Run). A λx. names a slot, and runs
 // no instruction; a call that is its body's last reuses the frame, so a
-// loop runs in constant stack. The Book keeps each file's code.
+// loop runs in constant stack. A Tx's code is its own: the body's, and
+// that of each file it reaches, made when it reaches it (Library).
 //
 // A value is one word. A number is its 64 bits. Any other's ROW low bits
 // are a chain of up to CHAIN signs, the outermost lowest, under a leading
@@ -209,11 +129,11 @@ enum {
 // A read of a run's cell, by the run's peak of held cells: up to each
 // rung's cells, its price, more.
 static const u64 RUNGS[][2] = {
-  {(u64)1 << 13, 0},
+  {(u64)1 << 13, 1},
   {(u64)1 << 16, 3},
-  {(u64)1 << 19, 7},
-  {(u64)1 << 22, 48},
-  {(u64)1 << 40, 68},
+  {(u64)1 << 19, 6},
+  {(u64)1 << 22, 43},
+  {(u64)1 << 40, 56},
 };
 
 // A type. NIL is no type: what a constant takes.
@@ -374,10 +294,8 @@ enum {
 // The heap's words: the kept cells' (Keep), then the runs', 16 GB.
 #define HEAP_RUN  ((u64)1 << 41) // where the runs' cells start (Keep)
 #define HEAP_SIZE (HEAP_RUN + ((u64)1 << 31))
-// The code's words: the Book's from 0, the body's from BODY_AT; an arm's
-// place is under ARM.
+// The code's words: a Tx's (Library); an arm's place is under ARM.
 #define CODE_SIZE ((u64)1 << 28)
-#define BODY_AT   (CODE_SIZE - ((u64)1 << 22))
 #define ARM       ((u32)CODE_SIZE - 1)
 // The most that the calls that wait may weigh (Fun's size), and the
 // stack's slots: a frame has its function's size and one slot at most, and
@@ -434,11 +352,9 @@ static struct {
   u32*  same;
   Var*  vars;
   u32   vars_len;
-  // The file's unit: its first type, how many types are its own (the
-  // body's are the first room of TYPES, a kept file's all those from its
-  // first on), the Book's length before it, and whether it is the body.
+  // The file's unit: its first type (those from it on are its own), the
+  // Book's length before it, and whether it is the body.
   u32   types_from;
-  u32   types_own;
   u32   book_base;
   u32   loose;
   // The body at hand: its number; of the `once` variables in scope that a
@@ -483,8 +399,8 @@ static u32   NUMS; // the type of the numbers, once the file has it
 static List* LISTS;
 static u32   LISTS_LEN = 1;
 static u32   LISTS_MAX;
-// The code: the Book's, up to BOOK_CODE, and the body's, from BODY_AT;
-// HERE is where the next instruction goes, and FIN the run's end.
+// The code: the Tx's, up to BOOK_CODE; HERE is where the next instruction
+// goes, and FIN the run's end.
 static u32*  CODE;
 static u64   BOOK_CODE = 4;
 static u64   HERE;
@@ -515,6 +431,8 @@ typedef struct {
 static Def* BOOK;
 static u32  BOOK_LEN;
 static u32  BOOK_MAX;
+// A Tx's index of no entry (Library).
+#define ABSENT (~(u32)0)
 
 // Where an error jumps to, if a load is on (TRAPPED), and why.
 static sigjmp_buf TRAP;
@@ -640,7 +558,6 @@ static void load_open(const char* text) {
   TERMS_MAX    = most + 1;
   LISTS_LEN    = 1;
   L.types_from = TYPES_LEN;
-  L.types_own  = ~0u;
   BOOK_BASE    = BOOK_LEN;
   tables(TYPES_LEN + most + 2, BOOK_LEN + most, most);
 }
@@ -685,10 +602,6 @@ static inline u64 val_loc(Val v) {
   return (v & ~MANY) >> ROW >> 1;
 }
 
-// The cell of the heap that v refers to.
-static inline Val* val_at(Val v) {
-  return HEAP + 2 * val_loc(v);
-}
 
 // Parser
 // ======
@@ -777,9 +690,13 @@ static u32 name_parse(void) {
 }
 
 // The name of the Book's entry whose number comes next, after a "@": one
-// that a file loaded before this one defined. It is a name of this file
-// as any other, by its text, which has what the entry has: an alias, or a
-// function with no tree here.
+// that a file kept before this one defined, its file reached before this
+// one loads (book_names). It is a name of this file as any other, by its
+// text, which has what the entry has: an alias, or a function with no
+// tree here.
+static u32 book_find(u64 n);
+static u64 book_len(void);
+
 static u32 book_parse(void) {
   const char* at = P;
   if (!isdigit((u8)*P)) {
@@ -787,15 +704,16 @@ static u32 book_parse(void) {
   }
   errno = 0;
   u64 n = strtoull(P, (char**)&P, 10);
-  if (errno || n >= BOOK_BASE) {
+  u32 i = errno || n >= book_len() ? ABSENT : book_find(n);
+  if (i == ABSENT) {
     fail(at, "the Book has no entry of that number");
   }
   u32 x = name_id(at - 1, (u32)(P - at) + 1);
-  Def d = BOOK[n];
+  Def d = BOOK[i];
   ALIAS[x] = d.type;
   FUNS[x]  = (Fun){.arg  = d.arg,
                    .ret  = d.ret,
-                   .book = d.type ? 0 : n + 1,
+                   .book = d.type ? 0 : i + 1,
                    .head = d.type ? 0 : d.code[1]};
   return x;
 }
@@ -1046,7 +964,7 @@ static u32 file_parse(void) {
 // Whether the type t is of the file at hand: another file's is not, nor
 // what the Book starts with.
 static u32 type_own(u32 t) {
-  return t >= L.types_from && t - L.types_from < L.types_own;
+  return t >= L.types_from;
 }
 
 // The type that stands for t and for those found equal to it: a type of
@@ -1341,11 +1259,10 @@ static inline Val val_share(Val v) {
 // Compiler
 // ========
 
-// Writes an instruction where the code ends: a load's code is under its
-// room's end.
+// Writes an instruction where the code ends, under the room's end.
 static u64 code_put(u32 op, u32 a, u32 b, u32 c) {
   u32* i = CODE + HERE;
-  if (HERE + 4 > (L.loose ? CODE_SIZE : BODY_AT)) {
+  if (HERE + 4 > CODE_SIZE) {
     machine_die("out of memory");
   }
   i[0]  = op;
@@ -1422,9 +1339,9 @@ static u32 term_emit(u32 t, Path* p) {
 // the slots from d, and after them the rest; else the whole argument, in
 // d. A `last` call moves them to its frame's slot 0 on; any other leaves
 // 3 slots for its way back first, and its result comes back in the first.
-// A function of
-// another file is called by its code in the Book; one of the file at hand,
-// by its name, until its code lands (file_emit).
+// A function of another file is called by its code, made when the Tx
+// reached that file; one of the file at hand, by its name, until its code
+// lands (file_emit).
 static void call_emit(Term* m, Path* p, u32 last) {
   u32 f = m->x;
   u32 r = p->top;
@@ -1626,12 +1543,11 @@ static void fun_emit(u32 x) {
   CODE[at] = L.high;
 }
 
-// Emits the code of each definition of the file at hand: the body's at
-// BODY_AT, a kept file's where the Book's ends. Then each call of a
-// function of the file lands where that function's code starts, and each
-// entry gets its code.
+// Emits the code of each definition of the file at hand where the Tx's
+// ends. Then each call of a function of the file lands where that
+// function's code starts, and each entry gets its code.
 static void file_emit(void) {
-  HERE = L.loose ? BODY_AT : BOOK_CODE;
+  HERE = BOOK_CODE;
   for (u32 x = 1; x < NAMES_LEN; x++) {
     FUNS[x].head = FUNS[x].tree ? head_of(FUNS[x].tree) : FUNS[x].head;
   }
@@ -1688,7 +1604,7 @@ static u64 val_erase(Val v, u32 t, u64 gone, u64* n) {
   return gone;
 }
 
-// Runs the function whose code is at `code` (def_code, or the body's
+// Runs the function whose code is at `code` (a Def's, or the body's
 // entry) on arg, while FUEL lasts: 1, with its value in *out; or 0 if it
 // fails: out of work, out of stack, or no arm (WHY says), and then no FUEL
 // is left. These are a run's three verdicts, and each hangs on the run
@@ -2017,55 +1933,89 @@ static void rooms(void) {
 // =======
 //
 // What a node asks of NanoBend: a Book that grows file by file and can go
-// back (Mark), a body, a run under a count of work (fun_call), and, in
+// back (Mark), whose files a Tx reaches, a body, a run under a count of
+// work (fun_call), and, in
 // Keep, values made and read by hand, and values that outlive the runs,
 // sized.
 
-// A file kept: its text, and where its entries and its types start.
-typedef struct {
-  const char* text;
-  u32         book;
-  u32         types;
-} File;
-static File* FILES;
-static u32   FILES_LEN;
-static u32   FILES_MAX;
+// The Book is on disk (Keep): its texts, and of each entry kept where its
+// file's text is. Its first entries, the genesis's (vm.c), are loaded at
+// the start and never kept. A Tx loads each file that it reaches
+// (book_reach), paid from its work: the load gives the file's definitions
+// the Tx's next entries, types and code, which the next Tx forgets
+// (book_new). So a Tx's Book is bounded by its work, and a node holds none
+// of its own: a start loads nothing.
 
-// Where the Book stands: its types, its entries, its code, and the ends of
-// the state's two files (Keep). Going back to a mark forgets the files kept
-// after it.
+// Where the Book stands: the entries kept, and the ends of the state's
+// files (Keep). Going back to a mark forgets the files kept after it.
 typedef struct {
-  u32 types;
-  u32 book;
-  u64 code;
+  u64 book;
   u64 end;
   u64 text;
 } Mark;
 
+// The Tx's files: of each, its first entry, how many it has, and the
+// Tx's index of the first.
+typedef struct {
+  u64 from;
+  u32 len;
+  u32 book;
+} Reach;
+static Reach* REACHED;
+static u32    REACHED_LEN;
+static u32    REACHED_MAX;
+
+// What a Tx starts with: the genesis's entries, the node's types, and the
+// code's start (book_base).
+static struct {
+  u32 book;
+  u32 types;
+  u64 code;
+} BASE;
+
 static Mark book_mark(void) {
-  Mark m = {TYPES_LEN, BOOK_LEN, BOOK_CODE, END, TEXT_END};
+  Mark m = {ENTRY_END, END, TEXT_END};
   return m;
 }
 
 static void book_undo(Mark m) {
-  TYPES_LEN = m.types;
-  BOOK_LEN  = m.book;
-  BOOK_CODE = m.code;
+  ENTRY_END = m.book;
   END       = m.end;
   TEXT_END  = m.text;
-  while (FILES_LEN && FILES[FILES_LEN - 1].book >= m.book) {
-    FILES_LEN--;
-  }
 }
 
-// Opens the rooms, with state's files that have no name (Keep). The types'
-// first room is the body's, for a type a byte of the longest file and two;
-// the type of the numbers comes after it. The code starts with the run's
-// end.
+static u64 book_len(void) {
+  return BASE.book + ENTRY_END;
+}
+
+static void book_base(void) {
+  BASE.book  = BOOK_LEN;
+  BASE.types = TYPES_LEN;
+  BASE.code  = BOOK_CODE;
+}
+
+static void book_new(void) {
+  BOOK_LEN    = BASE.book;
+  TYPES_LEN   = BASE.types;
+  BOOK_CODE   = BASE.code;
+  REACHED_LEN = 0;
+}
+
+// The Tx's index of the Book's entry n: ABSENT if its file is not reached.
+static u32 book_find(u64 n) {
+  for (u32 i = 0; n >= BASE.book && i < REACHED_LEN; i++) {
+    if (n - REACHED[i].from < REACHED[i].len) {
+      return REACHED[i].book + (u32)(n - REACHED[i].from);
+    }
+  }
+  return n < BASE.book ? (u32)n : ABSENT;
+}
+
+// Opens the rooms, with state's files that have no name (Keep), and makes
+// the type of the numbers. The code starts with the run's end.
 static void book_init(void) {
   rooms();
   keep_open(NULL);
-  TYPES_LEN = FILE_MOST + 3;
   tables(TYPES_LEN + 1, 0, 0);
   type_num();
   FIN    = CODE;
@@ -2090,9 +2040,8 @@ typedef struct {
 static void load_work(Load* l) {
   if (!sigsetjmp(TRAP, 1)) {
     load_open(l->text);
-    L.loose     = l->entry != NULL;
-    L.types_own = l->entry ? FILE_MOST + 2 : L.types_own;
-    u32 last    = file_parse();
+    L.loose  = l->entry != NULL;
+    u32 last = file_parse();
     file_check();
     file_emit();
     if (l->entry) {
@@ -2126,40 +2075,104 @@ static void stack_main(void* (*work)(void*), void* arg) {
   pthread_join(t, NULL);
 }
 
-// Loads the file `text` and keeps it: each of its definitions takes the
-// Book's next number, and its code stays. The Book keeps its entries, its
-// types, its code and its text, which must stay in memory, if it added an
-// entry (a file that adds none leaves nothing). Returns 1; or 0, with why
-// in WHY, and the Book as it was.
-static int book_load(const char* text) {
-  Mark m  = book_mark();
-  int  ok = load_run(text, NULL, NULL);
-  if (!ok) {
-    book_undo(m);
-  } else if (BOOK_LEN > m.book) {
-    BOOK_CODE = HERE;
-    table(&FILES, &FILES_MAX, (u64)FILES_LEN + 1, sizeof *FILES);
-    FILES[FILES_LEN++] = (File){text, m.book, m.types};
+// What a file reached pays: REACH_WORK, two cold pages (its entry's word
+// and its text's first: twice Keep's FIRST_WORK, 2^17), and REACH_BYTE a
+// byte of its text (a cold load's worst ns a byte over the unit, 1.5, rounded up:
+// the reach rows, a Book far past memory, M4 and PC, Fri Dec 11 23:26).
+#define REACH_WORK ((u64)1 << 18)
+#define REACH_BYTE 13
+
+// Reaches each file that `text` names: a "@" and a number under
+// book_len(), out of its comments (what is past it is the parser's to
+// refuse). 1, or 0 (WHY).
+static int book_reach(u64 n);
+
+static int book_names(const char* text) {
+  for (const char* p = text; *p;) {
+    if (p[0] == '/' && p[1] == '/') {
+      p += strcspn(p, "\n");
+    } else if (*p++ == '@' && isdigit((u8)*p)) {
+      errno = 0;
+      u64 n = strtoull(p, (char**)&p, 10);
+      if (!errno && n < book_len() && !book_reach(n)) {
+        return 0;
+      }
+    }
   }
-  return ok;
+  return 1;
 }
 
-// What a Defn's load pays: REACH_WORK, and REACH_BYTE a byte of its text.
-#define REACH_WORK ((u64)1 << 10)
-#define REACH_BYTE 32
+// Loads the kept file `text`, whose first entry is n, once the files it
+// names are reached: its entries are those its own load makes, after
+// theirs. 1, or 0 (WHY).
+static int book_file(const char* text, u64 n) {
+  if (!book_names(text)) {
+    return 0;
+  }
+  u32 book = BOOK_LEN;
+  if (!load_run(text, NULL, NULL)) {
+    return 0;
+  }
+  table(&REACHED, &REACHED_MAX, (u64)REACHED_LEN + 1, sizeof *REACHED);
+  REACHED[REACHED_LEN++] = (Reach){n, BOOK_LEN - book, book};
+  BOOK_CODE = HERE;
+  return 1;
+}
 
-// Loads the file `text` as the body, in place of the one before: the one
-// file that is not kept, and takes no number. Returns 1, with *entry and
-// *last; or 0, with why in WHY.
+// Reaches the file of the Book's entry n (under book_len()), unless the Tx
+// has: pays for it from FUEL first. 1, or 0 (WHY).
+static int book_reach(u64 n) {
+  if (book_find(n) != ABSENT) {
+    return 1;
+  }
+  u64 at   = ENTRIES[n - BASE.book];
+  u8* text = TEXTS + (at >> 16);
+  u64 size;
+  memcpy(&size, text, 8);
+  if (FUEL < REACH_WORK + REACH_BYTE * size) {
+    FUEL = 0;
+    snprintf(WHY, sizeof WHY, "out of work");
+    return 0;
+  }
+  FUEL -= REACH_WORK + REACH_BYTE * size;
+  // its pages asked at once (the map reads one a touch: Keep)
+  u8* page = TEXTS + ((at >> 16) & ~(u64)16383);
+  madvise(page, (u64)(text - page) + size + 9, MADV_WILLNEED);
+  return book_file((const char*)text + 8, n - (at & 0xFFFF));
+}
+
+// Keeps the file `text` (a Defn's): its text at the texts' end, and its
+// definitions the Book's next numbers; in *defs, how many. 1, or 0 (WHY):
+// a Defn that fails fails its Tx, which goes back to its mark.
+static int book_keep(const char* text, u64* defs) {
+  u64 n  = book_len();
+  u64 at = TEXT_END;
+  if (!book_file(keep_text(text), n)) {
+    return 0;
+  }
+  *defs = REACHED[REACHED_LEN - 1].len;
+  keep_entries(at, *defs);
+  return 1;
+}
+
+// Loads the file `text` as the Tx's body: the one file that is not kept,
+// and takes no number; the files it names are reached first. 1, with
+// *entry and *last; or 0 (WHY).
 static int body_load(const char* text, u32** entry, Def* last) {
-  u32 top   = TYPES_LEN;
-  TYPES_LEN = 1;
-  int ok    = load_run(text, entry, last);
-  TYPES_LEN = top;
+  int ok = book_names(text) && load_run(text, entry, last);
+  BOOK_CODE = ok ? HERE : BOOK_CODE;
   return ok;
 }
 
-// The code of the Book's entry n.
-static u32* def_code(u32 n) {
-  return BOOK[n].code;
+// The Book's entry n, its file reached: 1, in *d; or 0 (WHY).
+static int book_def(u64 n, Def* d) {
+  if (n >= book_len()) {
+    snprintf(WHY, sizeof WHY, "the Book has no such entry");
+    return 0;
+  }
+  if (!book_reach(n)) {
+    return 0;
+  }
+  *d = BOOK[book_find(n)];
+  return 1;
 }

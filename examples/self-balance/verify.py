@@ -15,7 +15,7 @@ repo = lab.parents[1]
 rel = lab.relative_to(repo)
 parser = argparse.ArgumentParser(description="Verify SelfBalance against a Kindelia upstream commit.")
 parser.add_argument("output", nargs="?", type=Path, help="new directory for traces and fixtures (default: temporary)")
-parser.add_argument("--upstream-ref", default="c5e23f6150450b664af017a378a8c41e0d24cab2",
+parser.add_argument("--upstream-ref", default="0eaa065270532ff281eef3c4c574de7163bcce7e",
                     help="local Git commit or ref for the unmodified baseline (default: %(default)s)")
 args = parser.parse_args()
 bend = Path(shutil.which(os.environ.get("BEND", "bend")) or "").resolve()
@@ -85,8 +85,8 @@ def check(out):
             # Each one-transaction block adds twice the genesis path allowance.
             path_work = 2 * int(rows[0][1])
             work = [int(rows[h][1]) - int(rows[h-1][1]) - path_work for h in (3,4,5,6)]
-            expected = ([147675, 150280, 314395, 2815195] if family == "price"
-                        else [147675, 150289, 314971, 2824411])
+            expected = ([420006, 422613, 586854, 3089574] if family == "price"
+                        else [420006, 422622, 587430, 3098790])
             assert work == expected
             print(family,"work for 0/1/64/1024 iterations",*work,flush=True)
         if family in ["main","legacy","near"]:
@@ -103,7 +103,7 @@ def check(out):
         print(family,last+1,"blocks verified",flush=True)
     # At 2,048 calls the charged work exceeds the minimum declared work.
     # Check the measured charge itself and the adjacent valid budget.
-    for family, charge in [("price",5482715), ("hash-price",5501147)]:
+    for family, charge in [("price",5759142), ("hash-price",5777574)]:
         for cap in (charge, charge+1):
             traces=[]
             for exe, src in [(out/"new-c",repo), (out/"old-c",ref)]:

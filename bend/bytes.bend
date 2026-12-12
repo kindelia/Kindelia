@@ -19,8 +19,9 @@
 # on bytes, with no format (a number is written by U64.show), and
 # bytes_quote's gives the text, and pushes on nothing. Base's effects
 # take and give bytes as a List of U32 (Bytes.list, Bytes.from_list);
-# Bytes.save and Bytes.random are what the C does with fopen: a file
-# written, and bytes of the system's own. say writes to /dev/stdout, the
+# Bytes.save, Bytes.read and Bytes.random are what the C does with fopen
+# and its map: a file written, a file's bytes read, and bytes of the
+# system's own. say writes to /dev/stdout, the
 # bytes as they are (Base's print would write a byte over 127 as two).
 # bytes_free has no twin: nothing here is freed by hand.
 
@@ -248,6 +249,38 @@ def Bytes.load(path: String) -> IO(Maybe<&2, Bytes>):
   do IO<Maybe<&2, Bytes>>:
     file : Result<&1, &1, U32 & String, File> <- File.open(path, "r")
     Bytes.load.go(file)
+
+def Bytes.read.end(
+  +many: U32, read: File & Result<&1, &1, U32 & String, List<&2, U32>>
+) -> IO(Bytes):
+  match read:
+    case (file, Fail{why}):
+      do IO<Bytes>:
+        File.close(file)
+        return BNil{}
+    case (file, Done{+data}):
+      whole = Nat.is_eq(List.length(&2, U32, data), U32.to_nat(many))
+      do IO<Bytes>:
+        File.close(file)
+        return Bool.pick(Bytes, whole, Bytes.from_list(data), BNil{})
+
+def Bytes.read.go(
+  at: U32, +many: U32, file: Result<&1, &1, U32 & String, File>
+) -> IO(Bytes):
+  match file:
+    case Fail{why}:
+      IO.pure(Bytes, BNil{})
+    case Done{file}:
+      do IO<Bytes>:
+        read : File & Result<&1, &1, U32 & String, List<&2, U32>> <-
+          File.read_at(file, at, many)
+        Bytes.read.end(many, read)
+
+# The `many` bytes of a file from `at`: none if it does not hold them all.
+def Bytes.read(path: String, at: U32, many: U32) -> IO(Bytes):
+  do IO<Bytes>:
+    file : Result<&1, &1, U32 & String, File> <- File.open(path, "r")
+    Bytes.read.go(at, many, file)
 
 def Bytes.save.end(wrote: File & Result<&1, &1, U32 & String, Unit>) ->
   IO(Bool):

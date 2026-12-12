@@ -18,11 +18,11 @@ Kindelia is a proof-of-work decentralized computer rebuilt from scratch to fix
 all five flaws, designed so version 1 is its final version. It starts from an
 empty ledger with no premine, no developer reward, and no upgrade mechanism.
 Every cryptographic step uses a single primitive, SHA3-256, making accounts
-quantum-resistant from block zero. A complete full node in C is 6,433
+quantum-resistant from block zero. A complete full node in C is 6,435
 lines, roughly 83x smaller than Ethereum's. Smart contracts run in NanoBend,
 the linear core of Bend, so they can be written and formally verified in the
-same language that executes on-chain. Blocks arrive every 4 seconds with 2^25
-units of work (roughly 5x Ethereum's raw arithmetic throughput), trading
+same language that executes on-chain. Blocks arrive every 4 seconds with 2^24
+units of work (roughly 2.5x Ethereum's raw arithmetic throughput), trading
 base-layer payment volume for quantum-safe signatures and bounded chain growth.
 
 ## 1. Motivation and Principles
@@ -80,7 +80,7 @@ requires both an execution client and a consensus client, spanning over half a
 million lines of code:
 
     Ethereum full node (go-ethereum + Prysm)    533,173 lines
-    Kindelia full node (C reference client)       6,433 lines
+    Kindelia full node (C reference client)       6,435 lines
 
 Almost no user can audit half a million lines, so in practice everyone trusts
 the few teams that maintain them. Complexity also hides consensus bugs and puts
@@ -130,16 +130,16 @@ by every user on Earth. Because on-chain compute is that scarce, real
 applications push their logic onto centralized servers, reintroducing the trust
 a blockchain exists to remove.
 
-Kindelia produces 4-second blocks capped at 2^25 units of work, giving 3x
-faster blocks and roughly 5x Ethereum's raw arithmetic throughput. With no
+Kindelia produces 4-second blocks capped at 2^24 units of work, giving 3x
+faster blocks and roughly 2.5x Ethereum's raw arithmetic throughput. With no
 Merkle state hashing, the slowest full block found (programs made to be
-slow, each a whole block) runs in 0.115 s on a Linux PC (Ryzen 9 7900X)
-and 0.050 s on an M4, under the 0.2 s each block is allowed.
+slow, each a whole block) runs in 0.061 s on a Linux PC (Ryzen 9 7900X)
+and 0.032 s on an M4, under the 0.2 s each block is allowed.
 
                        Kindelia             Ethereum
     Block time         4 s                  12 s
-    Computation / s    8.4M units of work   5M gas (1.67M additions)
-    Payments / s       1.75 (7 a block)     238 limit, 25 average (2026)
+    Computation / s    4.2M units of work   5M gas (1.67M additions)
+    Payments / s       0.5 (2 a block)      238 limit, 25 average (2026)
 
 Ethereum figures: 60M gas per 12 s block [9], 3 gas per addition, 21,000 per
 payment, and 2.17M daily transactions in 2026 [10].
@@ -147,24 +147,30 @@ payment, and 2.17M daily transactions in 2026 [10].
 This speed involves three deliberate tradeoffs:
 
 - **Fewer base-layer payments:** 1,024-byte hash signatures and 16 KiB blocks
-  cap simple transfers at about 7 a block, 1.75 a second: a payment is
-  1,294 bytes and writes about 63 cells of 16 bytes, and each transaction
+  cap simple transfers at 2 a block, 0.5 a second: a payment is 1,294 bytes
+  and pays two accounts' walks and sets (2^23 work, 128 cells of room, as
+  the wallet asks); at most 4 transactions fit a block, only while the
+  state is small and the least is asked by hand; and each transaction
   asks at least its own bytes plus 1,024 of room and 2^22 work, so whatever
   the state's shape, its account's walk is paid. Kindelia optimizes for
   fast, heavy on-chain computation rather than base-layer payment count.
 - **Orphan rate:** Four one-core miners in Sao Paulo, New York, Tokyo and
-  London, each link delayed and lossy by its distance, left 8.7% of their
+  London, each link delayed and lossy by its distance, left 3.56% of their
   blocks off the best chain at 4-second blocks with every block full (each
-  must be fetched and run before it is built on); empty blocks lost 9.5% at
-  1 s and 2.3% at 4 s. An attacker's blocks never go stale, so he needs
-  less than half of the power.
+  must be fetched and run before it is built on) and 2.88% with empty ones,
+  no fork deeper than one block (measured at 2^25 work a block); empty
+  blocks lost 9.5% at 1 s. Withholding blocks pays only from a third of
+  the work (33 %, simulated on these delays at 4.38 % stale; a tie keeps
+  the first seen), as on every proof-of-work chain.
 - **Full nodes only:** There are no light clients. With every block full of
-  payments the chain and the state grow 131 GB a year; whatever the blocks
-  hold, at most 0.16 TB. What bounds the rate is the worst block's 0.2 s on
-  the slower machine, and the price of a cold page of the state (2^17
-  work; a payment reads about 22). A new node takes blocks as fast as it runs
+  payments the chain and the state grow about 65 GB a year (131 GB with 4
+  a block, at 2^25); whatever the blocks hold, at most 0.16 TB. What bounds
+  the rate is a block's work (2^24, so that the Bend client's worst block
+  stays inside the 4 s block on the slower machine) and the price of a cold
+  page of the state (2^17 work; a payment reads about 22). A new node takes blocks as fast as it runs
   them from a near peer: a year of blocks full of payments in 1.1 days (83 a
-  second, one M4 core), and from a single peer as far as Tokyo in 10 days.
+  second, one M4 core), and from a single peer as far as Tokyo in 10 days
+  (blocks of 6 payments, measured at 2^25).
 
 The remainder of this paper is an overview of the language and protocol;
 `SPEC.md` is the complete specification.
@@ -359,14 +365,15 @@ Example contract that increments and returns a counter on every call:
 
 ### 3.5 Metering
 
-The node runs NanoBend on one interpreter: each definition is checked and
-compiled once, when its file joins the Book, to instructions that one loop
-runs. Over 24 benchmarks it is 4.4 times slower than the native compiler
-it replaced (M4 and Ryzen alike); over the 16 that both run, 2.0 (M4) and
-1.26 (Ryzen) times slower than NanoBend's own fastest interpreter. Of that
-gap, metering costs 5 to 8 %; the rest is its instruction format. The
+The node runs NanoBend on one interpreter: a file is checked and compiled,
+to instructions that one loop runs, when a Tx reaches it; the Book keeps
+only texts and each entry's place, on the disk, and what a Tx loads is
+forgotten after it. Over 24 benchmarks it is 4.4 (M4) and 4.7 (Ryzen) times
+slower than the native compiler it replaced; over the 16 that both run, 2.0
+(M4) and 1.3 (Ryzen) times slower than NanoBend's own fastest interpreter.
+Of that gap, metering costs 5 to 8 %; the rest is its instruction format. The
 compiler was dropped to keep the client small: the engine fell from
-47,112 tokens (with two assemblers) to 21,529.
+47,112 tokens (with two assemblers) to 21,324.
 
 Execution time is bounded by `work`. A run counts on the program's text,
 each step before it is taken:
@@ -376,7 +383,7 @@ each step before it is taken:
     / and %                                             3
     an erasure of a pair or choice; each cell freed     7; 3
     a use of a shared pair or choice but the last       1
-    a read of a run's own cell                          0 to 68, by how
+    a read of a run's own cell                          1 to 56, by how
                                                         many it holds
     each call of a main                                 2,560
     a read of a kept cell                               2^17 for a page's
@@ -384,16 +391,20 @@ each step before it is taken:
 
 Every cell is made by a step that counts, so a run's memory is bounded by its
 work, and every call that deepens the stack counts, so its stack is too. Each
-action is priced before it checks anything: Send 16, Inst 2^13, Hash 16 a
-number; a Defn pays 2^10 and 32 per byte for its file's load, once, when the
-file joins the Book. The prices are set in nanoseconds: a unit is 1.4 ns, and
+action is priced before it checks anything: Send 16, Inst 2^13, Hash 23 a
+number; a Tx pays 2^18 and 13 per byte for each kept file it reaches, once,
+before its load (a Defn, for its own file). The prices are set in nanoseconds: a unit is 1.5 ns, and
 each price is the worst time measured of what it pays for, on one M4 core or
-one Ryzen 9 7900X core, the slower, over 1.4 ns, rounded up. The block's 2^25
-is the largest power of two whose worst block stays under 0.2 s on both.
+one Ryzen 9 7900X core, the slower, over 1.5 ns, rounded up. The block's 2^24
+is half the largest power of two whose worst block stays under 0.2 s on
+both: at 2^25 a Bend build's worst block took over 4 s on the Ryzen, past
+the 4 s block; at 2^24, built with the public Bend 2.0.40, 3.30 s. The
+cost: payments fell from 4 to 2 a block (from 1 to 0.5 a second), and the
+state's growth at full payment blocks halved.
 
 State memory is priced as a disk read: the state lives in a file of 4 KiB
 pages, and a transaction pays 2^17 for each page it reads first, before the
-read, so a block reads at most 2^25 / 2^17 = 256 pages it did not pay for
+read, so a block reads at most 2^24 / 2^17 = 128 pages it did not pay for
 already. A read that the work left does not pay is not made: the
 transaction ends out of work there.
 
@@ -413,10 +424,10 @@ bytes per cell it writes in the state:
 
 Per-block limits (summing declared transaction budgets):
 
-    work  <=  2^25
+    work  <=  2^24
     size  <=  2^14 bytes (16 KiB)
 
-So a block holds at most 7 transactions. There is no protocol minimum fee;
+So a block holds at most 4 transactions (by work; 7 by size). There is no protocol minimum fee;
 miners select transactions freely.
 
 ### 3.6 Blocks
@@ -438,7 +449,7 @@ the transactions of the heaviest one alone. A block is valid iff:
    requires `time >= start`).
 2. `time >= prev.time` (blocks dated in the future wait locally until due).
 3. `hash * difficulty < 2^256` (in exact integer arithmetic).
-4. Summed transaction budgets satisfy `work <= 2^25` and `size <= 2^14`.
+4. Summed transaction budgets satisfy `work <= 2^24` and `size <= 2^14`.
 5. Every transaction is valid when applied in order.
 
 The miner address `mine` receives the block reward plus all transaction fees
@@ -477,12 +488,16 @@ ties break by first seen.
 ### 3.10 Network
 
 Nodes talk over TCP, one stream a peer. Each second, and when it changes, a
-node says its best block's hash; a peer that lacks the block asks for it. A
-block goes to a peer only in an answer, so no block goes to a peer twice. A
+node says its best block's hash; a peer that lacks the block asks for it.
+The node that made a block sends it at once, unasked, to each peer whose
+best is its parent: one leg to its maker's peers in place of three (tip,
+ask, answer), which a block relayed by any other node still takes. A block
+goes to a peer only so or in an answer, so no block goes to a peer twice. A
 node dials 16 peers of its own choice, at most one per network (/16), and
 accepts 48; no number of incoming streams takes a place it dialed. Addresses
 are numbers: no name is looked up. A peer that reads nothing holds at most a
-block's bytes, one answer and the tips sent since; 4 MiB waiting closes it.
+block's bytes, one answer, the tips sent since and the blocks made on the
+tip it told; 4 MiB waiting closes it.
 
 ## 4. Measurements
 
@@ -492,7 +507,7 @@ Single-core timings, Apple M4 unless said:
     Winternitz sign / verify              1.8 ms / 1.8 to 2.0 ms
     Proof-of-work attempt                 487 ns (2.05M / s)
     Simple payment                        1,294 bytes, 1.9 ms
-    Slowest full block found (2^25 work)  0.050 s (Ryzen: 0.115 s)
+    Slowest full block found (2^24 work)  0.032 s (Ryzen: 0.061 s)
     A block with no transaction           0.12 ms
 
 A new node fetching 2,000 blocks full of payments (6 a block) from one peer
@@ -504,18 +519,34 @@ miners in four cities at 1-second blocks: 9.5% of blocks off the best chain
 
 ## 5. Status
 
-No mainnet is live. A reference C client (6,433 lines) runs local and multi-node
+No mainnet is live. A reference C client (6,435 lines) runs local and multi-node
 test networks on macOS and Linux, including node, miner and wallet, and an
 optional block explorer. Remaining work before launch:
 
 - **Formal verification:** Ten laws of the protocol are stated in Bend over
   the Bend client, and Bend's checker proves all ten, on macOS and Linux.
   The one on coin says: coin is kept, or the run shows two addresses with
-  one SHA3-256 key. The C client is tested, not proved; the Lean proofs and
-  the Bend-to-NanoBend pipeline are not built.
-- **Bend client:** It holds the state in memory, about 650 bytes a cell,
-  and its memory still grows as it follows C peers. Its slowest block takes
-  2.4 s on the M4 and 4.2 s on the Ryzen, past the 4 s block there.
+  one SHA3-256 key. The law that carries them to a state on disk (a block
+  run once, stopping where it needs a cell not in memory) is proved for the
+  engine and for a contract read from disk before its first call; for a
+  transaction it is stated, not yet proved on this client, with one gap: a
+  code file read from disk;
+  still under no law: that the driver hands the run the cell the state's
+  files hold, and that those files hold the parent's state; tested: 140
+  programs and two test chains give the C client's answers. The C client
+  is tested, not proved; the Lean proofs and the Bend-to-NanoBend pipeline
+  are not built.
+- **Bend client:** Its state is on disk as the C's is (its own files, the
+  same cell numbers). A block's Txs run once: a run that needs a cell not in
+  memory stops, the cell is read, and the run goes on. Every 16th block it
+  lets go of the state and writes a head, so its memory holds what 16 blocks
+  read (following a chain on 2^26 accounts: 7.3 KB more a block over 400
+  blocks, 1.4 KB over the last 100) and a restart stands on the last head
+  (1.1 s at 2,000 blocks; 70 s by replay).
+  One node runs on a directory. It builds with the public Bend 2.0.40.
+  Its slowest block takes 2.21 s on the M4 and 3.30 s on the Ryzen,
+  inside the 4 s block. At 2^25 a Bend build took over 4 s on the Ryzen,
+  and a run of such blocks kept it behind: hence 2^24.
 - **Linear loading:** Loading code is measured linear in input size, not
   proved.
 - **Wire encoding:** Code currently travels as text; type-guided bit encoding
@@ -523,10 +554,11 @@ optional block explorer. Remaining work before launch:
 - **Storage:** The state's cells are written once, in order, to one mapped
   file on disk, and a node's memory does not grow with it. A node needs a
   disk that reads a cold 4 KiB page in 160 us or less on average, since a
-  block may read 256 pages first and must run in 0.2 s; with 67 GB of state
+  block may read 128 pages first (256 at 2^25, when this bar was set) and
+  must run in 0.2 s; with 67 GB of state
   and caches emptied, the slowest of 600 such blocks took 0.035 s on a 16 GB
-  M4 and 0.024 s on the Ryzen. Cells written are never freed: past 2^37 cells
-  (2 TB) a node ends.
+  M4 and 0.024 s on the Ryzen. Cells written are never freed: past 2^40 cells
+  (16 TiB) a node ends.
 - **Calibration and audit:** Each work price is derived by its rule from a
   measure; mainnet's start is not set. No external audit or open-Internet
   testnet has been run.
