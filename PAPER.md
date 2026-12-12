@@ -159,9 +159,9 @@ This speed involves three deliberate tradeoffs:
   blocks off the best chain at 4-second blocks with every block full (each
   must be fetched and run before it is built on) and 2.88% with empty ones,
   no fork deeper than one block (measured at 2^25 work a block); empty
-  blocks lost 9.5% at 1 s. An
-  attacker's blocks never go stale, so he needs less than half of the
-  power.
+  blocks lost 9.5% at 1 s. Withholding blocks pays only from a third of
+  the work (33 %, simulated on these delays at 4.38 % stale; a tie keeps
+  the first seen), as on every proof-of-work chain.
 - **Full nodes only:** There are no light clients. With every block full of
   payments the chain and the state grow about 65 GB a year (131 GB with 4
   a block, at 2^25); whatever the blocks hold, at most 0.16 TB. What bounds
@@ -528,8 +528,9 @@ optional block explorer. Remaining work before launch:
   The one on coin says: coin is kept, or the run shows two addresses with
   one SHA3-256 key. The law that carries them to a state on disk (a block
   run once, stopping where it needs a cell not in memory) is proved for the
-  engine and for a transaction (every wait: on its account's path, on a
-  value a step reads, on the map inside a step, inside the engine's run);
+  engine and for a contract read from disk before its first call; for a
+  transaction it is stated, not yet proved on this client, with one gap: a
+  code file read from disk;
   still under no law: that the driver hands the run the cell the state's
   files hold, and that those files hold the parent's state; tested: 140
   programs and two test chains give the C client's answers. The C client

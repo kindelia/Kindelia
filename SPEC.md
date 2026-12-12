@@ -808,10 +808,9 @@ of gap 4: no other was tried. The tests are not in the repository.
   blocks, 3.0% off the best chain, no change of line deeper than 2 blocks,
   62 nodes killed and restarted on their files, 4,133 of 4,243 Txs
   landed, 0 mismatches in 619 cross-checks between nodes.
-- A joiner from nothing, one peer, TCP (PAPER 4 has the rates; Dec 10-11):
-  a mean of 22.6 blocks a second from New York (five runs), 9.3 from Tokyo
-  (three). A year of full blocks at 4 s: 1.1 days near, 4.0 from New York,
-  9.8 from Tokyo. Every peer that has blocks it lacks is asked at once, so
+- A joiner from nothing, one peer, TCP (its rates' home: PAPER 4; Dec
+  10-11): a year of full blocks at 4 s in 1.1 days near, 4.0 from New
+  York, 9.8 from Tokyo. Every peer that has blocks it lacks is asked at once, so
   the fastest sets the pace.
 
 ## 13. Gaps and open questions
@@ -881,7 +880,9 @@ What the client does not do yet, and what is not decided.
     writes a head (head.0 and head.1 by turns, SHA3-summed): a start trusts a
     head only if its files hold every cell under it, and else runs the
     blocks from the first. Of the laws, the one on such a run is proved for
-    the engine (engine_resume) and for a Tx (tx_resume), at every wait;
+    the engine (engine_resume) and for a contract read from the files and
+    not yet sent to (far_done); for a Tx (tx_resume) it is stated, not
+    proved: one gap (a file read);
     under no law: that the driver hands the run the cell the state's files
     hold, and that those files hold the parent's state; tested (140
     programs, two chains: 0 differing). The Bend client builds
