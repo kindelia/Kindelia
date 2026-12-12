@@ -1,9 +1,13 @@
 # Laws
 # ====
 #
-# What must hold of Kindelia: eleven laws, each a type. PROOF.bend proves all
-# eleven, with the lemmas each stands on; a law is proved when
-# `bend PROOF.bend --verdict` says ALL PROOFS CHECK of it.
+# What must hold of Kindelia: eleven laws, each a type. PROOF.bend proves ten,
+# with the lemmas each stands on; a law is proved when `bend PROOF.bend
+# --verdict` says ALL PROOFS CHECK of it. The eleventh, reach_held, is proved
+# as written, but its condition (Files.whole, which speaks of every Book) holds
+# of no chain with a file that loads (found Sat Dec 12 11:46: on a Book whose
+# ids map is not well formed, a load drops the other entries): counted not
+# proved.
 #
 # A law is here because its breach would lose someone's coin, or would
 # make two honest nodes disagree: a payment lands only if signed by its
@@ -644,7 +648,9 @@ def Laws.tx_resume() -> Type:
   ({exec.Tx.resume(k, r) == Fail{exec.Why{why}} : R} ->
     {exec.Tx.apply(net, Read.book(book, at, r), Tree.load_all(root, at, r), t, high) == Fail{exec.Why{why}} : R})
 
-# reach_held (PROVED): the files a Tx loaded before it waited for a
+# reach_held (NOT PROVED: proved as written, but its condition Files.whole
+# speaks of every Book and so holds of no chain with a file that loads; found
+# Sat Dec 12 11:46): the files a Tx loaded before it waited for a
 # file change nothing of it. A Tx that waits for a file its body names (Wants
 # with Again: `held` is its first Vm with the Book of the files it loaded
 # before the wait) and runs again on `held` with that file read (Tx.resume)
