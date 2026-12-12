@@ -539,10 +539,11 @@ stream.
 
     'h' hello   start 8 | level 8 | name 8 | port 8
     'p' tip     hash 32 | who 8       my best block (32 zeros: none), a peer
-    'g' get     heads 1 | hashes      your line after the first of these
-                                      that it holds: its blocks, as many as
-                                      a message holds; or its heads, if
-                                      asked or that one is not the first
+    'g' get     heads 1 | (height 8   your line after the first of these
+                | hash 32) x 64 at    that it holds there: its blocks, as
+                most (more end the    many as a message holds; or its
+                stream)               heads, if asked or that one is not
+                                      the first
     'd' heads   up to 4,096 heads (the Bend client's: 256)
     'a' blocks  blocks, each after its size (8): an answer
     'b' block   a block's bytes       a block its maker sends unasked
@@ -807,12 +808,11 @@ of gap 4: no other was tried. The tests are not in the repository.
   blocks, 3.0% off the best chain, no change of line deeper than 2 blocks,
   62 nodes killed and restarted on their files, 4,133 of 4,243 Txs
   landed, 0 mismatches in 619 cross-checks between nodes.
-- A joiner from nothing, one peer, TCP (2,000 blocks of 6 payments, made
-  by the client, Dec 10-11): 83 blocks a second near (its own bound), 20
-  to 26 from New York (78 ms one way, 0.97% loss; mean 22.6 of five runs),
-  8 to 11 from Tokyo (186 ms, 2.05%; mean 9.3 of three). A year of full
-  blocks at 4 s: 1.1 days near, 4.0 from New York, 9.8 from Tokyo. Every peer that has blocks it lacks is asked at
-  once, so the fastest sets the pace.
+- A joiner from nothing, one peer, TCP (PAPER 4 has the rates; Dec 10-11):
+  a mean of 22.6 blocks a second from New York (five runs), 9.3 from Tokyo
+  (three). A year of full blocks at 4 s: 1.1 days near, 4.0 from New York,
+  9.8 from Tokyo. Every peer that has blocks it lacks is asked at once, so
+  the fastest sets the pace.
 
 ## 13. Gaps and open questions
 

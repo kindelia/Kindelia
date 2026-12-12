@@ -66,6 +66,9 @@ typedef struct {
 // The heads that a peer is sent at once.
 #define SERVE_HEADS 4096
 
+// The most hashes a question names (each is looked up at its height).
+#define ASK_MOST 64
+
 // The bytes of a peer's Txs that may wait to be done.
 #define TXS_MOST (64 * BLOCK_SIZE)
 
@@ -543,42 +546,47 @@ static u32 node_add(Node* n, const u8* data, u64 size, u8* head) {
 // the peer's last answer of heads was full or its line has a mark to
 // reach; else the blocks after the best. Then the best line's hashes: the
 // last one, each of the first 4 one lower, then twice as far each time,
-// then 32 zeros.
+// then 32 zeros. Each hash goes after its height (zeros: 0).
 static void node_ask(Node* n, Peer* p) {
   Chain* c    = &n->chain;
   Bytes  b    = {0};
   u64    step = 1;
   u32    want = peer_wants(c, p);
   u32    more = !want && (p->goal || p->open);
+  u64    k    = want ? p->took : more ? p->size : 0;
+  u64    high = 0;
   Hash   at   = {{0}};
   if (p->asked || !p->known) {
     return;
   }
   p->asked = 1;
-  if (p->base != NOWHERE && (want || more)) {
-    at = c->links[p->base].hash;
-  }
-  if (want && p->took) {
-    at = p->line[p->took - 1];
-  } else if (more && p->size) {
-    at = p->line[p->size - 1];
+  if (k) {
+    at   = p->line[k - 1];
+    high = p->high - p->size + k - 1;
+  } else if (p->base != NOWHERE && (want || more)) {
+    at   = c->links[p->base].hash;
+    high = c->links[p->base].height;
   }
   bytes_push(&b, &(u8){more}, 1);
   if (want || more) {
+    bytes_push_u64(&b, high);
     bytes_push_hash(&b, at);
   }
   for (u64 h = node_height(n), i = 0; h && i < 29; i++) {
     h    = h > step ? h - step : 0;
     step = i < 3 ? 1 : 2 * step;
+    bytes_push_u64(&b, h);
     bytes_push_hash(&b, c->links[c->line[h]].hash);
   }
+  bytes_push_u64(&b, 0);
   bytes_push_hash(&b, (Hash){{0}});
   net_send(p, 'g', b.data, b.size);
   bytes_free(&b);
 }
 
 // Answers a question with one message, after the first block named that
-// the best line holds (32 zeros: before the first block): the line's
+// the best line holds at the height named with it (32 zeros: before the
+// first block; a question naming over ASK_MOST ends the stream): the line's
 // next heads ('d'), if it asked for heads or that block is not the first
 // named (the lines part there); else as many of its blocks as a message
 // holds ('a'). An empty answer says that there is none.
@@ -589,12 +597,17 @@ static void node_serve(Node* n, Peer* p, Reader r) {
   u32    named = 0;
   u32    heads = *reader_take(&r, 1);
   Bytes  all   = {0};
-  for (u32 held = 0; r.size >= 32 && !held; named++) {
-    Hash hash  = reader_hash(&r);
-    u32  place = chain_find(c, hash);
-    u32  zero  = hash_zero(hash);
-    held = zero || (place != NOWHERE && chain_leads(c, place));
-    from = !held ? top : zero ? 0 : c->links[place].height + 1;
+  if (r.size > ASK_MOST * 40) {
+    conn_shut(&p->conn);
+    return;
+  }
+  for (u32 held = 0; r.size >= 40 && !held; named++) {
+    u64  high = reader_u64(&r);
+    Hash hash = reader_hash(&r);
+    u32  zero = hash_zero(hash);
+    held = zero
+           || (high < top && hash_same(c->links[c->line[high]].hash, hash));
+    from = !held ? top : zero ? 0 : high + 1;
   }
   u8 kind = heads || named > 1 ? 'd' : 'a';
   for (u64 h = from; h < top && (kind == 'a' || h < from + SERVE_HEADS); h++) {
