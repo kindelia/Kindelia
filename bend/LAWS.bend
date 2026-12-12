@@ -37,10 +37,10 @@
 # engine's half is engine_resume, PROVED (a run stopped for a cell and
 # resumed with it, as Fun.resume does, ends as the run with that cell read
 # in from its start); the Tx's half (Tx.resume ends as Tx.apply on the root
-# with that cell read in) is tx_resume, below: STATED, NOT PROVED, tested by
-# the node's rows (140 vectors, the kit's chains: 0 differing from the C);
-# proved for a Tx that waited on its account's path (PROOF.bend,
-# tx_resume.anew). Under
+# with that cell read in) is tx_resume, below: PROVED (PROOF.bend,
+# tx_resume.proof, for each wait: on the account's path, in a step's io, on a
+# walk in a step, in an engine's run), and tested by the node's rows (140
+# vectors, the kit's chains: 0 differing from the C). Under
 # no law: that the node's driver (kindelia.bend, Node.run.drive) gives
 # Run.go the cell that the state's files hold at the number it waits for,
 # and that those files hold the state of the block's parent.
@@ -482,14 +482,13 @@ def Read.self(r: exec.Read, +at: Nat) -> Type:
     case exec.ReadVal{v}:
       {exec.Val.load(v, at, v) == v : nanobend.Val}
 
-# tx_resume (STATED, NOT PROVED; the Tx's half of the run law): a Tx that
+# tx_resume (PROVED: PROOF.bend, tx_resume.proof; the Tx's half of the run law): a Tx that
 # waited for the cell `at` (Tx.apply gave Wants) and goes on with it read
 # (Tx.resume), the cell as the state file holds it (kept, naming not its own
 # number) and of the kind the Tx waits for, lands as the Tx from its start
 # lands on the state with that cell read in: the same Book, words and work
 # left, the state it leaves with that cell read in; or fails in the same
-# words; unless it waits again. Proved for a wait on the account's path
-# (Anew): PROOF.bend, tx_resume.anew.
+# words; unless it waits again.
 def Laws.tx_resume() -> Type:
   -R = Result<&2, &2, exec.Stop, exec.Land>
   @net: tx.Net -> @book: vm.Vm -> @root: state.Tree -> @t: tx.Tx -> @high: word.U64 -> @at: Nat -> @r: exec.Read -> @k: exec.Rest ->
