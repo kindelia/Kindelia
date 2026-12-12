@@ -702,7 +702,9 @@ static void node_accept(Node* n) {
 
 // Takes a hello: 0 if the stream must end (another network, this node
 // itself, or a node that is a peer already). The first makes the peer
-// known, at the port that it listens on, and asks it for its line.
+// known and asks it for its line. A stream that came is put at the port
+// that its hello says it listens on; a dialed one keeps the address it was
+// dialed at, so an address given by hand is found whatever its hello says.
 static u32 node_greet(Node* n, Peer* p, Reader r) {
   u64 start = reader_u64(&r);
   u64 level = reader_u64(&r);
@@ -718,9 +720,11 @@ static u32 node_greet(Node* n, Peer* p, Reader r) {
       return 0;
     }
   }
-  p->known         = 1;
-  p->name          = name;
-  p->addr.sin_port = htons((uint16_t)port);
+  p->known = 1;
+  p->name  = name;
+  if (!p->dialed) {
+    p->addr.sin_port = htons((uint16_t)port);
+  }
   if (first) {
     node_ask(n, p);
   }
