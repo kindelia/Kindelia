@@ -514,14 +514,13 @@ most summed difficulty; of two that tie, the first a node saw [U]. In the
 sum, a difficulty whose exponent `level + q - 10` is over 116 counts
 2^127 [U].
 
-**Throughput.** A payment is 1,294 bytes and writes about 63 cells
-(1,003 bytes of size, on a map of 2^24 accounts); it pays two accounts'
+**Throughput.** A payment is 1,363 to 1,370 bytes to a random payee (the
+wallet's body names its four numbers in decimal); it pays two accounts'
 walks and sets, so the wallet asks 2^23 work and its bytes + 128 cells:
 2 a block, 0.5 a second; 4 fit only while the state is small and the
-least is asked by hand. Full blocks of payments grow the chain and the state by
-about 8.4 KB a block, 65 GB a year (16.7 KB and 131 GB with 4 a block,
-at 2^25); whatever the blocks hold, at most 2^14
-bytes a block, its reward's set and a head: 0.16 TB a year [T: up to 1 TB
+least is asked by hand. Whatever the blocks hold, the chain and the state
+grow at most 2^14 bytes a block, its reward's set and a head: 0.16 TB a
+year (the most measured: 16,646 bytes a block, 0.131 TB) [T: up to 1 TB
 a year is acceptable]. What bounds it: a block's work (2^24: the Bend
 client's worst block inside the 4 s block, the C's under 0.2 s, on the
 slower machine), and a cold page of the state costs 2^17.
@@ -756,8 +755,9 @@ of gap 4: no other was tried. The tests are not in the repository.
   2^26 took 0.255 s on the PC), because the Bend client checks the same
   block too: at 2^25 a Bend build's worst block took over 4 s on the PC,
   past the 4 s block, so a paying attacker kept it behind without end; at
-  2^24 (the public Bend 2.0.40) it takes 2.21 s on the M4 and 3.30 s on
-  the PC (the C: 0.032 s and 0.061 s).
+  2^24 the C takes 0.032 s on the M4 and 0.061 s on the PC, and a Bend of
+  an earlier tree (Bend 2.0.40), under 12 such blocks in a row, fell
+  behind and was back at the tip 64 s after the last.
   Price: payments fell from 4 to 2 a block (1 to 0.5 a second), and the
   growth of full payment blocks halved.
 - **The prices** [M]: each price is the worst ns measured for what it
