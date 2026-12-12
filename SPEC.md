@@ -575,8 +575,9 @@ the 48 are taken, it takes the place of a peer drawn at random (the
 system's), if that is an accepted peer and its own network took none in
 the last 64 s (a second kept for each of the 65,536 networks); else it is
 closed. So no number of incoming streams takes a place that the node
-chose, squatting holds nobody out, and closing and reopening his own
-streams gains an attacker nothing: of k networks he puts out k places in
+chose, and squatting holds out nobody of another network; of his own, the
+faster dialer takes every turn, so its newcomers stay out of a full node:
+of k networks he puts out k places in
 64 s, each a given peer's with chance 1/48, so a peer keeps an accepted
 place 48 x 64 / k s on average, 128 s against 24 networks, in which a peer
 as far as Tokyo (9.3 blocks a second) fetches about 1,190 blocks while the
