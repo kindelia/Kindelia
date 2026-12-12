@@ -45,32 +45,35 @@ static u64 keccak_roll(u64 x, u32 n) {
 }
 
 // Keccak-f[1600]: the permutation of the 25 lanes, 24 rounds of theta, rho
-// and pi, chi, iota.
+// and pi, chi, iota. Theta goes from the lanes to b, rho and pi turn b, and
+// chi goes back. Each loop is short, rho and pi's 24 steps taken 6 at a
+// time, so that clang -O2 writes it out and the lanes stay in registers.
 static void keccak(u64 lane[25]) {
-  u64 c[5];
+  u64 b[25], c[5], d[5];
   for (u32 round = 0; round < 24; round++) {
     for (u32 x = 0; x < 5; x++) {
       c[x] = lane[x] ^ lane[x + 5] ^ lane[x + 10] ^ lane[x + 15] ^ lane[x + 20];
     }
     for (u32 x = 0; x < 5; x++) {
-      u64 d = c[(x + 4) % 5] ^ keccak_roll(c[(x + 1) % 5], 1);
-      for (u32 y = 0; y < 25; y += 5) {
-        lane[y + x] ^= d;
-      }
-    }
-    u64 t = lane[1];
-    for (u32 i = 0; i < 24; i++) {
-      u32 j = KECCAK_LANE[i];
-      u64 u = lane[j];
-      lane[j] = keccak_roll(t, KECCAK_TURN[i]);
-      t = u;
+      d[x] = c[(x + 4) % 5] ^ keccak_roll(c[(x + 1) % 5], 1);
     }
     for (u32 y = 0; y < 25; y += 5) {
       for (u32 x = 0; x < 5; x++) {
-        c[x] = lane[y + x];
+        b[y + x] = lane[y + x] ^ d[x];
       }
+    }
+    u64 t = b[1];
+    for (u32 i = 0; i < 24; i += 6) {
+      for (u32 k = i; k < i + 6; k++) {
+        u32 j = KECCAK_LANE[k];
+        u64 u = b[j];
+        b[j] = keccak_roll(t, KECCAK_TURN[k]);
+        t = u;
+      }
+    }
+    for (u32 y = 0; y < 25; y += 5) {
       for (u32 x = 0; x < 5; x++) {
-        lane[y + x] ^= ~c[(x + 1) % 5] & c[(x + 2) % 5];
+        lane[y + x] = b[y + x] ^ (~b[y + (x + 1) % 5] & b[y + (x + 2) % 5]);
       }
     }
     lane[0] ^= KECCAK_ROUND[round];
