@@ -221,7 +221,17 @@ static void node_job(Node* n) {
     return;
   }
   memcpy(n->block.data + 32, &time, 8);
-  memcpy(n->block.data + 80, &txns, 8);
+#ifdef KIND_POST_STATE_V1
+  u64 fees = 0;
+  for (u32 i = 0; i < n->pool_size; ++i) {
+    if (n->pool[i].used) fees += n->pool[i].tx.fees;
+  }
+  Val rewarded = chain_credit_miner(c->root, n->mine, node_height(n), fees);
+  Hash post = state_commit(rewarded);
+  heap_back();
+  memcpy(n->block.data + 80, post.byte, 32);
+#endif
+  memcpy(n->block.data + BLOCK_BYTES - 8, &txns, 8);
   n->core = block_core(n->block.data, n->block.size);
   n->diff = diff_at(node_height(n), last);
 }
@@ -464,6 +474,9 @@ static void node_fill(Node* n, u32 was) {
   bytes_push_hash(&n->block, prev);
   bytes_push(&n->block, (u8[16]){0}, 16);
   bytes_push_hash(&n->block, n->mine);
+#ifdef KIND_POST_STATE_V1
+  bytes_push_hash(&n->block, (Hash){{0}});
+#endif
   bytes_push_u64(&n->block, 0);
   n->block_work = 0;
   n->block_size = 0;

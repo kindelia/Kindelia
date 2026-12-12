@@ -5,6 +5,10 @@
 # stands on.
 
 import Base
+import ./post.bend as post
+import ./wire.bend as wire
+import ./profile.bend as profile
+
 import ./word.bend as word
 import ./bytes.bend as bytes
 import ./hash.bend as hash
@@ -7210,6 +7214,16 @@ def Chain.apply.near_ends(
     }:
       hc
 
+def Chain.install_ends(status: chain.Applied, +c: chain.Chain, +place: U32, +l: chain.Link, +b: block.Block, +d: chain.After, +from: Nat, -e: word.U64, hc: Chain.ends(c, e)) ->
+  Chain.fst_ends(chain.Applied, chain.Chain.install(status, c, place, l, b, d, from), e):
+  match status:
+    case chain.Went{}:
+      Chain.apply.end_ends(c, place, l, b, d, from, e, hc)
+    case chain.Bad{}:
+      hc
+    case chain.Waits{s}:
+      hc
+
 def Chain.apply.paid_ends(
   want: Maybe<&2, Nat>,
   -key: hash.Hash,
@@ -7217,7 +7231,7 @@ def Chain.apply.paid_ends(
   +place: U32,
   +l: chain.Link,
   +b: block.Block,
-  d: chain.After,
+  +d: chain.After,
   +from: Nat,
   -e: word.U64,
   hc: Chain.ends(c, e)
@@ -7226,7 +7240,8 @@ def Chain.apply.paid_ends(
     case Some{at}:
       hc
     case None{}:
-      Chain.apply.end_ends(c, place, l, b, d, from, e, hc)
+      status = word.Bool.if(chain.Applied, profile.POST_STATE_V1(), u => chain.After.check(d, b, chain.Link.high(l)), u => chain.Went{})
+      Chain.install_ends(status, c, place, l, b, d, from, e, hc)
 
 def Chain.apply.go_ends(
   +c: chain.Chain,
@@ -7519,7 +7534,7 @@ def Node.best_files(
       +first = {
         exec.Land{chain.Chain.book(c), chain.Chain.state(c), "", 0n} : exec.Land
       }
-      land = node.Bid.land(txs, home, high, first)
+      land = node.Bid.land(txs, node.Draft.reads(node.Node.get.todo(n), chain.Chain.at(c)), home, high, first)
       was => Node.took_files(n, u, lost, rest, txs, land, f, h)(was)
 
 # The pool's build (Node.pack.go), with all the units that it takes.
@@ -7572,24 +7587,24 @@ def Node.mine_files(
       )(was)
 
 # The job: the block handed to the miners.
-def Node.job_go_files(
-  n: node.Node,
-  mine: Maybe<&2, hash.Hash>,
-  stale: Bool,
-  -f: word.U64
-) -> (
-  Node.files(n, f) ->
-  Node.files(node.Node.job.go(n, mine, stale), f)
+def Node.propose_files(n: node.Node, mine: hash.Hash, p: node.Draft.Claim(), -f: word.U64) -> (
+  Node.files(n, f) -> Node.files(node.Node.job.propose(n, mine, p), f)
 ):
-  match n mine stale:
-    case node.Node{_, _, _, _, _, _, node.Draft{b, w, z, x, o}, _, _, _, _,
-      _} Some{mine} False{}:
+  match n p:
+    case node.Node{_, _, _, _, _, _, node.Draft{_, _, _, _, _}, _, _, _, _, _} Done{claim}:
       was => was
-    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _} Some{mine} True{}:
+    case node.Node{_, _, _, _, _, _, _, _, _, _, _, node.Todo{_, _}} Fail{m}:
       was => was
-    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _} None{} False{}:
+
+def Node.job_go_files(+n: node.Node, mine: Maybe<&2, hash.Hash>, stale: Bool, -f: word.U64) -> (
+  Node.files(n, f) -> Node.files(node.Node.job.go(n, mine, stale), f)
+):
+  match mine stale:
+    case Some{+key} False{}:
+      Node.propose_files(n, key, node.Draft.claimed(n, key, profile.POST_STATE_V1()), f)
+    case Some{key} True{}:
       was => was
-    case node.Node{_, _, _, _, _, _, _, _, _, _, _, _} None{} True{}:
+    case None{} _:
       was => was
 
 def Node.job_files(+n: node.Node, -f: word.U64) -> (
@@ -27297,3 +27312,23 @@ def TXR.goal(+net: tx.Net, +book: vm.Vm, +root: state.Tree, +t: tx.Tx, +high: wo
   ({exec.Tx.resume(k, r) == Fail{exec.Why{why}} : R} ->
     {exec.Tx.apply(net, laws.Read.book(book, at, r), laws.Tree.load_all(root, at, r), t, high) == Fail{exec.Why{why}} : R})
 
+def Post.same(ok: Bool, +claim: hash.Hash, +h: hash.Hash, same: {ok == hash.Hash.same(claim, h) : Bool}) ->
+  {Bool.pick(chain.Applied, ok, chain.Went{}, chain.Bad{}) == chain.Went{} : chain.Applied} ->
+  {Done{h} == Done{claim} : state.Digest()}:
+  match ok:
+    case True{}:
+      u => Equal.cong(hash.Hash, state.Digest(), x => Done{x}, h, claim, Equal.sym(hash.Hash, claim, h, Hash.same.is(claim, h, same)))
+    case False{}:
+      u => Empty.absurd({Done{h} == Done{claim} : state.Digest()}, Applied.not_went(chain.Bad{}, {==}, u))
+
+def laws.post_claim_sound(claim, d):
+  match d:
+    case Done{+h}:
+      Post.same(hash.Hash.same(claim, h), claim, h, {==})
+    case Fail{m}:
+      u => Empty.absurd({Fail{m} == Done{claim} : state.Digest()}, Applied.not_went(chain.Waits{chain.Post.wait(m)}, {==}, u))
+
+def laws.post_reject_atomic(c, place, l, b, d, from, claim, h):
+  eq =>
+    %eq : {chain.Chain.install(Bool.pick(chain.Applied, _, chain.Went{}, chain.Bad{}), c, place, l, b, d, from) == (c, chain.Bad{}) : chain.Chain & chain.Applied}
+    {==}

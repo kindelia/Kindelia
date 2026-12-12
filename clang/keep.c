@@ -210,6 +210,9 @@ static void keep_open(const char* dir) {
   ENTRY_FILE = keep_file(dir, "index");
   KEEP_SIZE  = (u64)lseek(KEEP_FILE, 0, SEEK_END);
   KEEP_FOUND = KEEP_SIZE;
+#ifdef KIND_POST_STATE_V1
+  state_hash_reset();
+#endif
   void* map = mmap(HEAP, 8 * HEAP_RUN, PROT_READ | PROT_WRITE,
                    MAP_SHARED | MAP_FIXED, KEEP_FILE, 0);
   TEXTS     = mmap(NULL, BOOK_ROOM, PROT_READ, MAP_SHARED, TEXT_FILE, 0);
@@ -271,6 +274,9 @@ static u64 val_keep(Val* v, u32 t, u64 room) {
       return room + 1;
     }
     keep_room();
+#ifdef KIND_POST_STATE_V1
+    state_hash_recycled(END / 2);
+#endif
     Val* cell = HEAP + END;
     memcpy(cell, HEAP + 2 * old, 2 * sizeof *cell);
     *at  = (val_cell(END) ^ UNIT) | (*at & ~HIGH);

@@ -58,6 +58,10 @@
 # and that those files hold the state of the block's parent.
 
 import Base
+import ./post.bend as post
+import ./wire.bend as wire
+import ./profile.bend as profile
+
 import ./word.bend as word
 import ./bytes.bend as bytes
 import ./hash.bend as hash
@@ -1005,3 +1009,23 @@ law made_refuses:
   -stranger: Type = {tx.Tx.signed(net, t, key) == False{} : Bool}
   -took: chain.Applied = Pair.snd(chain.Chain, chain.Applied, chain.Chain.apply(net, c, place, b))
   holds -> led -> payer -> stranger -> {took == chain.Bad{} : chain.Applied}
+
+# Only a completed digest equal to the block's claim is accepted.
+law post_claim_sound:
+  for +claim: hash.Hash
+  for +d: state.Digest()
+  {chain.Post.compare(claim, d) == chain.Went{} : chain.Applied} ->
+  {d == Done{claim} : state.Digest()}
+
+# A rejected candidate leaves the entire parent chain untouched.
+law post_reject_atomic:
+  for +c: chain.Chain
+  for place: U32
+  for l: chain.Link
+  for b: block.Block
+  for d: chain.After
+  for from: Nat
+  for +claim: hash.Hash
+  for +h: hash.Hash
+  {False{} == hash.Hash.same(claim, h) : Bool} ->
+  {chain.Chain.install(chain.Post.compare(claim, Done{h}), c, place, l, b, d, from) == (c, chain.Bad{}) : chain.Chain & chain.Applied}

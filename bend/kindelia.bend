@@ -43,6 +43,8 @@ import ./net.bend as net
 import ./node.bend as node
 import ./http.bend as http
 import ./disk.bend as disk
+import ./state_io.bend as state_io
+import ./profile.bend as profile
 
 # Types
 # -----
@@ -445,19 +447,10 @@ def Need.show(n: Maybe<&2, exec.Need>) -> String:
 # A map's cell: its first cell says how many to read (a contract's state
 # stays its word: state.Cold).
 def Disk.read.map(+dir: String, +at: Nat) -> IO(exec.Read):
-  do IO<exec.Read>:
-    head : bytes.Bytes <- disk.Disk.read(dir, at, 1n)
-    n : Nat = Pair.fst(Nat, bytes.Reader, disk.Disk.map.size()(bytes.Left{head}))
-    all : bytes.Bytes <- disk.Disk.read(dir, at, n)
-    t : state.Tree = Pair.fst(state.Tree, bytes.Reader, disk.Disk.map(at)(bytes.Left{all}))
-    return exec.ReadMap{t}
+  state_io.Disk.read.map(dir, at)
 
-def Disk.read.val(+dir: String, +at: Nat, +t: U32, +book: nanobend.Book) ->
-  IO(exec.Read):
-  do IO<exec.Read>:
-    cell : bytes.Bytes <- disk.Disk.read(dir, at, 1n)
-    v : nanobend.Val = Pair.fst(nanobend.Val, bytes.Reader, disk.Disk.value(book, at, t)(bytes.Left{cell}))
-    return exec.ReadVal{v}
+def Disk.read.val(+dir: String, +at: Nat, +t: U32, +book: nanobend.Book) -> IO(exec.Read):
+  state_io.Disk.read.val(dir, at, t, book)
 
 def Disk.read.need.go(+dir: String, +book: nanobend.Book, need: Maybe<&2, exec.Need>) ->
   IO(Nat & exec.Read):
@@ -482,8 +475,26 @@ def Disk.read.need(+dir: String, +book: nanobend.Book, need: Maybe<&2, exec.Need
   Disk.read.need.go(dir, book, need)
 
 # The node with the cell read in its state and its states held.
+def Disk.file.allowed(n: word.U64, kept: Maybe<&2, chain.Kept>) -> Bool:
+  match kept:
+    case Some{chain.Kept{root, count, text, end, outs}}:
+      word.U64.is_lt(n, word.U64.add(vm.BASE(), count))
+    case None{}:
+      False{}
+
+def Disk.file(+n: node.Node, f: vm.Read) -> node.Node:
+  match f:
+    case vm.Read{+num, from, text}:
+      +c = node.Node.get.chain(n)
+      +parent = chain.Chain.at(c)
+      kept = chain.Held.kept(chain.Chain.held(c), parent)
+      ok = profile.POST_STATE_V1() && Disk.file.allowed(num, kept)
+      word.Bool.if(node.Node, ok, u => node.Node.act(n, node.DraftFile{parent, vm.Read{num, from, text}}), u => n)
+
 def Disk.put(+n: node.Node, r: Nat & exec.Read) -> node.Node:
   match r:
+    case (at, exec.ReadFile{f}):
+      Disk.file(n, f)
     case (at, read):
       cells = word.Tab.set(exec.Read, word.Tip{}, U32.from_nat(at), read)
       c = chain.Chain.fill(node.Node.get.chain(n), cells)
@@ -1352,7 +1363,8 @@ def Node.run.block(+path: String, +net: tx.Net, +place: U32, +b: block.Block, +c
   +h = chain.Link.high(chain.Chain.link(c, place))
   do IO<chain.Chain & Bool>:
     d : Maybe<&2, chain.After> <- Node.run.drive(chain.Run.WAITS(), disk.Disk.dir(path), book, chain.Run.start(net, c, place, b))
-    Node.run.laid(path, h, place, chain.Chain.lay(c, place, b, d))
+    r : chain.Chain & Bool <- state_io.Disk.lay(disk.Disk.dir(path), c, place, b, h, d)
+    Node.run.laid(path, h, place, r)
 
 def Node.run.walked(
   r: chain.Chain & Bool, on: chain.Chain -> IO(chain.Chain & Bool)
@@ -1623,11 +1635,13 @@ def Node.run.chain.walk(+home: tx.Net, +path: String, +full: Nat, +whole: Nat, +
 def Node.run.chain.laid(+home: tx.Net, +path: String, +full: Nat, l: Laid()) ->
   IO(chain.Chain):
   match l:
-    case (file, c, whole):
+    case (file, +c, whole):
       do IO<chain.Chain>:
         File.close(file)
         head : Maybe<&2, Head> <- Head.load(disk.Disk.dir(path))
-        Node.run.chain.walk(home, path, full, whole, Head.install(head, c))
+        +candidate : chain.Chain = Head.install(head, c)
+        c : chain.Chain <- state_io.Head.checked(path, disk.Disk.dir(path), c, candidate, profile.POST_STATE_V1(), U32.is_ne(chain.Chain.at(candidate), chain.NOWHERE()))
+        Node.run.chain.walk(home, path, full, whole, c)
 
 # The first `left` bytes of the file read past, a MiB a read (a start on the
 # line's file takes only the blocks past the line's top); False if it is short.
@@ -2329,6 +2343,19 @@ def Node.run.dead(dead: String, alive: Bool) -> IO(Unit):
       bytes.die(Unit, dead)
 
 # A block that the file did not take ends the node, with the C's word.
+def Disk.draft(+dir: String, +n: node.Node, mine: Maybe<&2, hash.Hash>, stale: Bool) -> IO(node.Node):
+  match mine stale:
+    case Some{+mine} False{}:
+      +c = node.Node.get.chain(n)
+      +book = chain.Chain.book(c)
+      do IO<node.Node>:
+        root : state.Tree <- state_io.Disk.tree(vm.Vm.fill(book), chain.Chain.state(c), dir, book)
+        root : state.Tree = chain.Miner.credit(root, mine, node.Node.height(n), node.Draft.fees(node.Node.get.pool(n)))
+        digest : hash.Hash <- state_io.Disk.post(dir, root, book)
+        return node.Node.job.build(n, mine, Some{digest})
+    case _ _:
+      IO.pure(node.Node, n)
+
 def Node.run.acts(acts: List<&2, node.Act>, +path: String, r: net.Wire & node.Node) ->
   IO(net.Wire & node.Node):
   match acts r:
@@ -2349,6 +2376,14 @@ def Node.run.acts(acts: List<&2, node.Act>, +path: String, r: net.Wire & node.No
       do IO<net.Wire & node.Node>:
         r : net.Wire & node.Node <- Wire.post.all(path, s, r)
         Node.run.acts(acts, path, r)
+    case node.DraftPost{} <> acts r:
+      match r:
+        case (sock, +n):
+          do IO<net.Wire & node.Node>:
+            n : node.Node <- Disk.draft(disk.Disk.dir(path), n, node.Node.get.mine(n), node.Draft.stale(node.Node.get.draft(n)))
+            Node.run.acts(acts, path, (sock, n))
+    case node.DraftFile{p, f} <> acts r:
+      Node.run.acts(acts, path, r)
     case node.Fetch{need} <> acts r:
       Node.run.acts(acts, path, r)
 
@@ -2396,6 +2431,23 @@ def Node.run.said(+n: node.Node, moved: Bool) -> node.Node:
     case False{}:
       n
 
+# Refreshing the pool can suspend while packing a transaction that reads a
+# persisted ancestor. Retry from the same settled state with that file.
+def Disk.repack(tries: Nat, +dir: String, +n: node.Node) -> IO(node.Node):
+  match tries:
+    case 0n:
+      bytes.die(node.Node, "the state's files: a step waits for ever")
+    case 1n+t:
+      +m = node.Node.fill.keeps(n)
+      Disk.step.seen(node.Node, dir, n, node.Node.get.wait(m), m, n => Disk.repack(t, dir, n))
+
+def Disk.repack.if(dir: String, +n: node.Node, enabled: Bool) -> IO(node.Node):
+  match enabled:
+    case True{}:
+      Disk.repack(Disk.TRIES(), dir, n)
+    case False{}:
+      IO.pure(node.Node, node.Node.fill.keeps(n))
+
 # After the walk, as Node.best does after a block applied at once: if the best
 # block is not `was`, it is said and told; the Txs of the blocks that left the
 # line go back to the pool, each block read from the file; the pool follows.
@@ -2408,7 +2460,7 @@ def Node.run.settled(+path: String, +n: node.Node, +was: U32) ->
   do IO<node.Node>:
     bs : List<&2, block.Block> <- Node.run.blocks(path, c, left)
     n : node.Node = Node.run.said(n, U32.is_ne(tip, was))
-    return node.Node.fill.keeps(node.Node.fill.back(bs, n, 0n))
+    Disk.repack.if(disk.Disk.dir(path), node.Node.fill.back(bs, n, 0n), profile.POST_STATE_V1())
 
 def Node.run.settle.if(+path: String, +n: node.Node, stands: Bool) ->
   IO(node.Node):
@@ -2578,6 +2630,23 @@ def Node.run.turn.pump(+dir: String, sock: net.Wire, +n: node.Node) ->
   wait = Bool.pick(U32, Node.run.mines(n) || node.Node.left(n), 0, 20)
   Node.run.pump(dir, sock, n, wait)
 
+# An opt-in block with a cold commitment is installed by the disk walk.
+# Finish that walk before a wallet or explorer reads the new mining tip.
+def Node.run.pump.settled(dir: String, r: net.Wire & node.Node) -> IO(net.Wire & node.Node):
+  match r:
+    case (sock, n):
+      Node.run.turn.pump(dir, sock, n)
+
+def Node.run.pump.mined(+path: String, +dir: String, sock: net.Wire, +n: node.Node, pending: Bool) ->
+  IO(net.Wire & node.Node):
+  match pending:
+    case False{}:
+      Node.run.turn.pump(dir, sock, n)
+    case True{}:
+      do IO<net.Wire & node.Node>:
+        r : net.Wire & node.Node <- Node.run.flush(path, sock, n)
+        Node.run.pump.settled(dir, r)
+
 def Node.run.turn(
   +path: String,
   depth: Nat,
@@ -2591,8 +2660,9 @@ def Node.run.turn(
 ) -> IO(Unit):
   +dir = disk.Disk.dir(path)
   do IO<Unit>:
-    n : node.Node <- Disk.mine(Disk.TRIES(), dir, depth, node.Node.set.now(n, now), nonc)
-    pumped : net.Wire & node.Node <- Node.run.turn.pump(dir, sock, n)
+    +n : node.Node <- Disk.mine(Disk.TRIES(), dir, depth, node.Node.set.now(n, now), nonc)
+    pending : Bool = profile.POST_STATE_V1() && Bool.not(chain.Chain.stands(node.Node.get.chain(n)))
+    pumped : net.Wire & node.Node <- Node.run.pump.mined(path, dir, sock, n, pending)
     Node.run.turn.web(path, web, last, rest, pumped)
 
 # The node's loop: `turns` turns, which no node lives through. After each

@@ -525,6 +525,22 @@ a year is acceptable]. What bounds it: a block's work (2^24: the Bend
 client's worst block inside the 4 s block, the C's under 0.2 s, on the
 slower machine), and a cold page of the state costs 2^17.
 
+### Experimental post-state profile (#338)
+
+The default build follows section 9 above. The opt-in C and Bend builds
+insert a 32-byte claim after `mine`. The count starts at byte 112, and
+the maximum block length is 16,504 bytes. Header size and nonce position
+are unchanged. With one-byte domain and tag fields, the header pack is
+`H('P' | 1 | H(count | Txs) | claim)`.
+
+After all valid transactions and miner credit, the validator requires
+`claim = H('G' | 1 | tree_hash | book_hash)`. A failed transaction body
+retains the fee and key rotation specified in section 7. A mismatched
+claim makes the block invalid and discards the entire provisional tree
+and Book. Fork selection and restart apply the same check when executing
+a branch. Each profile needs its own block store. The hash encodings and
+build selection are described in the [candidate proposal](proposals/post-state-commitment.md).
+
 ## 10. Not consensus: how our nodes talk
 
 A node holds its network's blocks file, DIR/START.LEVEL/blocks, locked for

@@ -1219,6 +1219,10 @@ INRUN u32 word_type(u32 k, Val* cell, u32 i) {
   return TYPES[t].tag == U64 ? NIL : t;
 }
 
+#ifdef KIND_POST_STATE_V1
+static void state_hash_recycled(u64 loc);
+static void state_hash_reset(void);
+#endif
 #include "keep.c"
 
 

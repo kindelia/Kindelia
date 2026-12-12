@@ -80,6 +80,9 @@ import ./state.bend as state
 import ./tx.bend as tx
 import ./exec.bend as exec
 import ./block.bend as block
+import ./profile.bend as profile
+import ./wire.bend as wire
+import ./post.bend as post
 import ./chain.bend as chain
 import ./net.bend as net
 
@@ -121,6 +124,8 @@ type Act is Data:
   Say{line: String}
   Send{sent: net.Sent}
   Fetch{need: exec.Need}
+  DraftPost{}
+  DraftFile{parent: U32, file: vm.Read}
 
 # In the C's order (the last first here): a block is written before it is said,
 # and said before it is told. `why`: why the process must end ("": it need not).
@@ -511,32 +516,88 @@ def Draft.push(left: Nat, +pool: List<&2, Pend>, +place: U32, b: bytes.Bytes) ->
       Draft.push(left, pool, (place + 1 : U32), b)
 
 def Node.job.put(+n: Node, +b: bytes.Bytes, last: word.U64) -> Node:
-  core = block.Block.core(b)
+  core = block.Head.core(wire.Block.head(b))
   diff = block.Diff.at(Node.get.home(n), Node.height(n), last)
   job = Job.give(Node.get.job(n), core, diff)
   Node.set.job(Node.set.draft(n, Draft.built(Node.get.draft(n), b)), job)
 
+def Draft.fees(pool: List<&2, Pend>) -> word.U64:
+  match pool:
+    case Nil{}:
+      word.U64.zero()
+    case Pend{t, key, used, late, told} <> rest:
+      fee = Bool.pick(word.U64, U32.is_eq(used, 0), word.U64.zero(), tx.Tx.fees(t))
+      word.U64.add(fee, Draft.fees(rest))
+
+def Draft.claim.at(w: Maybe<&2, Nat>, +root: state.Tree, mine: hash.Hash, high: word.U64, fees: word.U64, book: vm.Vm) -> state.Digest():
+  match w:
+    case Some{at}:
+      Fail{state.MapCell{at}}
+    case None{}:
+      post.State.commit(chain.Miner.credit(root, mine, high, fees), book)
+
+def Draft.claim(+n: Node, +mine: hash.Hash) -> state.Digest():
+  +c = Node.get.chain(n)
+  +root = chain.Chain.state(c)
+  fees = Draft.fees(Node.get.pool(n))
+  Draft.claim.at(state.Tree.wants(root, state.Hash.key(mine)), root, mine, Node.height(n), fees, chain.Chain.book(c))
+
+def Draft.Claim() -> Data:
+  Result<&2, &2, state.Missing, Maybe<&2, hash.Hash>>
+
+def Draft.claimed(n: Node, mine: hash.Hash, enabled: Bool) -> Draft.Claim():
+  match enabled:
+    case False{}:
+      Done{None{}}
+    case True{}:
+      do Result<&2, &2, state.Missing, Maybe<&2, hash.Hash>>:
+        h : hash.Hash <- Draft.claim(n, mine)
+        return Some{h}
+
+def Draft.prefix(b: bytes.Bytes, claim: Maybe<&2, hash.Hash>) -> bytes.Bytes:
+  match claim:
+    case Some{h}:
+      hash.Bytes.push_hash(b, h)
+    case None{}:
+      b
+
+def Node.job.build(+n: Node, +mine: hash.Hash, claim: Maybe<&2, hash.Hash>) -> Node:
+  +c = Node.get.chain(n)
+  +l = chain.Chain.link(c, chain.Chain.tip(c))
+  +none = U32.is_eq(chain.Chain.tip(c), chain.NOWHERE())
+  +start = Net.start(Node.get.home(n))
+  +time = Node.clock(n)
+  +last = chain.Link.time(l)
+  late = Bool.pick(word.U64, word.U64.is_lt(last, time), time, last)
+  time = Bool.pick(word.U64, none, time, late)
+  +last = Bool.pick(word.U64, none, start, last)
+  prev = Bool.pick(hash.Hash, none, hash.Hash.zero(), chain.Link.hash(l))
+  +txns = Draft.txns(Node.get.draft(n))
+  b = hash.Bytes.push_hash(bytes.BNil{}, prev)
+  b = bytes.Bytes.push_u64(b, time)
+  b = bytes.Bytes.push_u64(b, word.U64.zero())
+  +b = hash.Bytes.push_hash(b, mine)
+  b = Draft.prefix(b, claim)
+  b = bytes.Bytes.push_u64(b, word.U64.from_u32(txns))
+  b = Draft.push(U32.to_nat(txns), Node.get.pool(n), 1, b)
+  Node.job.put(n, b, last)
+
+def Node.job.request(n: Node) -> Node:
+  match n:
+    case Node{c, net, pool, held, next, mine, draft, job, why, home, now, Todo{acts, dead}}:
+      Node{c, net, pool, held, next, mine, draft, job, why, home, now, Todo{DraftPost{} <> acts, dead}}
+
+def Node.job.propose(n: Node, mine: hash.Hash, p: Draft.Claim()) -> Node:
+  match p:
+    case Done{claim}:
+      Node.job.build(n, mine, claim)
+    case Fail{m}:
+      Node.job.request(n)
+
 def Node.job.go(+n: Node, mine: Maybe<&2, hash.Hash>, stale: Bool) -> Node:
   match mine stale:
-    case Some{mine} False{}:
-      +c = Node.get.chain(n)
-      +l = chain.Chain.link(c, chain.Chain.tip(c))
-      +none = U32.is_eq(chain.Chain.tip(c), chain.NOWHERE())
-      +start = Net.start(Node.get.home(n))
-      +time = Node.clock(n)
-      +last = chain.Link.time(l)
-      late = Bool.pick(word.U64, word.U64.is_lt(last, time), time, last)
-      time = Bool.pick(word.U64, none, time, late)
-      +last = Bool.pick(word.U64, none, start, last)
-      prev = Bool.pick(hash.Hash, none, hash.Hash.zero(), chain.Link.hash(l))
-      +txns = Draft.txns(Node.get.draft(n))
-      b = hash.Bytes.push_hash(bytes.BNil{}, prev)
-      b = bytes.Bytes.push_u64(b, time)
-      b = bytes.Bytes.push_u64(b, word.U64.zero())
-      b = hash.Bytes.push_hash(b, mine)
-      b = bytes.Bytes.push_u64(b, word.U64.from_u32(txns))
-      b = Draft.push(U32.to_nat(txns), Node.get.pool(n), 1, b)
-      Node.job.put(n, b, last)
+    case Some{+mine} False{}:
+      Node.job.propose(n, mine, Draft.claimed(n, mine, profile.POST_STATE_V1()))
     case _ _:
       n
 
@@ -1537,8 +1598,43 @@ def Bid.land.took(
     case Done{land}:
       rest(land)
 
+# File reads belong to one local packing attempt and the parent that was read.
+# The transaction keeps its own continuation, including the charged work.
+def Draft.files(acts: List<&2, Act>, +parent: U32) -> List<&2, vm.Got>:
+  match acts:
+    case DraftFile{p, f} <> rest:
+      +more = Draft.files(rest, parent)
+      Bool.pick(List<&2, vm.Got>, U32.is_eq(p, parent), vm.File{f} <> more, more)
+    case a <> rest:
+      Draft.files(rest, parent)
+    case Nil{}:
+      Nil{}
+
+def Draft.reads(todo: Todo, parent: U32) -> List<&2, vm.Got>:
+  match todo:
+    case Todo{acts, why}:
+      word.Bool.if(List<&2, vm.Got>, profile.POST_STATE_V1(), u => Draft.files(acts, parent), u => Nil{})
+
+def Bid.file(found: Maybe<&2, vm.Read>, stop: exec.Stop, next: vm.Read -> Result<&2, &2, exec.Stop, exec.Land>) ->
+  Result<&2, &2, exec.Stop, exec.Land>:
+  match found:
+    case Some{f}:
+      next(f)
+    case None{}:
+      Fail{stop}
+
+def Bid.resume(k: Nat, +files: List<&2, vm.Got>, r: Result<&2, &2, exec.Stop, exec.Land>) ->
+  Result<&2, &2, exec.Stop, exec.Land>:
+  match k r:
+    case 1n+k Fail{exec.Wants{at, exec.Again{net, book, held, root, t, high, +n}}}:
+      +w = {exec.Again{net, book, held, root, t, high, n} : exec.Rest}
+      Bid.file(vm.Read.find(files, n), exec.Wants{at, w}, f => Bid.resume(k, files, exec.Tx.resume(w, exec.ReadFile{f})))
+    case _ r:
+      r
+
 def Bid.land.one(
   +w: Pend,
+  +files: List<&2, vm.Got>,
   home: tx.Net,
   height: word.U64,
   rest: exec.Land -> Result<&2, &2, Halt, exec.Land>,
@@ -1548,17 +1644,17 @@ def Bid.land.one(
     case exec.Land{book, root, why, left}:
       +t = Pend.tx(w)
       took = exec.Tx.apply(home, book, root, t, height)
-      Bid.land.took(tx.Tx.hash(t), rest, took)
+      Bid.land.took(tx.Tx.hash(t), rest, Bid.resume(List.length(&2, vm.Got, files), files, took))
 
 def Bid.land(
-  txs: List<&2, Pend>, +home: tx.Net, +height: word.U64, land: exec.Land
+  txs: List<&2, Pend>, +files: List<&2, vm.Got>, +home: tx.Net, +height: word.U64, land: exec.Land
 ) -> Result<&2, &2, Halt, exec.Land>:
   match txs:
     case Nil{}:
       Done{land}
     case w <> txs:
       Bid.land.one(
-        w, home, height, land => Bid.land(txs, home, height, land), land
+        w, files, home, height, land => Bid.land(txs, files, home, height, land), land
       )
 
 def Pool.land(
@@ -1654,7 +1750,7 @@ def Node.pack.put(
       +c = Node.get.chain(n)
       +txs = Node.pack.txs(Node.get.pool(n), u)
       land = Bid.land(
-        txs,
+        txs, Draft.reads(Node.get.todo(n), chain.Chain.at(c)),
         Node.get.home(n),
         Node.height(n),
         exec.Land{chain.Chain.book(c), chain.Chain.state(c), "", 0n}
@@ -2083,7 +2179,7 @@ def Node.add.go(+data: bytes.Bytes, r: Node & chain.Took) ->
   Node & chain.Took:
   match r:
     case (n, chain.Pass{}):
-      hash = block.Head.hash(block.Block.head(data))
+      hash = block.Head.hash(wire.Block.head(data))
       Node.add.want(data, Node.wants(n, hash))
     case (n, t):
       (n, t)
@@ -2567,7 +2663,7 @@ def Node.block.from(
 def Node.block.left(
   +n: Node, +data: bytes.Bytes, from: Maybe<&2, net.Addr>, +rank: U32
 ) -> Node:
-  +head = block.Block.head(data)
+  +head = wire.Block.head(data)
   held = Node.hold(n, data, block.Head.hash(head))
   n = Bool.pick(Node, U32.is_ge(rank, 2), held, n)
   Node.block.from(n, head, U32.is_le(rank, 3), from)
