@@ -1,0 +1,9 @@
+name = "kindelia-laws"
+version = "0.1.0"
+defaultTargets = ["KindeliaLaws", "VerifyAxioms"]
+
+[[lean_lib]]
+name = "KindeliaLaws"
+
+[[lean_lib]]
+name = "VerifyAxioms"
