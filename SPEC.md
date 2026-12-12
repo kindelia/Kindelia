@@ -876,9 +876,10 @@ What the client does not do yet, and what is not decided.
     writes a head (head.0 and head.1 by turns, SHA3-summed): a start trusts a
     head only if its files hold every cell under it, and else runs the
     blocks from the first. Of the laws, the one on such a run is proved for
-    the engine (engine_resume); for a Tx (tx_resume) that waited on its
-    account's path, a step's io value or a map's cell in a step; not yet
-    in an engine's run; tested (140 programs, two chains: 0 differing). The Bend client builds
+    the engine (engine_resume) and for a Tx (tx_resume), at every wait;
+    under no law: that the driver hands the run the cell the state's files
+    hold, and that those files hold the parent's state; tested (140
+    programs, two chains: 0 differing). The Bend client builds
     only with Bend 4 (its lock of DIR/START.LEVEL/blocks is a Bend 4 call);
     its laws check with Bend 2.0.40.
 13. **Parallel sync** is not built. Why: a new node replays the chain on

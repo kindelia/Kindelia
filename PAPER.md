@@ -527,11 +527,13 @@ optional block explorer. Remaining work before launch:
   The one on coin says: coin is kept, or the run shows two addresses with
   one SHA3-256 key. The law that carries them to a state on disk (a block
   run once, stopping where it needs a cell not in memory) is proved for the
-  engine, and for a transaction that waited on its account's path, on a
-  value a step reads, or on the map inside a step; not yet for one that
-  waited inside the engine's run; tested: 140 programs and two test chains
-  give the C client's answers. The C client is tested, not
-  proved; the Lean proofs and the Bend-to-NanoBend pipeline are not built.
+  engine and for a transaction (every wait: on its account's path, on a
+  value a step reads, on the map inside a step, inside the engine's run);
+  still under no law: that the driver hands the run the cell the state's
+  files hold, and that those files hold the parent's state; tested: 140
+  programs and two test chains give the C client's answers. The C client
+  is tested, not proved; the Lean proofs and the Bend-to-NanoBend pipeline
+  are not built.
 - **Bend client:** Its state is on disk as the C's is (its own files, the
   same cell numbers). A block's Txs run once: a run that needs a cell not in
   memory stops, the cell is read, and the run goes on. Every 16th block it
