@@ -114,7 +114,7 @@ static u32 node_open(Val* v) {
 }
 
 // What Hash counts a number that it hashes (exec.c).
-#define WORK_HASH ((u64)16)
+#define WORK_HASH ((u64)23)
 
 // The key that places addr in the map, H(addr) (SPEC 5): a deep path costs
 // its maker hashes. A walk pays it as 4 numbers hashed.
@@ -245,7 +245,7 @@ static void state_hash_recycled(u64 loc) {
 
 static u32 state_hash_cached(Val value, u32 type, Hash* hash) {
   u64 loc = val_loc(value);
-  if (!loc || loc >= HEAP_RUN / 2) return 0;
+  if ((type != STATE_HASH_TREE && type >= BASE.types) || !loc || loc >= HEAP_RUN / 2) return 0;
   StateHashCache* slot = state_hash_slot(loc);
   if (slot->value != value || slot->type != type) return 0;
   *hash = slot->hash;
@@ -254,7 +254,7 @@ static u32 state_hash_cached(Val value, u32 type, Hash* hash) {
 
 static void state_hash_remember(Val value, u32 type, Hash hash) {
   u64 loc = val_loc(value);
-  if (!loc || loc >= HEAP_RUN / 2) return;
+  if ((type != STATE_HASH_TREE && type >= BASE.types) || !loc || loc >= HEAP_RUN / 2) return;
   *state_hash_slot(loc) = (StateHashCache){value, type, hash};
 }
 #endif
@@ -353,6 +353,13 @@ static Hash state_hash_entry(Val v) {
   }
   if (e.kind == CONT) {
     state_hash_u64(data + 8, e.main);
+#ifdef KIND_POST_STATE_V1
+    u64 saved_fuel = FUEL;
+    book_new();
+    FUEL = ~0ULL;
+    if (e.main >= book_len() || !book_reach(e.main)) machine_die("cannot open committed contract type");
+    FUEL = saved_fuel;
+#endif
     Hash stat = state_hash_value(e.stat, OPEN_TYPE(e.main));
     memcpy(data + 16, stat.byte, 32);
     return state_hash_item('E', 1, data, 48);
@@ -463,18 +470,17 @@ static u32 state_verify(Hash root, Hash addr, const StateProof* proof) {
 static Hash state_book_hash(void) {
   u8 data[72] = {0};
   Hash book = state_hash_item('B', 0, data, 0);
-  u32 from = FILES_LEN;
-  while (from > 1 && !FILES[from - 1].committed) from--;
-  if (from > 1) memcpy(book.byte, FILES[from - 1].commit, 32);
-  for (u32 i = from; i < FILES_LEN; i++) {
-    File* f = &FILES[i];
-    Hash text = hash_of((const u8*)f->text, strlen(f->text));
+  u64 entry = 0;
+  for (u64 at = 0; at < TEXT_END;) {
+    u64 size;
+    memcpy(&size, TEXTS + at, sizeof size);
+    Hash text = hash_of(TEXTS + at + 8, size);
     memcpy(data, book.byte, 32);
-    state_hash_u64(data + 32, f->book);
+    state_hash_u64(data + 32, BASE.book + entry);
     memcpy(data + 40, text.byte, 32);
     book = state_hash_item('B', 1, data, 72);
-    memcpy(f->commit, book.byte, 32);
-    f->committed = 1;
+    while (entry < ENTRY_END && (ENTRIES[entry] >> 16) == at) entry++;
+    at += 9 + size;
   }
   return book;
 }

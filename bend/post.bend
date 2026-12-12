@@ -5,26 +5,35 @@ import ./word.bend as word
 import ./state.bend as state
 import ./vm.bend as vm
 
-# Files are newest first. The oldest is the fixed genesis file.
-def Book.files(files: List<&2, vm.Kept>) -> hash.Hash:
-  match files:
-    case vm.Kept{text, start} <> +tail <> +rest:
-      prev = Book.files(tail <> rest)
-      data = hash.Bytes.push_hash(bytes.BNil{}, prev)
-      data = bytes.Bytes.push_u64(data, word.U64.from_u32(start))
-      text = hash.Hash.of(bytes.Bytes.print(bytes.BNil{}, text))
-      state.Commit.hash(66, 1, hash.Bytes.push_hash(data, text))
-    case _:
-      state.Commit.hash(66, 0, bytes.BNil{})
+def Book.empty() -> hash.Hash:
+  state.Commit.hash(66, 0, bytes.BNil{})
 
-def Book.commit(book: vm.Vm) -> hash.Hash:
-  match book:
-    case vm.Vm{_, files, _}:
-      Book.files(files)
+def Book.step(h: hash.Hash, from: word.U64, text: bytes.Bytes) -> hash.Hash:
+  data = bytes.Bytes.push_u64(hash.Bytes.push_hash(bytes.BNil{}, h), from)
+  state.Commit.hash(66, 1, hash.Bytes.push_hash(data, hash.Hash.of(text)))
 
-def State.commit(root: state.Tree, book: vm.Vm) -> hash.Hash:
-  data = hash.Bytes.push_hash(bytes.BNil{}, state.Tree.commit(root))
-  state.Commit.hash(71, 1, hash.Bytes.push_hash(data, Book.commit(book)))
+def Book.fresh(fs: List<&2, vm.Fresh>, h: hash.Hash) -> hash.Hash:
+  match fs:
+    case Nil{}:
+      h
+    case vm.Fresh{at, from, len, src} <> fs:
+      Book.fresh(fs, Book.step(h, from, bytes.Bytes.print(bytes.BNil{}, src)))
 
-def State.matches(claim: hash.Hash, root: state.Tree, book: vm.Vm) -> Bool:
-  hash.Hash.same(claim, State.commit(root, book))
+def Book.prefix(fs: List<&2, vm.Fresh>, end: Nat) -> Nat:
+  match fs:
+    case vm.Fresh{at, from, len, src} <> fs:
+      at
+    case Nil{}:
+      end
+
+def State.join(h: hash.Hash, book: hash.Hash) -> hash.Hash:
+  data = hash.Bytes.push_hash(bytes.BNil{}, h)
+  state.Commit.hash(71, 1, hash.Bytes.push_hash(data, book))
+
+def State.commit(root: state.Tree, +book: vm.Vm) -> state.Digest():
+  +fs = Pair.fst(List<&2, vm.Fresh>, vm.Vm, vm.Vm.fresh(book))
+  word.Bool.if(state.Digest(), Nat.is_eq(Book.prefix(fs, vm.Vm.text(book)), 0n),
+    u => do Result<&2, &2, state.Missing, hash.Hash>:
+      h : hash.Hash <- state.Tree.commit(root)
+      return State.join(h, Book.fresh(fs, Book.empty())),
+    u => Fail{state.BookDisk{}})

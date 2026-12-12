@@ -1,4 +1,5 @@
 import Base
+import ./Resident.bend as resident
 import ../../bend/hash.bend as hash
 import ../../bend/bytes.bend as bytes
 import ../../bend/word.bend as word
@@ -22,7 +23,7 @@ def marker(h: hash.Hash) -> word.U64:
 def timed(+n: Nat, tree: state.Tree) -> IO(Unit):
   do IO<Unit>:
     a : word.U64 <- bytes.Time.ms(word.U64.zero())
-    +root : hash.Hash = state.Tree.commit(tree)
+    +root : hash.Hash <- resident.expect(state.Tree.commit(tree))
     +m : word.U64 = marker(root)
     b : word.U64 <- bytes.Time.ms(m)
     IO.print(String.concat(["root ", Nat.show(n), " ", hash.Hash.text(root)]))

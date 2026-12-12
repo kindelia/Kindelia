@@ -22,7 +22,7 @@ def Client.end(+c: chain.Chain, addr: hash.Hash) -> IO(Unit):
   best = chain.Chain.link(c, chain.Chain.tip(c))
   e = state.State.get(chain.Chain.state(c), addr)
   do IO<Unit>:
-    genesis : bytes.Bytes <- chain.Chain.bytes("raw-blocks", c, chain.Chain.line(c, 0))
+    genesis : bytes.Bytes <- chain.Chain.bytes("./blocks", c, chain.Chain.line(c, 0))
     IO.print(hash.Hash.text(hash.Hash.of(genesis)))
     IO.print(hash.Hash.text(chain.Link.hash(best)))
     Client.entry(e)
@@ -35,7 +35,7 @@ def Client.next(r: chain.Chain & chain.Took,
       do IO<Unit>:
         settled : chain.Chain <- word.Bool.if(IO(chain.Chain), chain.Chain.stands(c),
           u => IO.pure(chain.Chain, c),
-          u => kindelia.Node.run.lead(1n+U32.to_nat(chain.Chain.size(c)), "raw-blocks", net, c))
+          u => kindelia.Node.run.lead(1n+U32.to_nat(chain.Chain.size(c)), "./blocks", net, c))
         rest(settled)
     case _:
       bytes.die(Unit, "did not take the fixture block")
@@ -71,5 +71,5 @@ def Client.read(a: Maybe<&2, bytes.Bytes>, raw: Maybe<&2, bytes.Bytes>) -> IO(Un
 def main() -> IO(Unit):
   do IO<Unit>:
     a : Maybe<&2, bytes.Bytes> <- bytes.Bytes.load("address")
-    raw : Maybe<&2, bytes.Bytes> <- bytes.Bytes.load("raw-blocks")
+    raw : Maybe<&2, bytes.Bytes> <- bytes.Bytes.load("./blocks")
     Client.read(a, raw)

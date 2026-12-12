@@ -33,7 +33,7 @@ static Hash append_claim(Chain *chain, Hash parent, u64 height, u64 nonce, Hash 
   heap_back();
   val_lose(chain->root);
   chain->root = prior;
-  vm_undo(mark);
+  book_undo(mark);
   if (wrong) post.byte[0] ^= 1;
   bytes_push_hash(&body, post);
   bytes_push_u64(&body, tx != NULL);

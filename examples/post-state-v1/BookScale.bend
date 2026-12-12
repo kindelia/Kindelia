@@ -1,4 +1,5 @@
 import Base
+import ./Resident.bend as resident
 import ../../bend/bytes.bend as bytes
 import ../../bend/hash.bend as hash
 import ../../bend/post.bend as post
@@ -8,23 +9,22 @@ import ../../bend/word.bend as word
 
 # Synthetic retained file records, not deployed contracts: only the
 # post-state commitment reads them. The admission fixture remains separate.
-def grow(n: Nat, +i: U32, files: List<&2, vm.Kept>) -> List<&2, vm.Kept>:
+def grow(n: Nat, +i: U32, book: vm.Vm) -> vm.Vm:
   match n:
     case 0n:
-      files
+      book
     case 1n+n:
-      grow(n, (i + 1 : U32), vm.Kept{"entry : U64 = 23;\n", i} <> files)
+      +src = "entry : U64 = 23;\n"
+      grow(n, (i + 1 : U32), vm.Vm.keep(book, String.length(src), word.U64.from_u32(i), 1n, src))
 
 def sample.book(n: Nat, base: vm.Vm) -> vm.Vm:
-  match base:
-    case vm.Vm{book, files, at}:
-      vm.Vm{book, grow(n, 3, files), at}
+  grow(n, 3, base)
 
 def sample(+n: Nat) -> IO(Unit):
   do IO<Unit>:
     +book : vm.Vm = sample.book(n, vm.Vm.init())
     a : word.U64 <- bytes.Time.ms(word.U64.zero())
-    +digest : hash.Hash = post.State.commit(state.Void{}, book)
+    +digest : hash.Hash <- resident.expect(post.State.commit(state.Void{}, book))
     +dependency : word.U64 = hash.Hash.numb(digest, 0n)
     b : word.U64 <- bytes.Time.ms(dependency)
     IO.print(Nat.show(n))

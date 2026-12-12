@@ -85,12 +85,16 @@ type Cell is Data:
 # signs of a word that have no cell as one VRow: n signs over a, the outermost
 # at bits' lowest bit, as n VInj{CBare{}} would be; none leaves the run
 # (Val.flat).
+# A kept value's part may be far (VFar): not in memory, the state file's
+# cell `at`, a value of the Book's type t; a step that must look into it
+# stops the run (Need) until the cell is read.
 type Val is Data:
   VOne{}
   VNum{numb: word.U64}
   VTup{cell: Cell, a: Val, b: Val}
   VInj{cell: Cell, x: Bool, a: Val}
   VRow{n: Nat, bits: U32, a: Val}
+  VFar{at: Nat, t: U32}
 
 # A term, which starts at line `at` of the file. An expression: x is a Var's
 # variable, an Inj's side, a Cal's function, a Num's number, an Opr's operation;
@@ -150,7 +154,7 @@ type Def is Data:
 # The Book: the types and the entries of the files kept, in the order
 # they came. The types' first room is the body's.
 type Book is Data:
-  Book{types: word.Tab<Typ>, types_len: U32, defs: word.Tab<Def>, defs_len: U32}
+  Book{types: word.Tab<Typ>, types_len: U32, defs: word.Tab<Def>, defs_len: U32, ids: Map<&2, U32>}
 
 type Body is Data:
   Body{book: Book, last: Maybe<&2, Def>}
@@ -239,7 +243,7 @@ type Vars is Data:
 # The file's unit: its first type, how many types are its own, the Book's
 # length before it, and whether it is the body.
 type Home is Data:
-  Home{types_from: U32, types_own: U32, book_base: U32, loose: Bool}
+  Home{types_from: U32, types_own: U32, loose: Bool}
 
 type Load is Data:
   Load{rest: Rest, book: Book, page: Page, vars: Vars, home: Home}
@@ -260,11 +264,14 @@ type Parts is Data:
 # (Walk); an expression to run, the argument of a call that hands n pairs
 # (Eval); or a value given to what waits for it (Give); each with the frame
 # of its function, the work that its path owes (o: the C's path's count, which a call and a return pay)
-# and the heat.
+# and the heat. Or a step s that must look into a far value, the cell `at`
+# of type t, first (Need): it runs again from its start, nothing paid, with
+# w back on the stack, once the cell is read (Step.fill).
 type Step is Data:
   Walk{t: Term, f: Frame, d: Nat, o: Nat, h: Heat}
   Eval{t: Term, n: Nat, f: Frame, d: Nat, o: Nat, h: Heat}
   Give{v: Val, f: Frame, o: Nat, h: Heat}
+  Need{at: Nat, t: U32, s: Step, w: List<&2, Wait>}
 
 # What waits, on a run's stack, for the value of the term at hand: an
 # operation, its second operand (WOpr) or the operation (WOpr2); a pair, its
@@ -287,11 +294,16 @@ type Wait is Data:
   WBack{f: Frame}
 
 # How a run's round of steps ended: with no value (why), with a value and its
-# heat, or tired: its gas spent, at the step s with the stack ks.
+# heat, tired: its gas spent, at the step s with the stack ks; or stopped at
+# the step s, which needs the state file's cell `at`, of type t (Miss: a plain
+# value, which Fun.resume goes on from), with the gas its round had when s
+# ran (s runs again) and its rounds after it (far: Fun.run's count), so
+# that a run stopped and resumed has the steps of one never stopped.
 type Ran is Data:
   End{why: String}
   Has{val: Val, heat: Heat}
   Tired{s: Step, ks: List<&2, Wait>}
+  Miss{at: Nat, t: U32, s: Step, ks: List<&2, Wait>, gas: Nat, far: Nat}
 
 # A slot taken out of a frame's slots, and the slots after it.
 type Took is Data:
@@ -341,12 +353,14 @@ def Sym.to() -> String:
   SCon{Chr{226}, SCon{Chr{134}, SCon{Chr{146}, SNil{}}}}
 
 # What a Tx pays, of its work, for a file that it reaches for the first
-# time: REACH_WORK, and REACH_BYTE a byte of the file's text.
+# time: REACH_WORK, and REACH_BYTE a byte of the file's text (manager Fri
+# 22:07, 23:39: REACH_WORK twice the first kept page's price, 2^18; REACH_BYTE
+# the cold load's worst ns a byte over the unit, 1.5, rounded up: price2).
 def REACH_WORK() -> Nat:
-  1024n
+  262144n
 
 def REACH_BYTE() -> Nat:
-  32n
+  13n
 
 # How many bytes a file has at most, less one.
 def File.most() -> U32:
@@ -691,6 +705,8 @@ def Val.kept(v: Val, end: Nat) -> Wrote:
       Val.kept.tup(at, Val.kept(a, 1n+at), e => Val.kept(b, e))
     case VInj{CKept{at}, x, a}:
       Wrote{VInj{CKept{at}, x, a}, end}
+    case VFar{at, t}:
+      Wrote{VFar{at, t}, end}
     case VInj{CBare{}, x, a}:
       Val.kept.inj(CBare{}, x, Val.kept(a, end))
     case VInj{c, x, a}:
@@ -1221,24 +1237,19 @@ def Vars.set_used(v: Vars, used: List<&2, U32>) -> Vars:
 
 def Home.types_from(h: Home) -> U32:
   match h:
-    case Home{types_from, types_own, book_base, loose}:
+    case Home{types_from, types_own, loose}:
       types_from
-
-def Home.book_base(h: Home) -> U32:
-  match h:
-    case Home{types_from, types_own, book_base, loose}:
-      book_base
 
 def Home.loose(h: Home) -> Bool:
   match h:
-    case Home{types_from, types_own, book_base, loose}:
+    case Home{types_from, types_own, loose}:
       loose
 
 # Whether the type t is of the file at hand: another file's is not, nor
 # what the Book starts with.
 def Home.own(h: Home, +t: U32) -> Bool:
   match h:
-    case Home{+types_from, types_own, book_base, loose}:
+    case Home{+types_from, types_own, loose}:
       in = U32.is_lt((t - types_from : U32), types_own)
       U32.is_le(types_from, t) && in
 
@@ -1247,58 +1258,135 @@ def Home.own(h: Home, +t: U32) -> Bool:
 
 def Book.types_len(book: Book) -> U32:
   match book:
-    case Book{types, types_len, defs, defs_len}:
+    case Book{types, types_len, defs, defs_len, ids}:
       types_len
 
 def Book.size(book: Book) -> U32:
   match book:
-    case Book{types, types_len, defs, defs_len}:
+    case Book{types, types_len, defs, defs_len, ids}:
       defs_len
 
 def Book.type(book: Book, t: U32) -> Typ:
   match book:
-    case Book{types, types_len, defs, defs_len}:
+    case Book{types, types_len, defs, defs_len, ids}:
       word.Tab.get(Typ, TNil{}, types, t)
 
 def Book.set_type(book: Book, t: U32, typ: Typ) -> Book:
   match book:
-    case Book{types, types_len, defs, defs_len}:
-      Book{word.Tab.set(Typ, types, t, typ), types_len, defs, defs_len}
+    case Book{types, types_len, defs, defs_len, ids}:
+      Book{word.Tab.set(Typ, types, t, typ), types_len, defs, defs_len, ids}
 
 def Book.type_push(book: Book, typ: Typ) -> Book:
   match book:
-    case Book{types, +types_len, defs, defs_len}:
+    case Book{types, +types_len, defs, defs_len, ids}:
       types = word.Tab.set(Typ, types, types_len, typ)
-      Book{types, (types_len + 1 : U32), defs, defs_len}
+      Book{types, (types_len + 1 : U32), defs, defs_len, ids}
 
 def Book.def(book: Book, n: U32) -> Def:
   match book:
-    case Book{types, types_len, defs, defs_len}:
+    case Book{types, types_len, defs, defs_len, ids}:
       word.Tab.get(Def, Def.none(), defs, n)
 
 def Book.def_push(book: Book, d: Def) -> Book:
   match book:
-    case Book{types, types_len, defs, +defs_len}:
+    case Book{types, types_len, defs, +defs_len, ids}:
       defs = word.Tab.set(Def, defs, defs_len, d)
-      Book{types, types_len, defs, (defs_len + 1 : U32)}
+      Book{types, types_len, defs, (defs_len + 1 : U32), ids}
 
 def Book.under(book: Book, given: Book) -> Bool:
   match book given:
-    case Book{t, types_len, d, defs_len} Book{types, tl, defs, dl}:
+    case Book{t, types_len, d, defs_len, i} Book{types, tl, defs, dl, j}:
       U32.is_lt(types_len, tl) || U32.is_lt(defs_len, dl)
 
 # Whether the Book's tables have room for a file of n bytes, a type a
 # byte and two, an entry a byte: no table has 2^32.
 def Book.fits(book: Book, +n: U32) -> Bool:
   match book:
-    case Book{types, +types_len, defs, +defs_len}:
+    case Book{types, +types_len, defs, +defs_len, ids}:
       fits = U32.is_le(types_len, (types_len + n + 2 : U32))
       fits && U32.is_le(defs_len, (defs_len + n : U32))
 
 def Book.set_types_len(book: Book, n: U32) -> Book:
   match book:
-    case Book{types, types_len, defs, defs_len}:
-      Book{types, n, defs, defs_len}
+    case Book{types, types_len, defs, defs_len, ids}:
+      Book{types, n, defs, defs_len, ids}
+
+# The index of no entry (the C's ABSENT).
+def ABSENT() -> U32:
+  4294967295
+
+# The index of the entry numbered n: its file loaded (Book.load), or ABSENT.
+# A Book holds the files that a Tx reaches, so an entry's number (its place
+# in the chain's Book, on disk) and its index here differ.
+def Book.find(book: Book, +n: word.U64) -> U32:
+  match book:
+    case Book{types, types_len, defs, defs_len, ids}:
+      Pair.snd(Map<&2, U32>, U32, Map.get(U32, ABSENT(), ids, word.U64.show(n)))
+
+# book with its k entries from index i on numbered from n on.
+def Book.number(k: Nat, book: Book, +n: word.U64, +i: U32) -> Book:
+  match k book:
+    case 0n book:
+      book
+    case 1n+k Book{types, types_len, defs, defs_len, ids}:
+      ids = Map.set(&2, U32, ids, word.U64.show(n), i)
+      next = {Book{types, types_len, defs, defs_len, ids} : Book}
+      Book.number(k, next, word.U64.add(n, word.U64.from_nat(1n)), (i + 1 : U32))
+
+# s from its first new line on.
+def Line.rest(s: String) -> String:
+  match s:
+    case SCon{Chr{10}, t}:
+      SCon{Chr{10}, t}
+    case SCon{c, t}:
+      Line.rest(t)
+    case SNil{}:
+      SNil{}
+
+def Names.emit(n: Maybe<&2, word.U64>, rest: List<&2, word.U64>) -> List<&2, word.U64>:
+  match n:
+    case Some{n}:
+      n <> rest
+    case None{}:
+      rest
+
+def Names.numb(ds: String) -> Maybe<&2, word.U64>:
+  String.numb(String.reverse(ds), 10, word.U64.zero())
+
+# The numbers that s names past where d says: in a number after "@" (Some:
+# its digits so far, the last first), or not. Each byte is looked at twice at
+# most: k, the steps left.
+def Book.names.go(k: Nat, s: String, d: Maybe<&2, String>) -> List<&2, word.U64>:
+  match k s d:
+    case 0n s d:
+      Nil{}
+    case 1n+(+k) SCon{Chr{+c}, +t} Some{+ds}:
+      word.Bool.if(
+        List<&2, word.U64>,
+        Code.is_digit(c),
+        _ => Book.names.go(k, t, Some{SCon{Chr{c}, ds}}),
+        _ => Names.emit(Names.numb(ds), Book.names.go(k, SCon{Chr{c}, t}, None{}))
+      )
+    case 1n+k SNil{} Some{ds}:
+      Names.emit(Names.numb(ds), Nil{})
+    case 1n+k SCon{Chr{47}, SCon{Chr{47}, t}} None{}:
+      Book.names.go(k, Line.rest(t), None{})
+    case 1n+(+k) SCon{Chr{64}, SCon{Chr{+c}, +t}} None{}:
+      word.Bool.if(
+        List<&2, word.U64>,
+        Code.is_digit(c),
+        _ => Book.names.go(k, t, Some{SCon{Chr{c}, SNil{}}}),
+        _ => Book.names.go(k, SCon{Chr{c}, t}, None{})
+      )
+    case 1n+k SCon{c, t} None{}:
+      Book.names.go(k, t, None{})
+    case 1n+k SNil{} None{}:
+      Nil{}
+
+# The numbers that the text names: each "@" and digits, out of its comments
+# (the C's book_names). What is past the Book's end the load refuses.
+def Book.names(+s: String) -> List<&2, word.U64>:
+  Book.names.go(Nat.add(2n, Nat.mul(2n, String.length(s))), s, None{})
 
 # Load
 # ----
@@ -1730,6 +1818,8 @@ def Val.show.go(v: Val, s: String) -> String:
       SCon{'+', Val.show.go(a, s)}
     case VRow{n, bits, a}:
       Val.show.signs(n, bits, Val.show.go(a, s))
+    case VFar{at, t}:
+      SCon{'@', String.append(word.U64.show(word.U64.from_nat(at)), s)}
 
 def Val.show(v: Val) -> String:
   Val.show.go(v, "")
@@ -1751,15 +1841,15 @@ def Name.parse() -> P(U32):
     P.must(Bool.not(U32.is_zero(c) || Code.is_digit(c)), at, "expected a name")
     P.name_id(w)
 
-# The entry of the Book that has the number n, if one has: the Book had
-# `base` entries before the file.
-def Book.parse.numb(n: Maybe<&2, word.U64>, +base: U32) -> Maybe<&2, U32>:
+# The entry of the Book that has the number n, if one has: its file loaded
+# before this one (Book.find).
+def Book.parse.numb(n: Maybe<&2, word.U64>, +book: Book) -> Maybe<&2, U32>:
   match n:
     case None{}:
       None{}
-    case Some{+n}:
-      in = word.U64.is_lt(n, word.U64.from_u32(base))
-      word.Bool.if(Maybe<&2, U32>, in, _ => Some{word.U64.lo(n)}, _ => None{})
+    case Some{n}:
+      +i = Book.find(book, n)
+      Bool.pick(Maybe<&2, U32>, U32.is_eq(i, ABSENT()), None{}, Some{i})
 
 def Book.parse.name(+x: U32, n: Maybe<&2, U32>, at: U32) -> P(U32):
   match n:
@@ -1774,7 +1864,8 @@ def Book.parse.name(+x: U32, n: Maybe<&2, U32>, at: U32) -> P(U32):
         return x
 
 # The name of the Book's entry whose number comes next, after a "@": one
-# that a file loaded before this one defined. It is a name of this file
+# that a file loaded before this one defined, its file reached first
+# (Book.names). It is a name of this file
 # as any other, by its text, which has what the entry has: an alias, or a
 # function with no tree of this file.
 def Book.parse() -> P(U32):
@@ -1782,10 +1873,10 @@ def Book.parse() -> P(U32):
     +at : U32 <- P.line()
     +d : String <- P.run(1n)
     P.must(Bool.not(String.is_empty(d)), at, "expected a number of the Book")
-    h : Home <- P.home()
+    book : Book <- P.book()
     x : U32 <- P.name_id(SCon{'@', d})
     n : Maybe<&2, word.U64> = String.numb(d, 10, word.U64.zero())
-    Book.parse.name(x, Book.parse.numb(n, Home.book_base(h)), at)
+    Book.parse.name(x, Book.parse.numb(n, book), at)
 
 def Typ.parse.two(and: Bool, +a: U32, rest: P(U32)) -> P(U32):
   do P<U32>:
@@ -2547,13 +2638,13 @@ def Oper.work(o: Oper) -> Nat:
     case _:
       W_STEP()
 
-# The work of a read of a run's cell, by the peak: up to 2^13 cells 0, to 2^16
-# 3, to 2^19 7, to 2^22 48, more 68 (the C's RUNGS).
+# The work of a read of a run's cell, by the peak: up to 2^13 cells 1, to 2^16
+# 3, to 2^19 6, to 2^22 43, more 56 (the C's RUNGS).
 def Rung.work(+peak: Nat) -> Nat:
-  r4 = Bool.pick(Nat, Nat.is_lt(4194304n, peak), 68n, 48n)
-  r3 = Bool.pick(Nat, Nat.is_lt(524288n, peak), r4, 7n)
+  r4 = Bool.pick(Nat, Nat.is_lt(4194304n, peak), 56n, 43n)
+  r3 = Bool.pick(Nat, Nat.is_lt(524288n, peak), r4, 6n)
   r2 = Bool.pick(Nat, Nat.is_lt(65536n, peak), r3, 3n)
-  Bool.pick(Nat, Nat.is_lt(8192n, peak), r2, 0n)
+  Bool.pick(Nat, Nat.is_lt(8192n, peak), r2, 1n)
 
 # Tries
 # -----
@@ -2646,7 +2737,7 @@ def Val.core(v: Val) -> Val:
       v
 
 # Whether a value of v's type may have a cell (the C's CELLS): a pair's and a
-# sum's may; $ and a number have none.
+# sum's may (a far one is a cell); $ and a number have none.
 def Val.cells(v: Val) -> Bool:
   match v:
     case VTup{c, a, b}:
@@ -2654,6 +2745,8 @@ def Val.cells(v: Val) -> Bool:
     case VInj{c, x, a}:
       True{}
     case VRow{n, bits, a}:
+      True{}
+    case VFar{at, t}:
       True{}
     case _:
       False{}
@@ -3028,10 +3121,12 @@ def Get.walk(a: Term, p: Parts, info: Info, vars: Trie<Slot>, size: U32, rest: V
     case Parts{x, y, h}:
       Walk{a, Frame{info, vars, size, Val.pair(x, Val.pair(y, rest))}, d, o, h}
 
-def Get.step(a: Term, f: Frame, +d: Nat, +o: Nat, h: Heat) -> Step:
+def Get.step(+at: U32, a: Term, f: Frame, +d: Nat, +o: Nat, h: Heat) -> Step:
   match f:
     case Frame{info, vars, size, VTup{c, VTup{cell, x, y}, rest}}:
       Get.walk(a, Heat.took(cell, x, y, h), info, vars, size, rest, d, Nat.add(o, W_STEP()))
+    case Frame{info, vars, size, VTup{c, VFar{+k, +t}, rest}}:
+      Need{k, t, Walk{Get{at, a}, Frame{info, vars, size, VTup{c, VFar{k, t}, rest}}, d, o, h}, Nil{}}
     case f:
       Walk{a, f, d, Nat.add(o, W_STEP()), h}
 
@@ -3051,8 +3146,10 @@ def Mat.walk(arm: Term, p: Parts, info: Info, vars: Trie<Slot>, size: U32, rest:
 
 # A λ{} takes the sign off the frame's top: what is under it comes next, and
 # the arm of its side runs.
-def Mat.step(a: Term, b: Term, f: Frame, +d: Nat, +o: Nat, h: Heat) -> Step:
+def Mat.step(+at: U32, a: Term, b: Term, f: Frame, +d: Nat, +o: Nat, h: Heat) -> Step:
   match f:
+    case Frame{info, vars, size, VTup{c, VFar{+k, +t}, rest}}:
+      Need{k, t, Walk{Mat{at, a, b}, Frame{info, vars, size, VTup{c, VFar{k, t}, rest}}, d, o, h}, Nil{}}
     case Frame{+info, vars, size, VTup{c, VInj{cell, +x, v}, rest}}:
       +arm = Bool.pick(Term, x, b, a)
       p = Heat.arm(Term.is_non(arm), info, x, cell, v, h)
@@ -3136,18 +3233,29 @@ def Val.wrap(+gas: Nat, +n: Nat, +room: Nat, s: Signed, +bits: U32, f: Frame, +o
     case _ _ _ Signed{v, h}:
       Give{v, f, o, h}
 
-# v, a value not born with them, under the n signs of a row: a number under a
-# sign is in a cell. A word of more than 20 signs, which no run makes, takes
-# all of them bare.
+# Val.signs past a number under signs: c is v's core. A far core is read
+# first (Need: the step that gives v to the row runs again); else the signs
+# of v's word, to its first cell, leave the room for the row's.
+def Val.signs.row(c: Val, +v: Val, +n: Nat, +bits: U32, f: Frame, +o: Nat, h: Heat) -> Step:
+  match c:
+    case VFar{at, t}:
+      Need{at, t, Give{v, f, o, h}, Con{WRow{n, bits}, Nil{}}}
+    case _:
+      +k = Val.row(v)
+      +room = Bool.pick(Nat, Nat.is_lt(CHAIN(), k), 64n, Nat.sub(CHAIN(), k))
+      Val.wrap(64n, n, room, Signed{v, h}, bits, f, Nat.add(o, W_STEP()))
+
+# v, a value not born with them, under the n signs of a row, W_STEP: a number
+# under a sign is in a cell. A word of more than 20 signs, which no run makes,
+# takes all of them bare. The signs that v's word holds are counted to its
+# first cell: a far one is read first.
 def Val.signs(+v: Val, +n: Nat, +bits: U32, f: Frame, +o: Nat, h: Heat) -> Step:
   match v n:
     case VNum{x} 1n+m:
       +k = m
-      Val.wrap(64n, k, 19n, Val.box(Val.bit(bits, k), VNum{x}, h), Val.low(bits, k), f, o)
+      Val.wrap(64n, k, 19n, Val.box(Val.bit(bits, k), VNum{x}, h), Val.low(bits, k), f, Nat.add(o, W_STEP()))
     case _ _:
-      +k = Val.row(v)
-      +room = Bool.pick(Nat, Nat.is_lt(CHAIN(), k), 64n, Nat.sub(CHAIN(), k))
-      Val.wrap(64n, n, room, Signed{v, h}, bits, f, o)
+      Val.signs.row(Val.core(v), v, n, bits, f, o, h)
 
 # v with each VRow as the VInjs it stands for: what a run gives.
 def Val.flat(v: Val) -> Val:
@@ -3187,6 +3295,14 @@ def Wait.back(last: Bool, f: Frame, ks: List<&2, Wait>) -> List<&2, Wait>:
     case False{}:
       Con{WBack{f}, ks}
 
+# What waits under a step that runs again: w, then ks.
+def Wait.onto(w: List<&2, Wait>, ks: List<&2, Wait>) -> List<&2, Wait>:
+  match w:
+    case Con{k, rest}:
+      Con{k, Wait.onto(rest, ks)}
+    case Nil{}:
+      ks
+
 # Runs a run's steps (Step) while its gas lasts, which is more than the steps
 # its work pays: a tree to walk (Walk), an expression to run (Eval), or a value
 # given to what waits for it (Wait), each with the frame of its function, the
@@ -3204,14 +3320,16 @@ def Term.run(+gas: Nat, s: Step, ks: List<&2, Wait>) -> Ran:
       End{why}
     case _ Give{v, f, o, Cold{why}} _:
       End{why}
+    case _ Need{at, t, s, w} ks:
+      Miss{at, t, s, Wait.onto(w, ks), 1n+gas, 0n}
     case 1n+g Walk{Lam{at, x, a, b}, f, d, o, h} ks:
       Term.run(g, Walk{a, Frame.bind(f, b), d, o, h}, ks)
     case 1n+g Walk{Uni{at, a}, f, d, o, h} ks:
       Term.run(g, Walk{a, Frame.pop(f), d, o, h}, ks)
     case 1n+g Walk{Get{at, a}, f, d, o, h} ks:
-      Term.run(g, Get.step(a, f, d, o, h), ks)
+      Term.run(g, Get.step(at, a, f, d, o, h), ks)
     case 1n+g Walk{Mat{at, a, b}, f, d, o, h} ks:
-      Term.run(g, Mat.step(a, b, f, d, o, h), ks)
+      Term.run(g, Mat.step(at, a, b, f, d, o, h), ks)
     case 1n+g Walk{Bod{at, drop, a}, f, d, o, h} ks:
       +q = g
       Term.run(q, Body.erase(q, drop, Dropped{f, Nil{}, o}, a, d, h), ks)
@@ -3256,7 +3374,7 @@ def Term.run(+gas: Nat, s: Step, ks: List<&2, Wait>) -> Ran:
     case 1n+g Give{v, f, o, h} Con{WHand2{a}, ks}:
       Term.run(g, Give{VTup{CBare{}, a, v}, f, o, h}, ks)
     case 1n+g Give{v, f, o, h} Con{WRow{n, bits}, ks}:
-      Term.run(g, Val.signs(v, n, bits, f, Nat.add(o, W_STEP()), h), ks)
+      Term.run(g, Val.signs(v, n, bits, f, o, h), ks)
     case 1n+g Give{v, f, o, h} Con{WWrap{n, bits}, ks}:
       Term.run(g, Val.wrap(64n, n, CHAIN(), Signed{v, h}, bits, f, o), ks)
     case 1n+g Give{v, f, o, h} Con{WCall{+last, t, info, +d}, ks}:
@@ -3267,29 +3385,71 @@ def Term.run(+gas: Nat, s: Step, ks: List<&2, Wait>) -> Ran:
     case 1n+g Give{v, f, o, h} Con{WBack{caller}, ks}:
       Term.run(g, Give{v, caller, o, h}, ks)
 
-def Fun.call.end(r: Ran) -> Result<&2, &2, String, Run>:
+# x with v in place of its core: the signs of x's word stay.
+def Val.fill(x: Val, v: Val) -> Val:
+  match x:
+    case VInj{CBare{}, s, a}:
+      VInj{CBare{}, s, Val.fill(a, v)}
+    case VRow{n, bits, a}:
+      VRow{n, bits, Val.fill(a, v)}
+    case x:
+      v
+
+# The step s that stopped at a far value, with v (that value read: one cell,
+# its parts far) in its place: the frame's top for a λ! or a λ{}, the value
+# given for a row's signs.
+def Step.fill(s: Step, v: Val) -> Step:
+  match s:
+    case Walk{t, Frame{info, vars, size, VTup{c, x, rest}}, d, o, h}:
+      Walk{t, Frame{info, vars, size, VTup{c, Val.fill(x, v), rest}}, d, o, h}
+    case Give{x, f, o, h}:
+      Give{Val.fill(x, v), f, o, h}
+    case s:
+      s
+
+# How a run ended: Done, with its value and heat; else Fail with its Ran: End
+# (why), or Miss (the cell it needs; Fun.resume goes on). Tired after its
+# last round is End{"out of work"}.
+def Fun.call.end(r: Ran) -> Result<&2, &2, Ran, Run>:
   match r:
-    case End{why}:
-      Fail{why}
     case Has{v, h}:
       Done{Run{Val.flat(v), h}}
     case Tired{s, ks}:
-      Fail{"out of work"}
+      Fail{End{"out of work"}}
+    case r:
+      Fail{r}
+
+# Why a run failed, in words (a Miss: the cell it waits for; Tired: out of
+# work).
+def Ran.why(r: Ran) -> String:
+  match r:
+    case End{why}:
+      why
+    case Miss{at, t, s, ks, g, f}:
+      String.append("wants cell ", word.U64.show(word.U64.from_nat(at)))
+    case _:
+      "out of work"
 
 # The steps of a round of a run (Term.run), and the rounds after the first
 # (Fun.run): each number is at most 2^32 - 1, the largest that the laws'
-# checker writes; a run takes at most 2^47 steps, and none walks so far.
+# checker writes; a run takes at most 2^47 steps between two reads of far
+# cells, and none walks so far.
 def GAS() -> Nat:
   4294967295n
 
 def FAR() -> Nat:
   32767n
 
-# A run's next rounds, while `far` lasts.
+# A run's next rounds, while `far` lasts (none left: the run as it is); a
+# stop for a far cell keeps the rounds left.
 def Fun.run(+far: Nat, r: Ran) -> Ran:
   match far r:
+    case 0n r:
+      r
     case 1n+f Tired{s, ks}:
       Fun.run(f, Term.run(GAS(), s, ks))
+    case 1n+f Miss{at, t, s, ks, g, _}:
+      Miss{at, t, s, ks, g, 1n+f}
     case _ r:
       r
 
@@ -3302,7 +3462,7 @@ def Fun.call.go(
   +f: Fun,
   arg: Val,
   +heat: Heat
-) -> Result<&2, &2, String, Run>:
+) -> Result<&2, &2, Ran, Run>:
   info = {Info{Fun.name(f), Fun.home(f, word.Tip{}), Fun.size(f)} : Info}
   home = {Frame{info, KNone{}, 0, Val.pair(arg, VOne{})} : Frame}
   first = Term.run(GAS(), Walk{Fun.tree(f), home, 0n, 0n, Heat.run(heat)}, Nil{})
@@ -3314,10 +3474,20 @@ def Fun.call(
   f: Fun,
   arg: Val,
   +heat: Heat
-) -> Result<&2, &2, String, Run>:
+) -> Result<&2, &2, Ran, Run>:
   match f:
     case Fun{+name, +a, +r, +tree, +form, +book, +entry}:
       Fun.call.go(Fun{name, a, r, tree, form, book, entry}, arg, heat)
+
+# A run that stopped at a far value (Miss) goes on from its step with v, that
+# value's cell read, in its place, with the gas and rounds it had; any other
+# end stays.
+def Fun.resume(r: Ran, v: Val) -> Result<&2, &2, Ran, Run>:
+  match r:
+    case Miss{at, t, s, ks, g, f}:
+      Fun.call.end(Fun.run(f, Term.run(g, Step.fill(s, v), ks)))
+    case r:
+      Fun.call.end(r)
 
 # Library
 # =======
@@ -3331,7 +3501,7 @@ def Fun.call(
 # after it.
 def Book.init() -> Book:
   types = word.Tab.set(Typ, word.Tip{}, Typ.numb(), TU64{})
-  Book{types, 65540, word.Tip{}, 0}
+  Book{types, 65540, word.Tip{}, 0, Map.new(&2, U32)}
 
 def Book.type_num(book: Book) -> U32:
   Typ.numb()
@@ -3342,7 +3512,7 @@ def Book.type_num(book: Book) -> U32:
 def Load.open(+book: Book, src: String, +body: Bool) -> Load:
   +from = Bool.pick(U32, body, 1, Book.types_len(book))
   own = Bool.pick(U32, body, 65538, 4294967295)
-  home = {Home{from, own, Book.size(book), body} : Home}
+  home = {Home{from, own, body} : Home}
   book = Book.set_types_len(book, from)
   Load{Rest{src, 1}, book, Page.none(), Vars{word.Tip{}, 0, 0, Nil{}}, home}
 
@@ -3395,21 +3565,31 @@ def Load.close(+given: Book, +s: Load) -> Result<&2, &2, String, Book>:
   kd = U32.to_nat((Book.size(book) - Book.size(given) : U32))
   Book.close(kt, kd, book, given, given, Page.funs(Load.page(s)))
 
-def Book.load.end(given: Book, out: Out<U32>) ->
+def Book.load.done(+i: U32, +n: word.U64, r: Result<&2, &2, String, Book>) ->
+  Result<&2, &2, String, Book>:
+  match r:
+    case Fail{why}:
+      Fail{why}
+    case Done{+book}:
+      k = U32.to_nat((Book.size(book) - i : U32))
+      Done{Book.number(k, book, n, i)}
+
+def Book.load.end(+given: Book, +n: word.U64, out: Out<U32>) ->
   Result<&2, &2, String, Book>:
   match out:
     case Bad{why}:
       Fail{why}
     case Got{last, s}:
-      Load.close(given, s)
+      Book.load.done(Book.size(given), n, Load.close(given, s))
 
-# Loads the file `text`, a byte a char, up to its first zero byte, and keeps it:
-# each of its definitions takes the Book's next number. If it fails, the Book is
-# as it was.
-def Book.load(+book: Book, text: String) -> Result<&2, &2, String, Book>:
+# Loads the file `text`, a byte a char, up to its first zero byte: its
+# definitions take the Book's next indexes, and the numbers from n on (the
+# file's first entry's, in the chain's Book). If it fails, the Book is as it
+# was.
+def Book.load(+book: Book, text: String, +n: word.U64) -> Result<&2, &2, String, Book>:
   +src = String.cut(text)
   load = File.load(String.length(src))
-  Book.load.end(book, load(Load.open(book, src, False{})))
+  Book.load.end(book, n, load(Load.open(book, src, False{})))
 
 def Body.last(last: U32, +f: Fun, funs: word.Tab<Fun>) -> Maybe<&2, Def>:
   d = Def.close(Def{Fun.name(f), 0, Fun.arg(f), Fun.ret(f), f}, funs)

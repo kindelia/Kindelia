@@ -30,8 +30,9 @@ typedef struct {
 
 // A peer: its connection, the address it listens on (its hello says the
 // port), whether it was dialed, whether its hello came, its name, the tip
-// it told last, whether a question to it waits, and its Txs that wait
-// (each after its size).
+// it told last, whether a question to it waits, the bytes of its answer
+// (the first of what came) already applied, and its Txs that wait (each
+// after its size).
 // And its walk (Node): the hashes of the heads that it showed, after the
 // block of the tree at `base` (NOWHERE: before the first), how many of
 // the first the tree has, the line's count, last time and summed work, and
@@ -46,6 +47,7 @@ typedef struct {
   u64   name;
   Hash  tip;
   u32   asked;
+  u64   done;
   Bytes txs;
   Hash* line;
   u32   size;
@@ -101,12 +103,9 @@ static u32 addr_same(Addr a, Addr b) {
 
 // Reads a port: 1 to 5 decimal digits, at most 65,535; 0 if text is not one.
 static u32 port_parse(const char* text, u32* port) {
-  u32 size = 0;
-  *port = 0;
-  while (size <= 5 && text[size] >= '0' && text[size] <= '9') {
-    *port = *port * 10 + (u32)(text[size++] - '0');
-  }
-  return size >= 1 && size <= 5 && text[size] == 0 && *port <= 65535;
+  u64 size = strspn(text, "0123456789");
+  *port = (u32)strtoul(text, NULL, 10);
+  return size >= 1 && size <= 5 && !text[size] && *port <= 65535;
 }
 
 // A port given by hand: one that is not ends the process.

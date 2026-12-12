@@ -49,7 +49,7 @@ typedef unsigned __int128 u128;
 // ---------
 
 // A block's Txs may ask for this much work and this many bytes, in all.
-#define BLOCK_WORK ((u64)1 << 25)
+#define BLOCK_WORK ((u64)1 << 24)
 #define BLOCK_SIZE ((u64)1 << 14)
 
 // The seconds between two blocks: block n is due BLOCK_TIME * n seconds

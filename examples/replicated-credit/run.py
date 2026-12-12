@@ -101,10 +101,12 @@ def client_phase(base, genesis_pin, voucher_pin, phase):
 
     def inspect(who, amount, key=None):
         blocks = fetch(base, "/blocks")
-        (client / "raw-blocks").write_bytes(blocks)
         addr = tool(client, "address", who)
-        (client / "address").write_bytes(addr)
-        out = subprocess.check_output([BEND, CLIENT], cwd=client, text=True, timeout=120)
+        with tempfile.TemporaryDirectory(dir=client) as directory:
+            replay = Path(directory)
+            (replay / "blocks").write_bytes(blocks)
+            (replay / "address").write_bytes(addr)
+            out = subprocess.check_output([BEND, CLIENT], cwd=replay, text=True, timeout=120)
         selected_genesis, tip, entry = out.splitlines()
         assert selected_genesis == genesis_pin
         expected_entry = "absent"
@@ -130,9 +132,9 @@ def client_phase(base, genesis_pin, voucher_pin, phase):
             assert error.code == 409, error.code
         else:
             raise AssertionError("already consumed voucher accepted")
-        # The beneficiary spends the 10,000-unit credit, paying the pool fee of 2,048.
+        # The beneficiary spends the 10,000-unit credit, paying the pool fee of 4,096.
         fetch(base, "/redeem", tool(client, "spend"))
-        spent_tip, _, old_payout = inspect("payout", "6928")
+        spent_tip, _, old_payout = inspect("payout", "5904")
         zero_tip, _, _ = inspect("claimant", "0", key="claimant/1")
         assert spent_tip == zero_tip
 
@@ -150,7 +152,7 @@ def client_phase(base, genesis_pin, voucher_pin, phase):
         assert tip != old_tip and payout_tip == tip
         verdict(old_tip, "claimant", "10000", old_head, old_credit)
         verdict(tip, "claimant", "10000", header, old_credit, 2)
-        verdict(tip, "payout", "6928", payout_header, old_payout, 2)
+        verdict(tip, "payout", "5904", payout_header, old_payout, 2)
         verdict(tip, "claimant", "10000", old_head, old_credit, 2)
         verdict(old_tip, "claimant", "10001", old_head, old_credit, 2)
         print("duplicate rejected; historical credit still verifies at A1; stale credit and payout rejected at B3", flush=True)

@@ -16,7 +16,7 @@ static void copy_out(const void *data, size_t size) {
   if (fwrite(data, 1, size, stdout) != size) die("cannot write fixture output");
 }
 
-enum { CREDIT_FEE = 3072, CREDIT_AMOUNT = 10000 };
+enum { CREDIT_FEE = 4096, CREDIT_AMOUNT = 10000 };
 
 static void pay(const char *from, const char *next, Hash to, u64 amount) {
   Bytes action = {0}, raw = {0};

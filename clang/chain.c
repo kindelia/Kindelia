@@ -32,15 +32,23 @@
 //
 // The blocks are kept in one file, in the order they were taken, each
 // after its length, and nothing else. The file is mapped,
-// and a block is read where it lies. A start reads the blocks back, which
+// and a block is read where it lies. One node writes a directory: it
+// holds the blocks file locked while it lives (the system frees the lock
+// however it ends), and a node started on it while another runs ends
+// before it writes a byte. Two would each count only their own records
+// and read others' bytes as their blocks, and write the state's cells
+// over each other's. A start reads the blocks back, which
 // builds the tree and the state again, and cuts the file, saying so, at
 // the first record that the chain does not take again (a node that died
 // while it wrote left one cut short), so that the next one is written
 // where it can be read. It asks no clock: a block of the file passed it
-// when written. The tree lies in three tables (its links, their index by
-// hash, and the state's line by height): files with no name, mapped, that
-// grow as blocks are taken and that each start makes anew, so the tree is
-// no memory of the process's.
+// when written. The tree lies in two tables (its links, which hold their
+// index by hash, and the state's line by height): files with no name,
+// mapped, that grow as blocks are taken and that each start makes anew, so
+// the tree is no memory of the process's.
+
+#include <fcntl.h>
+#include <sys/file.h>
 
 // Types
 // -----
@@ -136,14 +144,9 @@ enum { TOOK, HAVE, LONE, WAIT, SOON, VOID };
 // Chain
 // -----
 
-// The path of the file NAME ("net", "table", "blocks") of the node's
-// directory DIR, the one way to make one. A DIR that leaves no room for
-// the longest is refused at its first path, before a byte is written, and
-// no message says its bytes.
+// The path of the file NAME ("table", "blocks") of the node's directory
+// DIR, which node_network made with room for the longest.
 static char* dir_path(char path[1024], const char* dir, const char* name) {
-  if (strlen(dir) + sizeof "/blocks" > 1024) {
-    die("--dir is too long");
-  }
   snprintf(path, 1024, "%s/%s", dir, name);
   return path;
 }
@@ -288,7 +291,7 @@ static void chain_back(Chain* c, u32 to) {
   c->root  = to == NOWHERE ? map_none() : chain_step(c, to)->root;
   c->at    = to;
   c->ahead = 0;
-  vm_undo(mark);
+  book_undo(mark);
 }
 
 // The bytes of the block that lies at `at` in the file, after its length.
@@ -331,7 +334,7 @@ static u32 chain_apply(Chain* c, u32 place) {
     if (!tx_open(&b->txns[i], &key)
         || !tx_apply(&c->root, &b->txns[i], key, l->height, why)) {
       c->root = past;
-      vm_undo(mark);
+      book_undo(mark);
       block_free(b);
       return 0;
     }
@@ -342,7 +345,7 @@ static u32 chain_apply(Chain* c, u32 place) {
   if (!hash_same(state_commit(c->root), b->post_state)) {
     heap_back();
     c->root = past;
-    vm_undo(mark);
+    book_undo(mark);
     block_free(b);
     return 0;
   }
@@ -493,9 +496,9 @@ static u32 chain_add(Chain* c, const u8* data, u64 size, u32 want) {
 }
 
 // Stands on the higher head whose seal holds, whose block the tree has,
-// and whose Book, loaded again from the texts' file, has its mark: the
-// state is then its root, held at its block. With none, nothing is held,
-// and the blocks are applied from the first.
+// and whose mark the state's files hold: the state is then its root, held
+// at its block, and the Book its mark's (nothing is loaded). With none,
+// nothing is held, and the blocks are applied from the first.
 static void chain_start(Chain* c) {
   for (u32 i = 0; i < HELD; i++) {
     c->steps[i].place = NOWHERE;
@@ -505,29 +508,22 @@ static void chain_start(Chain* c) {
     Head h     = *head_at(i);
     u32  place = chain_find(c, h.block);
     Hash seal  = hash_of((u8*)&h, offsetof(Head, seal));
-    u64  at    = TEXT_END;
     if (!hash_same(seal, h.seal) || place == NOWHERE
         || h.mark.end > KEEP_FOUND / 8
-        || h.mark.text > (u64)lseek(TEXT_FILE, 0, SEEK_END)) {
+        || h.mark.text > (u64)lseek(TEXT_FILE, 0, SEEK_END)
+        || h.mark.book > (u64)lseek(ENTRY_FILE, 0, SEEK_END) / 8) {
       continue;
     }
-    while (at < h.mark.text && book_load((const char*)TEXTS + at)) {
-      at += strlen((const char*)TEXTS + at) + 1;
-    }
-    TEXT_END = at;
-    END      = h.mark.end;
-    Mark now = book_mark();
-    if (memcmp(&h.mark, &now, sizeof now)) {
-      vm_undo(c->origin);
-      continue;
-    }
+    book_undo(h.mark);
 #ifdef KIND_POST_STATE_V1
     Block saved = chain_block(c, place);
     u32 matches = h.height == c->links[place].height
                && hash_same(state_commit(h.root), saved.post_state);
     block_free(&saved);
+    // chain_stand selects the winning ancestor after all heads are indexed.
+    // Until then the active chain is still before genesis.
+    book_undo(c->origin);
     if (!matches) {
-      vm_undo(c->origin);
       continue;
     }
 #endif
@@ -556,9 +552,18 @@ static void chain_init(Chain* c, const char* dir) {
   if (!file) {
     die("cannot write the blocks file");
   }
-  int fd   = fileno(file);
+  int fd = fileno(file);
+  if (flock(fd, LOCK_EX | LOCK_NB)) {
+    die(errno == EWOULDBLOCK ? "another node runs on this directory"
+                             : "cannot lock the blocks file");
+  }
   u64 full = c->full = (u64)lseek(fd, 0, SEEK_END);
-  c->map = mmap(NULL, BLOCKS_ROOM, PROT_READ, MAP_SHARED, fd, 0);
+  // The map reads the file through a descriptor of its own, so that the
+  // lock is the open file's alone and ends when it is closed (on Linux, a
+  // map of the locked descriptor would hold the lock while the map lives).
+  int m = dir ? open(path, O_RDONLY) : dup(fd);
+  c->map = mmap(NULL, BLOCKS_ROOM, PROT_READ, MAP_SHARED, m, 0);
+  close(m);
   if (c->map == MAP_FAILED) {
     die("cannot map the blocks file");
   }

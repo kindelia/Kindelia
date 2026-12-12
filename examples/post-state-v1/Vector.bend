@@ -1,9 +1,10 @@
 import Base
+import ./Resident.bend as resident
 import ../../bend/hash.bend as hash
 import ../../bend/word.bend as word
 import ../../bend/state.bend as state
 
-def held(g: state.Grown) -> hash.Hash:
+def held(g: state.Grown) -> state.Digest():
   match g:
     case state.Grown{tree, end}:
       state.Tree.commit(tree)
@@ -15,5 +16,7 @@ def main() -> IO(Unit):
   new = state.Tree.commit(leaf)
   old = held(state.Tree.kept(leaf, 0n))
   do IO<Unit>:
-    IO.print(hash.Hash.text(new))
-    IO.print(hash.Hash.text(old))
+    a : hash.Hash <- resident.expect(new)
+    b : hash.Hash <- resident.expect(old)
+    IO.print(hash.Hash.text(a))
+    IO.print(hash.Hash.text(b))

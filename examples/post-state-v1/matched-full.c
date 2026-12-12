@@ -58,7 +58,7 @@ static void make_block(Hash reward, Tx *orders, u32 count) {
   heap_back();
 #endif
   chain.root = original;
-  vm_undo(mark);
+  book_undo(mark);
   bytes_push_u64(&wire,count);
   for (u32 i = 0; i < count; i++) tx_push(&wire,orders+i);
   assert(chain_add(&chain,wire.data,wire.size,0) == TOOK && chain.best == height);

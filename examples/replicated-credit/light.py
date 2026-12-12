@@ -298,7 +298,7 @@ def experiment(mode, args):
 
     # Optional application check: the wallet holds each signed single-Tx order.
     # Compare the complete list commitment, then check the intended account effect.
-    for label, name, amount in (("A1", "claimant", 10000), ("A2", "payout", 6928),
+    for label, name, amount in (("A1", "claimant", 10000), ("A2", "payout", 5904),
                                 ("A3", "marker", 1)):
         ident, addr = ids[label], who[name]
         proof = current[2][ident, addr]
@@ -315,7 +315,7 @@ def experiment(mode, args):
         assert txroot == sha(u64(1) + orders[label])
 
     assert c.points[ids["B4"]].work == 22 and c.best.work == 32
-    assert c.query(resume, ids["A2"], who["payout"])[:2] == ("historical", (6928, who["payout"]))
+    assert c.query(resume, ids["A2"], who["payout"])[:2] == ("historical", (5904, who["payout"]))
     assert c.query(resume, ids["A3"], who["claimant"])[1] == (0, who["claimant/1"])
     assert c.query(resume, ids["B4"], who["claimant"])[:2] == ("historical", None)
     assert c.query(boot, ids["A1"], who["claimant"])[0] == "historical"

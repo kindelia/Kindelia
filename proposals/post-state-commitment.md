@@ -98,8 +98,8 @@ comparison and atomic rejection at the install step.
 Before activation, test a wider range of contract states and production
 loads, measure Bend's full trie/Book folds, and specify selective receipt
 openings and witness transport. The header-bound address witness verifier
-is currently implemented in C. The C candidate caches hashes of immutable kept cells and accepted Book
-prefixes. Collisions are misses and cell reuse invalidates the cached result.
+is currently implemented in C. The earlier in-memory Book implementation cached accepted Book prefixes.
+The disk-backed implementation below caches immutable kept cells in C. Collisions are misses and cell reuse invalidates the cached result.
 A cold map fold still traverses the state; that is not a production cost
 bound. Reproduce the cold versus one-account update measurement by compiling
 `examples/post-state-v1/scale.c` with `-DKIND_POST_STATE_V1 -O2 -I clang -pthread -lm`
@@ -544,3 +544,27 @@ With the profile disabled, the tip matched upstream and the reopened
 Disk-checkpoint recovery was tested in C. Bend 2.0.40 replayed the
 shorter fork from block records through height 131. In both profiles its
 tip, balance and computed logical root matched the corresponding C run.
+
+### Disk-backed Book validation at `0eaa065`
+
+On upstream `0eaa065270532ff281eef3c4c574de7163bcce7e`, the opt-in
+profile hashes the accepted source files through the selected ancestor's
+Book marks, followed by the files newly accepted in the block. The C and
+Bend implementations scan the persisted Book prefix to compute this
+digest. The cost of that scan at production scale remains unmeasured.
+The default profile uses the original block format.
+
+Run `BEND=/path/to/bend bash examples/post-state-v1/check.sh` with Bend
+2.0.40. The fixture admits 72 records and finishes at height 66. The
+winning transaction pays seven units using an entry deployed before the
+fork. A second definition present on the losing branch drops from the
+winning Book commitment. Both clients discard the two incorrect claims
+and recover the winning tip. Also run
+`BEND=/path/to/bend bash examples/replicated-credit/check.sh` for the
+separate header-bound account witness and full-block replay.
+
+The kernel checks the claim-comparison and rejection laws. The file reads,
+draft transaction resumption and disk restart are exercised by the
+drivers. These tests do not establish general equivalence of file
+resumption, availability, or canonical chain selection for a disconnected
+client.

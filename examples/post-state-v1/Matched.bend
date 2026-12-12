@@ -1,4 +1,5 @@
 import Base
+import ../../bend/state_io.bend as state_io
 import ../../bend/kindelia.bend as kindelia
 import ../../bend/bytes.bend as bytes
 import ../../bend/block.bend as block
@@ -23,13 +24,16 @@ def Now() -> word.U64:
 def trace(phase: String, +c: chain.Chain) -> IO(Unit):
   +last = chain.Chain.link(c, (chain.Chain.size(c) - 1 : U32))
   best = chain.Chain.link(c, chain.Chain.tip(c))
-  IO.print(String.concat([
-    "trace ", phase, " ", word.U64.show(chain.Chain.end(c)), " ",
-    U32.show(Bool.to_u32(chain.Link.bad(last))), " ",
-    hash.Hash.text(chain.Link.hash(last)), " ", hash.Hash.text(chain.Link.hash(best)), " ",
-    hash.Hash.text(state.Tree.commit(chain.Chain.state(c))), " ",
-    hash.Hash.text(post.Book.commit(chain.Chain.book(c)))
-  ]))
+  do IO<Unit>:
+    digest : hash.Hash <- state_io.Disk.root(".", chain.Chain.state(c), chain.Chain.book(c))
+    book : hash.Hash <- state_io.Disk.book(".", chain.Chain.book(c))
+    IO.print(String.concat([
+      "trace ", phase, " ", word.U64.show(chain.Chain.end(c)), " ",
+      U32.show(Bool.to_u32(chain.Link.bad(last))), " ",
+      hash.Hash.text(chain.Link.hash(last)), " ", hash.Hash.text(chain.Link.hash(best)), " ",
+      hash.Hash.text(digest), " ",
+      hash.Hash.text(book)
+    ]))
 
 # Timing wraps the normal live admission. Framing, output and the
 # independent post-state trace are outside the timed interval.
@@ -39,7 +43,7 @@ def Bench.end(+a: word.U64, r: chain.Chain & chain.Took, rest: chain.Chain -> IO
       do IO<Unit>:
         +c : chain.Chain <- word.Bool.if(IO(chain.Chain), chain.Chain.stands(c),
           u => IO.pure(chain.Chain, c),
-          u => kindelia.Node.run.lead(1n+U32.to_nat(chain.Chain.size(c)), "blocks", Home(), c))
+          u => kindelia.Node.run.lead(1n+U32.to_nat(chain.Chain.size(c)), "./blocks", Home(), c))
         +seen : word.U64 = chain.Chain.end(c)
         b : word.U64 <- bytes.Time.ms(seen)
         IO.print(String.concat(["ms ", word.U64.show(word.U64.sub(word.U64.sub(b, seen), a))]))
@@ -82,11 +86,11 @@ def Replay.start(restart: Bool) -> IO(Unit):
   match restart:
     case True{}:
       do IO<Unit>:
-        c : chain.Chain <- kindelia.Node.run.chain(Home(), "blocks", Now())
+        c : chain.Chain <- kindelia.Node.run.chain(Home(), "./blocks", Now())
         trace("restart", c)
     case False{}:
       do IO<Unit>:
-        data : Maybe<&2, bytes.Bytes> <- bytes.Bytes.load("blocks")
+        data : Maybe<&2, bytes.Bytes> <- bytes.Bytes.load("./blocks")
         Replay.run(data)
 
 def Args.restart(argv: List<List<&2, U32>>) -> Bool:

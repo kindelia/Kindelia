@@ -39,6 +39,7 @@ import ./chain.bend as chain
 import ./net.bend as net
 import ./node.bend as node
 import ./explorer.bend as explorer
+import ./disk.bend as disk
 
 # Types
 # -----
@@ -276,34 +277,44 @@ def Json.block.text(
       Json.close(text, '}')
 
 # `whole`: with its Txs, each with its result if it ran and the block is near.
-# The block at `place` of those read: none if it was not.
-def Http.got(got: List<&2, chain.Near>, +place: U32) -> chain.Near:
+# The first block of those read (they come in the order shown): none if none.
+def Http.got(got: List<&2, chain.Near>) -> chain.Near:
   match got:
     case Nil{}:
       chain.Near.none()
-    case +g <> got:
-      same = U32.is_eq(chain.Near.place(g), place)
-      Bool.pick(chain.Near, same, g, Http.got(got, place))
+    case g <> got:
+      g
 
+def Http.got.rest(got: List<&2, chain.Near>) -> List<&2, chain.Near>:
+  match got:
+    case Nil{}:
+      Nil{}
+    case g <> got:
+      got
+
+# The block l, its block read the first of `got`; its parent, the one before it
+# on the best line if l is (memory or the line's file) or in the tree.
 def Json.block(
-  home: tx.Net, +c: chain.Chain, +place: U32, whole: Bool, +got: List<&2, chain.Near>
+  home: tx.Net, +c: chain.Chain, +l: chain.Link, whole: Bool, +got: List<&2, chain.Near>
 ) -> String:
-  +l = chain.Chain.link(c, place)
+  +place = chain.Chain.find(c, chain.Link.hash(l))
   +prev = chain.Link.prev(l)
   +best = chain.Chain.tip(c)
   +high = chain.Link.high(l)
+  +h = chain.Link.height(l)
   +home = home
-  first = U32.is_eq(prev, chain.NOWHERE())
-  time = chain.Link.time(chain.Chain.link(c, prev))
-  time = Bool.pick(word.U64, first, node.Net.start(home), time)
+  first = word.U64.is_zero(high)
+  under = chain.Chain.on(c, (h - 1 : U32))
+  parent = Bool.pick(chain.Link, U32.is_eq(prev, chain.NOWHERE()), under, chain.Chain.link(c, prev))
+  time = Bool.pick(word.U64, first, node.Net.start(home), chain.Link.time(parent))
   work = block.Diff.work(block.Diff.at(home, high, time))
   some = U32.is_ne(best, chain.NOWHERE())
   top = chain.Link.high(chain.Chain.link(c, best))
-  on = U32.is_eq(chain.Chain.line(c, chain.Link.height(l)), place)
+  on = hash.Hash.same(chain.Link.hash(chain.Chain.on(c, h)), chain.Link.hash(l))
   line = some && word.U64.is_le(high, top) && on
-  +near = chain.Chain.near(c, chain.Link.height(l))
-  +ran = U32.is_eq(chain.Near.place(near), place)
-  had = Bool.pick(chain.Near, ran, near, Http.got(got, place))
+  +near = chain.Chain.near(c, h)
+  +ran = U32.is_eq(chain.Near.place(near), place) && U32.is_ne(place, chain.NOWHERE())
+  had = Bool.pick(chain.Near, ran, near, Http.got(got))
   full = chain.Near.block(had)
   Json.block.text(l, high, line, work, whole, full, chain.Near.why(near), ran)
 
@@ -319,6 +330,8 @@ def Json.entry.kind(e: Maybe<&2, state.Entry>) -> String:
         Json.numb("main", main),
         Json.text("stat", String.take(nanobend.Val.show(stat), 65535n))
       ])
+    case Some{state.Cold{coin, main, w}}:
+      String.concat(["\"kind\":\"contract\",", Json.numb("main", main), Json.numb("word", w)])
     case _:
       "\"kind\":\"none\""
 
@@ -327,6 +340,8 @@ def Entry.coin(e: Maybe<&2, state.Entry>) -> word.U64:
     case Some{state.User{key, coin}}:
       coin
     case Some{state.Cont{coin, main, stat}}:
+      coin
+    case Some{state.Cold{coin, main, w}}:
       coin
     case _:
       word.U64.zero()
@@ -354,13 +369,16 @@ def Http.page(+n: node.Node, +name: String, +got: List<&2, chain.Near>) ->
   Maybe<&2, String>:
   Some{explorer.EXPLORER()}
 
+# The best block that /info says: the one the state stands after, whose state
+# /entry shows (the walk lays one block a turn, so a best block known may be
+# ahead of it while the node walks).
 def Http.info.best(home: tx.Net, +c: chain.Chain, +got: List<&2, chain.Near>) -> String:
-  +best = chain.Chain.tip(c)
+  +best = chain.Chain.at(c)
   word.Bool.if(
     String,
     U32.is_eq(best, chain.NOWHERE()),
     u => "",
-    u => String.append("\"best\":", Json.block(home, c, best, False{}, got))
+    u => String.append("\"best\":", Json.block(home, c, chain.Chain.link(c, best), False{}, got))
   )
 
 def Http.info.mine(mine: Maybe<&2, hash.Hash>) -> String:
@@ -406,9 +424,9 @@ def Http.blocks.go(
         U32.is_eq(from, 0),
         u => "",
         u => String.concat([
-          Json.block(home, c, chain.Chain.line(c, at), False{}, got),
+          Json.block(home, c, chain.Chain.on(c, at), False{}, got),
           ",",
-          Http.blocks.go(left, home, c, at, got)
+          Http.blocks.go(left, home, c, at, Http.got.rest(got))
         ])
       )
 
@@ -419,19 +437,19 @@ def Http.blocks.from(+n: node.Node, +name: String) -> U32:
   +from = word.U64.add(from, word.U64{1, 0})
   word.U64.lo(Bool.pick(word.U64, word.U64.is_lt(from, top), from, top))
 
-# The places of the blocks that a page shows, the newest first.
-def Http.blocks.places(left: Nat, +c: chain.Chain, +from: U32) ->
-  List<&2, U32>:
+# The blocks that a page shows, the newest first.
+def Http.blocks.links(left: Nat, +c: chain.Chain, +from: U32) ->
+  List<&2, chain.Link>:
   match left:
     case 0n:
       Nil{}
     case 1n+left:
       +at = (from - 1 : U32)
       word.Bool.if(
-        List<&2, U32>,
+        List<&2, chain.Link>,
         U32.is_eq(from, 0),
         u => Nil{},
-        u => chain.Chain.line(c, at) <> Http.blocks.places(left, c, at)
+        u => chain.Chain.on(c, at) <> Http.blocks.links(left, c, at)
       )
 
 def Http.blocks(+n: node.Node, +name: String, +got: List<&2, chain.Near>) ->
@@ -441,29 +459,32 @@ def Http.blocks(+n: node.Node, +name: String, +got: List<&2, chain.Near>) ->
   text = Http.blocks.go(HTTP_PAGE(), home, c, Http.blocks.from(n, name), got)
   Some{Json.list(text)}
 
-def Http.block.place(
+# The block a name names: by its hash in the tree, or the best line's at a
+# height; none if neither.
+def Http.block.link(
   +n: node.Node, +name: String, hash: Maybe<&2, hash.Hash>
-) -> U32:
+) -> chain.Link:
   match hash:
     case Some{hash}:
-      chain.Chain.find(node.Node.get.chain(n), hash)
+      +c = node.Node.get.chain(n)
+      chain.Chain.link(c, chain.Chain.find(c, hash))
     case None{}:
       +at = word.U64.numb(name, 10)
       digit = Char.is_digit(Chr{word.String.at(name, 0n)})
       under = word.U64.is_lt(at, node.Node.height(n))
-      place = chain.Chain.line(node.Node.get.chain(n), word.U64.lo(at))
-      Bool.pick(U32, digit && under, place, chain.NOWHERE())
+      l = chain.Chain.on(node.Node.get.chain(n), word.U64.lo(at))
+      Bool.pick(chain.Link, digit && under, l, chain.Link.none())
 
 def Http.block(+n: node.Node, +name: String, +got: List<&2, chain.Near>) ->
   Maybe<&2, String>:
-  +place = Http.block.place(n, name, hash.Hash.read(name))
+  +l = Http.block.link(n, name, hash.Hash.read(name))
   home = node.Node.get.home(n)
   c = node.Node.get.chain(n)
   word.Bool.if(
     Maybe<&2, String>,
-    U32.is_eq(place, chain.NOWHERE()),
+    chain.Hash.zero(chain.Link.hash(l)),
     u => None{},
-    u => Some{Json.block(home, c, place, True{}, got)}
+    u => Some{Json.block(home, c, l, True{}, got)}
   )
 
 def Http.tx.pool(pool: List<&2, node.Pend>, +name: hash.Hash) ->
@@ -597,6 +618,16 @@ def Http.txs(+n: node.Node, +name: String, +got: List<&2, chain.Near>) ->
   text = Http.txs.go(U32.to_nat(chain.KEEP()), c, top, HTTP_PAGE())
   Some{Json.list(text)}
 
+# An entry on a part of the state not in memory is not read here (the
+# explorer reads no file): it says so.
+def Http.entry.far(far: Maybe<&2, exec.Stop>, +root: state.Tree, +addr: hash.Hash) ->
+  Maybe<&2, String>:
+  match far:
+    case Some{s}:
+      Some{"not in memory: on the disk"}
+    case None{}:
+      Some{Json.entry(addr, state.State.get(root, addr))}
+
 def Http.entry.go(+n: node.Node, addr: Maybe<&2, hash.Hash>) ->
   Maybe<&2, String>:
   match addr:
@@ -604,56 +635,11 @@ def Http.entry.go(+n: node.Node, addr: Maybe<&2, hash.Hash>) ->
       None{}
     case Some{+addr}:
       root = chain.Chain.root(node.Node.get.chain(n))
-      Some{Json.entry(addr, state.State.get(root, addr))}
+      Http.entry.far(node.Node.far(n, addr), root, addr)
 
 def Http.entry(+n: node.Node, +name: String, +got: List<&2, chain.Near>) ->
   Maybe<&2, String>:
   Http.entry.go(n, hash.Hash.read(name))
-
-def Http.book.file(book: nanobend.Book, k: vm.Kept, end: U32) -> String:
-  match k:
-    case vm.Kept{text, +from}:
-      +size = (end - from : U32)
-      file = String.concat([
-        "{",
-        Json.numb("from", word.U64.from_u32(from)),
-        Json.numb("size", word.U64.from_u32(size)),
-        Json.names(book, from, size),
-        Json.text("text", text)
-      ])
-      String.append(Json.close(file, '}'), ",")
-
-def Http.book.go(
-  files: List<&2, vm.Kept>, +book: nanobend.Book, +from: word.U64, +left: Nat
-) -> String:
-  match files left:
-    case Nil{} _:
-      ""
-    case _ 0n:
-      ""
-    case +k <> +files 1n+left:
-      +end = vm.Files.end(files, nanobend.Book.size(book))
-      word.Bool.if(
-        String,
-        word.U64.is_lt(from, word.U64.from_u32(end)),
-        u => String.append(
-          Http.book.file(book, k, end),
-          Http.book.go(files, book, word.U64.zero(), left)
-        ),
-        u => Http.book.go(files, book, from, 1n+left)
-      )
-
-def Http.book.of(v: vm.Vm, from: word.U64) -> String:
-  match v:
-    case vm.Vm{book, files, fill}:
-      files = List.reverse(&2, vm.Kept, files)
-      text = Http.book.go(files, book, from, HTTP_PAGE())
-      Json.list(text)
-
-def Http.book(+n: node.Node, +name: String, +got: List<&2, chain.Near>) ->
-  Maybe<&2, String>:
-  v = chain.Chain.book(node.Node.get.chain(n))
-  Some{Http.book.of(v, Http.from(name, word.U64.zero()))}
 
 def Json.less(text: String) -> String:
   match text:
@@ -713,41 +699,109 @@ def Http.post(+n: node.Node, +hex: String) ->
   node.Node & Maybe<&2, String>:
   Http.post.go(n, bytes.Hex.read(hex))
 
-def Http.check.says(
-  +old: nanobend.Book, +new: nanobend.Book, numbers: Nat, ok: U32, why: String
+# The Book's files
+# ----------------
+
+# GET /book?from=N: HTTP_PAGE files of the Book at most, from the one of the
+# entry N, as the C's: each reached as a Tx reaches it, from the genesis's Book
+# and with no count of work (the explorer is no Tx: what it reaches, nothing
+# keeps), a file not in memory read from the Book's files under `dir`. The one
+# answer that reads the Book's files: Http.answers makes it, no route.
+
+# `{"from":F,"size":S,"names":[..],"text":T},`: a file of S entries whose
+# first is numbered F and is the Book's index `first`.
+def Http.book.json(
+  +book: nanobend.Book, +from: word.U64, +first: U32, +size: U32, text: String
 ) -> String:
-  +from = nanobend.Book.size(old)
-  +size = (nanobend.Book.size(new) - from : U32)
-  cells = vm.Defn.cells(numbers, old, new)
-  String.concat([
+  json = String.concat([
     "{",
-    Json.numb("ok", word.U64.from_u32(ok)),
-    Json.numb("from", word.U64.from_u32(from)),
+    Json.numb("from", from),
     Json.numb("size", word.U64.from_u32(size)),
-    Json.numb("cells", word.Nat.u64(cells)),
-    Json.names(new, from, size),
-    Json.text("why", why)
+    Json.names(book, first, size),
+    Json.text("text", text)
   ])
+  String.append(Json.close(json, '}'), ",")
 
-def Http.check.end(
-  +old: nanobend.Book, numbers: Nat, kept: Result<&2, &2, String, vm.Vm>
-) -> String:
-  match kept:
-    case Fail{why}:
-      Http.check.says(old, old, numbers, 0, why)
-    case Done{vm.Vm{book, files, fill}}:
-      Http.check.says(old, book, numbers, 1, "")
+def Http.book.text(r: Maybe<&2, vm.Read>) -> String:
+  match r:
+    case None{}:
+      ""
+    case Some{vm.Read{n, from, text}}:
+      nanobend.String.cut(text)
 
-# Loads a file as a Defn would, says the numbers its definitions would take now
-# and the cells its Defn pays, and forgets it. Whether a Tx can carry the file
-# is the wallet's to say.
-def Http.check(+n: node.Node, +text: String, +got: List<&2, chain.Near>) ->
-  Maybe<&2, String>:
-  +book = chain.Chain.book(node.Node.get.chain(n))
-  numbers = Nat.div(Nat.add(String.length(text), 7n), 8n)
-  kept = vm.Vm.keep(book, text)
-  said = Http.check.end(vm.Vm.book(book), numbers, kept)
-  Some{Json.close(said, '}')}
+# v with the file of the entry `at` reached, each file that it needs read from
+# the disk (one more each time), or None if the reach fails.
+def Http.book.reached(
+  +dir: String, +v: vm.Vm, r: Result<&2, &2, exec.Stop, exec.Reached>,
+  again: vm.Vm -> IO(Maybe<&2, vm.Vm>)
+) -> IO(Maybe<&2, vm.Vm>):
+  match r:
+    case Done{exec.Reached{w, left}}:
+      IO.pure(Maybe<&2, vm.Vm>, Some{w})
+    case Fail{exec.Unread{+n, w}}:
+      do IO<Maybe<&2, vm.Vm>>:
+        f : vm.Read <- disk.Disk.read.file(dir, n)
+        again(vm.Vm.read.put(v, f))
+    case Fail{_}:
+      IO.pure(Maybe<&2, vm.Vm>, None{})
+
+def Http.book.reach(+dir: String, k: Nat, +v: vm.Vm, +at: word.U64) -> IO(Maybe<&2, vm.Vm>):
+  match k:
+    case 0n:
+      IO.pure(Maybe<&2, vm.Vm>, None{})
+    case 1n+k:
+      r = exec.Reach.all(v, Nat.pow(2n, 64n), [at])
+      Http.book.reached(dir, v, r, v => Http.book.reach(dir, k, v, at))
+
+# The file of the entry `at`, reached in w (the last file loaded, so its
+# entries are the Book's last), then the page from the file after it (rest).
+def Http.book.next(r: Maybe<&2, vm.Vm>, +at: word.U64, rest: word.U64 -> IO(String)) -> IO(String):
+  match r:
+    case None{}:
+      IO.pure(String, "")
+    case Some{+w}:
+      +book = vm.Vm.book(w)
+      +from = vm.Vm.first(w, nanobend.Book.find(book, at))
+      +first = nanobend.Book.find(book, from)
+      +size = (nanobend.Book.size(book) - first : U32)
+      json = Http.book.json(book, from, first, size, Http.book.text(vm.Vm.read(w, at)))
+      do IO<String>:
+        more : String <- rest(word.U64.add(from, word.U64.from_u32(size)))
+        return String.append(json, more)
+
+def Http.book.genesis(+v: vm.Vm, rest: word.U64 -> IO(String)) -> IO(String):
+  +base = vm.BASE()
+  json = Http.book.json(vm.Vm.book(v), word.U64.zero(), 0, word.U64.lo(base), vm.GENESIS())
+  do IO<String>:
+    more : String <- rest(base)
+    return String.append(json, more)
+
+def Http.book.far(+dir: String, +v: vm.Vm, +at: word.U64, rest: word.U64 -> IO(String)) -> IO(String):
+  do IO<String>:
+    r : Maybe<&2, vm.Vm> <- Http.book.reach(dir, Nat.add(2n, word.U64.size(at)), v, at)
+    Http.book.next(r, at, rest)
+
+# The genesis's file (`gen`: the entry `at` is one of its), or another.
+def Http.book.one(+dir: String, +v: vm.Vm, +at: word.U64, gen: Bool, rest: word.U64 -> IO(String)) -> IO(String):
+  match gen:
+    case True{}:
+      Http.book.genesis(v, rest)
+    case False{}:
+      Http.book.far(dir, v, at, rest)
+
+# The page's files from the one of the entry `at` on, k of them at most; v
+# holds the genesis's Book alone.
+def Http.book.page(+dir: String, k: Nat, +v: vm.Vm, +at: word.U64) -> IO(String):
+  match k:
+    case 0n:
+      IO.pure(String, "")
+    case 1n+k:
+      word.Bool.if(
+        IO(String),
+        word.U64.is_le(vm.Vm.len(v), at),
+        u => IO.pure(String, ""),
+        u => Http.book.one(dir, v, at, word.U64.is_lt(at, vm.BASE()), a => Http.book.page(dir, k, v, a))
+      )
 
 # Each route, in the order they are tried.
 def ROUTES() -> List<&1, Route>:
@@ -759,9 +813,7 @@ def ROUTES() -> List<&1, Route>:
     Route{"GET /tx/", Http.tx},
     Route{"GET /txs ", Http.txs},
     Route{"GET /entry/", Http.entry},
-    Route{"GET /book", Http.book},
-    Route{"GET /pool", Http.pool},
-    Route{"POST /check ", Http.check}
+    Route{"GET /pool", Http.pool}
   ]
 
 def Http.answer.name(text: String) -> String:
@@ -852,40 +904,40 @@ def Http.answer(+n: node.Node, +text: String, +got: List<&2, chain.Near>) ->
 
 # The blocks that a request names, which its answer shows: the best block, a
 # page of blocks, or one.
-def Http.wants(+n: node.Node, +text: String) -> List<&2, U32>:
+def Http.wants(+n: node.Node, +text: String) -> List<&2, chain.Link>:
   +c = node.Node.get.chain(n)
   +info = String.starts_with(text, "GET /info ")
   +page = String.starts_with(text, "GET /blocks")
   +one = String.starts_with(text, "GET /block/")
   +name = Http.answer.name(String.drop(text, 11n))
   word.Bool.if(
-    List<&2, U32>,
+    List<&2, chain.Link>,
     info,
-    u => [chain.Chain.tip(c)],
+    u => [chain.Chain.link(c, chain.Chain.at(c))],
     u => word.Bool.if(
-      List<&2, U32>,
+      List<&2, chain.Link>,
       page,
-      u => Http.blocks.places(HTTP_PAGE(), c, Http.blocks.from(n, name)),
+      u => Http.blocks.links(HTTP_PAGE(), c, Http.blocks.from(n, name)),
       u => word.Bool.if(
-        List<&2, U32>,
+        List<&2, chain.Link>,
         one,
-        u => [Http.block.place(n, name, hash.Hash.read(name))],
+        u => [Http.block.link(n, name, hash.Hash.read(name))],
         u => Nil{}
       )
     )
   )
 
-# The blocks named, each read from the file at `path`.
-def Http.read(+path: String, +c: chain.Chain, places: List<&2, U32>) ->
+# The blocks named, each read from the file at `path`, in their order.
+def Http.read(+path: String, links: List<&2, chain.Link>) ->
   IO(List<&2, chain.Near>):
-  match places:
+  match links:
     case Nil{}:
       IO.pure(List<&2, chain.Near>, Nil{})
-    case +p <> places:
+    case +l <> links:
       do IO<List<&2, chain.Near>>:
-        b : block.Block <- chain.Chain.read(path, c, p)
-        got : List<&2, chain.Near> <- Http.read(path, c, places)
-        return chain.Near{p, b, Nil{}} <> got
+        b : block.Block <- chain.Link.read(path, l)
+        got : List<&2, chain.Near> <- Http.read(path, links)
+        return chain.Near{chain.NOWHERE(), b, Nil{}} <> got
 
 def Http.whole.find(text: String, +key: String, +at: Nat) -> Maybe<&2, Nat>:
   match text:
@@ -1023,6 +1075,38 @@ def Http.serve.one(+now: word.U64, c: Conn) -> IO(Maybe<&1, Got>):
         sent : Http.Sent() <- TCP.try_send_bytes(sock, out, 0)
         Http.serve.wrote(now, since, text, left, sent)
 
+# An answer made this turn sent as far as the socket takes it now (its rest the
+# next turns): a request is answered in the turn it is read.
+def Http.serve.send(+now: word.U64, c: Conn) -> IO(Maybe<&1, Got>):
+  match c:
+    case Conn{sock, since, text, Nil{}}:
+      IO.pure(Maybe<&1, Got>, Some{Kept{Conn{sock, since, text, Nil{}}}})
+    case Conn{sock, +since, text, b <> out}:
+      +out = {b <> out : List<&2, U32>}
+      left = List.length(&2, U32, out)
+      do IO<Maybe<&1, Got>>:
+        sent : Http.Sent() <- TCP.try_send_bytes(sock, out, 0)
+        Http.serve.wrote(now, since, text, left, sent)
+
+def Http.serve.kept(r: Maybe<&1, Got>, rest: List<&1, Conn>) -> List<&1, Conn>:
+  match r:
+    case None{}:
+      rest
+    case Some{Kept{c}}:
+      c <> rest
+    case Some{Asked{sock, since, text}}:
+      Conn{sock, since, text, Nil{}} <> rest
+
+def Http.serve.sends(conns: List<&1, Conn>, +now: word.U64) -> IO(List<&1, Conn>):
+  match conns:
+    case Nil{}:
+      IO.pure(List<&1, Conn>, Nil{})
+    case c <> conns:
+      do IO<List<&1, Conn>>:
+        r : Maybe<&1, Got> <- Http.serve.send(now, c)
+        rest : List<&1, Conn> <- Http.serve.sends(conns, now)
+        return Http.serve.kept(r, rest)
+
 def Http.serve.con(r: Maybe<&1, Got>, rest: List<&1, Got>) -> List<&1, Got>:
   match r:
     case None{}:
@@ -1041,6 +1125,48 @@ def Http.serve.all(conns: List<&1, Conn>, +now: word.U64) ->
         r : Maybe<&1, Got> <- Http.serve.one(now, c)
         rest : List<&1, Got> <- Http.serve.all(conns, now)
         return Http.serve.con(r, rest)
+
+def Http.book(+path: String, +n: node.Node, +text: String) -> IO(String):
+  name = Http.answer.name(String.drop(text, 9n))
+  at = Http.from(name, word.U64.zero())
+  v = vm.Vm.cut(chain.Chain.book(node.Node.get.chain(n)), vm.Vm.genesis())
+  do IO<String>:
+    page : String <- Http.book.page(disk.Disk.dir(path), HTTP_PAGE(), v, at)
+    return Json.list(page)
+
+def Http.answer.book(+path: String, +n: node.Node, +text: String) -> IO(node.Node & String):
+  do IO<node.Node & String>:
+    page : String <- Http.book(path, n, text)
+    return (n, Http.answer.text(False{}, Some{page}))
+
+# A request's answer: GET /book's (Http.book, which reads the Book's files), or
+# a route's.
+def Http.answer.io(+path: String, +n: node.Node, +text: String, got: List<&2, chain.Near>) ->
+  IO(node.Node & String):
+  word.Bool.if(
+    IO(node.Node & String),
+    String.starts_with(text, "GET /book"),
+    u => Http.answer.book(path, n, text),
+    u => IO.pure(node.Node & String, Http.answer(n, text, got))
+  )
+
+def Http.asked.put(
+  text: String, g: Got, r: List<&2, String> & List<&1, Got>
+) -> List<&2, String> & List<&1, Got>:
+  match r:
+    case (texts, gots):
+      (text <> texts, g <> gots)
+
+# The texts of the requests read (what the driver reads from the disk for
+# them first), and the requests as they were.
+def Http.asked(gots: List<&1, Got>) -> List<&2, String> & List<&1, Got>:
+  match gots:
+    case Nil{}:
+      (Nil{}, Nil{})
+    case Kept{c} <> gots:
+      Http.asked.put("", Kept{c}, Http.asked(gots))
+    case Asked{sock, since, +text} <> gots:
+      Http.asked.put(text, Asked{sock, since, text}, Http.asked(gots))
 
 def Http.answers.made(
   made: node.Node & String,
@@ -1065,9 +1191,10 @@ def Http.answers(
     case Asked{sock, since, +text} <> gots:
       +c = node.Node.get.chain(n)
       do IO<node.Node & List<&1, Conn>>:
-        got : List<&2, chain.Near> <- Http.read(path, c, Http.wants(n, text))
+        got : List<&2, chain.Near> <- Http.read(path, Http.wants(n, text))
+        made : node.Node & String <- Http.answer.io(path, n, text, got)
         Http.answers.made(
-          Http.answer(n, text, got),
+          made,
           n => out =>
             Http.answers(path, gots, n, Conn{sock, since, text, out} <> done)
         )

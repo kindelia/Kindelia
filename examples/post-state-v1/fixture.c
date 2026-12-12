@@ -43,7 +43,7 @@ static Hash append_claim(Chain *chain, Hash parent, u64 height, u64 nonce, Hash 
   Hash post = state_commit(rewarded);
   heap_back();
   chain->root = prior;
-  vm_undo(mark);
+  book_undo(mark);
   if (wrong) post.byte[0] ^= 1;
   bytes_push_hash(&body, post);
   bytes_push_u64(&body, tx != NULL);
@@ -204,9 +204,9 @@ int main(int argc, char **argv) {
     assert(chain.links[chain_find(&chain, wrong)].bad);
     assert(hash_same(chain.links[chain.best].hash, tip));
     assert(hash_same(before, state_commit(chain.root)));
-    u32 files = FILES_LEN;
+    u64 files = ENTRY_END;
     tip = append(&chain, tip, 4, 2, producer, &deploy);
-    assert(FILES_LEN == files + 1);
+    assert(ENTRY_END == files + 1);
     free((void *)deploy.body);
     for (u64 h = 5; h < SEAL; ++h) tip = append(&chain, tip, h, 2, producer, NULL);
     Hash fork = tip;
@@ -215,13 +215,23 @@ int main(int argc, char **argv) {
     Hash one_file = state_book_hash();
     deploy = deployment(payer, third, payer, "second_file : U64 = 12;\n");
     tip = append(&chain, tip, SEAL + 1, 2, producer, &deploy);
-    assert(FILES_LEN == files + 2 && hash_same(tip, chain.links[chain.best].hash));
+    assert(ENTRY_END == files + 2 && hash_same(tip, chain.links[chain.best].hash));
     free((void *)deploy.body);
     Hash side = append(&chain, fork, SEAL, 3, producer, NULL);
     side = append(&chain, side, SEAL + 1, 3, producer, NULL);
-    tip = append(&chain, side, SEAL + 2, 3, producer, NULL);
+    // The winning branch executes the surviving ancestor's persisted entry.
+    Bytes action = {0};
+    bytes_print(&action, "++-((99,0,0,0),@3,-$)");
+    char *source = action_body(&action);
+    Tx pay = {.from = payer, .next = payer, .fees = 8192, .size = 8192,
+              .work = 4194304, .body = (const u8 *)source, .body_size = strlen(source)};
+    tx_sign(&pay, third);
+    tip = append(&chain, side, SEAL + 2, 3, producer, &pay);
+    assert(!*last_why && state_get(chain.root, (Hash){{99}}).coin == 7);
+    free(source);
+    bytes_free(&action);
     assert(hash_same(chain.links[chain.best].hash, tip));
-    assert(FILES_LEN == files + 1 && hash_same(one_file, state_book_hash()));
+    assert(ENTRY_END == files + 1 && hash_same(one_file, state_book_hash()));
     // The longest stored path now ends in a wrong claim. Restart must
     // execute it, discard it and recover the same best valid parent.
     wrong = append_claim(&chain, tip, SEAL + 3, 3, producer, NULL, 1);
@@ -272,9 +282,10 @@ int main(int argc, char **argv) {
   puts("wrong_root=reject root_unchanged=1");
   Mark mark = book_mark();
   Hash book = state_book_hash();
-  assert(vm_keep("post_state_canary : U64 = 7;\n"));
+  u64 cells;
+  assert(vm_keep("post_state_canary : U64 = 7;\n", &cells));
   assert(!hash_same(book, state_book_hash()));
-  vm_undo(mark);
+  book_undo(mark);
   assert(hash_same(book, state_book_hash()));
   puts("book_root=committed rollback_restores=1");
   return 0;

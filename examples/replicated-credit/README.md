@@ -1,7 +1,9 @@
 # Redeeming a replicated credit after the issuer goes offline
 
 Run from the repository root with Python 3, a GNU C11 compiler on a
-little-endian 64-bit host, loopback networking and Bend 2.0.40.
+little-endian 64-bit host, loopback networking and a Bend compiler with `File.lock` (Bend 4).
+For the C node and Python light-client fixture, run
+`python3 examples/replicated-credit/light.py`.
 
 ```sh
 export BEND=/absolute/path/to/bend
@@ -26,9 +28,9 @@ the genesis body and order, and its own synthetic wallet identity.
 1. The client fetches the order by content ID over loopback HTTP, checks
    its digest and submits the same bytes. The replica's C node admits the
    signature to its pool, constructs A1 and validates it. A second
-   submission must be refused. The issuer pays the pool fee of 3,072.
-2. The claimant signs a second transaction paying 6,928 to the payout address.
-   A2 credits the payout, charges 3,072 to the claimant and rotates its signing
+   submission must be refused. The issuer pays the pool fee of 4,096.
+2. The claimant signs a second transaction paying 5,904 to the payout address.
+   A2 credits the payout, charges 4,096 to the claimant and rotates its signing
    key. The claimant now has a *present* account with balance zero.
 3. A second C miner builds B1, B2 and B3 from the common genesis. A1/A2
    remain selected through the tie at B2. B3 has more cumulative work.
