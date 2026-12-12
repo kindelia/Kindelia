@@ -165,9 +165,11 @@ This speed involves three deliberate tradeoffs:
 - **Full nodes only:** There are no light clients. Whatever the blocks hold,
   the chain and the state grow at most 0.16 TB a year (the most a block
   grew in a run of blocks made to grow them: 16,646 bytes, 0.131 TB a
-  year). What bounds the rate is a block's work (2^24, so that the Bend client's worst block
-  stays inside the 4 s block on the slower machine) and the price of a cold
-  page of the state (2^17 work). A new node takes blocks as fast as it runs
+  year). What bounds the rate is a block's work (2^24: the C client checks
+  a worst block in 0.03-0.06 s; a Bend 2.0.40 build of the Bend client
+  runs the worst program inside the 4 s block, 2.2 s on an M4 and 3.3 s on
+  the PC, but checks a worst block past it: SPEC 13, gap 27) and the price
+  of a cold page of the state (2^17 work). A new node takes blocks as fast as it runs
   them from a near peer: a year of blocks full of payments in 1.1 days (83 a
   second, one M4 core), and from a single peer as far as Tokyo in 10 days
   (blocks of 6 payments, measured at 2^25).
@@ -397,8 +399,9 @@ before its load (a Defn, for its own file). The prices are set in nanoseconds: a
 each price is the worst time measured of what it pays for, on one M4 core or
 one Ryzen 9 7900X core, the slower, over 1.5 ns, rounded up. The block's 2^24
 is half the largest power of two whose worst block stays under 0.2 s on
-both: at 2^25 a Bend build's worst block took over 4 s on the Ryzen, past
-the 4 s block. The cost: payments fell from 4 to 2 a block (from 1 to 0.5
+both in the C client; a Bend 2.0.40 build of the Bend client checks such a
+block in 4.8-5.0 s on the M4 and 6.0-6.3 s on the Ryzen, past the 4 s
+block (SPEC 13, gap 27). The cost: payments fell from 4 to 2 a block (from 1 to 0.5
 a second), and the state's growth at full payment blocks halved.
 
 State memory is priced as a disk read: the state lives in a file of 4 KiB

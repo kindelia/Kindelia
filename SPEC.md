@@ -521,9 +521,9 @@ walks and sets, so the wallet asks 2^23 work and its bytes + 128 cells:
 least is asked by hand. Whatever the blocks hold, the chain and the state
 grow at most 2^14 bytes a block, its reward's set and a head: 0.16 TB a
 year (the most measured: 16,646 bytes a block, 0.131 TB) [T: up to 1 TB
-a year is acceptable]. What bounds it: a block's work (2^24: the Bend
-client's worst block inside the 4 s block, the C's under 0.2 s, on the
-slower machine), and a cold page of the state costs 2^17.
+a year is acceptable]. What bounds it: a block's work (2^24: the C's
+worst block under 0.2 s on the slower machine; the Bend client's is over
+the 4 s block: gap 27), and a cold page of the state costs 2^17.
 
 ## 10. Not consensus: how our nodes talk
 
@@ -748,12 +748,8 @@ of gap 4: no other was tried. The tests are not in the repository.
   under 0.2 s on both machines (2^25: under the price table the worst
   program found runs 3.34 ns a unit on the PC, so 2^25 takes 0.112 s;
   measured whole, in a mining node: 0.115 s on the PC, 0.050 s on the M4;
-  2^26 took 0.255 s on the PC), because the Bend client checks the same
-  block too: at 2^25 a Bend build's worst block took over 4 s on the PC,
-  past the 4 s block, so a paying attacker kept it behind without end; at
-  2^24 the C takes 0.032 s on the M4 and 0.061 s on the PC, and a Bend of
-  an earlier tree (Bend 2.0.40), under 12 such blocks in a row, fell
-  behind and was back at the tip 64 s after the last.
+  2^26 took 0.255 s on the PC), halved for the Bend client, which checks
+  the same block; it is past the 4 s block even so (gap 27).
   Price: payments fell from 4 to 2 a block (1 to 0.5 a second), and the
   growth of full payment blocks halved.
 - **The prices** [M]: each price is the worst ns measured for what it
@@ -965,3 +961,9 @@ What the client does not do yet, and what is not decided.
     a Tx loads is forgotten after it [M].
 26. An address is given in numbers (a.b.c.d:port): a name is not looked
     up, as a lookup waits on the network and the node has one thread [M].
+27. **The Bend client is slower than the block.** OPEN [M]. A paying
+    attacker who fills blocks with the slowest program found (two Txs of
+    2^23) keeps a Bend node behind while he pays: a Bend 2.0.40 build
+    checks each block in 4.8-5.0 s (M4) and 6.0-6.3 s (PC); the C, in
+    0.03 s and 0.06 s. Cause: Bend 2.0.40 copies the program's widest
+    record (184 words here) at every return. No cure in the client.
