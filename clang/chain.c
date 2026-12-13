@@ -447,7 +447,7 @@ static u32 chain_add(Chain* c, const u8* data, u64 size, u32 want) {
   u32* slot = chain_slot(c, l.hash);
   if (!*slot) {
     took = l.prev == NOWHERE && !hash_zero(prev)
-         ? LONE : head_fits(head, l.height, after, &diff);
+         ? LONE : l.bad ? VOID : head_fits(head, l.height, after, &diff);
     took = took == SOON && !c->file ? TOOK : took;
   }
   if (took == TOOK) {
