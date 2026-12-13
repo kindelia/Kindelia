@@ -92,13 +92,24 @@ static Bytes bytes_load(const char* path) {
   if (!f) {
     return b;
   }
-  fseek(f, 0, SEEK_END);
-  b.room = (u64)ftell(f) + 1;
-  b.data = malloc(b.room);
-  rewind(f);
-  b.size = fread(b.data, 1, b.room - 1, f);
-  b.data[b.size] = 0;
+  u8 buf[4096];
+  for (;;) {
+    size_t got = fread(buf, 1, sizeof buf, f);
+    if (got) {
+      bytes_push(&b, buf, got);
+    }
+    if (got < sizeof buf) {
+      break;
+    }
+  }
+  int bad = ferror(f);
   fclose(f);
+  if (bad) {
+    bytes_free(&b);
+    return b;
+  }
+  bytes_push(&b, "", 1);
+  b.size--;
   return b;
 }
 
