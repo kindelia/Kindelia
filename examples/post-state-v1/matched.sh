@@ -10,6 +10,7 @@ p=examples/post-state-v1
 mkdir -p "$temp"/{small,full,runner/$p}
 cp -R bend "$temp/runner/bend"
 cp "$p/profile.bend" "$temp/runner/bend/profile.bend"
+cp examples/Settle.bend "$temp/runner/examples/"
 cp "$p/Matched.bend" "$temp/runner/$p/"
 for name in fixture matched matched-full; do
   "${CC:-cc}" -std=gnu11 -O2 -pthread -DKIND_POST_STATE_V1 -I clang "$p/$name.c" -lm -o "$temp/$name"

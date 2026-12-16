@@ -1,4 +1,5 @@
 import Base
+import ../Settle.bend as settle
 import ../../bend/state_io.bend as state_io
 import ../../bend/kindelia.bend as kindelia
 import ../../bend/bytes.bend as bytes
@@ -90,6 +91,22 @@ def Miner.fill(turns: Nat, +ts: List<&2, tx.Tx>, +n: node.Node) -> IO(node.Node)
       +m = node.Node.fill.end(Miner.pool(ts, n))
       kindelia.Disk.step.seen(node.Node, ".", n, node.Node.get.wait(m), m, x => Miner.fill(k, ts, x))
 
+# A side-branch job must use its own parent, even when it is not the best.
+def Miner.path(places: List<&2, U32>, c: chain.Chain) -> IO(chain.Chain):
+  match places:
+    case Nil{}:
+      IO.pure(chain.Chain, c)
+    case +place <> rest:
+      do IO<chain.Chain>:
+        +c : chain.Chain <- kindelia.Node.run.step("./blocks", Home(), (c, [place]))
+        word.Bool.if(IO(chain.Chain), U32.is_eq(chain.Chain.at(c), place),
+          u => Miner.path(rest, c), u => bytes.die(chain.Chain, "fixture parent did not apply"))
+
+def Miner.parent(plan: chain.Chain & List<&2, U32>) -> IO(chain.Chain):
+  match plan:
+    case (c, places):
+      Miner.path(places, c)
+
 # Rebuild the same job at the fixture timestamp, including on a side branch.
 def Miner.check(+c: chain.Chain, +data: bytes.Bytes, b: Maybe<&2, block.Block>, bad: Bool) -> IO(Bool):
   match b:
@@ -100,8 +117,7 @@ def Miner.check(+c: chain.Chain, +data: bytes.Bytes, b: Maybe<&2, block.Block>, 
       path = chain.Chain.path(U32.to_nat(chain.Chain.size(c)), c, parent, Nil{})
       plan = chain.Chain.plan.go(chain.Chain.best(c, parent), path)
       do IO<Bool>:
-        r : chain.Chain & Bool <- kindelia.Node.run.plan("./blocks", Home(), plan)
-        c : chain.Chain = Pair.fst(chain.Chain, Bool, r)
+        c : chain.Chain <- Miner.parent(plan)
         n : node.Node = node.Node.init(Home(), c, net.Net.init(hash.Hash.zero(), 0), Some{mine})
         n : node.Node = node.Node.set.now(n, word.U64.mul(time, word.U64{1000, 0}))
         n : node.Node <- Miner.fill(kindelia.Disk.TRIES(), ts, n)
@@ -126,9 +142,7 @@ def Live.add(parent: chain.Chain, +data: bytes.Bytes, r: chain.Chain & chain.Too
   match r:
     case (+c, chain.Took{}):
       do IO<Unit>:
-        +settled : chain.Chain <- word.Bool.if(IO(chain.Chain), chain.Chain.stands(c),
-          u => IO.pure(chain.Chain, c),
-          u => kindelia.Node.run.lead(1n+U32.to_nat(chain.Chain.size(c)), "./blocks", Home(), c))
+        +settled : chain.Chain <- settle.Settle.run(c, Home())
         last : chain.Link = chain.Chain.link(settled, (chain.Chain.size(settled) - 1 : U32))
         ok : Bool <- Miner.check(parent, data, wire.Block.read(data), chain.Link.bad(last))
         word.Bool.if(IO(Unit), ok,
@@ -168,6 +182,7 @@ def Replay.start(restart: Bool) -> IO(Unit):
     case True{}:
       do IO<Unit>:
         c : chain.Chain <- kindelia.Node.run.chain(Home(), "./blocks", Now())
+        c : chain.Chain <- settle.Settle.run(c, Home())
         trace("restart", c)
     case False{}:
       do IO<Unit>:

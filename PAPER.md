@@ -18,7 +18,7 @@ Kindelia is a proof-of-work decentralized computer rebuilt from scratch to fix
 all five flaws, designed so version 1 is its final version. It starts from an
 empty ledger with no premine, no developer reward, and no upgrade mechanism.
 Every cryptographic step uses a single primitive, SHA3-256, making accounts
-quantum-resistant from block zero. A complete full node in C is 6,435
+quantum-resistant from block zero. A complete full node in C is 6,461
 lines, roughly 83x smaller than Ethereum's. Smart contracts run in NanoBend,
 the linear core of Bend, so they can be written and formally verified in the
 same language that executes on-chain. Blocks arrive every 4 seconds with 2^24
@@ -80,14 +80,14 @@ requires both an execution client and a consensus client, spanning over half a
 million lines of code:
 
     Ethereum full node (go-ethereum + Prysm)    533,173 lines
-    Kindelia full node (C reference client)       6,435 lines
+    Kindelia full node (C reference client)       6,461 lines
 
 Almost no user can audit half a million lines, so in practice everyone trusts
 the few teams that maintain them. Complexity also hides consensus bugs and puts
 machine-checked verification out of reach.
 
 Kindelia's reference C client (virtual machine, state on disk, miner,
-networking and wallet; the optional block explorer is 833 lines more) is
+networking and wallet; the optional block explorer is 859 lines more) is
 roughly 83x smaller, small enough for one engineer to read whole: by rule it
 stays under 64,000 tokens, comments included. It stays that small by leaving
 out everything a shared computer does not strictly need: Merkle
@@ -120,7 +120,7 @@ mathematical proofs live together:
   and proved across mirrored clients in Bend and Lean, alongside reference
   clients in C, TypeScript, Go, and other languages. (Built today: the C
   client, and a second client in Bend that follows its chain; ten laws are
-  written in Bend over the Bend client and proved: see Section 5.)
+  written in Bend over the Bend client, proved in part: see Section 5.)
 
 ### 1.5 Speed and Its Tradeoffs
 
@@ -147,9 +147,9 @@ payment, and 2.17M daily transactions in 2026 [10].
 This speed involves three deliberate tradeoffs:
 
 - **Fewer base-layer payments:** 1,024-byte hash signatures and 16 KiB blocks
-  cap simple transfers at 2 a block, 0.5 a second: a payment is 1,294 bytes
-  and pays two accounts' walks and sets (2^23 work, 128 cells of room, as
-  the wallet asks); at most 4 transactions fit a block, only while the
+  cap simple transfers at 2 a block, 0.5 a second: a payment is 1,363 to
+  1,370 bytes to a random payee and pays two accounts' walks and sets
+  (2^23 work, 128 cells of room, as the wallet asks); at most 4 transactions fit a block, only while the
   state is small and the least is asked by hand; and each transaction
   asks at least its own bytes plus 1,024 of room and 2^22 work, so whatever
   the state's shape, its account's walk is paid. Kindelia optimizes for
@@ -162,12 +162,14 @@ This speed involves three deliberate tradeoffs:
   blocks lost 9.5% at 1 s. Withholding blocks pays only from a third of
   the work (33 %, simulated on these delays at 4.38 % stale; a tie keeps
   the first seen), as on every proof-of-work chain.
-- **Full nodes only:** There are no light clients. With every block full of
-  payments the chain and the state grow about 65 GB a year (131 GB with 4
-  a block, at 2^25); whatever the blocks hold, at most 0.16 TB. What bounds
-  the rate is a block's work (2^24, so that the Bend client's worst block
-  stays inside the 4 s block on the slower machine) and the price of a cold
-  page of the state (2^17 work; a payment reads about 22). A new node takes blocks as fast as it runs
+- **Full nodes only:** There are no light clients. Whatever the blocks hold,
+  the chain and the state grow at most 0.16 TB a year (the most a block
+  grew in a run of blocks made to grow them: 16,646 bytes, 0.131 TB a
+  year). What bounds the rate is a block's work (2^24: the C client checks
+  a worst block in 0.03-0.06 s; a Bend 2.0.40 build of the Bend client
+  runs the worst program inside the 4 s block, 2.2 s on an M4 and 3.3 s on
+  the PC, but checks a worst block past it: SPEC 13, gap 27) and the price
+  of a cold page of the state (2^17 work). A new node takes blocks as fast as it runs
   them from a near peer: a year of blocks full of payments in 1.1 days (83 a
   second, one M4 core), and from a single peer as far as Tokyo in 10 days
   (blocks of 6 payments, measured at 2^25).
@@ -222,7 +224,7 @@ units.
 ### 3.1 State and Book
 
     State : Hash → Account  (key : Hash, coin : U64)
-                 | Contract (main : U64, coin : U64, stat : S)
+                 | Contract (coin : U64, main : U64, stat : S)
 
     Book  : [Definition]
 
@@ -368,7 +370,7 @@ Example contract that increments and returns a counter on every call:
 The node runs NanoBend on one interpreter: a file is checked and compiled,
 to instructions that one loop runs, when a Tx reaches it; the Book keeps
 only texts and each entry's place, on the disk, and what a Tx loads is
-forgotten after it. Over 24 benchmarks it is 4.4 (M4) and 4.7 (Ryzen) times
+forgotten after it. Over 24 benchmarks it is 4.4 (M4) and 4.55 (Ryzen) times
 slower than the native compiler it replaced; over the 16 that both run, 2.0
 (M4) and 1.3 (Ryzen) times slower than NanoBend's own fastest interpreter.
 Of that gap, metering costs 5 to 8 %; the rest is its instruction format. The
@@ -397,10 +399,10 @@ before its load (a Defn, for its own file). The prices are set in nanoseconds: a
 each price is the worst time measured of what it pays for, on one M4 core or
 one Ryzen 9 7900X core, the slower, over 1.5 ns, rounded up. The block's 2^24
 is half the largest power of two whose worst block stays under 0.2 s on
-both: at 2^25 a Bend build's worst block took over 4 s on the Ryzen, past
-the 4 s block; at 2^24, built with the public Bend 2.0.40, 3.30 s. The
-cost: payments fell from 4 to 2 a block (from 1 to 0.5 a second), and the
-state's growth at full payment blocks halved.
+both in the C client; a Bend 2.0.40 build of the Bend client checks such a
+block in 4.8-5.0 s on the M4 and 6.0-6.3 s on the Ryzen, past the 4 s
+block (SPEC 13, gap 27). The cost: payments fell from 4 to 2 a block (from 1 to 0.5
+a second), and the state's growth at full payment blocks halved.
 
 State memory is priced as a disk read: the state lives in a file of 4 KiB
 pages, and a transaction pays 2^17 for each page it reads first, before the
@@ -418,8 +420,8 @@ bytes per cell it writes in the state:
 - The state is one binary map keyed by the hash of each address, so a path
   deep in it costs its maker about 2^d hashes. Setting an entry writes its
   leaf, its body and each node above it.
-- A `Defn` costs 1 cell per 16 bytes of code, 2 per definition and 1 per
-  type node.
+- A `Defn` costs a cell per 16 bytes of what the Book keeps of it: its
+  text with its size and its 0, and 8 bytes an entry.
 - There is no storage rent and no refunds. All fees go to the miner.
 
 Per-block limits (summing declared transaction budgets):
@@ -506,9 +508,8 @@ Single-core timings, Apple M4 unless said:
     SHA3-256 hash                         480 ns
     Winternitz sign / verify              1.8 ms / 1.8 to 2.0 ms
     Proof-of-work attempt                 487 ns (2.05M / s)
-    Simple payment                        1,294 bytes, 1.9 ms
+    Simple payment                        1,363 to 1,370 bytes
     Slowest full block found (2^24 work)  0.032 s (Ryzen: 0.061 s)
-    A block with no transaction           0.12 ms
 
 A new node fetching 2,000 blocks full of payments (6 a block) from one peer
 over TCP took 83 blocks a second from a near peer, which is as fast as it
@@ -519,19 +520,20 @@ miners in four cities at 1-second blocks: 9.5% of blocks off the best chain
 
 ## 5. Status
 
-No mainnet is live. A reference C client (6,435 lines) runs local and multi-node
+No mainnet is live. A reference C client (6,461 lines) runs local and multi-node
 test networks on macOS and Linux, including node, miner and wallet, and an
 optional block explorer. Remaining work before launch:
 
 - **Formal verification:** Ten laws of the protocol are stated in Bend over
-  the Bend client, and Bend's checker proves all ten, on macOS and Linux.
-  The one on coin says: coin is kept, or the run shows two addresses with
-  one SHA3-256 key. The law that carries them to a state on disk (a block
-  run once, stopping where it needs a cell not in memory) is proved for the
-  engine and for a contract read from disk before its first call; for a
-  transaction it is stated, not yet proved on this client, with one gap: a
-  code file read from disk, stated for the chain's own files and a
-  transaction that starts from the genesis Book as the C's;
+  the Bend client, and Bend's checker accepts the proofs of all ten, on
+  macOS and Linux. Three say less than a node runs: the one on coin (coin
+  is kept, or the run shows two addresses with one SHA3-256 key) speaks of
+  a state never saved to disk; the two on a block's signatures speak of a
+  block applied in memory, and a node runs a block once from the state on
+  disk, stopping where it needs a cell not in memory. The law that ties
+  that run to the ten is proved for the engine and for a contract read
+  from disk before its first call; for a transaction it is stated, not
+  yet proved; for a whole block it is not yet stated;
   still under no law: that the driver hands the run the cell the state's
   files hold, and that those files hold the parent's state; tested: 140
   programs and two test chains give the C client's answers. The C client
@@ -540,14 +542,14 @@ optional block explorer. Remaining work before launch:
 - **Bend client:** Its state is on disk as the C's is (its own files, the
   same cell numbers). A block's Txs run once: a run that needs a cell not in
   memory stops, the cell is read, and the run goes on. Every 16th block it
-  lets go of the state and writes a head, so its memory holds what 16 blocks
-  read (following a chain on 2^26 accounts: 7.3 KB more a block over 400
-  blocks, 1.4 KB over the last 100) and a restart stands on the last head
-  (1.1 s at 2,000 blocks; 70 s by replay).
-  One node runs on a directory. It builds with the public Bend 2.0.40.
-  Its slowest block takes 2.21 s on the M4 and 3.30 s on the Ryzen,
-  inside the 4 s block. At 2^25 a Bend build took over 4 s on the Ryzen,
-  and a run of such blocks kept it behind: hence 2^24.
+  lets go of the state and writes a head, and a restart stands on the last
+  head. One node runs on a directory. It builds with the public Bend 2.0.40.
+  Measured on earlier trees of this client built by Bend 2.0.40, not yet on
+  the last: its memory grew 220 bytes a block over 60,000 blocks, its
+  line's tables, bounded at 15 MB; under 12 full worst blocks in a row at
+  the cap it fell behind the C (each block 8 to 17 s after it) and was back
+  at the tip 64 s after the last. At 2^25 a Bend build took over 4 s on the
+  Ryzen, and a run of such blocks kept it behind: hence 2^24.
 - **Linear loading:** Loading code is measured linear in input size, not
   proved.
 - **Wire encoding:** Code currently travels as text; type-guided bit encoding

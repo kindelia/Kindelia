@@ -25,6 +25,7 @@ example=examples/post-state-v1
 mkdir -p "$temp/legacy" "$temp/candidate/$example" "$temp/db"
 cp -R bend "$temp/candidate/bend"
 cp "$example/profile.bend" "$temp/candidate/bend/profile.bend"
+cp examples/Settle.bend "$temp/candidate/examples/"
 cp "$example/Replay.bend" "$temp/candidate/$example/"
 "${CC:-cc}" "${cc_opts[@]}" "$example/legacy.c" -lm -o "$temp/legacy-fixture"
 "$temp/legacy-fixture" "$temp/legacy" >"$temp/legacy.c.trace"

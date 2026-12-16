@@ -1,10 +1,22 @@
 # Laws
 # ====
 #
-# What must hold of Kindelia: eleven laws, each a type. PROOF.bend proves ten
-# of them, with the lemmas each stands on (the eleventh, reach_held, is stated,
-# not proved); a law is proved when `bend PROOF.bend --verdict` says ALL
-# PROOFS CHECK of it.
+# What must hold of Kindelia: eleven laws, each a type. PROOF.bend proves ten,
+# with the lemmas each stands on; a law is proved when `bend PROOF.bend
+# --verdict` says ALL PROOFS CHECK of it. The eleventh, reach_held, is proved
+# as written, but its condition (Files.whole, which speaks of every Book) holds
+# of no chain with a file that loads (found Sat Dec 12 11:46: on a Book whose
+# ids map is not well formed, a load drops the other entries): counted not
+# proved.
+#
+# Of the ten, three are proved of less than a node runs (found Sat Dec 12
+# 11:54): tx_coin speaks of a state that sets made from nothing (Tree.made:
+# every node New), and a state a node has saved is not one (its nodes are
+# Old, or Far); made_signed and made_refuses speak of Chain.apply, which the
+# node does not call: it runs a block by chain.Run and lays it by Chain.lay,
+# and no law here, proved or stated, says those give what Chain.apply gives
+# (the run law below is stated for a Tx, not for a block). Counted not
+# proved of a node's chain: these three, reach_held and tx_resume.
 #
 # A law is here because its breach would lose someone's coin, or would
 # make two honest nodes disagree: a payment lands only if signed by its
@@ -17,7 +29,7 @@
 # signed payments (made_signed), and a stranger's payment makes its block
 # refused (made_refuses); the blocks file changes only where a block is
 # taken (node_files); and the files a Tx loaded before it waited for one
-# change nothing of it (reach_held, below: STATED, NOT PROVED; for the
+# change nothing of it (reach_held, below; for the
 # chain's own files, read for a Tx that starts as the C's does: Read.chain).
 #
 # What no law here says: that SHA3-256 is strong (that no one finds two
@@ -649,7 +661,9 @@ def Laws.tx_resume() -> Type:
   ({exec.Tx.resume(k, r) == Fail{exec.Why{why}} : R} ->
     {exec.Tx.apply(net, Read.book(book, at, r), Tree.load_all(root, at, r), t, high) == Fail{exec.Why{why}} : R})
 
-# reach_held (STATED, NOT PROVED): the files a Tx loaded before it waited for a
+# reach_held (NOT PROVED: proved as written, but its condition Files.whole
+# speaks of every Book and so holds of no chain with a file that loads; found
+# Sat Dec 12 11:46): the files a Tx loaded before it waited for a
 # file change nothing of it. A Tx that waits for a file its body names (Wants
 # with Again: `held` is its first Vm with the Book of the files it loaded
 # before the wait) and runs again on `held` with that file read (Tx.resume)

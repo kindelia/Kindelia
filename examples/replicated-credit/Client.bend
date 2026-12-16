@@ -1,4 +1,5 @@
 import Base
+import ../Settle.bend as settle
 import ../../bend/kindelia.bend as kindelia
 import ../../bend/wire.bend as wire
 import ../../bend/bytes.bend as bytes
@@ -33,9 +34,7 @@ def Client.next(r: chain.Chain & chain.Took,
     case (+c, chain.Took{}):
       net = {tx.Net{word.U64{1000, 0}, word.U64.zero()} : tx.Net}
       do IO<Unit>:
-        settled : chain.Chain <- word.Bool.if(IO(chain.Chain), chain.Chain.stands(c),
-          u => IO.pure(chain.Chain, c),
-          u => kindelia.Node.run.lead(1n+U32.to_nat(chain.Chain.size(c)), "./blocks", net, c))
+        settled : chain.Chain <- settle.Settle.run(c, net)
         rest(settled)
     case _:
       bytes.die(Unit, "did not take the fixture block")

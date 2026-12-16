@@ -266,10 +266,10 @@ static Head* head_at(u32 i) {
 }
 
 // Writes h in slot i, after the files are on the disk; and it too.
-static void head_write(Head h, u32 i) {
-  keep_sync();
+static void head_write(Head h, u32 i, int blocks) {
+  keep_sync(blocks);
   keep_write(KEEP_FILE, &h, sizeof h, 4096 * i);
-  keep_sync();
+  keep_sync(blocks);
 }
 
 // Puts the state back after the block `to` of its line, whose state is
@@ -285,7 +285,7 @@ static void chain_back(Chain* c, u32 to) {
   }
   for (u32 i = 0; i < 2; i++) {
     if (head_at(i)->mark.end > mark.end) {
-      head_write(head_make(c, to), i);
+      head_write(head_make(c, to), i, fileno(c->file));
     }
   }
   c->root  = to == NOWHERE ? map_none() : chain_step(c, to)->root;
@@ -355,7 +355,7 @@ static u32 chain_apply(Chain* c, u32 place) {
   Step* s = &c->steps[l->height % HELD];
   *s = (Step){place, c->root, book_mark()};
   if (c->file && l->height % SEAL == 0) {
-    head_write(head_make(c, place), l->height / SEAL % 2);
+    head_write(head_make(c, place), l->height / SEAL % 2, fileno(c->file));
   }
   block_free(b);
   return 1;
@@ -514,16 +514,15 @@ static void chain_start(Chain* c) {
         || h.mark.book > (u64)lseek(ENTRY_FILE, 0, SEEK_END) / 8) {
       continue;
     }
-    book_undo(h.mark);
 #ifdef KIND_POST_STATE_V1
+    // Check the commitment against this head's persisted Book prefix.
+    book_undo(h.mark);
     Block saved = chain_block(c, place);
     u32 matches = h.height == c->links[place].height
                && hash_same(state_commit(h.root), saved.post_state);
     block_free(&saved);
-    // chain_stand selects the winning ancestor after all heads are indexed.
-    // Until then the active chain is still before genesis.
-    book_undo(c->origin);
     if (!matches) {
+      book_undo(c->origin);
       continue;
     }
 #endif
@@ -531,12 +530,14 @@ static void chain_start(Chain* c) {
     for (u32 p = place; p != NOWHERE; p = c->links[p].prev) {
       c->line[c->links[p].height] = p;
     }
+    chain_back(c, place);
     return;
   }
   if (c->size) {
     fprintf(stderr, "kindelia: the state's file has no good head: "
                     "the blocks are applied from the first\n");
   }
+  chain_back(c, NOWHERE);
 }
 
 // Starts a chain with the blocks of its directory's file, to which the
@@ -570,7 +571,6 @@ static void chain_init(Chain* c, const char* dir) {
   if (dir) {
     keep_open(dir);
   }
-  c->root   = map_none();
   c->origin = book_mark();
   while (c->end + 8 <= full) {
     Reader b = chain_bytes(c, c->end);
