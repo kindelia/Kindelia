@@ -108,7 +108,7 @@ static u32 type_one(u32 a, u32 b) {
 
 // Whether the definition d is a main, and of which state S:
 //   S & Hash & U64 & U64 & Data → (S & Data) | (Actn & S)
-static u32 def_main(Def d, u32* stat) {
+static u32 def_main(Def d, u32* stat, u32 contract) {
   u32  want[3] = {TYPE_HASH, TYPE_NUMB, TYPE_NUMB};
   u32  arg     = d.arg;
   Type ret     = TYPES[d.ret];
@@ -129,7 +129,8 @@ static u32 def_main(Def d, u32* stat) {
       && exec.tag == AND
       && type_one(done.a, *stat)
       && type_one(done.b, TYPE_DATA)
-      && type_one(exec.a, TYPE_ACTN)
+      && (exec.a == TYPE_ACTN || (contract && TYPES[exec.a].tag == SUM
+          && TYPES[exec.a].a == TYPE_ACTN && TYPES[TYPES[exec.a].b].tag == TOP))
       && type_one(exec.b, *stat);
 }
 

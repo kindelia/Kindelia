@@ -787,7 +787,7 @@ def Exec.inst.made(
 ) -> Result<&2, &2, Stop, Exec>:
   +book = Exec.book(e)
   +d = Exec.def(e, init)
-  stat = vm.Def.main(book, Exec.def(e, main))
+  stat = vm.Def.main(True{}, book, Exec.def(e, main))
   fits = Exec.inst.fits(book, d, stat)
   +addr = hash.Hash.with(Exec.self(e), salt)
   +at = state.State.get(Exec.tree(e), addr)
@@ -907,7 +907,7 @@ def Exec.send.cont(
 # main's file reached), with the cells read in for the Tx (vm.Got.Cell).
 def Exec.stat(+e: Exec, +n: word.U64, w: word.U64) -> nanobend.Val:
   +book = Exec.book(e)
-  t = Maybe.default(&2, U32, vm.Def.main(book, Exec.def(e, n)), 0)
+  t = Maybe.default(&2, U32, vm.Def.main(True{}, book, Exec.def(e, n)), 0)
   Cells.load(disk.Disk.part(book, t, w), vm.Vm.reads(Exec.vm(e)))
 
 def Exec.send.give(
@@ -1004,6 +1004,32 @@ def Exec.actn(actn: nanobend.Val, e: Exec, way: Nat) ->
     case _ _:
       Fail{Why{"no such action"}}
 
+# A contract whose checked return type uses the wrapper may read its frame.
+# A body and an ordinary contract both use the original action dispatcher.
+def Call.balance(+book: nanobend.Book, wait: List<&2, Call>) -> Maybe<&2, word.U64>:
+  match wait:
+    case Call{_, _, n, coin, _} <> _ <> _:
+      action = vm.Def.action(book, nanobend.Book.def(book, nanobend.Book.find(book, n)))
+      legacy = U32.is_eq(action, vm.Typ.actn(book))
+      Bool.pick(Maybe<&2, word.U64>, legacy, None{}, Some{coin})
+    case _:
+      None{}
+
+def Exec.select(balance: Maybe<&2, word.U64>, actn: nanobend.Val, e: Exec) ->
+  Result<&2, &2, Stop, Exec>:
+  match balance actn:
+    case None{} a:
+      Exec.actn(a, e, 0n)
+    case Some{_} nanobend.VInj{_, False{}, a}:
+      Exec.actn(a, e, 0n)
+    case Some{coin} nanobend.VInj{_, True{}, _}:
+      Done{Exec.answer(e, [coin])}
+    case Some{_} nanobend.VFar{at, t}:
+      Fail{Lack{at, t}}
+    case _ _:
+      Fail{Why{"no such action"}}
+
+# The mains waiting, the last having left this state.
 def Call.keep(wait: List<&2, Call>, stat: nanobend.Val) -> List<&2, Call>:
   match wait:
     case Call{self, from, n, coin, _} <> wait:
@@ -1031,10 +1057,11 @@ def Exec.done(+e: Exec, stat: nanobend.Val, retr: nanobend.Val) ->
   Result<&2, &2, Stop, Exec>:
   Exec.done.go(e, stat, retr, Exec.calls(e))
 
-def Exec.step.exec(e: Exec, actn: nanobend.Val, stat: nanobend.Val) ->
+def Exec.step.exec(+e: Exec, actn: nanobend.Val, stat: nanobend.Val) ->
   Result<&2, &2, Stop, Exec>:
+  balance = Call.balance(Exec.book(e), Exec.calls(e))
   do Result<&2, &2, Stop, Exec>:
-    e : Exec <- Exec.actn(actn, Exec.keep(e, stat), 0n)
+    e : Exec <- Exec.select(balance, actn, Exec.keep(e, stat))
     Exec.call(e, ThenCall{})
 
 def Exec.step.go(e: Exec, io: nanobend.Val) -> Result<&2, &2, Stop, Exec>:
@@ -1271,7 +1298,7 @@ def Tx.apply.reached(
       nanobend.Body{+b, Some{+last}}:
       next = vm.Vm.body(v, b)
       left = work
-      main = Tx.apply.main(b, vm.Def.main(b, last))
+      main = Tx.apply.main(b, vm.Def.main(False{}, b, last))
       +zero = word.U64.zero()
       stat = nanobend.Val.sign(nanobend.VOne{}, False{})
       wait = {[Call{from, from, zero, zero, stat}] : List<&2, Call>}
