@@ -29,6 +29,9 @@ typedef struct {
   u64       time;
   u64       nonc;
   Hash      mine;
+#ifdef KIND_POST_STATE_V1
+  Hash      post_state;
+#endif
   Tx*       txns;
   u64       count;
   const u8* data;
@@ -54,7 +57,11 @@ typedef unsigned __int128 u128;
 #define BLOCK_TIME 4
 
 // The bytes of a block with no Tx, and of a head.
+#ifdef KIND_POST_STATE_V1
+#define BLOCK_BYTES 120
+#else
 #define BLOCK_BYTES 88
+#endif
 #define HEAD_BYTES  112
 
 // The units of a Ki, and the Ki of a block's reward until the first
@@ -132,6 +139,9 @@ static u32 block_read(const u8* data, u64 size, Block* b) {
   b->time  = reader_u64(&r);
   b->nonc  = reader_u64(&r);
   b->mine  = reader_hash(&r);
+#ifdef KIND_POST_STATE_V1
+  b->post_state = reader_hash(&r);
+#endif
   b->count = reader_u64(&r);
   u32 ok   = !r.bad && b->count <= BLOCK_SIZE / TX_BYTES;
   b->txns  = ok ? malloc((b->count + 1) * sizeof *b->txns) : NULL;
@@ -149,9 +159,39 @@ static u32 block_read(const u8* data, u64 size, Block* b) {
   return 1;
 }
 
+#ifdef KIND_POST_STATE_V1
+// The legacy transaction commitment is retained inside the new pack.
+static Hash block_pack(Hash tx_root, Hash post_state) {
+  u8 data[64];
+  memcpy(data, tx_root.byte, 32);
+  memcpy(data + 32, post_state.byte, 32);
+  return state_hash_item('P', 1, data, 64);
+}
+
+static Hash block_tx_root(const u8* data, u64 size) {
+  return hash_of(size >= BLOCK_BYTES ? data + 112 : data,
+                 size >= BLOCK_BYTES ? size - 112 : 0);
+}
+
+// The caller supplies a header already selected under its chain policy.
+static u32 block_verify_state(const u8 head[HEAD_BYTES], Hash tx_root,
+                             Hash tree, Hash book, Hash addr,
+                             const StateProof* proof) {
+  Hash pack = block_pack(tx_root, state_post_hash(tree, book));
+  return !memcmp(head + 80, pack.byte, 32) && state_verify(tree, addr, proof);
+}
+#endif
+
 // The head of a block's bytes.
 static void block_head(const u8* data, u64 size, u8* head) {
+#ifdef KIND_POST_STATE_V1
+  Hash post = {{0}};
+  if (size >= BLOCK_BYTES) memcpy(post.byte, data + 80, 32);
+  Hash txs = block_tx_root(data, size);
+  Hash pack = block_pack(txs, post);
+#else
   Hash pack = hash_of(data + 80, size - 80);
+#endif
   memcpy(head, data, 80);
   memcpy(head + 80, pack.byte, 32);
 }

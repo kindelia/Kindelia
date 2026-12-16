@@ -34,6 +34,7 @@ import ./state.bend as state
 import ./tx.bend as tx
 import ./exec.bend as exec
 import ./block.bend as block
+import ./wire.bend as wire
 import ./chain.bend as chain
 import ./net.bend as net
 import ./node.bend as node
@@ -251,9 +252,9 @@ def Json.block.text(
   ran: Bool
 ) -> String:
   match b:
-    case block.Block{prev, time, nonc, mine, +txns}:
+    case block.Block{prev, time, nonc, mine, claim, +txns}:
       count = word.U64.from_nat(List.length(&2, tx.Tx, txns))
-      size = Nat.add(block.BLOCK_BYTES(), Txns.bytes(txns))
+      size = Nat.add(wire.Block.minimum(), Txns.bytes(txns))
       bad = Bool.to_u32(chain.Link.bad(l))
       text = String.concat([
         "{",

@@ -309,6 +309,15 @@ static Block chain_block(Chain* c, u32 place) {
   return b;
 }
 
+// Candidate and validator must credit exactly the same reward and fees.
+static Val chain_credit_miner(Val root, Hash addr, u64 height, u64 fees) {
+  Entry mine = state_get(root, addr);
+  if (mine.kind == NONE) mine = (Entry){USER, addr, 0, 0, 0};
+  mine.coin += block_reward(height) + fees;
+  state_put(&root, addr, mine);
+  return root;
+}
+
 // Applies the block at `place`, whose parent the state stands after: each
 // Tx in order, then the reward and the fees to `mine`. Returns 0, the
 // state as it was, if a Tx is not valid. Every SEAL blocks, its head.
@@ -331,12 +340,16 @@ static u32 chain_apply(Chain* c, u32 place) {
     }
     fees += b->txns[i].fees;
   }
-  Entry mine = state_get(c->root, b->mine);
-  if (mine.kind == NONE) {
-    mine = (Entry){USER, b->mine, 0, 0, 0};
+  c->root = chain_credit_miner(c->root, b->mine, l->height, fees);
+#ifdef KIND_POST_STATE_V1
+  if (!hash_same(state_commit(c->root), b->post_state)) {
+    heap_back();
+    c->root = past;
+    book_undo(mark);
+    block_free(b);
+    return 0;
   }
-  mine.coin += block_reward(l->height) + fees;
-  state_put(&c->root, b->mine, mine);
+#endif
   val_keep(&c->root, TYPE_MAP, HEAP_RUN);
   c->at   = place;
   Step* s = &c->steps[l->height % HELD];
@@ -501,6 +514,18 @@ static void chain_start(Chain* c) {
         || h.mark.book > (u64)lseek(ENTRY_FILE, 0, SEEK_END) / 8) {
       continue;
     }
+#ifdef KIND_POST_STATE_V1
+    // Check the commitment against this head's persisted Book prefix.
+    book_undo(h.mark);
+    Block saved = chain_block(c, place);
+    u32 matches = h.height == c->links[place].height
+               && hash_same(state_commit(h.root), saved.post_state);
+    block_free(&saved);
+    if (!matches) {
+      book_undo(c->origin);
+      continue;
+    }
+#endif
     c->steps[h.height % HELD] = (Step){place, h.root, h.mark};
     for (u32 p = place; p != NOWHERE; p = c->links[p].prev) {
       c->line[c->links[p].height] = p;

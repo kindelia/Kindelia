@@ -1,0 +1,15 @@
+S = μX. U64 | (X & X);
+B = ⊤ | ⊤;
+O = (S & @1) | (@2 & S);
+fork : S & S → S = λ! λl. λr. +(l,r);
+tree : U64 & U64 → S = λ! λ+n. λ+v. branch([n < 2],n,v);
+branch : B & U64 & U64 → S = λ! λ{
+  -: λ$ λ! λ+n. λ+v. fork(tree([n / 2],v),tree([n - [n / 2]], [v + [n / 2]]));
+  +: λ$ λ! λ-n. λv. -v
+};
+initial : @1 → S = λ-a. -0;
+from_arg : @1 & U64 → O = λ! λ{
+  -: λ$ λ-h. -(-0,-$);
+  +: λ! λn. λ-rest. λh. -(tree(n,h),-$)
+};
+main : S & @0 & U64 & U64 & @1 → O = λ! λ-old. λ! λ-f. λ! λ-c. λ! λh. λarg. from_arg(arg,h);

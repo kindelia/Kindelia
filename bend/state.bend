@@ -24,6 +24,7 @@
 # cells (Tree.near.reads, Tree.set.reads) the Tx pays by their pages (SPEC 6).
 
 import Base
+import ./bytes.bend as bytes
 import ./word.bend as word
 import ./hash.bend as hash
 import ./nanobend.bend as nanobend
@@ -483,3 +484,85 @@ def State.set.reads(+root: Tree, +addr: hash.Hash) -> List<&2, Nat>:
   +key = Hash.key(addr)
   +split = State.set.go(Tree.near(root, key), addr, key)
   Nats.append(Tree.near.reads(root, key, addr, False{}), Tree.set.reads(root, split, key))
+
+def Commit.tag(domain: U32, tag: U32) -> bytes.Bytes:
+  bytes.BCon{word.Byte.from_u32(domain),
+    bytes.BCon{word.Byte.from_u32(tag), bytes.BNil{}}}
+
+def Commit.hash(domain: U32, tag: U32, data: bytes.Bytes) -> hash.Hash:
+  hash.Hash.of(bytes.Bytes.push(Commit.tag(domain, tag), data))
+
+def Commit.signs(n: Nat, +bits: U32, h: hash.Hash) -> hash.Hash:
+  match n:
+    case 0n:
+      h
+    case 1n+m:
+      +k = m
+      tag = Bool.pick(U32, nanobend.Val.bit(bits, k), 4, 3)
+      Commit.signs(k, bits, Commit.hash(86, tag, hash.Bytes.push_hash(bytes.BNil{}, h)))
+
+# A disk address requests a read. Only logical data contributes to a digest.
+type Missing is Data:
+  BookDisk{}
+  MapCell{at: Nat}
+  ValCell{at: Nat, t: U32}
+
+def Digest() -> Data:
+  Result<&2, &2, Missing, hash.Hash>
+
+def Commit.value(v: nanobend.Val) -> Digest():
+  match v:
+    case nanobend.VFar{at, t}:
+      Fail{ValCell{at, t}}
+    case nanobend.VRow{n, bits, a}:
+      do Result<&2, &2, Missing, hash.Hash>:
+        h : hash.Hash <- Commit.value(a)
+        return Commit.signs(n, bits, h)
+    case nanobend.VOne{}:
+      Done{Commit.hash(86, 0, bytes.BNil{})}
+    case nanobend.VNum{n}:
+      Done{Commit.hash(86, 1, bytes.Bytes.push_u64(bytes.BNil{}, n))}
+    case nanobend.VTup{_, a, b}:
+      do Result<&2, &2, Missing, hash.Hash>:
+        x : hash.Hash <- Commit.value(a)
+        y : hash.Hash <- Commit.value(b)
+        return Commit.hash(86, 2, hash.Bytes.push_hash(hash.Bytes.push_hash(bytes.BNil{}, x), y))
+    case nanobend.VInj{_, x, a}:
+      tag = Bool.pick(U32, x, 4, 3)
+      do Result<&2, &2, Missing, hash.Hash>:
+        h : hash.Hash <- Commit.value(a)
+        return Commit.hash(86, tag, hash.Bytes.push_hash(bytes.BNil{}, h))
+
+def Entry.commit(e: Entry) -> Digest():
+  match e:
+    case User{key, coin}:
+      data = bytes.Bytes.push_u64(bytes.BNil{}, coin)
+      Done{Commit.hash(69, 0, hash.Bytes.push_hash(data, key))}
+    case Cont{coin, main, stat}:
+      data = bytes.Bytes.push_u64(bytes.BNil{}, coin)
+      data = bytes.Bytes.push_u64(data, main)
+      do Result<&2, &2, Missing, hash.Hash>:
+        h : hash.Hash <- Commit.value(stat)
+        return Commit.hash(69, 1, hash.Bytes.push_hash(data, h))
+    case Cold{_, _, _}:
+      Fail{BookDisk{}}
+    case Busy{}:
+      Done{Commit.hash(69, 2, bytes.BNil{})}
+
+def Tree.commit(tree: Tree) -> Digest():
+  match tree:
+    case Far{at}:
+      Fail{MapCell{at}}
+    case Void{}:
+      Done{Commit.hash(83, 0, bytes.BNil{})}
+    case Leaf{_, addr, body}:
+      data = hash.Bytes.push_hash(bytes.BNil{}, addr)
+      do Result<&2, &2, Missing, hash.Hash>:
+        h : hash.Hash <- Entry.commit(body)
+        return Commit.hash(83, 1, hash.Bytes.push_hash(data, h))
+    case Node{_, bit, zero, one}:
+      data = bytes.Bytes.push_u64(bytes.BNil{}, word.U64.from_nat(bit))
+      do Result<&2, &2, Missing, hash.Hash>:
+        x : hash.Hash <- Tree.commit(zero)
+        y : hash.Hash <- Tree.commit(one)
+        return Commit.hash(83, 2, hash.Bytes.push_hash(hash.Bytes.push_hash(data, x), y))

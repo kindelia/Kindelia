@@ -51,6 +51,9 @@ import ./state.bend as state
 import ./tx.bend as tx
 import ./exec.bend as exec
 import ./block.bend as block
+import ./profile.bend as profile
+import ./wire.bend as wire
+import ./post.bend as post
 import ./nanobend.bend as nanobend
 import ./disk.bend as disk
 
@@ -233,7 +236,7 @@ def Kept.tree(k: Kept) -> state.Tree:
 
 def Block.none() -> block.Block:
   +z = word.U64.zero()
-  block.Block{hash.Hash.zero(), z, z, hash.Hash.zero(), Nil{}}
+  block.Block{hash.Hash.zero(), z, z, hash.Hash.zero(), hash.Hash.zero(), Nil{}}
 
 def U128.none() -> word.U128:
   word.U128{word.U64.zero(), word.U64.zero()}
@@ -322,12 +325,12 @@ def Link.since(l: Link) -> U32:
 
 def Block.mine(b: block.Block) -> hash.Hash:
   match b:
-    case block.Block{prev, time, nonc, mine, txns}:
+    case block.Block{prev, time, nonc, mine, claim, txns}:
       mine
 
 def Block.txns(b: block.Block) -> List<&2, tx.Tx>:
   match b:
-    case block.Block{prev, time, nonc, mine, txns}:
+    case block.Block{prev, time, nonc, mine, claim, txns}:
       txns
 
 def Near.none() -> Near:
@@ -973,6 +976,11 @@ def Chain.apply.put(
       near = word.Tab.set(Near, near, (h % KEEP() : U32), n)
       Chain.apply.held(r, size, index, line, best, place, root, book, near, end)
 
+def Miner.credit(+root: state.Tree, +mine: hash.Hash, high: word.U64, fees: word.U64) -> state.Tree:
+  more = word.U64.add(block.Block.reward(high), fees)
+  to = Entry.gain(state.State.get(root, mine), mine, more)
+  state.State.set(root, mine, to)
+
 # The state a block leaves, kept, with the cells it kept from `from` (its
 # parent's end) on, which the loop writes to the state's files.
 def Kept.texts(cells: List<&2, disk.Out>, root: state.Tree, +end: Nat, r: List<&2, vm.Fresh> & vm.Vm) -> Kept & vm.Vm:
@@ -1002,9 +1010,7 @@ def Chain.apply.end(
     case After{+book, +root, fees, spent, whys}:
       +mine = Block.mine(b)
       +high = Link.high(l)
-      more = word.U64.add(block.Block.reward(high), fees)
-      to = Entry.gain(state.State.get(root, mine), mine, more)
-      g = state.Tree.kept(state.State.set(root, mine, to), vm.Vm.fill(book))
+      g = state.Tree.kept(Miner.credit(root, mine, high, fees), vm.Vm.fill(book))
       kb = Kept.made(book, g, from)
       many = Nat.add(1n, List.length(&2, tx.Tx, Block.txns(b)))
       each = word.U64.mul(
@@ -1027,6 +1033,40 @@ def Chain.apply.near(c: Chain, h: U32, n: Near) -> Chain:
         end, held
       }
 
+def Post.wait(m: state.Missing) -> exec.Stop:
+  match m:
+    case state.BookDisk{}:
+      exec.Why{"commitment needs the persisted Book"}
+    case state.MapCell{at}:
+      exec.Want{at, hash.Hash.zero()}
+    case state.ValCell{at, t}:
+      exec.Lack{at, t}
+
+def Post.compare(claim: hash.Hash, d: state.Digest()) -> Applied:
+  match d:
+    case Fail{m}:
+      Waits{Post.wait(m)}
+    case Done{h}:
+      Bool.pick(Applied, hash.Hash.same(claim, h), Went{}, Bad{})
+
+def After.check(d: After, b: block.Block, high: word.U64) -> Applied:
+  match d:
+    case After{book, root, fees, spent, whys}:
+      +b = b
+      root = Miner.credit(root, Block.mine(b), high, fees)
+      Post.compare(wire.Block.post(b), post.State.commit(root, book))
+
+def Chain.install(status: Applied, +c: Chain, place: U32, l: Link, b: block.Block, d: After, from: Nat) -> Chain & Applied:
+  match status:
+    case Went{}:
+      (Chain.apply.end(c, place, l, b, d, from), Went{})
+    case s:
+      (c, s)
+
+def Chain.checked(+c: Chain, +place: U32, +l: Link, +b: block.Block, +d: After, +from: Nat) -> Chain & Applied:
+  status = word.Bool.if(Applied, profile.POST_STATE_V1(), u => After.check(d, b, Link.high(l)), u => Went{})
+  Chain.install(status, c, place, l, b, d, from)
+
 # The reward's walk reads the map as a Tx's does: a far part on it waits.
 def Chain.apply.paid(
   want: Maybe<&2, Nat>, +key: hash.Hash, +c: Chain, +place: U32, +l: Link,
@@ -1036,7 +1076,7 @@ def Chain.apply.paid(
     case Some{at}:
       (c, Waits{exec.Want{at, key}})
     case None{}:
-      (Chain.apply.end(c, place, l, b, d, from), Went{})
+      Chain.checked(c, place, l, b, d, from)
 
 def Chain.apply.go(
   +c: Chain, +place: U32, +l: Link, +b: block.Block,
@@ -1229,18 +1269,28 @@ def Chain.bad(+c: Chain, +place: U32) -> Chain:
 
 # A block whose run is done laid: the state after it and True; or, if a Tx is
 # not valid, False, the state as it was, the block marked with all after it.
-def Chain.lay.go(+c: Chain, +place: U32, +l: Link, +b: block.Block, d: Maybe<&2, After>) ->
-  Chain & Bool:
+def Chain.lay.result(+c: Chain, +place: U32, +b: block.Block, d: Maybe<&2, After>) ->
+  Chain & Applied:
   match d:
     case Some{d}:
-      (Chain.apply.end(c, place, l, b, d, vm.Vm.fill(Chain.book(c))), True{})
+      l = Chain.apply.link(c, place)
+      Chain.checked(c, place, l, b, d, vm.Vm.fill(Chain.book(c)))
     case None{}:
+      l = Chain.apply.link(c, place)
       n = {Near{place, b, Nil{}} : Near}
-      (Chain.bad(Chain.apply.near(c, Link.height(l), n), place), False{})
+      (Chain.apply.near(c, Link.height(l), n), Bad{})
 
-def Chain.lay(+c: Chain, +place: U32, +b: block.Block, d: Maybe<&2, After>) ->
-  Chain & Bool:
-  Chain.lay.go(c, place, Chain.apply.link(c, place), b, d)
+def Chain.lay.status(place: U32, r: Chain & Applied) -> Chain & Bool:
+  match r:
+    case (c, Went{}):
+      (c, True{})
+    case (c, Bad{}):
+      (Chain.bad(c, place), False{})
+    case (c, Waits{s}):
+      (c, False{})
+
+def Chain.lay(c: Chain, +place: U32, b: block.Block, d: Maybe<&2, After>) -> Chain & Bool:
+  Chain.lay.status(place, Chain.lay.result(c, place, b, d))
 
 def Chain.path(turns: Nat, +c: Chain, +to: U32, +path: List<&2, U32>) ->
   List<&2, U32>:
@@ -1486,7 +1536,7 @@ def Chain.add.go(
 ) -> Chain & Took:
   match net:
     case tx.Net{start, level}:
-      +head = block.Block.head(data)
+      +head = wire.Block.head(data)
       +prev = Head.at(head, 0n)
       +hash = block.Head.hash(head)
       +free = Hash.zero(prev)
@@ -1542,10 +1592,10 @@ def Chain.take(
   now: word.U64,
   file: Bool
 ) -> Chain & Took:
-  most = Nat.add(block.BLOCK_BYTES(), block.BLOCK_ROOM())
-  whole = bytes.Bytes.has(block.BLOCK_BYTES(), data)
+  most = Nat.add(wire.Block.minimum(), block.BLOCK_ROOM())
+  whole = bytes.Bytes.has(wire.Block.minimum(), data)
   short = Bool.not(bytes.Bytes.has(1n+most, data))
-  read = block.Block.read(data)
+  read = wire.Block.read(data)
   Chain.add.read(net, c, data, want, now, file, read, whole && short)
 
 # No block (Void) unless its Txs read as Txs, in no more bytes than an applied
