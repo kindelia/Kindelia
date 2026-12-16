@@ -68,7 +68,8 @@ import ./hash.bend as hash
 type Addr is Data:
   Addr{host: U32, port: U32}
 
-# A peer given by hand is never forgotten. Of its parts, the least lately seen
+# A peer's stream was dialed by this node, or accepted (`dialed`: its place's
+# kind, SPEC 10). Of its parts, the least lately seen
 # goes for one more: no peer's packets put out another's. Its walk (Node): the
 # heads it showed after the block of the tree at `base`, how many of them the
 # tree has, its line's length, time and summed difficulty up to the last,
@@ -81,7 +82,7 @@ type Peer is Data:
   Peer{
     addr: Addr,
     seen: word.U64,
-    fixed: Bool,
+    dialed: Bool,
     known: Bool,
     name: word.U64,
     sought: Bool,
@@ -106,9 +107,7 @@ type Peer is Data:
   }
 
 # `seen` counts the packets put in parts. `owed`: the bytes of blocks that a
-# place, or one share of the IPs past the places, may still be sent, as of
-# `paid` (ms): a table of 128 counts, a place's by its number, a share's by 64
-# and its own.
+# place may still be sent, as of `paid` (ms): a count a place, by its number.
 type Net is Data:
   Net{
     sent: List<&2, Sent>,
@@ -135,10 +134,24 @@ type Sent is Data:
   Shut{addr: Addr}
 
 # A peer's stream: the address that names it (one taken: 0 and the wire's
-# count of streams taken, until its hello names its port), and its socket,
-# with what waits to go to it.
+# count of streams taken: Base's accept gives no address, so every stream taken
+# is of one network, SPEC 10), and its socket, with what waits to go to it.
+# A stream is open while its peer holds a place, and only then (Wire.take,
+# Wire.end).
 type Stream is Type:
-  Stream{addr: Addr, sock: Socket, out: List<&2, U32>}
+  Stream{addr: Addr, sock: Socket, out: Out}
+
+# What waits to go on a stream (the C's out): the bytes going now, a byte a
+# list cell as Base's send takes them, `many` of them (at most CHUNK); then the
+# messages after them, the last first, each packed (Packed), `more` bytes in
+# all. A cell holds 24 bytes and a Bytes' byte 136 (measured, Bend 2.0.40):
+# packed, a waiting byte holds 6.
+type Out is Data:
+  Out{going: List<&2, U32>, many: Nat, waits: List<&2, Packed>, more: Nat}
+
+# A message's bytes, four a word (the first the lowest), and their count.
+type Packed is Data:
+  Packed{words: List<&2, U32>, size: Nat}
 
 # The door that takes streams, the open streams, and the count of those taken.
 type Wire is Type:
@@ -157,9 +170,18 @@ type Chunk is Data:
 # Constants
 # ---------
 
-# A peer that said nothing for this long (ms) is not spoken to.
+# A peer that said nothing for this long (ms) is closed: each says its best
+# block every second.
 def QUIET() -> word.U64:
   word.U64{30000, 0}
+
+# The places, and those of them that streams the node accepted may hold; the
+# rest are for the streams it dialed (SPEC 10).
+def PLACES() -> Nat:
+  64n
+
+def ACCEPTS() -> Nat:
+  48n
 
 # Net
 # ---
@@ -167,6 +189,14 @@ def QUIET() -> word.U64:
 # The most bytes of a message: a bigger one ends its stream (SPEC 10).
 def MESSAGE_MOST() -> Nat:
   1048576n
+
+# The most bytes that may wait to go to a stream: a message past it ends the
+# stream (SPEC 10 Turns); and the most of them unpacked at once.
+def OUT_MOST() -> Nat:
+  4194304n
+
+def CHUNK() -> Nat:
+  65536n
 
 # A message to addr's stream: its kind 1, its size 4 (the low byte first),
 # its bytes.
@@ -392,23 +422,23 @@ def Net.put(net: Net, peer: Peer) -> Net:
     case Net{sent, name, secret, peers, seen, owed, paid}:
       Net{sent, name, secret, Net.put.go(peers, peer), seen, owed, paid}
 
-def Peer.spoke(p: Peer, now: word.U64, hand: Bool) -> Peer:
+def Peer.spoke(p: Peer, now: word.U64) -> Peer:
   match p:
     case Peer{
-      addr, seen, fixed, known, token, sought, waits, blocks, tree, asked, parts, line, size,
+      addr, seen, dialed, known, token, sought, waits, blocks, tree, asked, parts, line, size,
       took, base, high, time, work, open, marks, full, mark, goal, tip
     }:
       Peer{
-        addr, now, fixed || hand, known, token, sought, waits, blocks, tree, asked, parts,
+        addr, now, dialed, known, token, sought, waits, blocks, tree, asked, parts,
         line, size, took, base, high, time, work, open, marks, full, mark, goal, tip
       }
 
-def Peer.new(addr: Addr, now: word.U64, fixed: Bool) -> Peer:
+def Peer.new(addr: Addr, now: word.U64, dialed: Bool) -> Peer:
   +none = {word.U128{word.U64.zero(), word.U64.zero()} : word.U128}
   Peer{
     addr,
     now,
-    fixed,
+    dialed,
     False{},
     word.U64.zero(),
     False{},
@@ -430,76 +460,39 @@ def Peer.new(addr: Addr, now: word.U64, fixed: Bool) -> Peer:
     hash.Hash.zero()
   }
 
-# A peer may lose its place if it was not given by hand and said nothing for
-# QUIET.
-def Peer.gone(p: Peer, now: word.U64) -> Bool:
+def Peer.dialed(p: Peer) -> Bool:
   match p:
-    case Peer{_, s, f, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
-      quiet = Bool.not(word.U64.is_lt(word.U64.sub(now, s), QUIET()))
-      Bool.not(f) && quiet
+    case Peer{_, _, d, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
+      d
 
-def Net.peer.new.con(p: Peer, rest: Maybe<&2, List<&2, Peer>>) ->
-  Maybe<&2, List<&2, Peer>>:
-  match rest:
-    case None{}:
-      None{}
-    case Some{peers}:
-      Some{p <> peers}
+def Peer.quiet(p: Peer, now: word.U64) -> Bool:
+  match p:
+    case Peer{_, s, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
+      Bool.not(word.U64.is_lt(word.U64.sub(now, s), QUIET()))
 
-def Net.peer.new.if(
-  p: Peer,
-  peers: List<&2, Peer>,
-  new: Peer,
-  rest: Unit -> Maybe<&2, List<&2, Peer>>,
-  gone: Bool
-) -> Maybe<&2, List<&2, Peer>>:
-  match gone:
-    case True{}:
-      Some{new <> peers}
-    case False{}:
-      Net.peer.new.con(p, rest(Unit{}))
+# The places that accepted streams hold.
+def Peers.accepted(peers: List<&2, Peer>) -> Nat:
+  match peers:
+    case Nil{}:
+      0n
+    case p <> peers:
+      +rest = Peers.accepted(peers)
+      Bool.pick(Nat, Peer.dialed(p), rest, Nat.add(1n, rest))
 
-def Net.peer.new(
-  peers: List<&2, Peer>, +now: word.U64, +new: Peer, +room: Nat
-) -> Maybe<&2, List<&2, Peer>>:
-  match peers room:
-    case Nil{} 0n:
-      None{}
-    case Nil{} room:
-      Some{[new]}
-    case +p <> +peers room:
-      Net.peer.new.if(
-        p,
-        peers,
-        new,
-        u => Net.peer.new(peers, now, new, Nat.sub(room, 1n)),
-        Peer.gone(p, now)
-      )
-
-def Net.peer.end(net: Net, new: Peer, peers: Maybe<&2, List<&2, Peer>>) ->
-  Net & Maybe<&2, Peer>:
-  match net peers:
-    case net None{}:
-      (net, None{})
-    case Net{sent, name, secret, _, seen, owed, paid} Some{peers}:
-      (Net{sent, name, secret, peers, seen, owed, paid}, Some{new})
-
-def Net.peer.go(
-  +net: Net, +now: word.U64, addr: Addr, fixed: Bool, found: Maybe<&2, Peer>
-) -> Net & Maybe<&2, Peer>:
-  match net found:
-    case net Some{p}:
-      +p = Peer.spoke(p, now, fixed)
-      (Net.put(net, p), Some{p})
-    case Net{sent, name, secret, +peers, seen, owed, paid} None{}:
-      +new = Peer.new(addr, now, fixed)
-      Net.peer.end(net, new, Net.peer.new(peers, now, new, 64n))
-
-# A new peer takes a free place, or that of one that may lose it; if there is
-# none it is no peer: one that speaks is never put out.
-def Net.peer(+net: Net, now: word.U64, +addr: Addr, fixed: Bool) ->
-  Net & Maybe<&2, Peer>:
-  Net.peer.go(net, now, addr, fixed, Net.find(net, addr))
+# The place of a new stream of addr (SPEC 10; the C's net_peer): one that the
+# node dialed has one; one that it accepted, a free accepted place. The C's
+# accepted stream may take the newest place of the network that holds the most,
+# if its own holds fewer: every stream the Bend accepts is of one network
+# (Stream), which holds them all, so here it never does. A node of PLACES peers
+# gives no place. With none, the stream ends at once (Wire.take).
+def Net.peer(+net: Net, +now: word.U64, +addr: Addr, +dialed: Bool) -> Net & Bool:
+  match net:
+    case Net{sent, port, secret, +peers, seen, owed, paid}:
+      +room = dialed || Nat.is_lt(Peers.accepted(peers), ACCEPTS())
+      +free = room && Nat.is_lt(List.length(&2, Peer, peers), PLACES())
+      more = List.append(&2, Peer, peers, {[Peer.new(addr, now, dialed)] : List<&2, Peer>})
+      grown = {Net{sent, port, secret, more, seen, owed, paid} : Net}
+      Bool.pick(Net & Bool, free, (grown, True{}), (net, False{}))
 
 # Whether a peer is spoken to: it proved its address, and spoke of late.
 def Peer.live(p: Peer, now: word.U64) -> Bool:
@@ -512,42 +505,26 @@ def Peer.known(p: Peer) -> Bool:
     case Peer{_, _, _, k, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
       k
 
-# A peer given by hand is said hello to at a tick while it is not known, or was
-# not heard for a third of QUIET.
-def Peer.calls(p: Peer, now: word.U64) -> Bool:
-  match p:
-    case Peer{_, s, f, k, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
-      third = word.U64.div(QUIET(), word.U64{3, 0})
-      late = word.U64.is_lt(third, word.U64.sub(now, s))
-      f && (Bool.not(k) || late)
-
-def Peer.proved(p: Peer) -> Peer:
-  match p:
-    case Peer{
-      addr, seen, fixed, _, token, sought, waits, blocks, tree, asked, parts, line, size,
-      took, base, high, time, work, open, marks, full, mark, goal, tip
-    }:
-      Peer{
-        addr, seen, fixed, True{}, token, sought, waits, blocks, tree, asked, parts, line,
-        size, took, base, high, time, work, open, marks, full, mark, goal, tip
-      }
-
-def Peer.token(p: Peer) -> word.U64:
-  match p:
-    case Peer{_, _, _, _, t, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _, _}:
-      t
-
-def Net.meet.go(r: Net & Maybe<&2, Peer>) -> Net:
-  match r:
-    case (net, None{}):
+def Net.shut.if(net: Net, addr: Addr, go: Bool) -> Net:
+  match go:
+    case True{}:
+      Net.shut(net, addr)
+    case False{}:
       net
-    case (net, Some{p}):
-      Net.put(net, Peer.proved(p))
 
-# The peer at addr as one that proved its address: the C's net_peer and then its
-# `known`, which a node sets when the peer's hello says the node's token back.
-def Net.meet(net: Net, now: word.U64, addr: Addr) -> Net:
-  Net.meet.go(Net.peer(net, now, addr, False{}))
+def Net.hush.go(peers: List<&2, Peer>, net: Net, +now: word.U64) -> Net:
+  match peers:
+    case Nil{}:
+      net
+    case +p <> peers:
+      net = Net.shut.if(net, Peer.addr(p), Peer.quiet(p, now))
+      Net.hush.go(peers, net, now)
+
+# Every peer quiet for QUIET is closed (the C's node_tick): its place is free.
+def Net.hush(+net: Net, now: word.U64) -> Net:
+  match net:
+    case Net{sent, port, secret, peers, seen, owed, paid}:
+      Net.hush.go(peers, net, now)
 
 def Net.tell.skip(not: Maybe<&2, Addr>, addr: Addr) -> Bool:
   match not:
@@ -600,11 +577,11 @@ def Peer.came(p: Peer) -> List<&2, Chunk>:
 def Peer.came.set(p: Peer, came: List<&2, Chunk>) -> Peer:
   match p:
     case Peer{
-      addr, seen, fixed, known, name, sought, waits, blocks, tree, asked, _, line, size,
+      addr, seen, dialed, known, name, sought, waits, blocks, tree, asked, _, line, size,
       took, base, high, time, work, open, marks, full, mark, goal, tip
     }:
       Peer{
-        addr, seen, fixed, known, name, sought, waits, blocks, tree, asked, came, line,
+        addr, seen, dialed, known, name, sought, waits, blocks, tree, asked, came, line,
         size, took, base, high, time, work, open, marks, full, mark, goal, tip
       }
 
@@ -726,6 +703,102 @@ def Net.came.go(+net: Net, +data: bytes.Bytes, p: Maybe<&2, Peer>) ->
 def Net.came(+net: Net, +addr: Addr, +data: bytes.Bytes) ->
   (Net & List<&2, Came>) & Bool:
   Net.came.go(net, data, Net.find(net, addr))
+
+# Out
+# ---
+
+def Out.none() -> Out:
+  Out{Nil{}, 0n, Nil{}, 0n}
+
+# The bytes that wait to go.
+def Out.size(o: Out) -> Nat:
+  match o:
+    case Out{going, many, waits, more}:
+      Nat.add(many, more)
+
+def Packed.words(gas: Nat, +b: bytes.Bytes) -> List<&2, U32>:
+  match gas:
+    case 0n:
+      Nil{}
+    case 1n+g:
+      word.U32.from_bytes(bytes.Bytes.vec(4n, b)) <> Packed.words(g, bytes.Bytes.drop(4n, b))
+
+# The first k bytes of a word (1 to 4), the lowest first, before `rest`.
+def Packed.word(k: Nat, +w: U32, rest: List<&2, U32>) -> List<&2, U32>:
+  match k:
+    case 0n:
+      rest
+    case 1n+k:
+      (w .&. 255 : U32) <> Packed.word(k, (w >> 8n : U32), rest)
+
+def Packed.took(+w: U32, k: Nat, r: List<&2, U32> & List<&2, U32>) -> List<&2, U32> & List<&2, U32>:
+  match r:
+    case (bytes, words):
+      (Packed.word(k, w, bytes), words)
+
+# The bytes of a message's first `n` words, which with those after them hold
+# `left` bytes, and the words after them.
+def Packed.take(n: Nat, words: List<&2, U32>, +left: Nat) -> List<&2, U32> & List<&2, U32>:
+  match n words:
+    case 1n+n w <> words:
+      r = Packed.take(n, words, Nat.sub(left, 4n))
+      Packed.took(w, Nat.min(4n, left), r)
+    case _ words:
+      (Nil{}, words)
+
+def Packed.older(p: Packed, r: Maybe<&2, Packed> & List<&2, Packed>) -> Maybe<&2, Packed> & List<&2, Packed>:
+  match r:
+    case (o, ps):
+      (o, p <> ps)
+
+# The oldest message of a list whose last is first, and the others.
+def Packed.oldest(ps: List<&2, Packed>) -> Maybe<&2, Packed> & List<&2, Packed>:
+  match ps:
+    case Nil{}:
+      (None{}, Nil{})
+    case p <> Nil{}:
+      (Some{p}, Nil{})
+    case p <> ps:
+      Packed.older(p, Packed.oldest(ps))
+
+# A message's frame put after what waits (the one way bytes go to a stream).
+def Out.put(o: Out, +frame: bytes.Bytes) -> Out:
+  match o:
+    case Out{going, many, waits, more}:
+      +size = bytes.Bytes.size(frame)
+      +words = Packed.words(Nat.div(Nat.add(size, 3n), 4n), frame)
+      Out{going, many, Packed{words, size} <> waits, Nat.add(more, size)}
+
+def Out.next.cut(r: List<&2, U32> & List<&2, U32>, +k: Nat, +left: Nat, +waits: List<&2, Packed>, +more: Nat) -> Out:
+  match r:
+    case (going, words):
+      +rest = List.append(&2, Packed, waits, {[Packed{words, left}] : List<&2, Packed>})
+      Out{going, k, Bool.pick(List<&2, Packed>, Nat.is_eq(left, 0n), waits, rest), Nat.sub(more, k)}
+
+def Out.next.of(going: List<&2, U32>, +many: Nat, +more: Nat, r: Maybe<&2, Packed> & List<&2, Packed>) -> Out:
+  match r:
+    case (None{}, waits):
+      Out{going, many, waits, more}
+    case (Some{Packed{words, +size}}, waits):
+      +k = Nat.min(CHUNK(), size)
+      Out.next.cut(Packed.take(Nat.div(CHUNK(), 4n), words, size), k, Nat.sub(size, k), waits, more)
+
+# What goes next: when nothing is going, up to CHUNK bytes of the oldest
+# message waiting (its rest waits, the oldest still).
+def Out.next(o: Out) -> Out:
+  match o:
+    case Out{Nil{}, many, waits, +more}:
+      Out.next.of(Nil{}, many, more, Packed.oldest(waits))
+    case o:
+      o
+
+# What a send left of the bytes going: none (they all went), or `rest`.
+def Out.sent(o: Out, rest: List<&2, U32>, all: Bool) -> Out:
+  match o all:
+    case Out{going, many, waits, more} True{}:
+      Out{Nil{}, 0n, waits, more}
+    case Out{going, many, waits, more} False{}:
+      Out{rest, many, waits, more}
 
 def Addr.port(a: Addr) -> U32:
   match a:

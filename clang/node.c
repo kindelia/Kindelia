@@ -287,16 +287,15 @@ static u32 wait_make(Node* n, const u8* data, u64 size, Wait* w) {
   *w = (Wait){.data = malloc(size + 1), .size = size};
   memcpy(w->data, data, size);
   Reader r  = {w->data, size, 0};
-  u32    ok = size <= BLOCK_SIZE && tx_read(&r, &w->tx) && !r.size;
-  ok = ok && w->tx.work <= BLOCK_WORK && w->tx.size <= BLOCK_SIZE;
-  ok = ok && w->tx.size >= tx_bytes(&w->tx) && tx_open(&w->tx, &w->key);
+  u32    ok = tx_read(&r, &w->tx) && !r.size && w->tx.work <= BLOCK_WORK
+           && w->tx.size <= BLOCK_SIZE && tx_least(&w->tx)
+           && tx_open(&w->tx, &w->key);
   if (!ok) {
     snprintf(n->why, sizeof n->why, "not a transaction");
     free(w->data);
     *w = (Wait){0};
-    return 0;
   }
-  return 1;
+  return ok;
 }
 
 static void pool_put(Node* n, Wait w, u32 place) {

@@ -92,7 +92,7 @@ about 2^196 hashes [U].
 checking cost 4,080 hashes each.
 
 A secret signs once. Two signatures by one key leave a forgery at about
-2^49 hashes (median of 200 computed pairs; range 2^37 to 2^66).
+2^49 hashes (median of random pairs; one: 2^34 to 2^65).
 
 ## 5. State
 
@@ -528,17 +528,16 @@ most summed difficulty; of two that tie, the first a node saw [U]. In the
 sum, a difficulty whose exponent `level + q - 10` is over 116 counts
 2^127 [U].
 
-**Throughput.** A payment is 1,294 bytes and writes about 63 cells
-(1,003 bytes of size, on a map of 2^24 accounts); it pays two accounts'
+**Throughput.** A payment is 1,363 to 1,370 bytes to a random payee (its
+four numbers in decimal); it pays two accounts'
 walks and sets, so the wallet asks 2^23 work and its bytes + 128 cells:
 2 a block, 0.5 a second; 4 fit only while the state is small and the
-least is asked by hand. Full blocks of payments grow the chain and the state by
-about 8.4 KB a block, 65 GB a year (16.7 KB and 131 GB with 4 a block,
-at 2^25); whatever the blocks hold, at most 2^14
-bytes a block, its reward's set and a head: 0.16 TB a year [T: up to 1 TB
-a year is acceptable]. What bounds it: a block's work (2^24: the Bend
-client's worst block inside the 4 s block, the C's under 0.2 s, on the
-slower machine), and a cold page of the state costs 2^17.
+least is asked by hand. Whatever the blocks hold, the chain and the state
+grow at most 2^14 bytes a block, its reward's set and a head: 0.16 TB a
+year (the most measured: 16,646 bytes a block, 0.131 TB) [T: up to 1 TB
+a year is acceptable]. What bounds it: a block's work (2^24: the C's
+worst block under 0.2 s on the slower machine; the Bend client's is over
+the 4 s block: gap 27), and a cold page of the state costs 2^17.
 
 ## 10. Not consensus: how our nodes talk
 
@@ -585,35 +584,27 @@ dialed peer a network. So one stream holds one slot, a slot one dialed
 place: an attacker of k networks holds at most k of a node's 16 dialed
 places; the price: a node learns at most one address a network of its
 peers, so a peer's tells of many networks do not widen the table by
-themselves. An accepted stream is closed at once if its network holds 2.
-It takes a free accepted place at once; when the 48 are taken, it takes
-the place of a peer drawn at random (the system's), if that is an accepted
-peer and its own network took none in the last 64 s (a second kept for
-each of the 65,536 networks); else it is closed. So no number of incoming
-streams takes a place that the node chose, squatting holds nobody out, and
-closing and reopening his own streams gains an attacker nothing: of k
-networks he puts out k places in 64 s, each a given peer's with chance
-1/48, so a peer keeps an accepted place 48 x 64 / k s on average, 128 s
-against the smallest attacker that fills a node (24 networks), in which a
-peer as far as Tokyo (9.3 blocks a second) fetches about 1,190 blocks while
-the chain makes 32; put out, a joiner dials again and goes on. A wallet is
-an accepted stream too: it is closed at once when the node already holds
-two accepted streams of its /16, and it can be the one put out; either
-way it says "the node hung up" and ends (exit 1). So a wallet speaks to
-its own node (127.0.0.1, which strangers do not crowd). What it does not
-do: an attacker of thousands of networks shortens the stay in proportion
-(4,800: under 1 s), as he holds that many slots of the table: the premise
-of k networks (gap 23).
+themselves. An accepted stream takes a free accepted place at once; when
+the 48 are taken, it takes the place of the newest accepted peer of the
+networks that hold the most accepted places, if its own network holds
+fewer; else it is closed. So a squatter of one network holds out nobody of
+another, and no number of networks or dials puts out an older peer of a
+network that holds fewer (the price: gap 28). A wallet is an accepted
+stream too: closed or put out, it says "the node hung up" and ends (exit
+1). All the streams the Bend client accepts are one network (gap 29); it
+dials the addresses given by hand alone and tells no `who`: it learns no
+address, so none can poison it, and finds no peer by itself.
 
-**Turns** [M]. What peers say is done in turns: of each, one message or one
-block of an answer, and one Tx of one; a peer's Txs wait apart, 2^20 bytes
-at most (more are not heard), so no flood of Txs keeps a node from a block.
-A peer's message is done only while less than a block's bytes wait to go to
-it, and a Tx is told to it only then: so an answer is made on a drained
-stream (gap 24). So what waits to a peer that reads nothing is under a
-block's bytes, one answer (under 2^20) and its tips (45 bytes each second
-and at each new best); one that lets 4 MiB wait is closed, after about 15
-hours of tips.
+**Turns** [M]. What peers say is done in turns: of each, one message or
+one block of an answer, and one Tx of one; a peer's Txs wait apart, 2^20
+bytes at most (more are not heard), so no flood of Txs keeps a node from a
+block. A peer's message is done only while less than a block's bytes wait
+to go to it, and a Tx is told to it only then: so an answer is made on a
+drained stream (gap 24). So what waits to a peer that reads nothing is
+under a block's bytes, one answer (under 2^20) and its tips (45 bytes each
+second and at each new best); one that lets 4 MiB wait is closed, after
+about 15 hours of tips (the Bend client reads nothing of it then, and
+closes it once unread 30 s).
 
 **Sync** [U]. The law: a node spends memory or disk on a block only when
 work pays for it. The tree holds whole blocks alone. A block from the
@@ -692,7 +683,7 @@ file (`DIR/state`, mapped; section 5, Storage); the Book is two more:
 its file); a failed body's cells are forgotten [T, A2: no undo list].
 A cell is never written again, so each of the line's last 2^16 blocks
 holds its state as a root and the files' ends, for nothing [M]. Every 64
-blocks the three files are synced to the disk, then a head (the block,
+blocks the blocks file and the three files are synced, then a head (the block,
 the root, the three ends, and SHA3 of these) into one of the state file's
 first two pages, synced: a start stands on the newer good head and applies only
 the blocks after it; a torn head or a file short of its ends is refused,
@@ -767,11 +758,8 @@ of gap 4: no other was tried. The tests are not in the repository.
   under 0.2 s on both machines (2^25: under the price table the worst
   program found runs 3.34 ns a unit on the PC, so 2^25 takes 0.112 s;
   measured whole, in a mining node: 0.115 s on the PC, 0.050 s on the M4;
-  2^26 took 0.255 s on the PC), because the Bend client checks the same
-  block too: at 2^25 a Bend build's worst block took over 4 s on the PC,
-  past the 4 s block, so a paying attacker kept it behind without end; at
-  2^24 (the public Bend 2.0.40) it takes 2.21 s on the M4 and 3.30 s on
-  the PC (the C: 0.032 s and 0.061 s).
+  2^26 took 0.255 s on the PC), halved for the Bend client, which checks
+  the same block; it is past the 4 s block even so (gap 27).
   Price: payments fell from 4 to 2 a block (1 to 0.5 a second), and the
   growth of full payment blocks halved.
 - **The prices** [M]: each price is the worst ns measured for what it
@@ -787,12 +775,12 @@ of gap 4: no other was tried. The tests are not in the repository.
   depends on who else holds a cell; nodes would disagree.
 - **Defn pays size too** [U]: the Book is state.
 - **A map where an entry costs the same anywhere** [U]: with a node per
-  shared bit, two near addresses cost 250 cells, paid by the second.
+  shared bit, a key sharing b bits with another's costs b cells, paid by
+  the second.
 - **Work pays for what a node keeps** [T: a head proves its work; U: the
   walk]: a block on an old parent, stamped late, costs that old difficulty
   once, and its children nothing. Kept whole, such junk costs 16 KiB a
-  block for ever; as heads, 300 bytes a head (171,329 heads, 51 MB, in
-  3 s); as hashes, 32 bytes a head, and as much again for marks.
+  block for ever; as heads, 300 bytes a head; as hashes, 32 bytes a head, and as much again for marks.
 - **The difficulty against Bitcoin Cash's aserti3-2d** [T: audit owed,
   done]: the same absolute schedule, read from the parent. Our straight
   line shifts the schedule by at most 88 s, once. Its price, theirs too: a
@@ -842,7 +830,8 @@ What the client does not do yet, and what is not decided.
 4. **Engine.** Why: two nodes whose engines differ on one run split the
    chain. The node runs NanoBend on one interpreter (each definition
    compiled once, as its file loads, to instructions that one loop runs).
-   Checked, not proved, under Apple clang and Linux clang 19: a C
+   Checked, not proved, under Apple clang and Linux clang 19 (clang
+   14 builds it too): a C
    compiler's bug can split nodes. 600,000 random programs (31,740
    blocks), the C on a Mac and a PC and the Bend: 0 differ.
 5. **State on disk** [M]. A node needs a disk that reads a cold 4 KB
@@ -881,22 +870,23 @@ What the client does not do yet, and what is not decided.
     pool Txs, and section 10's. Why: who
     fills one keeps honest Txs or peers out.
 11. **The wallet's file** only grows. Why: disk, twice a Tx's bytes a
-    line, 2.3 KB a payment.
+    line, 2.7 KB a payment.
 12. **The C client is not proved.** Why: a rule wrong at the start is
     wrong for ever. `bend/LAWS.bend` states ten laws of the Bend client
-    and `bend/PROOF.bend` proves them (`bend PROOF.bend --verdict`: ALL
-    PROOFS CHECK, Bend 2.0.40, macOS and Linux); the C client is tested
-    against it, not proved. The Bend client keeps the state in its own files
+    and `bend/PROOF.bend` proves them as stated (`bend PROOF.bend --verdict`:
+    ALL PROOFS CHECK, macOS and Linux); three say less than a node runs
+    (tx_coin, made_signed, made_refuses); the C client is tested against
+    it. The Bend client keeps the state in its own files
     in DIR/START.LEVEL/ (state.F: the C's cell numbers, 2^27 cells a file, a
     map's cell saying what it is) and runs a block's Txs once: a run that
     meets a cell not in memory stops, the cell is read, and the run goes on
     from where it stopped. It lets go of memory every 16 blocks and then
     writes a head (head.0 and head.1 by turns, SHA3-summed): a start trusts a
     head only if its files hold every cell under it, and else runs the
-    blocks from the first. Of the laws, the one on such a run is proved for
+    blocks from the first. The law on such a run is proved for
     the engine (engine_resume) and for a contract read from the files and
     not yet sent to (far_done); for a Tx (tx_resume) it is stated, not
-    proved: one gap (a file read, stated for the chain's own files);
+    proved, and for a block not stated;
     under no law: that the driver hands the run the cell the state's files
     hold, and that those files hold the parent's state; tested (140
     programs, two chains: 0 differing). The Bend client builds
@@ -921,8 +911,9 @@ What the client does not do yet, and what is not decided.
     disk, and is priced so: a page's first read costs 2^17 (section 5).
 20. **Anyone can deepen the map over an address.** Why: an attack on one
     account's fees. Sends of 0 coin to addresses that share its first
-    bits add up to 256 nodes. A Tx that changes its entry then pays
-    777,728 work more.
+    bits add up to 256 nodes. A Tx that changes its entry then pays 512
+    work more a node on its walk and on its set, and those nodes' first
+    page reads.
 21. **A process's first heavy run.** Why: a slow node, once a start: it
     takes its memory, 0.4 GB at the first full-work Tx that builds 24 M
     cells, none at the second (lab).
@@ -940,9 +931,7 @@ What the client does not do yet, and what is not decided.
 23. **A teller names whom it likes.** Why: an attack on joiners: who
     hears only an attacker's nodes sees only his line. A node's 16 dialed
     places are its own pick, one a network, but a joiner's first peers
-    are those given by hand. A node whose peers all died finds none. Its
-    48 accepted places turn over (Places): an attacker of k networks
-    makes a stay there 48 x 64 / k s on average.
+    are those given by hand. A node whose peers all died finds none.
 24. **Telling and fetching.** Why: a node's bandwidth, and a slow sync.
     A Tx goes to every speaking peer but its sender, and a new best's
     tip; its block goes to each peer that asks, once, and from its maker
@@ -981,3 +970,18 @@ What the client does not do yet, and what is not decided.
     a Tx loads is forgotten after it [M].
 26. An address is given in numbers (a.b.c.d:port): a name is not looked
     up, as a lookup waits on the network and the node has one thread [M].
+27. **The Bend client is slower than the block.** OPEN [M]. A paying
+    attacker who fills blocks with the slowest program found (two Txs of
+    2^23) keeps a Bend node behind while he pays: a Bend 2.0.40 build
+    checks each block in 4.8-5.0 s (M4) and 6.0-6.3 s (PC); the C, in
+    0.03 s and 0.06 s. Cause: Bend 2.0.40 copies the program's widest
+    record (184 words here) at every return. No cure in the client.
+28. **A network is one party.** A newcomer whose network holds the
+    most accepted places is closed: an attacker inside a /16 keeps its
+    newcomers (never its older peers) out of the nodes he fills, and a
+    full node of 48 networks turns over only its newest place.
+29. **A Bend node's accepted streams are one network.** OPEN. Bend
+    2.0.40's accept gives no address: one address that holds 48 speaking
+    streams keeps every joiner out of a Bend node's accepted places
+    (never its dialed ones). Cure: the address from accept, a change of
+    the Bend runtime.

@@ -1401,7 +1401,7 @@ def Chain.add.file(
       (Chain.past(c, bytes.Bytes.size(data)), place)
 
 # A block that would be the best is named the best here, never run: every
-# block is run by the walk from the file (Chain.plan; the loop's Node.run.lead,
+# block is run by the walk from the file (Chain.plan; the loop's Node.run.settle,
 # each block run once on the state it is applied on, chain.Run, and laid,
 # Chain.lay), whatever path brought it.
 def Chain.add.best(

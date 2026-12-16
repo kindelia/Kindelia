@@ -1354,15 +1354,6 @@ def Node.run.block(+path: String, +net: tx.Net, +place: U32, +b: block.Block, +c
     d : Maybe<&2, chain.After> <- Node.run.drive(chain.Run.WAITS(), disk.Disk.dir(path), book, chain.Run.start(net, c, place, b))
     Node.run.laid(path, h, place, chain.Chain.lay(c, place, b, d))
 
-def Node.run.walked(
-  r: chain.Chain & Bool, on: chain.Chain -> IO(chain.Chain & Bool)
-) -> IO(chain.Chain & Bool):
-  match r:
-    case (c, True{}):
-      on(c)
-    case (c, False{}):
-      IO.pure(chain.Chain & Bool, (c, False{}))
-
 # A block that ran 100 ms or more says so on stderr ("walk: block H, N ms"):
 # a turn's silence is one block's run.
 def Node.run.timed(+h: U32, +t0: Nat, +t1: Nat) -> IO(Unit):
@@ -1370,70 +1361,28 @@ def Node.run.timed(+h: U32, +t0: Nat, +t1: Nat) -> IO(Unit):
   line = String.concat(["walk: block ", U32.show(h), ", ", word.U64.show(word.U64.from_nat(ms)), " ms"])
   word.Bool.if(IO(Unit), Nat.is_le(100n, ms), u => IO.print_err(line), u => IO.pure(Unit, Unit{}))
 
-# The blocks of a plan applied, each read from the file at `path`: False at
-# one that is not valid (marked, the state before it).
-def Node.run.walk(
-  +path: String, +net: tx.Net, places: List<&2, U32>, +c: chain.Chain
-) -> IO(chain.Chain & Bool):
-  match places:
-    case Nil{}:
-      IO.pure(chain.Chain & Bool, (c, True{}))
-    case +place <> rest:
-      +h = chain.Link.height(chain.Chain.link(c, place))
-      do IO<chain.Chain & Bool>:
-        b : block.Block <- chain.Chain.read(path, c, place)
-        t0 : Nat <- IO.now()
-        r : chain.Chain & Bool <- Node.run.block(path, net, place, b, c)
-        t1 : Nat <- IO.now()
-        Node.run.timed(h, t0, t1)
-        Node.run.walked(r, c => Node.run.walk(path, net, rest, c))
-
-def Node.run.plan(
-  +path: String, +net: tx.Net, p: chain.Chain & List<&2, U32>
-) -> IO(chain.Chain & Bool):
-  match p:
-    case (c, places):
-      Node.run.walk(path, net, places, c)
-
 def Node.run.step.end(r: chain.Chain & Bool) -> chain.Chain:
   match r:
     case (c, ok):
       c
 
 # One block of the walk to the best a turn (the C lays a block a turn so): the
-# first of the plan run and laid; the next turn plans again (after a block that
-# is not valid, too).
+# first of the plan read from the file at `path`, run and laid; the next turn
+# plans again (after a block that is not valid, too). A start's blocks past its
+# head and a sync's are walked so (Node.run.settle).
 def Node.run.step(+path: String, +net: tx.Net, p: chain.Chain & List<&2, U32>) -> IO(chain.Chain):
   match p:
     case (c, Nil{}):
       IO.pure(chain.Chain, c)
-    case (c, place <> rest):
+    case (+c, +place <> rest):
+      +h = chain.Link.height(chain.Chain.link(c, place))
       do IO<chain.Chain>:
-        r : chain.Chain & Bool <- Node.run.walk(path, net, [place], c)
+        b : block.Block <- chain.Chain.read(path, c, place)
+        t0 : Nat <- IO.now()
+        r : chain.Chain & Bool <- Node.run.block(path, net, place, b, c)
+        t1 : Nat <- IO.now()
+        Node.run.timed(h, t0, t1)
         return Node.run.step.end(r)
-
-def Node.run.led(
-  r: chain.Chain & Bool, again: chain.Chain -> IO(chain.Chain)
-) -> IO(chain.Chain):
-  match r:
-    case (c, True{}):
-      IO.pure(chain.Chain, c)
-    case (c, False{}):
-      again(c)
-
-# The state walked to stand after the best block of the valid (Chain.plan),
-# each block read from the file at `path` as it is run and laid; a
-# block that is not valid makes the plan again. The turns are the tree's
-# blocks and one.
-def Node.run.lead(turns: Nat, +path: String, +net: tx.Net, c: chain.Chain) ->
-  IO(chain.Chain):
-  match turns:
-    case 0n:
-      IO.pure(chain.Chain, c)
-    case 1n+turns:
-      do IO<chain.Chain>:
-        r : chain.Chain & Bool <- Node.run.plan(path, net, chain.Chain.plan(c))
-        Node.run.led(r, c => Node.run.lead(turns, path, net, c))
 
 # A start on a head
 # -----------------
@@ -1590,9 +1539,9 @@ def Line.made.one(+dir: String, +h: U32, +c: chain.Chain, there: Bool) -> IO(Uni
   word.Bool.if(IO(Unit), there, u => Line.write(dir, h, c, chain.Chain.line(c, h)), u => IO.pure(Unit, Unit{}))
 
 # The line's file written from the tree at each height from h up to `top` whose
-# block the tree holds (k turns): a start writes it before its walk, whose cuts
-# let the lower blocks go (the walk writes the blocks it lays). A start that read
-# the whole blocks file so makes the line's file anew.
+# block the tree holds (k turns): a start writes it before the loop's walk,
+# whose cuts let the lower blocks go (the walk writes the blocks it lays). A
+# start that read the whole blocks file so makes the line's file anew.
 def Line.made(k: Nat, +dir: String, +c: chain.Chain, +h: U32, +top: U32) -> IO(Unit):
   match k:
     case 0n:
@@ -1608,26 +1557,25 @@ def Line.made(k: Nat, +dir: String, +c: chain.Chain, +h: U32, +top: U32) -> IO(U
           Line.made(k, dir, c, (h + 1 : U32), top)
       )
 
-# The tree on its head: the line's file written up to the head, then the walk
-# to the best block.
-def Node.run.chain.walk(+home: tx.Net, +path: String, +full: Nat, +whole: Nat, +c: chain.Chain) ->
+# The tree on its head, the line's file written up to the head: the start
+# stands there and opens the loop, which walks the blocks past the head one a
+# turn, as a sync's (Node.run.settle).
+def Node.run.chain.stand(+path: String, +full: Nat, +whole: Nat, +c: chain.Chain) ->
   IO(chain.Chain):
   +at = chain.Chain.at(c)
   +top = Bool.pick(U32, U32.is_eq(at, chain.NOWHERE()), 0, chain.Link.height(chain.Chain.link(c, at)))
-  turns = Nat.add(1n, U32.to_nat(chain.Chain.size(c)))
   do IO<chain.Chain>:
     Line.made(Nat.add(2n, U32.to_nat(top)), disk.Disk.dir(path), c, 0, top)
-    c : chain.Chain <- Node.run.lead(turns, path, home, c)
     Node.run.chain.done(path, full, {(c, whole) : chain.Chain & Nat})
 
-def Node.run.chain.laid(+home: tx.Net, +path: String, +full: Nat, l: Laid()) ->
+def Node.run.chain.laid(+path: String, +full: Nat, l: Laid()) ->
   IO(chain.Chain):
   match l:
     case (file, c, whole):
       do IO<chain.Chain>:
         File.close(file)
         head : Maybe<&2, Head> <- Head.load(disk.Disk.dir(path))
-        Node.run.chain.walk(home, path, full, whole, Head.install(head, c))
+        Node.run.chain.stand(path, full, whole, Head.install(head, c))
 
 # The first `left` bytes of the file read past, a MiB a read (a start on the
 # line's file takes only the blocks past the line's top); False if it is short.
@@ -1669,7 +1617,7 @@ def Node.run.chain.past(
       c = chain.Chain.ended(c, word.U64.from_nat(after))
       do IO<chain.Chain>:
         l : Laid() <- Node.run.chain.next(turns, home, now, c, after, file)
-        Node.run.chain.laid(home, path, full, l)
+        Node.run.chain.laid(path, full, l)
 
 # The file's blocks past its first `after` bytes taken by c.
 def Node.run.chain.sized(
@@ -1862,12 +1810,6 @@ def Wire.end(+n: node.Node, addr: net.Addr, sock: Socket) -> IO(node.Node):
     Socket.close(sock)
     return Wire.drop(n, addr)
 
-# A stream that came: a peer of no place yet (its hello gives it one), said
-# hello.
-def Wire.met(+n: node.Node, +addr: net.Addr, fixed: Bool) -> node.Node:
-  r = net.Net.peer(node.Node.get.net(n), node.Node.get.now(n), addr, fixed)
-  node.Node.hello(node.Node.set.net(n, Pair.fst(net.Net, Maybe<&2, net.Peer>, r)), addr)
-
 def Wire.came(
   +n: node.Node, +addr: net.Addr, r: (net.Net & List<&2, net.Came>) & Bool
 ) -> node.Node & Bool:
@@ -1928,8 +1870,36 @@ def Disk.came.pre(+dir: String, +n: node.Node, +addr: net.Addr, +data: bytes.Byt
 def Wire.Acc() -> Type:
   List<&1, net.Stream> & node.Node
 
+# acc with the stream s first.
+def Wire.Acc.cons(s: net.Stream, acc: Wire.Acc()) -> Wire.Acc():
+  match acc:
+    case (open, n):
+      (s <> open, n)
+
+def Wire.take.at(
+  +n: node.Node, open: List<&1, net.Stream>, +addr: net.Addr, sock: Socket, r: net.Net & Bool
+) -> IO(Wire.Acc()):
+  match r:
+    case (nets, True{}):
+      n = node.Node.hello(node.Node.set.net(n, nets), addr)
+      open = List.append(&1, net.Stream, open, {[net.Stream{addr, sock, net.Out.none()}] : List<&1, net.Stream>})
+      IO.pure(Wire.Acc(), (open, n))
+    case (nets, False{}):
+      do IO<Wire.Acc()>:
+        Socket.close(sock)
+        return (open, n)
+
+# A stream taken or dialed: it takes a place (Net.peer) and is said hello, or,
+# with none, it is closed at once. So a stream is open while its peer holds a
+# place, and only then: this makes both, Wire.end ends both.
+def Wire.take(
+  +n: node.Node, open: List<&1, net.Stream>, +addr: net.Addr, sock: Socket, dialed: Bool
+) -> IO(Wire.Acc()):
+  r = net.Net.peer(node.Node.get.net(n), node.Node.get.now(n), addr, dialed)
+  Wire.take.at(n, open, addr, sock, r)
+
 def Wire.read.end(
-  done: List<&1, net.Stream>, +addr: net.Addr, sock: Socket, out: List<&2, U32>, heard: node.Node & Bool
+  done: List<&1, net.Stream>, +addr: net.Addr, sock: Socket, out: net.Out, heard: node.Node & Bool
 ) -> IO(Wire.Acc()):
   match heard:
     case (n2, True{}):
@@ -1939,7 +1909,7 @@ def Wire.read.end(
     case (n2, False{}):
       IO.pure(Wire.Acc(), (net.Stream{addr, sock, out} <> done, n2))
 
-def Wire.read(+dir: String, done: List<&1, net.Stream>, +n: node.Node, +addr: net.Addr, out: List<&2, U32>, got: http.Http.Read()) ->
+def Wire.read(+dir: String, done: List<&1, net.Stream>, +n: node.Node, +addr: net.Addr, out: net.Out, got: http.Http.Read()) ->
   IO(Wire.Acc()):
   match got:
     case (sock, Ready{Done{Some{data}}}):
@@ -1953,10 +1923,21 @@ def Wire.read(+dir: String, done: List<&1, net.Stream>, +n: node.Node, +addr: ne
         n : node.Node <- Wire.end(n, addr, sock)
         return (done, n)
 
-def Wire.read.acc(+dir: String, acc: Wire.Acc(), +addr: net.Addr, out: List<&2, U32>, got: http.Http.Read()) -> IO(Wire.Acc()):
+def Wire.read.acc(+dir: String, acc: Wire.Acc(), +addr: net.Addr, out: net.Out, got: http.Http.Read()) -> IO(Wire.Acc()):
   match acc:
     case (done, n):
       Wire.read(dir, done, n, addr, out, got)
+
+# A stream is read only while less than a block's bytes wait to go to it (the
+# C's peer_heard): what it says waits in its socket meanwhile.
+def Wire.hear(+dir: String, heard: Bool, +addr: net.Addr, sock: Socket, out: net.Out, acc: Wire.Acc()) -> IO(Wire.Acc()):
+  match heard:
+    case True{}:
+      do IO<Wire.Acc()>:
+        got : http.Http.Read() <- TCP.try_recv_bytes(sock, 65536, 0)
+        Wire.read.acc(dir, acc, addr, out, got)
+    case False{}:
+      IO.pure(Wire.Acc(), Wire.Acc.cons(net.Stream{addr, sock, out}, acc))
 
 def Wire.done(door: Listener, +taken: U32, open: List<&1, net.Stream>, acc: Wire.Acc()) -> net.Wire & node.Node:
   match acc:
@@ -1966,13 +1947,18 @@ def Wire.done(door: Listener, +taken: U32, open: List<&1, net.Stream>, acc: Wire
 def Wire.reads(+dir: String, gas: Nat, door: Listener, +taken: U32, open: List<&1, net.Stream>, acc: Wire.Acc()) ->
   IO(net.Wire & node.Node):
   match gas open:
-    case 1n+g net.Stream{+addr, sock, out} <> open:
+    case 1n+g net.Stream{+addr, sock, +out} <> open:
+      heard = Nat.is_lt(net.Out.size(out), word.U64.to_nat(block.BLOCK_SIZE()))
       do IO<net.Wire & node.Node>:
-        got : http.Http.Read() <- TCP.try_recv_bytes(sock, 65536, 0)
-        acc : Wire.Acc() <- Wire.read.acc(dir, acc, addr, out, got)
+        acc : Wire.Acc() <- Wire.hear(dir, heard, addr, sock, out, acc)
         Wire.reads(dir, g, door, taken, open, acc)
     case _ open:
       IO.pure(net.Wire & node.Node, Wire.done(door, taken, open, acc))
+
+def Wire.took.read(+dir: String, door: Listener, +taken: U32, acc: Wire.Acc()) -> IO(net.Wire & node.Node):
+  match acc:
+    case (open, n):
+      Wire.reads(dir, STREAMS_MOST(), door, taken, open, (Nil{}, n))
 
 def Wire.took(
   +dir: String, +n: node.Node, open: List<&1, net.Stream>, +taken: U32, took: http.Http.Took()
@@ -1980,9 +1966,9 @@ def Wire.took(
   match took:
     case (door, Ready{Done{sock}}):
       +addr = {net.Addr{0, (taken + 1 : U32)} : net.Addr}
-      +n = Wire.met(n, addr, False{})
-      open = List.append(&1, net.Stream, open, {[net.Stream{addr, sock, Nil{}}] : List<&1, net.Stream>})
-      Wire.reads(dir, STREAMS_MOST(), door, (taken + 1 : U32), open, (Nil{}, n))
+      do IO<net.Wire & node.Node>:
+        acc : Wire.Acc() <- Wire.take(n, open, addr, sock, False{})
+        Wire.took.read(dir, door, (taken + 1 : U32), acc)
     case (door, _):
       Wire.reads(dir, STREAMS_MOST(), door, taken, open, (Nil{}, n))
 
@@ -2014,26 +2000,43 @@ def Wire.end.acc(addr: net.Addr, sock: Socket, acc: Wire.Acc()) -> IO(Wire.Acc()
         n : node.Node <- Wire.end(n, addr, sock)
         return (open, n)
 
-# acc with the stream s first.
-def Wire.Acc.cons(s: net.Stream, acc: Wire.Acc()) -> Wire.Acc():
-  match acc:
-    case (open, n):
-      (s <> open, n)
+def Wire.out.at(
+  past: Bool, skip: Bool, +addr: net.Addr, sock: Socket, +out: net.Out, +frame: bytes.Bytes,
+  open: List<&1, net.Stream>, +n: node.Node
+) -> IO(Wire.Acc()):
+  match past:
+    case True{}:
+      do IO<Wire.Acc()>:
+        n : node.Node <- Wire.end(n, addr, sock)
+        return (open, n)
+    case False{}:
+      out = word.Bool.if(net.Out, skip, u => out, u => net.Out.put(out, frame))
+      IO.pure(Wire.Acc(), (net.Stream{addr, sock, out} <> open, n))
+
+# A message's frame goes after what waits on its stream (net.Out.put, the one
+# way): a frame that would take what waits past OUT_MOST ends the stream
+# (Wire.end; the C's net_send), and a Tx goes only to a stream with less than a
+# block's bytes waiting (the C's net_tell).
+def Wire.out(
+  +addr: net.Addr, sock: Socket, +out: net.Out, +frame: bytes.Bytes, open: List<&1, net.Stream>, +n: node.Node
+) -> IO(Wire.Acc()):
+  +size = net.Out.size(out)
+  past = Nat.is_lt(net.OUT_MOST(), Nat.add(size, bytes.Bytes.size(frame)))
+  tx = Char.is_eq(net.Frames.kind(frame), 't')
+  skip = tx && Nat.is_le(word.U64.to_nat(block.BLOCK_SIZE()), size)
+  Wire.out.at(past, skip, addr, sock, out, frame, open, n)
 
 def Wire.post.at(
-  path: String, same: Bool, +addr: net.Addr, sock: Socket, +out: List<&2, U32>, open: List<&1, net.Stream>,
+  path: String, same: Bool, +addr: net.Addr, sock: Socket, +out: net.Out, open: List<&1, net.Stream>,
   +n: node.Node, s: net.Sent, rest: List<&1, net.Stream> -> node.Node -> net.Sent -> IO(Wire.Acc())
 ) -> IO(Wire.Acc()):
   match same s:
     case True{} net.Sent{to, data}:
-      out = List.append(&2, U32, out, bytes.Bytes.list(data))
-      IO.pure(Wire.Acc(), (net.Stream{addr, sock, out} <> open, n))
+      Wire.out(addr, sock, out, data, open, n)
     case True{} net.Read{to, head, pieces}:
       do IO<Wire.Acc()>:
         data : bytes.Bytes <- Wire.file(path, pieces)
-        out : List<&2, U32> =
-          List.append(&2, U32, out, bytes.Bytes.list(bytes.Bytes.push(head, data)))
-        return (net.Stream{addr, sock, out} <> open, n)
+        Wire.out(addr, sock, out, bytes.Bytes.push(head, data), open, n)
     case True{} net.Shut{to}:
       do IO<Wire.Acc()>:
         n : node.Node <- Wire.end(n, addr, sock)
@@ -2077,29 +2080,34 @@ def Wire.post(path: String, s: net.Sent, w: net.Wire, +n: node.Node) -> IO(net.W
         return Wire.put(door, taken, acc)
 
 # A send's outcome, before the streams after it (acc): the stream kept, with
-# what is left to go, or ended.
-def Wire.sent(+addr: net.Addr, r: http.Http.Sent(), acc: Wire.Acc()) -> IO(Wire.Acc()):
+# what is left to go (net.Out.sent), or ended.
+def Wire.sent(+addr: net.Addr, out: net.Out, r: http.Http.Sent(), acc: Wire.Acc()) -> IO(Wire.Acc()):
   match r:
     case (sock, Ready{Done{u}}):
-      IO.pure(Wire.Acc(), Wire.Acc.cons(net.Stream{addr, sock, Nil{}}, acc))
+      IO.pure(Wire.Acc(), Wire.Acc.cons(net.Stream{addr, sock, net.Out.sent(out, Nil{}, True{})}, acc))
     case (sock, Wait{rest}):
-      IO.pure(Wire.Acc(), Wire.Acc.cons(net.Stream{addr, sock, rest}, acc))
+      IO.pure(Wire.Acc(), Wire.Acc.cons(net.Stream{addr, sock, net.Out.sent(out, rest, False{})}, acc))
     case (sock, Ready{Fail{why}}):
       Wire.end.acc(addr, sock, acc)
+
+# A stream's bytes going now (net.Out.next) sent, as many as it takes.
+def Wire.send.one(+addr: net.Addr, sock: Socket, out: net.Out, acc: Wire.Acc()) -> IO(Wire.Acc()):
+  match out:
+    case net.Out{Nil{}, many, waits, more}:
+      IO.pure(Wire.Acc(), Wire.Acc.cons(net.Stream{addr, sock, net.Out{Nil{}, many, waits, more}}, acc))
+    case net.Out{going, many, waits, more}:
+      do IO<Wire.Acc()>:
+        r : http.Http.Sent() <- TCP.try_send_bytes(sock, going, 0)
+        Wire.sent(addr, net.Out{Nil{}, many, waits, more}, r, acc)
 
 def Wire.send.go(open: List<&1, net.Stream>, +n: node.Node) -> IO(Wire.Acc()):
   match open:
     case Nil{}:
       IO.pure(Wire.Acc(), (Nil{}, n))
-    case net.Stream{+addr, sock, Nil{}} <> open:
-      do IO<Wire.Acc()>:
-        acc : Wire.Acc() <- Wire.send.go(open, n)
-        return Wire.Acc.cons(net.Stream{addr, sock, Nil{}}, acc)
     case net.Stream{+addr, sock, out} <> open:
       do IO<Wire.Acc()>:
         acc : Wire.Acc() <- Wire.send.go(open, n)
-        r : http.Http.Sent() <- TCP.try_send_bytes(sock, out, 0)
-        Wire.sent(addr, r, acc)
+        Wire.send.one(addr, sock, net.Out.next(out), acc)
 
 # What waits to go on each stream goes, as much as the stream takes now; a
 # stream that fails ends (Wire.end).
@@ -2125,8 +2133,9 @@ def Wire.dial.end(
 ) -> IO(net.Wire & node.Node):
   match w sock:
     case net.Wire{door, open, taken} Done{sock}:
-      w = {net.Wire{door, List.append(&1, net.Stream, open, {[net.Stream{addr, sock, Nil{}}] : List<&1, net.Stream>}), taken} : net.Wire}
-      IO.pure(net.Wire & node.Node, (w, Wire.met(n, addr, True{})))
+      do IO<net.Wire & node.Node>:
+        acc : Wire.Acc() <- Wire.take(n, open, addr, sock, True{})
+        return Wire.put(door, taken, acc)
     case w Fail{why}:
       IO.pure(net.Wire & node.Node, (w, n))
 

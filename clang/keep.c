@@ -223,10 +223,11 @@ static void keep_open(const char* dir) {
   keep_room();
 }
 
-// What a start may stand on is on the disk, whole: the three files.
-static void keep_sync(void) {
-  int files[3] = {KEEP_FILE, TEXT_FILE, ENTRY_FILE};
-  for (u32 i = 0; i < 3; i++) {
+// What a start may stand on is on the disk, whole: the blocks file (a head
+// names a block in it; -1: none), then the three files.
+static void keep_sync(int blocks) {
+  int files[4] = {blocks, KEEP_FILE, TEXT_FILE, ENTRY_FILE};
+  for (u32 i = blocks < 0; i < 4; i++) {
 #ifdef F_FULLFSYNC
     int bad = fcntl(files[i], F_FULLFSYNC);
 #else
